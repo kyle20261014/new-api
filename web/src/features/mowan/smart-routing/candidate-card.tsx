@@ -1,4 +1,5 @@
 import { Info } from 'lucide-react'
+import type { MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -10,7 +11,87 @@ import { cn } from '@/lib/utils'
 
 import { candidatePriceRows } from './candidate-prices'
 import { routingReasonLabel } from './labels'
-import type { RoutingCandidate, RoutingMetrics } from './types'
+import type { RoutingCandidate, RoutingHealth, RoutingMetrics } from './types'
+
+const HEALTH_STYLES: Record<
+  RoutingHealth,
+  { accent: string; pill: string; dot: string }
+> = {
+  normal: {
+    accent: 'bg-emerald-500',
+    pill: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+    dot: 'bg-emerald-500',
+  },
+  congested: {
+    accent: 'bg-amber-400',
+    pill: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    dot: 'bg-amber-500',
+  },
+  soft_offline: {
+    accent: 'bg-rose-400',
+    pill: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+    dot: 'bg-rose-500',
+  },
+  degraded: {
+    accent: 'bg-orange-400',
+    pill: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
+    dot: 'bg-orange-500',
+  },
+  unknown: {
+    accent: 'bg-muted-foreground/30',
+    pill: 'bg-muted text-muted-foreground',
+    dot: 'bg-muted-foreground/60',
+  },
+}
+
+function successRateTone(value: number | null) {
+  if (value === null) {
+    return {
+      pill: 'bg-muted/70 text-muted-foreground',
+      dot: 'bg-muted-foreground/50',
+    }
+  }
+  if (value >= 0.9) {
+    return {
+      pill: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+      dot: 'bg-emerald-500',
+    }
+  }
+  if (value >= 0.6) {
+    return {
+      pill: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+      dot: 'bg-amber-500',
+    }
+  }
+  return {
+    pill: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+    dot: 'bg-rose-500',
+  }
+}
+
+function formatDurationBadge(
+  ms: number | null,
+  locale: string,
+  unknownLabel: string,
+  formatSeconds: (seconds: string) => string,
+  formatMinutesSeconds: (minutes: string, seconds: string) => string
+) {
+  if (ms === null) return unknownLabel
+  if (ms < 1000) return `${formatNumber(ms, locale)} ms`
+  const totalSeconds = ms / 1000
+  if (totalSeconds < 60) {
+    const formatted = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: 1,
+    }).format(totalSeconds)
+    return formatSeconds(formatted)
+  }
+  const minutes = Math.floor(totalSeconds / 60)
+  const remainder = Math.round(totalSeconds % 60)
+  return formatMinutesSeconds(
+    formatNumber(minutes, locale),
+    formatNumber(remainder, locale)
+  )
+}
 
 export function CandidateCard(props: {
   candidate: RoutingCandidate
@@ -19,6 +100,7 @@ export function CandidateCard(props: {
   selectionDisabled?: boolean
   selectionHint?: string
   allowUnavailableSelection?: boolean
+  showModel?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage || i18n.language || 'en'
@@ -46,6 +128,28 @@ export function CandidateCard(props: {
     unknown: t('Unknown'),
     degraded: t('Degraded'),
   }
+  const healthStyle = HEALTH_STYLES[candidate.health]
+  const successTone = successRateTone(candidate.metrics.success_24h)
+  const isCheckboxDisabled =
+    props.selectionDisabled ||
+    (!props.allowUnavailableSelection &&
+      !candidate.available &&
+      !props.selected)
+  const canToggleCard = Boolean(props.onSelect && !isCheckboxDisabled)
+
+  const handleCardClick = (event: MouseEvent<HTMLElement>) => {
+    if (!canToggleCard) return
+    const target = event.target as HTMLElement | null
+    if (
+      target?.closest(
+        'button, a, input, label, summary, details, [role="checkbox"], [data-slot="checkbox"]'
+      )
+    ) {
+      return
+    }
+    props.onSelect?.(!props.selected)
+  }
+
   const metricDetails = (metrics: RoutingMetrics) => (
     <dl className='space-y-1 text-xs'>
       <div>
@@ -94,26 +198,52 @@ export function CandidateCard(props: {
       ].filter((rule): rule is string => !!rule)
     ),
   ]
+  const hasPriceDetails =
+    rules.length > 0 ||
+    Boolean(quote.reason) ||
+    Boolean(candidate.variants?.some((variant) => variant.quote?.expression))
+
+  const formattedResponseTime = formatDurationBadge(
+    candidate.metrics.response_ms_1h,
+    locale,
+    t('Unknown'),
+    (seconds) => t('{{seconds}} s', { seconds }),
+    (minutes, seconds) => t('{{minutes}}m {{seconds}}s', { minutes, seconds })
+  )
+
   return (
     <article
+      onClick={handleCardClick}
       className={cn(
-        'bg-card grid min-w-0 overflow-hidden rounded-lg border text-sm @container',
-        props.selected && 'border-cyan-600/60 bg-cyan-500/[0.025]'
+        'bg-card relative grid min-w-0 overflow-hidden rounded-xl border text-sm transition-colors @container',
+        props.selected
+          ? 'border-sky-500/60 shadow-2xs'
+          : 'border-border/80 hover:border-border',
+        canToggleCard && 'cursor-pointer'
       )}
     >
-      <div className='grid min-w-0 @min-[480px]:grid-cols-[minmax(180px,0.8fr)_minmax(0,1.2fr)]'>
-        <div className='min-w-0 space-y-1 p-2'>
-          <div className='flex min-h-11 min-w-0 items-center gap-2'>
+      <span
+        aria-hidden='true'
+        className={cn(
+          'pointer-events-none absolute inset-y-0 left-0 w-1',
+          healthStyle.accent
+        )}
+      />
+      <div className='grid min-w-0 @min-[480px]:grid-cols-[minmax(196px,0.85fr)_minmax(0,1.15fr)]'>
+        <div
+          className={cn(
+            'min-w-0 space-y-2 py-3 pr-3 pl-4',
+            props.selected
+              ? 'bg-sky-500/[0.06] dark:bg-sky-400/[0.09]'
+              : 'bg-muted/25'
+          )}
+        >
+          <div className='flex min-w-0 items-start gap-2'>
             {props.onSelect && (
               <Checkbox
-                className='ml-1.5 after:-inset-3.5'
+                className='mt-0.5 shrink-0'
                 checked={!!props.selected}
-                disabled={
-                  props.selectionDisabled ||
-                  (!props.allowUnavailableSelection &&
-                    !candidate.available &&
-                    !props.selected)
-                }
+                disabled={isCheckboxDisabled}
                 onCheckedChange={(checked) =>
                   props.onSelect?.(checked === true)
                 }
@@ -123,84 +253,122 @@ export function CandidateCard(props: {
                 })}
               />
             )}
-            {candidate.icon && (
-              <span className='shrink-0' aria-hidden='true'>
-                {getLobeIcon(candidate.icon, 20)}
+            {props.showModel && candidate.icon && (
+              <span className='mt-0.5 shrink-0' aria-hidden='true'>
+                {getLobeIcon(candidate.icon, 18)}
               </span>
             )}
             <div className='min-w-0 flex-1'>
-              <h4 className='font-semibold break-all'>{candidate.group}</h4>
-              <p className='text-muted-foreground text-xs break-all'>
-                {candidate.display_name || candidate.model}
-              </p>
+              <h4 className='leading-snug font-semibold break-all'>
+                {candidate.group}
+              </h4>
+              {props.showModel && (
+                <p className='text-muted-foreground text-xs break-all'>
+                  {candidate.display_name || candidate.model}
+                </p>
+              )}
             </div>
             <span
               className={cn(
-                'shrink-0 rounded px-1.5 py-0.5 text-[11px]',
-                candidate.health === 'normal'
-                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-muted text-muted-foreground'
+                'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                healthStyle.pill
               )}
             >
+              <span
+                className={cn('size-1.5 rounded-full', healthStyle.dot)}
+                aria-hidden='true'
+              />
               {healthLabels[candidate.health]}
             </span>
           </div>
-          <div className='flex flex-wrap gap-1.5 text-xs tabular-nums'>
+          <div className='flex flex-col items-start gap-1.5 text-xs tabular-nums'>
             <span
-              className='bg-muted/60 rounded px-2 py-1'
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium',
+                successTone.pill
+              )}
               title={t('Call success rate · Last 24 hours')}
             >
-              {t('Success rate')} {percent(candidate.metrics.success_24h)}
+              <span
+                className={cn('size-1.5 rounded-full', successTone.dot)}
+                aria-hidden='true'
+              />
+              <span>
+                {t('Success rate')}{' '}
+                <strong className='font-semibold'>
+                  {percent(candidate.metrics.success_24h)}
+                </strong>
+              </span>
             </span>
             <span
-              className='bg-muted/60 rounded px-2 py-1'
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium',
+                candidate.metrics.response_ms_1h === null
+                  ? 'bg-muted/70 text-muted-foreground'
+                  : 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+              )}
               title={responseLabels[candidate.metrics.response_kind]}
             >
-              {candidate.metrics.response_kind === 'ttft'
-                ? t('Time to first token')
-                : t('Response time')}{' '}
-              {candidate.metrics.response_ms_1h === null
-                ? t('Unknown')
-                : `${number(candidate.metrics.response_ms_1h)} ms`}
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  candidate.metrics.response_ms_1h === null
+                    ? 'bg-muted-foreground/50'
+                    : 'bg-sky-500'
+                )}
+                aria-hidden='true'
+              />
+              <span>
+                {candidate.metrics.response_kind === 'ttft'
+                  ? t('Time to first token')
+                  : t('Response time')}{' '}
+                <strong className='font-semibold'>
+                  {formattedResponseTime}
+                </strong>
+              </span>
             </span>
           </div>
           {!candidate.available && (
-            <p className='text-muted-foreground text-xs'>{t('Unavailable')}</p>
+            <p className='text-destructive text-xs font-medium'>
+              {t('Unavailable')}
+            </p>
           )}
           {props.selectionHint && (
-            <p className='text-muted-foreground text-xs'>
+            <p className='text-muted-foreground text-[11px] leading-relaxed'>
               {props.selectionHint}
             </p>
           )}
-          <details className='text-muted-foreground text-xs'>
-            <summary className='flex min-h-11 cursor-pointer items-center'>
+          <details className='text-muted-foreground pt-0.5 text-xs'>
+            <summary className='hover:text-foreground inline-flex cursor-pointer items-center text-[11px]'>
               {t('Protocol observations')}
             </summary>
-            {candidate.reason && (
-              <p className='mb-2'>{routingReasonLabel(candidate.reason, t)}</p>
-            )}
-            {!candidate.variants?.length && metricDetails(candidate.metrics)}
-            {!!candidate.variants?.length && (
-              <ul>
-                {candidate.variants.map((variant) => (
-                  <li
-                    key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
-                    className='mb-3 space-y-1 break-words'
-                  >
-                    <p className='font-medium'>
-                      {variant.provider_key} · {variant.operation_key} ·{' '}
-                      {variant.protocol_class} · {healthLabels[variant.health]}
-                    </p>
-                    {metricDetails(variant)}
-                  </li>
-                ))}
-              </ul>
-            )}
+            <div className='mt-2 space-y-1.5'>
+              {candidate.reason && (
+                <p>{routingReasonLabel(candidate.reason, t)}</p>
+              )}
+              {!candidate.variants?.length && metricDetails(candidate.metrics)}
+              {!!candidate.variants?.length && (
+                <ul className='space-y-2'>
+                  {candidate.variants.map((variant) => (
+                    <li
+                      key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
+                      className='space-y-1 break-words'
+                    >
+                      <p className='text-foreground font-medium'>
+                        {variant.provider_key} · {variant.operation_key} ·{' '}
+                        {variant.protocol_class} ·{' '}
+                        {healthLabels[variant.health]}
+                      </p>
+                      {metricDetails(variant)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </details>
         </div>
-        <div className='relative min-w-0 border-t px-3 pb-2 @min-[480px]:border-t-0 @min-[480px]:border-l'>
-          <div className='flex min-h-11 items-center justify-between gap-2'>
-            <h4 className='pr-11 text-xs font-medium'>{t('Current prices')}</h4>
+        <div className='relative min-w-0 border-t px-3.5 py-2.5 @min-[480px]:border-t-0 @min-[480px]:border-l'>
+          <div className='absolute top-2 right-2 z-10 flex items-center gap-0.5'>
             <CopyButton
               value={
                 priceLines.length
@@ -218,111 +386,107 @@ export function CandidateCard(props: {
                       .join('\n')
               }
               aria-label={t('Copy effective prices')}
-              className='min-h-11 min-w-11 shrink-0'
+              size='icon'
+              className='text-muted-foreground hover:text-foreground size-7 shrink-0'
             />
           </div>
           {priceLines.length > 0 ? (
-            <table className='w-full table-fixed text-start text-xs'>
-              <caption className='sr-only'>{t('Current prices')}</caption>
-              <thead className='text-muted-foreground'>
-                <tr>
-                  <th
-                    scope='col'
-                    className='w-1/2 border-b pb-1 text-start font-normal'
-                  >
-                    {t('Specification')}
-                  </th>
-                  <th
-                    scope='col'
-                    className='border-b pb-1 text-start font-normal'
-                  >
-                    {t('Price')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {priceLines.map((price) => (
-                  <tr key={`${price.label}:${price.value}`}>
-                    <th
-                      scope='row'
-                      className='border-b py-1.5 pr-2 text-start font-normal break-words'
-                    >
-                      {price.label}
-                    </th>
-                    <td className='border-b py-1.5 break-words tabular-nums'>
-                      {price.value}
-                    </td>
+            <div
+              className={cn(
+                'overflow-hidden rounded-lg',
+                hasPriceDetails ? 'pr-16' : 'pr-8'
+              )}
+            >
+              <table className='w-full table-fixed text-start text-xs'>
+                <caption className='sr-only'>{t('Current prices')}</caption>
+                <thead className='text-muted-foreground sr-only'>
+                  <tr>
+                    <th scope='col'>{t('Specification')}</th>
+                    <th scope='col'>{t('Price')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className='divide-border/50 divide-y'>
+                  {priceLines.map((price) => (
+                    <tr key={`${price.label}:${price.value}`}>
+                      <th
+                        scope='row'
+                        className='text-muted-foreground w-[44%] py-1.5 pr-2 text-start font-normal break-words'
+                      >
+                        {price.label}
+                      </th>
+                      <td className='py-1.5 font-medium break-words tabular-nums'>
+                        {price.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : (
-            <div className='text-muted-foreground space-y-1 py-2 text-xs'>
-              <p>
+            <div className='text-muted-foreground space-y-1 py-2 pr-14 text-xs'>
+              <p className='text-foreground/80 font-medium'>
                 {rules.length ? t('Special pricing') : t('Price unavailable')}
               </p>
               {quote.reason && <p>{routingReasonLabel(quote.reason, t)}</p>}
             </div>
           )}
-          {(rules.length > 0 ||
-            quote.reason ||
-            candidate.variants?.some(
-              (variant) => variant.quote?.expression
-            )) && (
+          {hasPriceDetails && (
             <details className='text-muted-foreground text-xs'>
               <summary
                 aria-label={t('Pricing details')}
-                className='absolute top-0 right-14 flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded focus-visible:outline-2'
+                className='text-muted-foreground hover:text-foreground absolute top-2 right-10 flex size-7 cursor-pointer list-none items-center justify-center rounded-md focus-visible:outline-2 [&::-webkit-details-marker]:hidden'
               >
-                <Info className='size-4' aria-hidden='true' />
+                <Info className='size-3.5' aria-hidden='true' />
               </summary>
-              {priceLines.length > 0 && quote.reason && (
-                <p>{routingReasonLabel(quote.reason, t)}</p>
-              )}
-              {quote.expression && (
-                <p>
-                  {t('Group ratio')}: {number(quote.expression.group_ratio)}
-                </p>
-              )}
-              {rules.map((rule) => (
-                <pre
-                  key={rule}
-                  className='bg-muted my-2 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] break-all whitespace-pre-wrap'
-                >
-                  {rule}
-                </pre>
-              ))}
-              {candidate.variants
-                ?.filter(
-                  (variant) =>
-                    variant.quote?.expression &&
-                    quote.expression?.rule !== variant.quote.expression.rule
-                )
-                .map((variant) => (
-                  <section
-                    key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
-                    className='mt-2 space-y-1'
+              <div className='mt-2 space-y-1.5 border-t pt-2'>
+                {priceLines.length > 0 && quote.reason && (
+                  <p>{routingReasonLabel(quote.reason, t)}</p>
+                )}
+                {quote.expression && (
+                  <p>
+                    {t('Group ratio')}: {number(quote.expression.group_ratio)}
+                  </p>
+                )}
+                {rules.map((rule) => (
+                  <pre
+                    key={rule}
+                    className='bg-muted my-1.5 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] break-all whitespace-pre-wrap'
                   >
-                    <p>
-                      {variant.provider_key} · {variant.operation_key} ·{' '}
-                      {variant.protocol_class}
-                    </p>
-                    {variant.quote &&
-                      candidatePriceRows(
-                        variant.quote,
-                        t,
-                        language,
-                        locale
-                      ).map((row) => (
-                        <p key={`${row.label}:${row.value}`}>
-                          {row.label}: {row.value}
-                        </p>
-                      ))}
-                    <pre className='max-h-40 overflow-auto break-all whitespace-pre-wrap'>
-                      {variant.quote?.expression?.rule}
-                    </pre>
-                  </section>
+                    {rule}
+                  </pre>
                 ))}
+                {candidate.variants
+                  ?.filter(
+                    (variant) =>
+                      variant.quote?.expression &&
+                      quote.expression?.rule !== variant.quote.expression.rule
+                  )
+                  .map((variant) => (
+                    <section
+                      key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
+                      className='mt-2 space-y-1'
+                    >
+                      <p className='font-medium'>
+                        {variant.provider_key} · {variant.operation_key} ·{' '}
+                        {variant.protocol_class}
+                      </p>
+                      {variant.quote &&
+                        candidatePriceRows(
+                          variant.quote,
+                          t,
+                          language,
+                          locale
+                        ).map((row) => (
+                          <p key={`${row.label}:${row.value}`}>
+                            {row.label}: {row.value}
+                          </p>
+                        ))}
+                      <pre className='max-h-40 overflow-auto break-all whitespace-pre-wrap'>
+                        {variant.quote?.expression?.rule}
+                      </pre>
+                    </section>
+                  ))}
+              </div>
             </details>
           )}
         </div>

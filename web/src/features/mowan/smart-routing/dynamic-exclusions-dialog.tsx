@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { RotateCcw, Settings2, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -68,6 +69,7 @@ export function DynamicExclusionsDialog(props: {
           .toLowerCase()
           .includes(search.trim().toLowerCase()))
   )
+  const activeModelMeta = modelQuery.data?.find((item) => item.model === model)
   const groups = [
     ...new Set([...(props.groups ?? []), ...items.map((item) => item.group)]),
   ].filter((name) => name !== 'auto' && name !== 'all')
@@ -77,6 +79,12 @@ export function DynamicExclusionsDialog(props: {
   const excluded = (name: string, group: string) =>
     blockedByRule(name, group) ||
     !!draft.excluded_model_groups?.[name]?.includes(group)
+  const excludedCountsByModel = Object.fromEntries(
+    Object.entries(draft.excluded_model_groups ?? {}).map(([name, values]) => [
+      name,
+      values.length,
+    ])
+  )
   const pairCount = Object.values(draft.excluded_model_groups ?? {}).reduce(
     (sum, values) => sum + values.length,
     0
@@ -85,6 +93,9 @@ export function DynamicExclusionsDialog(props: {
     (draft.excluded_models?.length ?? 0) +
     (draft.excluded_groups?.length ?? 0) +
     pairCount
+  const excludedOnPage = items.filter((item) =>
+    excluded(item.model, item.group)
+  ).length
   const updatePairs = (
     pairs: Array<{ model: string; group: string }>,
     remove: boolean
@@ -131,15 +142,29 @@ export function DynamicExclusionsDialog(props: {
       onOpenChange={(open) => {
         if (!open) props.onClose()
       }}
-      title={t('Exclusion settings')}
-      description={t(
-        'Exclude models or groups you do not want to use. Available items that are not excluded join automatically.'
-      )}
-      contentClassName='h-[min(700px,calc(100dvh-2rem))] gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[min(1092px,calc(100vw-2rem))] sm:p-0 [&>div:nth-child(2)]:mx-0 [&>div:nth-child(2)]:flex-1 [&>div:nth-child(2)]:overflow-hidden [&_[data-slot=button]]:min-h-11 [&_[data-slot=button]]:min-w-11 [&_[data-slot=dialog-close]]:size-11'
-      headerClassName='border-b px-5 py-4 pr-14'
+      title={
+        <span className='relative block pl-11'>
+          <span
+            className='absolute top-0 left-0 flex size-9 items-center justify-center rounded-full bg-sky-500/12 text-sky-600 dark:text-sky-400'
+            aria-hidden='true'
+          >
+            <Settings2 className='size-4' />
+          </span>
+          {t('Exclusion settings')}
+        </span>
+      }
+      description={
+        <span className='block pl-11'>
+          {t(
+            'Exclude models or groups you do not want to use. Available items that are not excluded join automatically.'
+          )}
+        </span>
+      }
+      contentClassName='h-[min(720px,calc(100dvh-2rem))] gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(1120px,calc(100vw-2rem))] sm:p-0 [&>div:nth-child(2)]:mx-0 [&>div:nth-child(2)]:flex-1 [&>div:nth-child(2)]:overflow-hidden'
+      headerClassName='border-b px-5 py-3.5 pr-14'
       contentHeight='100%'
       bodyClassName='h-full px-0 py-0'
-      footerClassName='mx-0 mb-0 flex-row flex-wrap items-center border-t p-3 sm:mx-0 sm:mb-0 sm:p-3'
+      footerClassName='mx-0 mb-0 flex-row flex-wrap items-center gap-2 border-t px-5 py-3 sm:mx-0 sm:mb-0 sm:px-5 sm:py-3'
       footer={
         <>
           <p
@@ -150,19 +175,22 @@ export function DynamicExclusionsDialog(props: {
               '{{count}} exclusions set; {{kept}} / {{visible}} items kept on this page.',
               {
                 count: number(count),
-                kept: number(
-                  items.filter((item) => !excluded(item.model, item.group))
-                    .length
-                ),
+                kept: number(items.length - excludedOnPage),
                 visible: number(items.length),
               }
             )}
           </p>
-          <Button type='button' variant='outline' onClick={props.onClose}>
+          <Button
+            type='button'
+            variant='outline'
+            className='rounded-full px-4'
+            onClick={props.onClose}
+          >
             {t('Cancel')}
           </Button>
           <Button
             type='button'
+            className='rounded-full px-5'
             disabled={!routingIsValid(draft)}
             onClick={() => props.onSave(draft)}
           >
@@ -184,6 +212,8 @@ export function DynamicExclusionsDialog(props: {
           category={category}
           model={model}
           models={models}
+          excludedCounts={excludedCountsByModel}
+          excludedModels={draft.excluded_models}
           onSearch={(value) => {
             setSearch(value)
             resetFilters()
@@ -197,20 +227,34 @@ export function DynamicExclusionsDialog(props: {
             setPage(1)
           }}
         />
-        <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_248px] lg:overflow-hidden'>
+        <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_272px] lg:overflow-hidden'>
           <section
-            className='min-h-0 min-w-0 shrink-0 space-y-3 p-3 lg:overflow-y-auto'
+            className='min-h-0 min-w-0 shrink-0 space-y-3 p-4 lg:overflow-y-auto'
             aria-label={t('Routing candidates')}
           >
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <h3 className='text-sm font-semibold break-all'>
-                {model || t('All models')}
-              </h3>
-              <div className='flex flex-wrap gap-2'>
+            <div className='flex flex-wrap items-start justify-between gap-2'>
+              <div className='min-w-0'>
+                <h3 className='text-sm font-semibold break-all'>
+                  {activeModelMeta?.display_name || model || t('All models')}
+                </h3>
+                <p className='text-muted-foreground text-xs'>
+                  {model && `${model} · `}
+                  {t(
+                    '{{count}} exclusions set; {{kept}} / {{visible}} items kept on this page.',
+                    {
+                      count: number(excludedOnPage),
+                      kept: number(items.length - excludedOnPage),
+                      visible: number(items.length),
+                    }
+                  )}
+                </p>
+              </div>
+              <div className='flex flex-wrap items-center gap-1.5'>
                 <Button
                   type='button'
                   size='sm'
                   variant='outline'
+                  className='h-8 rounded-full px-3 text-xs'
                   disabled={!items.length || query.isFetching}
                   onClick={() => updatePairs(items, true)}
                 >
@@ -220,6 +264,7 @@ export function DynamicExclusionsDialog(props: {
                   type='button'
                   size='sm'
                   variant='outline'
+                  className='h-8 rounded-full px-3 text-xs'
                   disabled={!items.length || query.isFetching}
                   onClick={() =>
                     updatePairs(
@@ -237,6 +282,7 @@ export function DynamicExclusionsDialog(props: {
                     type='button'
                     size='sm'
                     variant='outline'
+                    className='h-8 rounded-full px-3 text-xs'
                     disabled={
                       !draft.excluded_models?.includes(model) &&
                       !draft.excluded_model_groups?.[model]?.length
@@ -251,6 +297,7 @@ export function DynamicExclusionsDialog(props: {
                     type='button'
                     size='sm'
                     variant='ghost'
+                    className='text-destructive hover:text-destructive h-8 rounded-full px-3 text-xs'
                     disabled={draft.excluded_models?.includes(model)}
                     onClick={() =>
                       setDraft((current) => ({
@@ -269,11 +316,6 @@ export function DynamicExclusionsDialog(props: {
                 )}
               </div>
             </div>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Page actions affect only the items shown here. Other pages stay unchanged.'
-              )}
-            </p>
             {query.isPending && <LoadingState />}
             {query.isError && (
               <ErrorState
@@ -314,33 +356,36 @@ export function DynamicExclusionsDialog(props: {
               items.every((item) => excluded(item.model, item.group)) && (
                 <p
                   role='alert'
-                  className='rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm'
+                  className='rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs leading-relaxed'
                 >
                   {t(
                     'Everything on this page is excluded. Requests cannot complete if no other groups are available.'
                   )}
                 </p>
               )}
-            {items.map((candidate) => (
-              <CandidateCard
-                key={`${candidate.model}:${candidate.group}`}
-                candidate={candidate}
-                selected={!excluded(candidate.model, candidate.group)}
-                allowUnavailableSelection
-                selectionDisabled={blockedByRule(
-                  candidate.model,
-                  candidate.group
-                )}
-                selectionHint={
-                  blockedByRule(candidate.model, candidate.group)
-                    ? t(
-                        'This item is blocked by a model-wide or all-model exclusion. Restore it in the exclusion list first.'
-                      )
-                    : undefined
-                }
-                onSelect={(checked) => updatePairs([candidate], checked)}
-              />
-            ))}
+            <div className='space-y-2.5'>
+              {items.map((candidate) => (
+                <CandidateCard
+                  key={`${candidate.model}:${candidate.group}`}
+                  candidate={candidate}
+                  showModel={!model}
+                  selected={!excluded(candidate.model, candidate.group)}
+                  allowUnavailableSelection
+                  selectionDisabled={blockedByRule(
+                    candidate.model,
+                    candidate.group
+                  )}
+                  selectionHint={
+                    blockedByRule(candidate.model, candidate.group)
+                      ? t(
+                          'This item is blocked by a model-wide or all-model exclusion. Restore it in the exclusion list first.'
+                        )
+                      : undefined
+                  }
+                  onSelect={(checked) => updatePairs([candidate], checked)}
+                />
+              ))}
+            </div>
             <CandidatePagination
               page={page}
               hasNext={
@@ -351,22 +396,18 @@ export function DynamicExclusionsDialog(props: {
             />
           </section>
           <aside
-            className='min-h-0 min-w-0 shrink-0 space-y-3 border-t p-3 lg:overflow-y-auto lg:border-t-0 lg:border-l'
+            className='flex min-h-0 min-w-0 shrink-0 flex-col border-t lg:border-t-0 lg:border-l'
             aria-label={t('Exclusion list')}
           >
-            {!!draft.excluded_groups?.length && (
-              <p className='text-muted-foreground text-xs leading-relaxed'>
-                {t(
-                  'Restoring a model clears its exclusions across all pages. Group exclusions that apply to all models stay in place.'
-                )}
-              </p>
-            )}
-            <div className='flex items-center justify-between gap-2'>
-              <h3 className='font-semibold'>{t('Exclusion list')}</h3>
+            <div className='flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3'>
+              <div className='min-w-0'>
+                <h3 className='text-sm font-semibold'>{t('Exclusion list')}</h3>
+              </div>
               <Button
                 type='button'
                 size='sm'
                 variant='ghost'
+                className='h-7 rounded-full px-2.5 text-xs'
                 disabled={!count}
                 onClick={() =>
                   setDraft({
@@ -380,39 +421,135 @@ export function DynamicExclusionsDialog(props: {
                 {t('Restore all')}
               </Button>
             </div>
-            {!count && (
-              <p className='text-muted-foreground py-6 text-center text-sm'>
-                {t('Nothing is excluded. All available groups can be used.')}
-              </p>
-            )}
-            {!!draft.excluded_models?.length && (
-              <section className='space-y-2'>
-                <h4 className='text-muted-foreground text-xs'>
-                  {t('Models not to use')}
-                </h4>
-                {draft.excluded_models?.map((name) => (
-                  <Button
-                    key={name}
-                    type='button'
-                    variant='outline'
-                    className='h-auto w-full justify-between break-all whitespace-normal'
-                    aria-label={t('Restore model {{model}}', { model: name })}
-                    onClick={() => restoreModel(name)}
-                  >
-                    {name}
-                    <span aria-hidden='true'>×</span>
-                  </Button>
-                ))}
-              </section>
-            )}
-            <section className='space-y-2'>
+            <div className='min-h-0 flex-1 space-y-4 overflow-y-auto p-4'>
               {!!draft.excluded_groups?.length && (
-                <h4 className='text-muted-foreground text-xs'>
-                  {t('Groups not to use for any model')}
-                </h4>
+                <p className='text-muted-foreground text-[11px] leading-relaxed'>
+                  {t(
+                    'Restoring a model clears its exclusions across all pages. Group exclusions that apply to all models stay in place.'
+                  )}
+                </p>
               )}
+              {!count && (
+                <p className='text-muted-foreground py-8 text-center text-xs'>
+                  {t('Nothing is excluded. All available groups can be used.')}
+                </p>
+              )}
+              {!!draft.excluded_models?.length && (
+                <section className='space-y-1.5'>
+                  <h4 className='text-muted-foreground text-xs font-medium'>
+                    {t('Models not to use')}
+                  </h4>
+                  {draft.excluded_models?.map((name) => (
+                    <Button
+                      key={name}
+                      type='button'
+                      variant='outline'
+                      className='border-destructive/25 bg-destructive/[0.04] hover:bg-destructive/10 h-auto w-full justify-between rounded-lg px-3 py-2 text-xs break-all whitespace-normal'
+                      aria-label={t('Restore model {{model}}', { model: name })}
+                      onClick={() => restoreModel(name)}
+                    >
+                      <span>{name}</span>
+                      <X
+                        className='text-muted-foreground size-3.5 shrink-0'
+                        aria-hidden='true'
+                      />
+                    </Button>
+                  ))}
+                </section>
+              )}
+              {!!draft.excluded_groups?.length && (
+                <section className='space-y-1.5'>
+                  <h4 className='text-muted-foreground text-xs font-medium'>
+                    {t('Groups not to use for any model')}
+                  </h4>
+                  {draft.excluded_groups?.map((name) => (
+                    <Button
+                      key={name}
+                      type='button'
+                      variant='outline'
+                      className='border-destructive/25 bg-destructive/[0.04] hover:bg-destructive/10 h-auto w-full justify-between rounded-lg px-3 py-2 text-xs break-all whitespace-normal'
+                      aria-label={t('Restore global group {{group}}', {
+                        group: name,
+                      })}
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          excluded_groups: draft.excluded_groups?.filter(
+                            (value) => value !== name
+                          ),
+                        })
+                      }
+                    >
+                      <span>{name}</span>
+                      <X
+                        className='text-muted-foreground size-3.5 shrink-0'
+                        aria-hidden='true'
+                      />
+                    </Button>
+                  ))}
+                </section>
+              )}
+              {!!pairCount && (
+                <section className='space-y-3'>
+                  <h4 className='text-muted-foreground text-xs font-medium'>
+                    {t('Groups not to use for a specific model')}
+                  </h4>
+                  {Object.entries(draft.excluded_model_groups ?? {}).map(
+                    ([name, values]) => (
+                      <div key={name} className='space-y-1.5'>
+                        <div className='flex items-center justify-between gap-2'>
+                          <p className='min-w-0 truncate text-xs font-semibold'>
+                            {modelQuery.data?.find((m) => m.model === name)
+                              ?.display_name || name}
+                          </p>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon-sm'
+                            className='text-muted-foreground hover:text-foreground size-6 shrink-0 rounded-full'
+                            aria-label={t(
+                              'Restore all exclusions for {{model}}',
+                              {
+                                model: name,
+                              }
+                            )}
+                            title={t('Restore this entire model')}
+                            onClick={() => restoreModel(name)}
+                          >
+                            <RotateCcw className='size-3' aria-hidden='true' />
+                          </Button>
+                        </div>
+                        {values.map((group) => (
+                          <Button
+                            key={group}
+                            type='button'
+                            variant='outline'
+                            className='border-destructive/25 bg-destructive/[0.04] hover:bg-destructive/10 h-auto w-full justify-between rounded-lg px-3 py-2 text-xs break-all whitespace-normal'
+                            aria-label={t('Restore {{model}} / {{group}}', {
+                              model: name,
+                              group,
+                            })}
+                            onClick={() =>
+                              updatePairs([{ model: name, group }], true)
+                            }
+                          >
+                            <span>{group}</span>
+                            <X
+                              className='text-muted-foreground size-3.5 shrink-0'
+                              aria-hidden='true'
+                            />
+                          </Button>
+                        ))}
+                      </div>
+                    )
+                  )}
+                </section>
+              )}
+            </div>
+            <div className='bg-muted/20 shrink-0 border-t p-3'>
               <RoutingSelect
                 label={t('Exclude group everywhere')}
+                compact
                 value=''
                 options={[
                   { value: '', label: t('Choose a group') },
@@ -432,77 +569,7 @@ export function DynamicExclusionsDialog(props: {
                   }
                 }}
               />
-              {draft.excluded_groups?.map((name) => (
-                <Button
-                  key={name}
-                  type='button'
-                  variant='outline'
-                  className='h-auto w-full justify-between break-all whitespace-normal'
-                  aria-label={t('Restore global group {{group}}', {
-                    group: name,
-                  })}
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      excluded_groups: draft.excluded_groups?.filter(
-                        (value) => value !== name
-                      ),
-                    })
-                  }
-                >
-                  {name}
-                  <span aria-hidden='true'>×</span>
-                </Button>
-              ))}
-            </section>
-            {!!pairCount && (
-              <section className='space-y-3'>
-                <h4 className='text-muted-foreground text-xs'>
-                  {t('Groups not to use for a specific model')}
-                </h4>
-                {Object.entries(draft.excluded_model_groups ?? {}).map(
-                  ([name, values]) => (
-                    <div key={name} className='space-y-2'>
-                      <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <p className='text-xs font-medium break-all'>{name}</p>
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          aria-label={t(
-                            'Restore all exclusions for {{model}}',
-                            {
-                              model: name,
-                            }
-                          )}
-                          onClick={() => restoreModel(name)}
-                        >
-                          {t('Restore this entire model')}
-                        </Button>
-                      </div>
-                      {values.map((group) => (
-                        <Button
-                          key={group}
-                          type='button'
-                          variant='outline'
-                          className='h-auto w-full justify-between break-all whitespace-normal'
-                          aria-label={t('Restore {{model}} / {{group}}', {
-                            model: name,
-                            group,
-                          })}
-                          onClick={() =>
-                            updatePairs([{ model: name, group }], true)
-                          }
-                        >
-                          {group}
-                          <span aria-hidden='true'>×</span>
-                        </Button>
-                      ))}
-                    </div>
-                  )
-                )}
-              </section>
-            )}
+            </div>
           </aside>
         </div>
       </div>

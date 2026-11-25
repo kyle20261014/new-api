@@ -414,3 +414,86 @@ test('custom cancel does not change the selected strategy; both steps keep sched
   ).toBeDisabled()
   expect(changed).not.toHaveBeenCalled()
 })
+
+test('key configuration keeps preview collapsed by default, summarizes model-group exclusions, and allows whole-card toggling', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            ...candidate,
+            metrics: {
+              ...candidate.metrics,
+              response_ms_1h: 372000,
+              response_samples_1h: 5,
+              success_24h: 0.985,
+              samples_24h: 20,
+              stale: false,
+            },
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 100,
+      },
+    },
+  })
+  const initialPairs: DynamicRouting = {
+    schema_version: 1,
+    mode: 'smart',
+    strategy: 'balanced',
+    excluded_model_groups: { chat: ['standard'] },
+  }
+  const changed = vi.fn()
+  function KeyHarness() {
+    const [draft, setDraft] = useState<RoutingPolicy | null>(initialPairs)
+    return (
+      <RoutingControl
+        keyConfiguration
+        value={draft}
+        onChange={(next) => {
+          setDraft(next)
+          changed(next)
+        }}
+      />
+    )
+  }
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <KeyHarness />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  expect(
+    screen.queryByRole('textbox', { name: 'Model for preview' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Exclusion settings' })
+  ).toHaveTextContent(
+    'Excluded 1 groups from 1 models; remaining groups route normally.'
+  )
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('button', { name: 'Preview routing and prices' })
+  )
+  expect(
+    await screen.findByRole('textbox', { name: 'Model for preview' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Exclusion settings' }))
+  const cardHeading = await screen.findByRole('heading', { name: 'standard' })
+  expect(screen.getByText('6m 12s')).toBeVisible()
+  const checkbox = screen.getByRole('checkbox', {
+    name: 'Select chat / standard',
+  })
+  expect(checkbox).not.toBeChecked()
+  await user.click(cardHeading)
+  expect(checkbox).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Apply exclusions' }))
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initialPairs,
+    excluded_model_groups: {},
+  })
+})

@@ -16,17 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
 import { Database } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
+  DataTableToolbar,
   useDebouncedColumnFilter,
   useDataTable,
 } from '@/components/data-table'
@@ -40,16 +43,34 @@ import {
 } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CustomRoutingDialog } from '@/features/mowan/smart-routing/custom-routing-dialog'
+import { DynamicExclusionsDialog } from '@/features/mowan/smart-routing/dynamic-exclusions-dialog'
+import { normalizeRouting } from '@/features/mowan/smart-routing/policy'
+import { useRoutingStrategies } from '@/features/mowan/smart-routing/routing-strategies'
+import type {
+  CustomRouting,
+  DynamicRouting,
+  DynamicStrategy,
+  RoutingPolicy,
+} from '@/features/mowan/smart-routing/types'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import { createServerError } from '@/lib/server-error-message'
+import { toIntlLocale } from '@/i18n/languages'
+import { getUserGroups } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { getApiKeys, searchApiKeys } from '../api'
+import { getApiKeys, searchApiKeys, updateApiKeyRouting } from '../api'
 import {
   API_KEY_STATUS,
   API_KEY_STATUS_OPTIONS,
   API_KEY_STATUSES,
   ERROR_MESSAGES,
+  SUCCESS_MESSAGES,
 } from '../constants'
 import type { ApiKey } from '../types'
 import { ApiKeyQuotaCell } from './api-key-quota-cell'
@@ -215,11 +236,99 @@ function ApiKeysMobileList({
   )
 }
 
+type StrategyFilter =
+  | 'all'
+  | 'custom'
+  | 'balanced'
+  | 'price'
+  | 'speed'
+  | 'success'
+  | 'fixed'
+
+function classifyKeyStrategy(apiKey: ApiKey): Exclude<StrategyFilter, 'all'> {
+  if (apiKey.routing?.mode === 'smart') return apiKey.routing.strategy
+  return 'fixed'
+}
+
 export function ApiKeysTable() {
-  const { t } = useTranslation()
-  const { refreshTrigger } = useApiKeys()
+  const { t, i18n } = useTranslation()
+  const { refreshTrigger, triggerRefresh } = useApiKeys()
   const [now, setNow] = useState(() => Date.now())
-  const columns = useApiKeysColumns(now)
+  const [strategyFilter, setStrategyFilter] = useState<StrategyFilter>('all')
+  const [customTarget, setCustomTarget] = useState<ApiKey | null>(null)
+  const [exclusionTarget, setExclusionTarget] = useState<ApiKey | null>(null)
+  const [updatingRoutingId, setUpdatingRoutingId] = useState<number | null>(
+    null
+  )
+  const strategies = useRoutingStrategies()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+
+  const { data: userGroups } = useQuery({
+    queryKey: ['user-groups'],
+    queryFn: async () => requireServerSuccess(await getUserGroups()),
+    staleTime: 0,
+    select: (res) =>
+      res.success && res.data
+        ? Object.keys(res.data).filter(
+            (name) => name !== 'auto' && name !== 'all'
+          )
+        : [],
+  })
+
+  const routingMutation = useMutation({
+    mutationFn: async (input: { apiKey: ApiKey; routing: RoutingPolicy }) => {
+      setUpdatingRoutingId(input.apiKey.id)
+      const result = await updateApiKeyRouting(
+        input.apiKey.id,
+        normalizeRouting(input.routing),
+        input.apiKey.routing_version ?? 0
+      )
+      return requireServerSuccess(result)
+    },
+    onSuccess: () => {
+      toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))
+      triggerRefresh()
+    },
+    onError: (error) => {
+      handleServerError(error)
+      triggerRefresh()
+    },
+    onSettled: () => {
+      setUpdatingRoutingId(null)
+    },
+    meta: { errorToast: false },
+  })
+
+  const handleQuickSelectStrategy = useCallback(
+    (apiKey: ApiKey, nextStrategy: DynamicStrategy | 'custom') => {
+      if (nextStrategy === 'custom') {
+        setCustomTarget(apiKey)
+        return
+      }
+      if (
+        apiKey.routing?.mode === 'smart' &&
+        apiKey.routing.strategy === nextStrategy
+      ) {
+        return
+      }
+      const nextPolicy: DynamicRouting =
+        apiKey.routing?.mode === 'smart' && apiKey.routing.strategy !== 'custom'
+          ? { ...apiKey.routing, strategy: nextStrategy }
+          : { schema_version: 1, mode: 'smart', strategy: nextStrategy }
+      routingMutation.mutate({ apiKey, routing: nextPolicy })
+    },
+    [routingMutation]
+  )
+
+  const handleQuickOpenExclusions = useCallback((apiKey: ApiKey) => {
+    setExclusionTarget(apiKey)
+  }, [])
+
+  const columns = useApiKeysColumns(now, {
+    updatingRoutingId,
+    onQuickSelectStrategy: handleQuickSelectStrategy,
+    onQuickOpenExclusions: handleQuickOpenExclusions,
+  })
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -302,10 +411,36 @@ export function ApiKeysTable() {
     placeholderData: (previousData) => previousData,
   })
 
-  const apiKeys = data?.items || []
+  const apiKeys = useMemo(() => data?.items || [], [data?.items])
+
+  const strategyCounts = useMemo(() => {
+    const counts: Record<StrategyFilter, number> = {
+      all: apiKeys.length,
+      custom: 0,
+      balanced: 0,
+      price: 0,
+      speed: 0,
+      success: 0,
+      fixed: 0,
+    }
+    for (const item of apiKeys) {
+      counts[classifyKeyStrategy(item)] += 1
+    }
+    return counts
+  }, [apiKeys])
+
+  const filteredApiKeys = useMemo(
+    () =>
+      strategyFilter === 'all'
+        ? apiKeys
+        : apiKeys.filter(
+            (item) => classifyKeyStrategy(item) === strategyFilter
+          ),
+    [apiKeys, strategyFilter]
+  )
 
   const { table } = useDataTable({
-    data: apiKeys,
+    data: filteredApiKeys,
     columns,
     enableRowSelection: true,
     columnFilters,
@@ -338,46 +473,154 @@ export function ApiKeysTable() {
     }
   }, [columnVisibility, table])
 
+  const strategyTabs: Array<{
+    value: StrategyFilter
+    label: string
+    icon?: (typeof strategies)[number]['icon']
+  }> = [
+    { value: 'all', label: t('All strategies') },
+    ...strategies.map((item) => ({
+      value: item.value as StrategyFilter,
+      label: item.label,
+      icon: item.icon,
+    })),
+    ...(strategyCounts.fixed > 0 || strategyFilter === 'fixed'
+      ? [{ value: 'fixed' as const, label: t('Fixed group') }]
+      : []),
+  ]
+
+  const customInitialValue: CustomRouting =
+    customTarget?.routing?.mode === 'smart' &&
+    customTarget.routing.strategy === 'custom'
+      ? customTarget.routing
+      : {
+          schema_version: 1,
+          mode: 'smart',
+          strategy: 'custom',
+          models: {},
+        }
+
+  const exclusionInitialValue: DynamicRouting | null =
+    exclusionTarget?.routing?.mode === 'smart' &&
+    exclusionTarget.routing.strategy !== 'custom'
+      ? exclusionTarget.routing
+      : null
+
   return (
-    <DataTablePage
-      table={table}
-      columns={columns}
-      isLoading={isLoading}
-      isFetching={isFetching}
-      emptyTitle={t('No API Keys Found')}
-      emptyDescription={t(
-        'No API keys available. Create your first API key to get started.'
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={isLoading}
+        isFetching={isFetching}
+        emptyTitle={t('No API Keys Found')}
+        emptyDescription={t(
+          'No API keys available. Create your first API key to get started.'
+        )}
+        skeletonKeyPrefix='api-keys-skeleton'
+        applyHeaderSize
+        toolbar={
+          <div className='space-y-2.5'>
+            <DataTableToolbar
+              table={table}
+              searchPlaceholder={t('Filter by name...')}
+              searchDebounceMs={500}
+              additionalSearch={
+                <Input
+                  placeholder={t('Filter by API key...')}
+                  aria-label={t('Filter by API key...')}
+                  value={tokenFilterInput}
+                  onChange={(e) => setTokenFilterInput(e.target.value)}
+                  className='w-full sm:w-50 lg:w-60'
+                />
+              }
+              filters={[
+                {
+                  columnId: 'status',
+                  title: t('Status'),
+                  options: API_KEY_STATUS_OPTIONS,
+                  singleSelect: true,
+                },
+              ]}
+            />
+            <div
+              role='tablist'
+              aria-label={t('Filter by routing strategy')}
+              className='bg-muted/50 inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl p-1'
+            >
+              {strategyTabs.map((tab) => {
+                const isActive = strategyFilter === tab.value
+                return (
+                  <button
+                    key={tab.value}
+                    type='button'
+                    role='tab'
+                    aria-selected={isActive}
+                    onClick={() => setStrategyFilter(tab.value)}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                      isActive
+                        ? 'bg-background text-foreground shadow-2xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {tab.icon && (
+                      <HugeiconsIcon
+                        icon={tab.icon}
+                        size={13}
+                        aria-hidden='true'
+                      />
+                    )}
+                    <span>{tab.label}</span>
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.25 text-[11px] tabular-nums',
+                        isActive
+                          ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                          : 'text-muted-foreground/80'
+                      )}
+                    >
+                      {formatNumber(strategyCounts[tab.value], locale)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        }
+        mobile={
+          <ApiKeysMobileList table={table} isLoading={isLoading} now={now} />
+        }
+        getRowClassName={(row) =>
+          isDisabledApiKeyRow(row.original) ? DISABLED_ROW_DESKTOP : undefined
+        }
+        bulkActions={<DataTableBulkActions table={table} />}
+      />
+      {customTarget && (
+        <CustomRoutingDialog
+          tokenId={customTarget.id}
+          value={customInitialValue}
+          onClose={() => setCustomTarget(null)}
+          onSave={(policy) => {
+            const target = customTarget
+            setCustomTarget(null)
+            routingMutation.mutate({ apiKey: target, routing: policy })
+          }}
+        />
       )}
-      skeletonKeyPrefix='api-keys-skeleton'
-      applyHeaderSize
-      toolbarProps={{
-        searchPlaceholder: t('Filter by name...'),
-        searchDebounceMs: 500,
-        additionalSearch: (
-          <Input
-            placeholder={t('Filter by API key...')}
-            aria-label={t('Filter by API key...')}
-            value={tokenFilterInput}
-            onChange={(e) => setTokenFilterInput(e.target.value)}
-            className='w-full sm:w-50 lg:w-60'
-          />
-        ),
-        filters: [
-          {
-            columnId: 'status',
-            title: t('Status'),
-            options: API_KEY_STATUS_OPTIONS,
-            singleSelect: true,
-          },
-        ],
-      }}
-      mobile={
-        <ApiKeysMobileList table={table} isLoading={isLoading} now={now} />
-      }
-      getRowClassName={(row) =>
-        isDisabledApiKeyRow(row.original) ? DISABLED_ROW_DESKTOP : undefined
-      }
-      bulkActions={<DataTableBulkActions table={table} />}
-    />
+      {exclusionTarget && exclusionInitialValue && (
+        <DynamicExclusionsDialog
+          tokenId={exclusionTarget.id}
+          groups={userGroups}
+          value={exclusionInitialValue}
+          onClose={() => setExclusionTarget(null)}
+          onSave={(policy) => {
+            const target = exclusionTarget
+            setExclusionTarget(null)
+            routingMutation.mutate({ apiKey: target, routing: policy })
+          }}
+        />
+      )}
+    </>
   )
 }
