@@ -27,6 +27,8 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
+import '../agent/register'
+import { EVENT_OPEN_CONVERSATION } from '../agent/api'
 import { assetToAttachmentRef } from '../assets/api'
 import { AssetsDialog } from '../assets/AssetsDialog'
 import { ModelAvatar } from '../components/shared'
@@ -187,6 +189,20 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   }, [props.sessionEpoch])
 
   useEffect(() => {
+    const onOpenConv = (event: Event) => {
+      const convId = (event as CustomEvent<{ conversationId?: string }>).detail
+        ?.conversationId
+      if (convId) {
+        void loadConversationFromServer(convId)
+      }
+    }
+    window.addEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+    return () => {
+      window.removeEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+    }
+  }, [loadConversationFromServer])
+
+  useEffect(() => {
     return () => {
       if (abortRef.current) {
         abortRef.current.abort()
@@ -329,6 +345,66 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                           : m.channel_name,
                       latency_ms: Number(d.latency_ms ?? m.latency_ms),
                     }
+                  : m
+              )
+            )
+            return
+          }
+
+          if (ev.event === 'artifact' && d.artifact) {
+            const id = String(d.message_id || liveAsstId)
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== id) return m
+                const existing = Array.isArray(m.meta?.artifacts)
+                  ? m.meta.artifacts
+                  : []
+                return {
+                  ...m,
+                  meta: {
+                    ...m.meta,
+                    artifacts: [...existing, d.artifact],
+                  },
+                }
+              })
+            )
+            return
+          }
+
+          if (ev.event === 'tool_result') {
+            const id = String(d.message_id || liveAsstId)
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== id) return m
+                const existing = Array.isArray(m.meta?.tool_events)
+                  ? m.meta.tool_events
+                  : []
+                return {
+                  ...m,
+                  meta: {
+                    ...m.meta,
+                    tool_events: [
+                      ...existing,
+                      {
+                        id: d.tool_id,
+                        name: d.name,
+                        summary: d.summary,
+                        error: d.error,
+                      },
+                    ],
+                  },
+                }
+              })
+            )
+            return
+          }
+
+          if (ev.event === 'budget_wrapup') {
+            const id = String(d.message_id || liveAsstId)
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === id
+                  ? { ...m, meta: { ...m.meta, budget_wrapup: true } }
                   : m
               )
             )
