@@ -433,3 +433,229 @@ describe('verifier iteration-2 regression suite (Fixes 1–3)', () => {
     })
   })
 })
+
+describe('verifier iteration-3 regression suite (A2 light-mode bridge & data-theme lifecycle)', () => {
+  it('sets data-theme/data-tint/--tint-page on root & documentElement across light/mint/sky/light-HEX/dark, attaches light bridge hooks, and restores prior host attributes on unmount', async () => {
+    const html = document.documentElement
+    const originalTheme = html.getAttribute('data-theme')
+    const originalTint = html.getAttribute('data-tint')
+    const originalTintPage = html.style.getPropertyValue('--tint-page')
+    const originalDark = html.classList.contains('dark')
+
+    html.setAttribute('data-theme', 'previous-host-theme')
+    html.setAttribute('data-tint', 'previous-host-tint')
+    html.style.setProperty('--tint-page', '#abcdef')
+    html.classList.add('dark')
+
+    try {
+      let currentPrefs: UserPrefs = {
+        ...defaultPrefs(),
+        theme_preset: 'light',
+      }
+      vi.spyOn(workspaceApi, 'getWorkspaceBootstrap').mockImplementation(
+        async () => ({
+          prefs: currentPrefs,
+          models: [
+            {
+              model_name: 'gpt-4o',
+              display_name: 'GPT-4o',
+              category: 'chat',
+              vendor: 'OpenAI',
+              icon_url: '',
+              summary: 'Flagship model',
+              guide_markdown: '',
+              is_new: false,
+              sort_order: 1,
+              success_rate: 99.1,
+              samples_24h: 50,
+              latency_ms: 420,
+              response_samples_1h: 12,
+              selectable_channel_count: 1,
+              quote: {
+                comparison: 'available',
+                currency: 'USD',
+                prices: [
+                  { label: 'input', amount: 2.5, unit: 'USD/1M tokens' },
+                ],
+              },
+              attachment_limits: {
+                max_count: 10,
+                max_image_count: 10,
+                max_doc_count: 10,
+                max_single_mb: 100,
+                max_total_mb: 300,
+                supported_types: ['image', 'document', 'text'],
+              },
+            },
+          ],
+          vendors: [{ vendor: 'OpenAI', count: 1 }],
+          support: {
+            online_enabled: true,
+            hours: '09:30 - 22:00',
+            channels: [],
+            contact_wechat: '',
+            contact_email: '',
+            qr_url: '',
+            notice: '',
+          },
+          unread_message_count: 0,
+        })
+      )
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+
+      const { unmount } = render(
+        <QueryClientProvider client={client}>
+          <WorkspaceApp />
+        </QueryClientProvider>
+      )
+
+      const shell = await screen.findByTestId('mowan-workspace-shell')
+      await waitFor(() => {
+        expect(shell).toHaveAttribute('data-theme', 'light')
+        expect(html.getAttribute('data-theme')).toBe('light')
+        expect(html.classList.contains('dark')).toBe(false)
+        expect(html.getAttribute('data-tint')).toBeNull()
+      })
+
+      // Switch to Inspiration view -> verify both sidebar categories bridge and preview bridge attach light-theme hooks
+      const inspirationTile = document.querySelector<HTMLButtonElement>(
+        'button[data-tile="inspiration"]'
+      )
+      if (!inspirationTile) {
+        throw new Error('Expected inspiration tile button')
+      }
+      fireEvent.click(inspirationTile)
+
+      const sidebarBridge = await screen.findByTestId(
+        'workspace-demo-categories-bridge'
+      )
+      expect(sidebarBridge).toHaveClass('workspace-demo-bridge')
+      expect(
+        sidebarBridge.querySelector(
+          '.linggan-fenlei-panel.inspiration-workspace'
+        )
+      ).not.toBeNull()
+
+      const previewBridge = await screen.findByTestId(
+        'workspace-demo-preview-bridge'
+      )
+      expect(previewBridge).toHaveClass('workspace-demo-bridge')
+      expect(
+        previewBridge.querySelector('.inspiration-workspace')
+      ).not.toBeNull()
+
+      // Switch to Agents view -> verify AgentsWorkspace mounts inside light-aware bridge
+      const agentsTile = document.querySelector<HTMLButtonElement>(
+        'button[data-tile="agents"]'
+      )
+      if (!agentsTile) {
+        throw new Error('Expected agents tile button')
+      }
+      fireEvent.click(agentsTile)
+
+      await waitFor(() => {
+        expect(
+          screen
+            .getByTestId('workspace-demo-preview-bridge')
+            .querySelector('.source-agent-host')
+        ).not.toBeNull()
+      })
+
+      // Mint preset -> data-theme="light", data-tint="green"
+      currentPrefs = {
+        ...currentPrefs,
+        theme_preset: 'mint',
+        custom_bg_color: '',
+      }
+      client.setQueryData(['workspace', 'bootstrap'], (old: unknown) =>
+        old && typeof old === 'object' ? { ...old, prefs: currentPrefs } : old
+      )
+      await waitFor(() => {
+        expect(shell).toHaveAttribute('data-theme', 'light')
+        expect(shell).toHaveAttribute('data-tint', 'green')
+        expect(html.getAttribute('data-theme')).toBe('light')
+        expect(html.getAttribute('data-tint')).toBe('green')
+        expect(html.classList.contains('dark')).toBe(false)
+      })
+
+      // Sky preset -> data-theme="light", data-tint="blue"
+      currentPrefs = {
+        ...currentPrefs,
+        theme_preset: 'sky',
+        custom_bg_color: '',
+      }
+      client.setQueryData(['workspace', 'bootstrap'], (old: unknown) =>
+        old && typeof old === 'object' ? { ...old, prefs: currentPrefs } : old
+      )
+      await waitFor(() => {
+        expect(shell).toHaveAttribute('data-theme', 'light')
+        expect(shell).toHaveAttribute('data-tint', 'blue')
+        expect(html.getAttribute('data-theme')).toBe('light')
+        expect(html.getAttribute('data-tint')).toBe('blue')
+      })
+
+      // Light custom HEX -> data-theme="light", data-tint="custom", --tint-page set
+      currentPrefs = {
+        ...currentPrefs,
+        theme_preset: 'dark',
+        custom_bg_color: '#fbe9ee',
+      }
+      client.setQueryData(['workspace', 'bootstrap'], (old: unknown) =>
+        old && typeof old === 'object' ? { ...old, prefs: currentPrefs } : old
+      )
+      await waitFor(() => {
+        expect(shell).toHaveAttribute('data-theme', 'light')
+        expect(shell).toHaveAttribute('data-tint', 'custom')
+        expect(html.getAttribute('data-theme')).toBe('light')
+        expect(html.getAttribute('data-tint')).toBe('custom')
+        expect(html.style.getPropertyValue('--tint-page')).toBe('#fbe9ee')
+        expect(html.classList.contains('dark')).toBe(false)
+      })
+
+      // Dark mode -> data-theme="dark", html.dark restored, tint cleared
+      currentPrefs = {
+        ...currentPrefs,
+        theme_preset: 'dark',
+        custom_bg_color: '',
+      }
+      client.setQueryData(['workspace', 'bootstrap'], (old: unknown) =>
+        old && typeof old === 'object' ? { ...old, prefs: currentPrefs } : old
+      )
+      await waitFor(() => {
+        expect(shell).toHaveAttribute('data-theme', 'dark')
+        expect(shell.getAttribute('data-tint')).toBeNull()
+        expect(html.getAttribute('data-theme')).toBe('dark')
+        expect(html.getAttribute('data-tint')).toBeNull()
+        expect(html.style.getPropertyValue('--tint-page')).toBe('')
+        expect(html.classList.contains('dark')).toBe(true)
+      })
+
+      // Unmount -> restores exact prior host attributes
+      unmount()
+      expect(html.getAttribute('data-theme')).toBe('previous-host-theme')
+      expect(html.getAttribute('data-tint')).toBe('previous-host-tint')
+      expect(html.style.getPropertyValue('--tint-page')).toBe('#abcdef')
+      expect(html.classList.contains('dark')).toBe(true)
+    } finally {
+      html.classList.toggle('dark', originalDark)
+      if (originalTheme === null) {
+        html.removeAttribute('data-theme')
+      } else {
+        html.setAttribute('data-theme', originalTheme)
+      }
+      if (originalTint === null) {
+        html.removeAttribute('data-tint')
+      } else {
+        html.setAttribute('data-tint', originalTint)
+      }
+      if (originalTintPage) {
+        html.style.setProperty('--tint-page', originalTintPage)
+      } else {
+        html.style.removeProperty('--tint-page')
+      }
+    }
+  })
+})

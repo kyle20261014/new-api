@@ -30,6 +30,8 @@ import { normalizeInterfaceLanguage } from '@/i18n/languages'
 
 import { resolveWorkspaceAgentId } from '../lib/agent-catalog'
 
+import '@/features/mowan/llm-demo/source-light-theme.css'
+
 export interface DemoPreviewBridgeProps {
   mode: 'agents' | 'inspiration'
   activeAgentId: string
@@ -56,13 +58,16 @@ export function DemoPreviewBridge(props: DemoPreviewBridgeProps) {
   }, [demoLang, props.mode, safeAgentId])
 
   return (
-    <div className='flex h-full min-h-0 flex-col overflow-hidden'>
+    <div
+      data-testid='workspace-demo-preview-bridge'
+      className='workspace-demo-bridge flex h-full min-h-0 flex-col overflow-hidden'
+    >
       <div
         role='status'
         data-testid='workspace-demo-preview-banner'
         className='flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs'
       >
-        <div className='flex items-center gap-2 font-medium text-amber-600 dark:text-amber-400'>
+        <div className='flex items-center gap-2 font-medium text-amber-800 dark:text-amber-400'>
           <FlaskConical className='size-3.5 shrink-0' aria-hidden='true' />
           <span className='rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase'>
             {t('workspace.demo.badge')}

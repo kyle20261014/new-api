@@ -24,6 +24,8 @@ import type { DemoLanguage } from '@/features/mowan/llm-demo/i18n/messages'
 import { useDemoStore } from '@/features/mowan/llm-demo/store'
 import { normalizeInterfaceLanguage } from '@/i18n/languages'
 
+import '@/features/mowan/llm-demo/source-light-theme.css'
+
 export interface DemoCategoriesSidebarBridgeProps {
   onSelect: () => void
 }
@@ -46,5 +48,12 @@ export function DemoCategoriesSidebarBridge(
     }
   }, [demoLang])
 
-  return <GalleryCategories onSelect={props.onSelect} />
+  return (
+    <div
+      className='workspace-demo-bridge'
+      data-testid='workspace-demo-categories-bridge'
+    >
+      <GalleryCategories onSelect={props.onSelect} />
+    </div>
+  )
 }

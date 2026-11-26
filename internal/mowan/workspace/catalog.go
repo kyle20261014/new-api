@@ -725,14 +725,23 @@ func safeChannelDisplayName(ch *model.Channel, group string) string {
 }
 
 type channelObservationSummary struct {
-	successPct       *float64
-	samples24h       int64
-	latencyMS        *float64
-	samples1h        int64
-	health           string
-	responseKind     string
-	diagnosticStatus string
-	diagnosticAt     *int64
+	successPct        *float64
+	samples24h        int64
+	success24h        int64
+	latencyMS         *float64
+	samples1h         int64
+	speedTotalMS1h    float64
+	lastObservationAt int64
+	active            int64
+	sent60s           int64
+	limited60s        int64
+	dominantProto     string
+	dominantProvider  string
+	dominantOp        string
+	health            string
+	responseKind      string
+	diagnosticStatus  string
+	diagnosticAt      *int64
 }
 
 func resolveBillingModelName(modelName string, ch *model.Channel) string {
@@ -753,6 +762,26 @@ func resolveBillingModelName(modelName string, ch *model.Channel) string {
 		billingModel = mapping[billingModel]
 	}
 	return billingModel
+}
+
+func resolveBoundPluginKeys(ch *model.Channel) []string {
+	if ch == nil {
+		return nil
+	}
+	setting := ch.GetSetting()
+	seen := map[string]bool{}
+	out := make([]string, 0, 1+len(setting.TaskExtendPluginKeys))
+	if pk := strings.TrimSpace(setting.TaskPluginKey); pk != "" && !seen[pk] {
+		seen[pk] = true
+		out = append(out, pk)
+	}
+	for _, pk := range setting.TaskExtendPluginKeys {
+		if trimmed := strings.TrimSpace(pk); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func resolveChannelProviderKeys(modelName string, ch *model.Channel) []string {
@@ -791,16 +820,7 @@ func resolveChannelProviderKeys(modelName string, ch *model.Channel) []string {
 	}
 
 	// Support explicit task plugin bindings on ChannelSetting (including custom/test plugins).
-	boundPluginKeys := make([]string, 0, 1+len(setting.TaskExtendPluginKeys))
-	if pk := strings.TrimSpace(setting.TaskPluginKey); pk != "" {
-		boundPluginKeys = append(boundPluginKeys, pk)
-	}
-	for _, pk := range setting.TaskExtendPluginKeys {
-		if trimmed := strings.TrimSpace(pk); trimmed != "" {
-			boundPluginKeys = append(boundPluginKeys, trimmed)
-		}
-	}
-	for _, pk := range boundPluginKeys {
+	for _, pk := range resolveBoundPluginKeys(ch) {
 		if g := jsplugin.DefaultRegistry.Generation(); g != nil {
 			addKey("plugin:" + pk + ":" + strconv.FormatUint(g.Number, 10))
 		}
@@ -814,9 +834,43 @@ func resolveChannelProviderKeys(modelName string, ch *model.Channel) []string {
 	return keys
 }
 
-func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int, now time.Time) (diagSuccessPct *float64, diagSamples24h int64, diagLatencyMS *float64, diagSamples1h int64, diagStatus string, diagAt *int64) {
+func channelAllowsProviderKey(ch *model.Channel, providerKeys []string, boundPluginKeys []string, candidate string) bool {
+	if ch == nil || candidate == "" {
+		return false
+	}
+	if slices.Contains(providerKeys, candidate) {
+		return true
+	}
+	if ch.Type == constant.ChannelTypeTaskPlugin && strings.HasPrefix(candidate, "plugin:") {
+		return true
+	}
+	for _, pk := range boundPluginKeys {
+		if strings.HasPrefix(candidate, "plugin:"+pk+":") {
+			return true
+		}
+	}
+	return false
+}
+
+func routingKeyStageID(k model.RoutingMetricKey, stage model.RoutingMetricStage) string {
+	return k.ProtocolClass + "\x00" + k.ProviderKey + "\x00" + k.OperationKey + "\x00" + string(stage)
+}
+
+type diagnosticFallbackSummary struct {
+	successPct *float64
+	samples24h int64
+	success24h int64
+	latencyMS  *float64
+	samples1h  int64
+	totalMS1h  float64
+	status     string
+	at         *int64
+}
+
+func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int, now time.Time) diagnosticFallbackSummary {
+	var out diagnosticFallbackSummary
 	if db == nil || channelID <= 0 || strings.TrimSpace(modelName) == "" {
-		return
+		return out
 	}
 	type stepRow struct {
 		StepState   string
@@ -836,13 +890,11 @@ func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int
 		Limit(200).
 		Scan(&rows).Error
 	if err != nil || len(rows) == 0 {
-		return
+		return out
 	}
 
 	cutoff24h := now.Add(-24 * time.Hour).Unix()
 	cutoff1h := now.Add(-time.Hour).Unix()
-	var ok24h int64
-	var totalMS1h float64
 
 	latest := rows[0]
 	latestTS := latest.UpdatedAt
@@ -851,14 +903,14 @@ func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int
 	}
 	if latestTS > 0 {
 		tsCopy := latestTS
-		diagAt = &tsCopy
+		out.at = &tsCopy
 	}
 	if latest.Complete && strings.TrimSpace(latest.ErrorCode) == "" {
-		diagStatus = "passed"
+		out.status = "passed"
 	} else if latest.RunState == "partial" {
-		diagStatus = "partial"
+		out.status = "partial"
 	} else {
-		diagStatus = "failed"
+		out.status = "failed"
 	}
 
 	for _, r := range rows {
@@ -868,25 +920,25 @@ func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int
 		}
 		succeeded := r.Complete && strings.TrimSpace(r.ErrorCode) == ""
 		if ts >= cutoff24h {
-			diagSamples24h++
+			out.samples24h++
 			if succeeded {
-				ok24h++
+				out.success24h++
 			}
 		}
 		if ts >= cutoff1h && succeeded && r.DurationMS > 0 {
-			diagSamples1h++
-			totalMS1h += float64(r.DurationMS)
+			out.samples1h++
+			out.totalMS1h += float64(r.DurationMS)
 		}
 	}
-	if diagSamples24h > 0 {
-		ratio := float64(ok24h) / float64(diagSamples24h)
-		diagSuccessPct = roundPercent(&ratio)
+	if out.samples24h > 0 {
+		ratio := float64(out.success24h) / float64(out.samples24h)
+		out.successPct = roundPercent(&ratio)
 	}
-	if diagSamples1h > 0 {
-		mean := totalMS1h / float64(diagSamples1h)
-		diagLatencyMS = roundMS(&mean)
+	if out.samples1h > 0 {
+		mean := out.totalMS1h / float64(out.samples1h)
+		out.latencyMS = roundMS(&mean)
 	}
-	return
+	return out
 }
 
 func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.Channel, now time.Time) channelObservationSummary {
@@ -899,55 +951,11 @@ func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.
 	}
 
 	providerKeys := resolveChannelProviderKeys(modelName, ch)
-	defaultOps := []string{
-		"chat",
-		"responses",
-		"responses.compact",
-		"image.generate",
-		"image.edit",
-		"video.create",
-		"audio.speech",
-		"audio.transcription",
-		"audio.translation",
-		"embeddings",
-		"rerank",
-		"moderations",
-		"realtime",
-		"mj.imagine",
-		"mj.video",
-	}
+	boundPluginKeys := resolveBoundPluginKeys(ch)
 
-	seenKeys := map[model.RoutingMetricKey]bool{}
-	metricKeys := make([]model.RoutingMetricKey, 0, len(providerKeys)*len(defaultOps))
-	addMetricKey := func(k model.RoutingMetricKey) {
-		if k.ClientModel == "" || k.BusinessGroup == "" || k.ProtocolClass == "" || k.ProviderKey == "" || k.OperationKey == "" {
-			return
-		}
-		if !seenKeys[k] {
-			seenKeys[k] = true
-			metricKeys = append(metricKeys, k)
-		}
-	}
-
-	for _, pk := range providerKeys {
-		protos := []string{"stream", "sync", "async"}
-		if strings.HasPrefix(pk, "plugin:") {
-			protos = []string{"async", "sync", "stream"}
-		}
-		for _, proto := range protos {
-			for _, op := range defaultOps {
-				addMetricKey(model.RoutingMetricKey{
-					ClientModel:   modelName,
-					BusinessGroup: group,
-					ProtocolClass: proto,
-					ProviderKey:   pk,
-					OperationKey:  op,
-				})
-			}
-		}
-	}
-
-	// Also discover any persisted bucket dimensions (e.g. plugin native:<action> or custom plugin keys) for this channel.
+	// Discover ONLY persisted (protocol_class, provider_key, operation_key) rows for this channel within the 24h window.
+	cutoff24hMin := now.Add(-24*time.Hour).Unix() / 60 * 60
+	nowMin := now.Unix() / 60 * 60
 	type bucketDim struct {
 		ProtocolClass string
 		ProviderKey   string
@@ -956,19 +964,28 @@ func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.
 	var discovered []bucketDim
 	_ = db.Model(&model.RoutingMetricBucket{}).
 		Distinct("protocol_class", "provider_key", "operation_key").
-		Where("client_model = ? AND business_group = ? AND channel_id = ?", modelName, group, ch.Id).
+		Where("client_model = ? AND business_group = ? AND channel_id = ? AND minute >= ? AND minute <= ?", modelName, group, ch.Id, cutoff24hMin, nowMin).
 		Find(&discovered).Error
+
+	seenKeys := make(map[model.RoutingMetricKey]bool, len(discovered))
+	metricKeys := make([]model.RoutingMetricKey, 0, len(discovered))
 	for _, d := range discovered {
-		allowedProvider := slices.Contains(providerKeys, d.ProviderKey) ||
-			(ch.Type == constant.ChannelTypeTaskPlugin && strings.HasPrefix(d.ProviderKey, "plugin:"))
-		if allowedProvider {
-			addMetricKey(model.RoutingMetricKey{
-				ClientModel:   modelName,
-				BusinessGroup: group,
-				ProtocolClass: d.ProtocolClass,
-				ProviderKey:   d.ProviderKey,
-				OperationKey:  d.OperationKey,
-			})
+		if d.ProtocolClass == "" || d.ProviderKey == "" || d.OperationKey == "" {
+			continue
+		}
+		if !channelAllowsProviderKey(ch, providerKeys, boundPluginKeys, d.ProviderKey) {
+			continue
+		}
+		k := model.RoutingMetricKey{
+			ClientModel:   modelName,
+			BusinessGroup: group,
+			ProtocolClass: d.ProtocolClass,
+			ProviderKey:   d.ProviderKey,
+			OperationKey:  d.OperationKey,
+		}
+		if !seenKeys[k] {
+			seenKeys[k] = true
+			metricKeys = append(metricKeys, k)
 		}
 	}
 
@@ -977,7 +994,9 @@ func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.
 	var totalSuccess24h int64
 	var totalSpeedSamples1h int64
 	var totalSpeedMS1h float64
+	var dominantSamples int64
 	var dominantSpeedSamples int64
+	activeByKeyStage := make(map[string]int64, len(metricKeys))
 
 	for _, key := range metricKeys {
 		stage := model.RoutingStageAttempt
@@ -986,25 +1005,70 @@ func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.
 		}
 		day, errDay := store.Fold(key, stage, []int{ch.Id}, now.Add(-24*time.Hour), now)
 		hour, errHour := store.Fold(key, stage, []int{ch.Id}, now.Add(-time.Hour), now)
-		if errDay == nil && day.Eligible > 0 {
-			totalEligible24h += day.Eligible
-			totalSuccess24h += day.Success
-		}
-		if errHour == nil && hour.SpeedSamples > 0 {
-			totalSpeedSamples1h += hour.SpeedSamples
-			totalSpeedMS1h += hour.SpeedTotalMS
-			if hour.SpeedSamples >= dominantSpeedSamples {
-				dominantSpeedSamples = hour.SpeedSamples
-				if key.ProtocolClass == "async" {
-					out.responseKind = "task_terminal"
-				} else if key.ProtocolClass == "sync" {
-					out.responseKind = "response"
-				} else {
-					out.responseKind = "ttft"
+		if errDay == nil {
+			activeByKeyStage[routingKeyStageID(key, stage)] = day.Active
+			out.active += day.Active
+			if day.LastObservationAt > out.lastObservationAt {
+				out.lastObservationAt = day.LastObservationAt
+			}
+			if day.Eligible > 0 {
+				totalEligible24h += day.Eligible
+				totalSuccess24h += day.Success
+				if day.Eligible >= dominantSamples {
+					dominantSamples = day.Eligible
+					out.dominantProto = key.ProtocolClass
+					out.dominantProvider = key.ProviderKey
+					out.dominantOp = key.OperationKey
 				}
 			}
 		}
-		if h, hErr := store.ReadHealth(key, stage, day.Active, now); hErr == nil && h.Health.LastEventAt > 0 {
+		if errHour == nil {
+			if hour.LastObservationAt > out.lastObservationAt {
+				out.lastObservationAt = hour.LastObservationAt
+			}
+			if hour.SpeedSamples > 0 {
+				totalSpeedSamples1h += hour.SpeedSamples
+				totalSpeedMS1h += hour.SpeedTotalMS
+				if hour.SpeedSamples >= dominantSpeedSamples {
+					dominantSpeedSamples = hour.SpeedSamples
+					if out.dominantProto == "" {
+						out.dominantProto = key.ProtocolClass
+						out.dominantProvider = key.ProviderKey
+						out.dominantOp = key.OperationKey
+					}
+					if key.ProtocolClass == "async" {
+						out.responseKind = "task_terminal"
+					} else if key.ProtocolClass == "sync" {
+						out.responseKind = "response"
+					} else {
+						out.responseKind = "ttft"
+					}
+				}
+			}
+		}
+	}
+
+	// Query routing health directly by (client_model, business_group) instead of probing synthetic keys.
+	var healthRows []model.RoutingHealth
+	_ = db.Where("client_model = ? AND business_group = ? AND last_event_at > 0", modelName, group).
+		Find(&healthRows).Error
+	for _, hr := range healthRows {
+		if !channelAllowsProviderKey(ch, providerKeys, boundPluginKeys, hr.ProviderKey) {
+			continue
+		}
+		expectedStage := model.RoutingStageAttempt
+		if hr.ProtocolClass == "async" {
+			expectedStage = model.RoutingStageTaskTerminal
+		}
+		if hr.Stage != expectedStage && !(hr.ProtocolClass == "async" && hr.Stage == model.RoutingStageAttempt) {
+			continue
+		}
+		active := activeByKeyStage[routingKeyStageID(hr.RoutingMetricKey, hr.Stage)]
+		if h, hErr := store.ReadHealth(hr.RoutingMetricKey, hr.Stage, active, now); hErr == nil && h.Health.LastEventAt > 0 {
+			if hr.Stage == expectedStage {
+				out.sent60s += h.Sent60s
+				out.limited60s += h.RateLimited60s
+			}
 			if h.Health.State != model.RoutingHealthClosed {
 				out.health = "soft_offline"
 			} else if h.Congested && out.health != "soft_offline" {
@@ -1017,36 +1081,219 @@ func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.
 
 	if totalEligible24h > 0 {
 		out.samples24h = totalEligible24h
+		out.success24h = totalSuccess24h
 		ratio := float64(totalSuccess24h) / float64(totalEligible24h)
 		out.successPct = roundPercent(&ratio)
 	}
 	if totalSpeedSamples1h > 0 {
 		out.samples1h = totalSpeedSamples1h
+		out.speedTotalMS1h = totalSpeedMS1h
 		mean := totalSpeedMS1h / float64(totalSpeedSamples1h)
 		out.latencyMS = roundMS(&mean)
 	}
 
 	// Consult modeldiagnostics per-channel probe history as supplemental metadata & fallback when routing buckets have 0 samples.
-	diagSR, diagS24, diagLat, diagS1h, diagStatus, diagAt := queryDiagnosticChannelFallback(db, modelName, ch.Id, now)
-	out.diagnosticStatus = diagStatus
-	out.diagnosticAt = diagAt
-	if out.samples24h == 0 && diagS24 > 0 && diagSR != nil {
-		out.successPct = diagSR
-		out.samples24h = diagS24
+	diag := queryDiagnosticChannelFallback(db, modelName, ch.Id, now)
+	out.diagnosticStatus = diag.status
+	out.diagnosticAt = diag.at
+	if out.samples24h == 0 && diag.samples24h > 0 && diag.successPct != nil {
+		out.successPct = diag.successPct
+		out.samples24h = diag.samples24h
+		out.success24h = diag.success24h
+		if diag.at != nil && *diag.at > out.lastObservationAt {
+			out.lastObservationAt = *diag.at
+		}
 	}
-	if out.samples1h == 0 && diagS1h > 0 && diagLat != nil {
-		out.latencyMS = diagLat
-		out.samples1h = diagS1h
+	if out.samples1h == 0 && diag.samples1h > 0 && diag.latencyMS != nil {
+		out.latencyMS = diag.latencyMS
+		out.samples1h = diag.samples1h
+		out.speedTotalMS1h = diag.totalMS1h
 		out.responseKind = "response"
 	}
-	if out.health == "unknown" && diagStatus != "" {
-		if diagStatus == "passed" {
+	if out.health == "unknown" && diag.status != "" {
+		if diag.status == "passed" {
 			out.health = "normal"
-		} else if diagStatus == "partial" {
+		} else if diag.status == "partial" {
 			out.health = "congested"
 		}
 	}
 	return out
+}
+
+func primaryStageForProtocol(protocolClass string) string {
+	if protocolClass == "async" {
+		return string(model.RoutingStageTaskTerminal)
+	}
+	return string(model.RoutingStageAttempt)
+}
+
+func variantHasSamples(v service.CatalogVariant) bool {
+	for _, obs := range v.Observation {
+		if obs.Stage == primaryStageForProtocol(obs.Key.ProtocolClass) && (obs.Eligible > 0 || obs.SpeedSamples > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneSanitizedObservations(in []smartrouting.RankObservation, now time.Time) []smartrouting.RankObservation {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]smartrouting.RankObservation, len(in))
+	copy(out, in)
+	for i := range out {
+		if !out[i].LastObservation.IsZero() && out[i].LastObservation.After(now) {
+			out[i].LastObservation = now
+		}
+	}
+	return out
+}
+
+func buildGroupRankCandidate(
+	modelName string,
+	group string,
+	cand service.CatalogCandidate,
+	hasCand bool,
+	participatingItems []WorkspaceChannelItem,
+	totalGroupChannels int,
+	obsByChannelID map[int]channelObservationSummary,
+	now time.Time,
+) smartrouting.RankCandidate {
+	rc := smartrouting.RankCandidate{Group: group}
+	if hasCand {
+		rc.Comparable = cand.Quote.Comparison == "available"
+		rc.Cost = cand.Quote.Cost
+	} else {
+		for _, item := range participatingItems {
+			if item.Quote.Comparison == "available" {
+				cost := item.Quote.Cost
+				if cost == 0 {
+					if alt := channelPriceCost(item.Quote); alt < math.MaxFloat64 {
+						cost = alt
+					}
+				}
+				rc.Comparable = true
+				rc.Cost = cost
+				break
+			}
+		}
+	}
+
+	// Forward exact CatalogVariant.Observation when all channels in the group participate and
+	// a single canonical variant owns the group's observations (avoids false mixed_provider_operation
+	// from uncalled sibling endpoints enumerated by RoutingCatalog without a RequestPath).
+	if hasCand && len(participatingItems) == totalGroupChannels && len(cand.Variants) > 0 {
+		if len(cand.Variants) == 1 && variantHasSamples(cand.Variants[0]) {
+			rc.Observations = cloneSanitizedObservations(cand.Variants[0].Observation, now)
+			return rc
+		}
+		observed := make([]service.CatalogVariant, 0, len(cand.Variants))
+		for _, v := range cand.Variants {
+			if variantHasSamples(v) {
+				observed = append(observed, v)
+			}
+		}
+		if len(observed) == 1 {
+			rc.Observations = cloneSanitizedObservations(observed[0].Observation, now)
+			return rc
+		}
+	}
+
+	// Fold participating channels' real observations into a single canonical RankObservation for this group.
+	var eligible, success, speedSamples, active, sent60s, limited60s, maxLastObs int64
+	var speedTotalMS float64
+	var dominantSamples int64
+	dominantProto := ""
+	dominantProvider := ""
+	dominantOp := ""
+	for _, item := range participatingItems {
+		obs, ok := obsByChannelID[item.ID]
+		if !ok {
+			continue
+		}
+		eligible += obs.samples24h
+		success += obs.success24h
+		speedSamples += obs.samples1h
+		speedTotalMS += obs.speedTotalMS1h
+		active += obs.active
+		sent60s += obs.sent60s
+		limited60s += obs.limited60s
+		if obs.lastObservationAt > maxLastObs {
+			maxLastObs = obs.lastObservationAt
+		}
+		weight := obs.samples24h
+		if weight == 0 {
+			weight = obs.samples1h
+		}
+		if obs.dominantProto != "" && (dominantProto == "" || weight >= dominantSamples) {
+			dominantSamples = weight
+			dominantProto = obs.dominantProto
+			dominantProvider = obs.dominantProvider
+			dominantOp = obs.dominantOp
+		}
+	}
+
+	if eligible > 0 || speedSamples > 0 {
+		switch dominantProto {
+		case "sync", "stream", "async", "responses_ws", "realtime":
+		default:
+			dominantProto = "sync"
+		}
+		if dominantProvider == "" {
+			dominantProvider = "builtin:0:v1"
+		}
+		if dominantOp == "" {
+			dominantOp = "chat"
+		}
+		if success > eligible {
+			success = eligible
+		}
+		if speedSamples > success {
+			speedSamples = success
+		}
+		if limited60s > sent60s {
+			limited60s = sent60s
+		}
+		meanMS := 0.0
+		if speedSamples > 0 {
+			meanMS = speedTotalMS / float64(speedSamples)
+		}
+		var lastObs time.Time
+		if maxLastObs > 0 {
+			lastObs = time.Unix(maxLastObs, 0)
+			if lastObs.After(now) {
+				lastObs = now
+			}
+		}
+		rc.Observations = []smartrouting.RankObservation{{
+			Key: smartrouting.RankKey{
+				ClientModel:   modelName,
+				BusinessGroup: group,
+				ProtocolClass: dominantProto,
+				ProviderKey:   dominantProvider,
+				OperationKey:  dominantOp,
+			},
+			Stage:             primaryStageForProtocol(dominantProto),
+			Eligible:          eligible,
+			Success:           success,
+			SpeedSamples:      speedSamples,
+			MeanMS:            meanMS,
+			Response1hSamples: speedSamples,
+			Response1hMeanMS:  meanMS,
+			LastObservation:   lastObs,
+			ActiveKnown:       true,
+			Active:            active,
+			Sent60s:           sent60s,
+			Limited60s:        limited60s,
+		}}
+		return rc
+	}
+
+	if hasCand && len(cand.Variants) == 1 {
+		rc.Observations = cloneSanitizedObservations(cand.Variants[0].Observation, now)
+	}
+	return rc
 }
 
 func channelPriceCost(q service.CatalogQuote) float64 {
@@ -1184,11 +1431,14 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 
 	now := time.Now()
 	items := make([]WorkspaceChannelItem, 0, len(chs))
+	obsByChannelID := make(map[int]channelObservationSummary, len(chs))
+	totalCountByGroup := make(map[string]int)
 	excludedOut := make([]int, 0)
 	participatingOut := make([]int, 0, len(chs))
 
 	for _, ch := range chs {
 		group := access.channelGroups[modelName][ch.Id]
+		totalCountByGroup[group]++
 		cand, hasCand := candByGroup[group]
 		quote := service.CatalogQuote{Comparison: "unavailable", Currency: "USD", Prices: []service.CatalogPrice{}}
 		if hasCand {
@@ -1204,6 +1454,7 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 			}
 		}
 		obs := computeChannelObservations(db.WithContext(ctx), modelName, group, ch, now)
+		obsByChannelID[ch.Id] = obs
 		sr, s24, lat, s1h, health, respKind := obs.successPct, obs.samples24h, obs.latencyMS, obs.samples1h, obs.health, obs.responseKind
 		if sr == nil && hasCand && cand.Metrics.Samples24h > 0 && cand.Metrics.Success24h != nil {
 			sr = roundPercent(cand.Metrics.Success24h)
@@ -1261,48 +1512,86 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 	}
 
 	sorted := sortParticipatingChannels(items, effectiveStrategy, manualPtr)
+
+	// Align multi-group ordering with gateway smartrouting.Rank using real quotes & forwarded observations,
+	// and reorder Channels + PriorityRank so EffectiveFirstChannel always matches Channels[0] (PriorityRank = 1).
+	if effectiveStrategy != "manual" {
+		participatingByGroup := make(map[string][]WorkspaceChannelItem)
+		for _, chItem := range sorted {
+			if chItem.Participating {
+				participatingByGroup[chItem.Group] = append(participatingByGroup[chItem.Group], chItem)
+			}
+		}
+		if len(participatingByGroup) > 1 {
+			groupNames := make([]string, 0, len(participatingByGroup))
+			for g := range participatingByGroup {
+				groupNames = append(groupNames, g)
+			}
+			sort.Strings(groupNames)
+
+			rankReq := smartrouting.RankRequest{
+				Strategy:    autoStrategy,
+				ClientModel: modelName,
+				RequestID:   common.GetUUID(),
+				Now:         now,
+				Candidates:  make([]smartrouting.RankCandidate, 0, len(groupNames)),
+			}
+			for _, g := range groupNames {
+				cand, hasCand := candByGroup[g]
+				rankReq.Candidates = append(rankReq.Candidates, buildGroupRankCandidate(
+					modelName,
+					g,
+					cand,
+					hasCand,
+					participatingByGroup[g],
+					totalCountByGroup[g],
+					obsByChannelID,
+					now,
+				))
+			}
+			if ranked, rankErr := smartrouting.Rank(rankReq); rankErr == nil && len(ranked.Candidates) > 0 {
+				groupOrder := make(map[string]int, len(ranked.Candidates))
+				for idx, rc := range ranked.Candidates {
+					groupOrder[rc.Group] = idx
+				}
+				fallbackOrder := len(ranked.Candidates)
+				sort.SliceStable(sorted, func(i, j int) bool {
+					a, b := sorted[i], sorted[j]
+					if a.Participating != b.Participating {
+						return a.Participating
+					}
+					if !a.Participating {
+						return false
+					}
+					oa, oka := groupOrder[a.Group]
+					if !oka {
+						oa = fallbackOrder
+					}
+					ob, okb := groupOrder[b.Group]
+					if !okb {
+						ob = fallbackOrder
+					}
+					return oa < ob
+				})
+				rank := 1
+				for idx := range sorted {
+					if sorted[idx].Participating {
+						sorted[idx].PriorityRank = rank
+						rank++
+					} else {
+						sorted[idx].PriorityRank = 0
+					}
+				}
+			}
+		}
+	}
+
 	var first *WorkspaceChannelItem
 	for i := range sorted {
 		if sorted[i].Participating {
 			copyFirst := sorted[i]
 			first = &copyFirst
 			break
-		}
-	}
-
-	// Cross-check against smartrouting.Rank when groups differ so strategy order matches gateway smart routing.
-	if effectiveStrategy != "manual" && len(cands) > 1 {
-		rankReq := smartrouting.RankRequest{
-			Strategy:    autoStrategy,
-			ClientModel: modelName,
-			RequestID:   common.GetUUID(),
-			Now:         now,
-		}
-		participatingGroups := make(map[string]bool)
-		for _, chItem := range sorted {
-			if chItem.Participating {
-				participatingGroups[chItem.Group] = true
-			}
-		}
-		for _, c := range cands {
-			if !participatingGroups[c.Group] {
-				continue
-			}
-			rankReq.Candidates = append(rankReq.Candidates, smartrouting.RankCandidate{
-				Group:      c.Group,
-				Comparable: c.Quote.Comparison == "available",
-				Cost:       channelPriceCost(c.Quote),
-			})
-		}
-		if ranked, rankErr := smartrouting.Rank(rankReq); rankErr == nil && len(ranked.Candidates) > 0 {
-			topGroup := ranked.Candidates[0].Group
-			for i := range sorted {
-				if sorted[i].Participating && sorted[i].Group == topGroup {
-					copyTop := sorted[i]
-					first = &copyTop
-					break
-				}
-			}
 		}
 	}
 

@@ -291,16 +291,52 @@ export function WorkspaceApp() {
     [prefs.custom_bg_color, prefs.custom_bg_url, prefs.theme_preset, systemDark]
   )
 
-  // Keep root document dark class aligned with resolved palette so portaled Dialogs/Popovers maintain crisp WCAG contrast
+  // Snapshot and restore host document theme attributes cleanly on mount/unmount.
   useEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
     const wasDark = root.classList.contains('dark')
-    root.classList.toggle('dark', palette.mode === 'dark')
+    const prevTheme = root.getAttribute('data-theme')
+    const prevTint = root.getAttribute('data-tint')
+    const prevTintPage = root.style.getPropertyValue('--tint-page')
     return () => {
       root.classList.toggle('dark', wasDark)
+      if (prevTheme === null) {
+        root.removeAttribute('data-theme')
+      } else {
+        root.setAttribute('data-theme', prevTheme)
+      }
+      if (prevTint === null) {
+        root.removeAttribute('data-tint')
+      } else {
+        root.setAttribute('data-tint', prevTint)
+      }
+      if (prevTintPage) {
+        root.style.setProperty('--tint-page', prevTintPage)
+      } else {
+        root.style.removeProperty('--tint-page')
+      }
     }
-  }, [palette.mode])
+  }, [])
+
+  // Keep document dark class, data-theme, data-tint, and --tint-page synced with resolved palette
+  // so portaled Dialogs/Popovers and bridged demo views (Inspiration/Agents) maintain crisp WCAG contrast.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const root = document.documentElement
+    root.classList.toggle('dark', palette.mode === 'dark')
+    root.setAttribute('data-theme', palette.mode)
+    if (palette.tint) {
+      root.setAttribute('data-tint', palette.tint)
+    } else {
+      root.removeAttribute('data-tint')
+    }
+    if (palette.tintPage) {
+      root.style.setProperty('--tint-page', palette.tintPage)
+    } else {
+      root.style.removeProperty('--tint-page')
+    }
+  }, [palette.mode, palette.tint, palette.tintPage])
 
   const userDisplayName =
     authUser?.display_name?.trim() || authUser?.username || 'User'
@@ -318,6 +354,8 @@ export function WorkspaceApp() {
   return (
     <div
       data-testid='mowan-workspace-shell'
+      data-theme={palette.mode}
+      data-tint={palette.tint ?? undefined}
       data-theme-mode={palette.mode}
       data-theme-preset={prefs.theme_preset}
       style={palette.style}

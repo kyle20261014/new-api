@@ -70,6 +70,8 @@ export function resolveColorModeFromHex(hex: string): 'light' | 'dark' {
 
 export interface ResolvedWorkspacePalette {
   mode: 'light' | 'dark'
+  tint: 'green' | 'blue' | 'custom' | null
+  tintPage: string | null
   bgHex: string
   fgHex: string
   style: CSSProperties
@@ -83,6 +85,8 @@ export function resolveWorkspacePalette(options: {
 }): ResolvedWorkspacePalette {
   const customHex = options.customBgColor.trim()
   let mode: 'light' | 'dark' = 'dark'
+  let tint: 'green' | 'blue' | 'custom' | null = null
+  let tintPage: string | null = null
   let bgHex = '#0f1219'
   let sidebarHex = '#141822'
   let cardHex = '#181d29'
@@ -94,6 +98,8 @@ export function resolveWorkspacePalette(options: {
     mode = resolveColorModeFromHex(customHex)
     bgHex = customHex.startsWith('#') ? customHex : `#${customHex}`
     if (mode === 'light') {
+      tint = 'custom'
+      tintPage = bgHex
       sidebarHex = 'rgba(255, 255, 255, 0.78)'
       cardHex = 'rgba(255, 255, 255, 0.92)'
       fgHex = '#0f172a'
@@ -124,6 +130,7 @@ export function resolveWorkspacePalette(options: {
       borderCss = 'rgba(15, 23, 42, 0.12)'
     } else if (effectivePreset === 'mint') {
       mode = 'light'
+      tint = 'green'
       bgHex = '#ebf6ef'
       sidebarHex = '#f5fbf7'
       cardHex = '#ffffff'
@@ -132,6 +139,7 @@ export function resolveWorkspacePalette(options: {
       borderCss = 'rgba(12, 41, 30, 0.14)'
     } else if (effectivePreset === 'sky') {
       mode = 'light'
+      tint = 'blue'
       bgHex = '#eaf3fc'
       sidebarHex = '#f4f9fe'
       cardHex = '#ffffff'
@@ -163,7 +171,8 @@ export function resolveWorkspacePalette(options: {
     '--ws-muted': mutedHex,
     '--ws-border': borderCss,
     '--ws-bg-image': bgImageCss,
+    ...(tintPage ? { '--tint-page': tintPage } : {}),
   } as CSSProperties
 
-  return { mode, bgHex, fgHex, style }
+  return { mode, tint, tintPage, bgHex, fgHex, style }
 }

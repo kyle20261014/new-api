@@ -20,6 +20,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -887,7 +889,37 @@ func TestChannelObservationsWeightedMultiOpPluginKeyAndDiagnosticsFallback(t *te
 	require.NotNil(t, viewDiag.Channels[0].LatencyMS)
 	assert.InDelta(t, 820.0, *viewDiag.Channels[0].LatencyMS, 0.01)
 
-	// Verify 0-sample nil preservation on channel 64 and model catalog.
+	// Verify 0-sample nil preservation on channel 64 and model catalog, AND verify O(1) SQL query count (no synthetic-key amplification).
+	var zeroQueryCount int
+	var multiQueryCount int
+	countingZero := false
+	countingMulti := false
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count_obs_queries", func(_ *gorm.DB) {
+		if countingZero {
+			zeroQueryCount++
+		}
+		if countingMulti {
+			multiQueryCount++
+		}
+	}))
+	t.Cleanup(func() {
+		_ = db.Callback().Query().Remove("test:count_obs_queries")
+	})
+
+	countingZero = true
+	zeroObs := computeChannelObservations(db, "fresh-zero-model", "default", &zeroCh, now)
+	countingZero = false
+	assert.Nil(t, zeroObs.successPct)
+	assert.Nil(t, zeroObs.latencyMS)
+	assert.LessOrEqual(t, zeroQueryCount, 5, "0-sample channel observation must run in O(1) queries, got %d", zeroQueryCount)
+
+	countingMulti = true
+	multiObs := computeChannelObservations(db, "gpt-4o", "default", &chMultiOp, now)
+	countingMulti = false
+	require.NotNil(t, multiObs.successPct)
+	assert.InDelta(t, 70.0, *multiObs.successPct, 0.01)
+	assert.LessOrEqual(t, multiQueryCount, 15, "2-op channel observation must only fold discovered dimensions, got %d queries", multiQueryCount)
+
 	viewZero, err := GetModelRoutingView(context.Background(), db, user.Id, "fresh-zero-model")
 	require.NoError(t, err)
 	require.Len(t, viewZero.Channels, 1)
@@ -907,4 +939,154 @@ func TestChannelObservationsWeightedMultiOpPluginKeyAndDiagnosticsFallback(t *te
 	assert.InDelta(t, 50.0, *catByName["claude-diag-model"].SuccessRate, 0.01)
 	assert.Nil(t, catByName["fresh-zero-model"].SuccessRate)
 	assert.Nil(t, catByName["fresh-zero-model"].LatencyMS)
+}
+
+func TestGetModelRoutingViewMultiGroupStrategies(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+
+	origUsable := setting.UserUsableGroups2JSONString()
+	origGroupRatios := ratio_setting.GroupRatio2JSONString()
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","g_cheap":"Cheap","g_fast":"Fast","g_reliable":"Reliable"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"g_cheap":0.4,"g_fast":1.0,"g_reliable":4.0}`))
+	t.Cleanup(func() {
+		_ = setting.UpdateUserUsableGroupsByJSONString(origUsable)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(origGroupRatios)
+		model.InvalidatePricingCache()
+	})
+
+	user := model.User{
+		Id:       701,
+		Username: "multi_group_user",
+		AffCode:  "aff701",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	channels := []model.Channel{
+		{Id: 701, Name: "Cheap Slow Channel", Type: constant.ChannelTypeOpenAI, Key: "sk-701", Status: common.ChannelStatusEnabled, Group: "g_cheap", Models: "gpt-4o"},
+		{Id: 702, Name: "Fast Balanced Channel", Type: constant.ChannelTypeOpenAI, Key: "sk-702", Status: common.ChannelStatusEnabled, Group: "g_fast", Models: "gpt-4o"},
+		{Id: 703, Name: "Reliable Expensive Channel", Type: constant.ChannelTypeOpenAI, Key: "sk-703", Status: common.ChannelStatusEnabled, Group: "g_reliable", Models: "gpt-4o"},
+	}
+	require.NoError(t, db.Create(&channels).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "g_cheap", Model: "gpt-4o", ChannelId: 701, Enabled: true},
+		{Group: "g_fast", Model: "gpt-4o", ChannelId: 702, Enabled: true},
+		{Group: "g_reliable", Model: "gpt-4o", ChannelId: 703, Enabled: true},
+	}).Error)
+
+	model.InitChannelCache()
+	model.InvalidatePricingCache()
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	obsTime := now.Add(-3 * time.Minute).Truncate(time.Minute)
+	store := model.RoutingMetricsStore{DB: db}
+
+	// Seed real fresh observations (>=20 eligible, >=5 speed samples) so smartrouting.Rank evaluates
+	// real reliability & speed without cold-start / insufficient-sample fallback:
+	// - g_cheap    (701): cost 0.4, 70% success, 1800ms -> wins price
+	// - g_fast     (702): cost 1.0, 95% success,  100ms -> wins speed & balanced (score ~0.947 vs 0.647 / 0.591)
+	// - g_reliable (703): cost 4.0, 99% success, 1500ms -> wins success
+	seedBucket := func(group string, chID int, eligible, success, speedSamples int64, avgMS float64) {
+		key := model.RoutingMetricKey{
+			ClientModel:   "gpt-4o",
+			BusinessGroup: group,
+			ProtocolClass: "stream",
+			ProviderKey:   "builtin:1:v1",
+			OperationKey:  "chat",
+		}
+		applied, err := store.UpsertSnapshot(model.RoutingMetricBucket{
+			RoutingMetricKey:  key,
+			Stage:             model.RoutingStageAttempt,
+			NodeBootID:        "node-mg-1",
+			ChannelID:         chID,
+			Minute:            obsTime.Unix(),
+			Revision:          1,
+			Eligible:          eligible,
+			Success:           success,
+			Failure:           eligible - success,
+			Sent:              eligible,
+			SpeedSamples:      speedSamples,
+			SpeedTotalMS:      float64(speedSamples) * avgMS,
+			LastObservationAt: obsTime.Unix(),
+		}, now)
+		require.NoError(t, err)
+		require.True(t, applied)
+	}
+	seedBucket("g_cheap", 701, 100, 70, 20, 1800.0)
+	seedBucket("g_fast", 702, 100, 95, 20, 100.0)
+	seedBucket("g_reliable", 703, 100, 99, 20, 1500.0)
+
+	cases := []struct {
+		strategy   string
+		wantIDs    []int
+		wantGroups []string
+	}{
+		{
+			strategy:   "price",
+			wantIDs:    []int{701, 702, 703},
+			wantGroups: []string{"g_cheap", "g_fast", "g_reliable"},
+		},
+		{
+			strategy:   "speed",
+			wantIDs:    []int{702, 703, 701},
+			wantGroups: []string{"g_fast", "g_reliable", "g_cheap"},
+		},
+		{
+			strategy:   "success",
+			wantIDs:    []int{703, 702, 701},
+			wantGroups: []string{"g_reliable", "g_fast", "g_cheap"},
+		},
+		{
+			strategy:   "balanced",
+			wantIDs:    []int{702, 701, 703},
+			wantGroups: []string{"g_fast", "g_cheap", "g_reliable"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("strategy_"+tc.strategy, func(t *testing.T) {
+			view, err := SaveModelRoutingPreferences(context.Background(), db, user.Id, SaveRoutingInput{
+				Model:                   "gpt-4o",
+				Strategy:                tc.strategy,
+				ParticipatingChannelIDs: []int{701, 702, 703},
+				HasParticipatingList:    true,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.strategy, view.Strategy)
+			require.Len(t, view.Channels, 3)
+			require.NotNil(t, view.EffectiveFirstChannel)
+
+			gotIDs := []int{view.Channels[0].ID, view.Channels[1].ID, view.Channels[2].ID}
+			gotGroups := []string{view.Channels[0].Group, view.Channels[1].Group, view.Channels[2].Group}
+			assert.Equal(t, tc.wantIDs, gotIDs, "strategy %s channel order mismatch", tc.strategy)
+			assert.Equal(t, tc.wantGroups, gotGroups, "strategy %s group order mismatch", tc.strategy)
+			assert.Equal(t, []int{1, 2, 3}, []int{view.Channels[0].PriorityRank, view.Channels[1].PriorityRank, view.Channels[2].PriorityRank})
+			assert.Equal(t, view.Channels[0].ID, view.EffectiveFirstChannel.ID, "EffectiveFirstChannel must match Channels[0]")
+			assert.Equal(t, 1, view.EffectiveFirstChannel.PriorityRank)
+
+			resolved, err := ResolveUserModelRouting(context.Background(), db, user.Id, "gpt-4o")
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantGroups, resolved.OrderedCandidateGroups)
+		})
+	}
+
+	// Verify manual channel lock places the locked channel first with PriorityRank == 1 and synced EffectiveFirstChannel.
+	lockedID := 703
+	manualView, err := SaveModelRoutingPreferences(context.Background(), db, user.Id, SaveRoutingInput{
+		Model:                   "gpt-4o",
+		Strategy:                "manual",
+		ManualChannelID:         &lockedID,
+		ParticipatingChannelIDs: []int{701, 702, 703},
+		HasParticipatingList:    true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "manual", manualView.Strategy)
+	require.NotNil(t, manualView.EffectiveFirstChannel)
+	require.Len(t, manualView.Channels, 3)
+	assert.Equal(t, 703, manualView.Channels[0].ID)
+	assert.Equal(t, 703, manualView.EffectiveFirstChannel.ID)
+	assert.Equal(t, 1, manualView.Channels[0].PriorityRank)
+	assert.Equal(t, 1, manualView.EffectiveFirstChannel.PriorityRank)
 }
