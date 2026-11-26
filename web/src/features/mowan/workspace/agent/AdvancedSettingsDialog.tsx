@@ -113,6 +113,10 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const [draft, setDraft] = useState<UserAdvancedSettings>(
     DEFAULT_ADVANCED_SETTINGS
   )
+  const draftRef = useRef<UserAdvancedSettings>(draft)
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
   const [baselineSnap, setBaselineSnap] = useState('')
   const [loading, setLoading] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -227,35 +231,36 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   const adjustSubmitTokens = useCallback(
     (deltaSteps: number) => {
+      const prev = draftRef.current
       let clampedToBudget = false
       let clampedChunk = false
-      setDraft((prev) => {
-        let nextSubmit = clamp(
-          prev.max_submit_tokens + deltaSteps * 10_000,
-          100_000,
-          1_000_000
-        )
-        if (nextSubmit > prev.task_token_budget) {
-          nextSubmit = clamp(prev.task_token_budget, 100_000, 1_000_000)
-          clampedToBudget = true
-        }
-        let nextDoc = prev.doc_chunk_threshold
-        let nextTool = prev.tool_chunk_threshold
-        if (nextDoc > nextSubmit) {
-          nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
-          clampedChunk = true
-        }
-        if (nextTool > nextSubmit) {
-          nextTool = clamp(nextSubmit, 10_000, 1_000_000)
-          clampedChunk = true
-        }
-        return {
-          ...prev,
-          max_submit_tokens: nextSubmit,
-          doc_chunk_threshold: nextDoc,
-          tool_chunk_threshold: nextTool,
-        }
-      })
+      let nextSubmit = clamp(
+        prev.max_submit_tokens + deltaSteps * 10_000,
+        100_000,
+        1_000_000
+      )
+      if (nextSubmit > prev.task_token_budget) {
+        nextSubmit = clamp(prev.task_token_budget, 100_000, 1_000_000)
+        clampedToBudget = true
+      }
+      let nextDoc = prev.doc_chunk_threshold
+      let nextTool = prev.tool_chunk_threshold
+      if (nextDoc > nextSubmit) {
+        nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
+        clampedChunk = true
+      }
+      if (nextTool > nextSubmit) {
+        nextTool = clamp(nextSubmit, 10_000, 1_000_000)
+        clampedChunk = true
+      }
+      const next: UserAdvancedSettings = {
+        ...prev,
+        max_submit_tokens: nextSubmit,
+        doc_chunk_threshold: nextDoc,
+        tool_chunk_threshold: nextTool,
+      }
+      draftRef.current = next
+      setDraft(next)
       if (clampedToBudget) {
         toast.info(t('workspace.advancedSettings.submitClampedToBudgetToast'))
       } else if (clampedChunk) {
@@ -276,36 +281,37 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   }
 
   const adjustTaskBudget = (deltaSteps: number) => {
+    const prev = draftRef.current
     let cascaded = false
-    setDraft((prev) => {
-      const nextBudget = clamp(
-        prev.task_token_budget + deltaSteps * 100_000,
-        500_000,
-        3_000_000
-      )
-      let nextSubmit = prev.max_submit_tokens
-      let nextDoc = prev.doc_chunk_threshold
-      let nextTool = prev.tool_chunk_threshold
-      if (nextSubmit > nextBudget) {
-        nextSubmit = clamp(nextBudget, 100_000, 1_000_000)
-        cascaded = true
-      }
-      if (nextDoc > nextSubmit) {
-        nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
-        cascaded = true
-      }
-      if (nextTool > nextSubmit) {
-        nextTool = clamp(nextSubmit, 10_000, 1_000_000)
-        cascaded = true
-      }
-      return {
-        ...prev,
-        task_token_budget: nextBudget,
-        max_submit_tokens: nextSubmit,
-        doc_chunk_threshold: nextDoc,
-        tool_chunk_threshold: nextTool,
-      }
-    })
+    const nextBudget = clamp(
+      prev.task_token_budget + deltaSteps * 100_000,
+      500_000,
+      3_000_000
+    )
+    let nextSubmit = prev.max_submit_tokens
+    let nextDoc = prev.doc_chunk_threshold
+    let nextTool = prev.tool_chunk_threshold
+    if (nextSubmit > nextBudget) {
+      nextSubmit = clamp(nextBudget, 100_000, 1_000_000)
+      cascaded = true
+    }
+    if (nextDoc > nextSubmit) {
+      nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
+      cascaded = true
+    }
+    if (nextTool > nextSubmit) {
+      nextTool = clamp(nextSubmit, 10_000, 1_000_000)
+      cascaded = true
+    }
+    const next: UserAdvancedSettings = {
+      ...prev,
+      task_token_budget: nextBudget,
+      max_submit_tokens: nextSubmit,
+      doc_chunk_threshold: nextDoc,
+      tool_chunk_threshold: nextTool,
+    }
+    draftRef.current = next
+    setDraft(next)
     if (cascaded) {
       toast.info(t('workspace.advancedSettings.budgetCascadeClampToast'))
     }
@@ -315,15 +321,16 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     field: 'doc_chunk_threshold' | 'tool_chunk_threshold',
     deltaSteps: number
   ) => {
+    const prev = draftRef.current
     let exceeded = false
-    setDraft((prev) => {
-      let nextVal = clamp(prev[field] + deltaSteps * 10_000, 10_000, 1_000_000)
-      if (nextVal > prev.max_submit_tokens) {
-        nextVal = clamp(prev.max_submit_tokens, 10_000, 1_000_000)
-        exceeded = true
-      }
-      return { ...prev, [field]: nextVal }
-    })
+    let nextVal = clamp(prev[field] + deltaSteps * 10_000, 10_000, 1_000_000)
+    if (nextVal > prev.max_submit_tokens) {
+      nextVal = clamp(prev.max_submit_tokens, 10_000, 1_000_000)
+      exceeded = true
+    }
+    const next: UserAdvancedSettings = { ...prev, [field]: nextVal }
+    draftRef.current = next
+    setDraft(next)
     if (exceeded) {
       toast.info(t('workspace.advancedSettings.chunkClampedToSubmitToast'))
     }
@@ -844,7 +851,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   data-testid='adv-carry-history-off-hint'
                   className='mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300'
                 >
-                  {!draft.history_recall && !draft.smart_context_opt
+                  {!draft.history_recall
                     ? t('workspace.advancedSettings.carryHistoryAllOffHint')
                     : t(
                         'workspace.advancedSettings.carryHistoryOffWithRecallHint'

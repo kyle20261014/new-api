@@ -316,15 +316,21 @@ func PrepareDocumentForContext(
 	if eff.DocAutoSummary {
 		summaryText, cacheHit := loadCachedDocSummary(ctx, db, userID, asset.ID)
 		if !cacheHit {
+			aiGenerated := false
 			if summarizer != nil {
 				if generated, sErr := summarizer(ctx, asset.Name, truncateRunesClean(fullText, 12000)); sErr == nil && strings.TrimSpace(generated) != "" {
 					summaryText = strings.TrimSpace(generated)
+					aiGenerated = true
 				}
 			}
 			if summaryText == "" {
 				summaryText = buildHeuristicSummary(asset.Name, outline, indexed.HeadPreview)
 			}
-			saveCachedDocSummary(ctx, db, userID, asset.ID, modelName, summaryText, outline, totalTokens)
+			// Only permanently cache genuine AI-generated summaries so transient summarizer
+			// errors or missing executors never poison mowan_doc_summary_cache.
+			if aiGenerated {
+				saveCachedDocSummary(ctx, db, userID, asset.ID, modelName, summaryText, outline, totalTokens)
+			}
 		}
 
 		var b strings.Builder

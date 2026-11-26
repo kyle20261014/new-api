@@ -3,7 +3,6 @@ package agentkit
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -115,7 +114,7 @@ func performAgentJSON(t *testing.T, engine *gin.Engine, method, path string, bod
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
-		raw, err := json.Marshal(body)
+		raw, err := common.Marshal(body)
 		require.NoError(t, err)
 		buf.Write(raw)
 	}
@@ -289,7 +288,7 @@ func TestEinoStagedApprovalGraphInterruptAndDBCheckpointResume(t *testing.T) {
 	require.NotEmpty(t, info.InterruptContexts)
 	interruptID := info.InterruptContexts[0].ID
 
-	decisionBytes, err := json.Marshal(StagedWorkflowResumeDecision{
+	decisionBytes, err := common.Marshal(StagedWorkflowResumeDecision{
 		Approved:      true,
 		EditedPayload: "Approved screenplay draft v2",
 		Notes:         "Looks great for production",
@@ -354,7 +353,7 @@ func TestEinoReActGraphToolLoopSharedQuotaAndBudgetWrapUp(t *testing.T) {
 					{"index": 5, "id": "call_vc_1", "type": "function", "function": map[string]any{"name": "render_chart", "arguments": `{"title":"BTC K-Line","chart_type":"candlestick","spec":{"values":[{"date":"2026-01-01","open":100,"close":110,"high":115,"low":95}]}}`}},
 					{"index": 6, "id": "call_wp_1", "type": "function", "function": map[string]any{"name": "render_webpage", "arguments": `{"title":"Demo","html":"<h1>Hello</h1><script>console.log(1)</script>"}`}},
 				}
-				raw, _ := json.Marshal(map[string]any{
+				raw, _ := common.Marshal(map[string]any{
 					"choices": []map[string]any{{"delta": map[string]any{"reasoning_content": "Planning tool calls...", "tool_calls": toolCalls}}},
 				})
 				require.NoError(t, req.OnRawSSELine(raw))
@@ -366,7 +365,7 @@ func TestEinoReActGraphToolLoopSharedQuotaAndBudgetWrapUp(t *testing.T) {
 				var payload struct {
 					Messages []map[string]any `json:"messages"`
 				}
-				require.NoError(t, json.Unmarshal(req.PayloadJSON, &payload))
+				require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
 				foundQuotaReject := false
 				for _, m := range payload.Messages {
 					if m["role"] == "tool" && m["tool_call_id"] == "call_img_3" {
@@ -448,7 +447,7 @@ func TestEinoReActGraphToolLoopSharedQuotaAndBudgetWrapUp(t *testing.T) {
 		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
 			n := callCount.Add(1)
 			var payload map[string]any
-			require.NoError(t, json.Unmarshal(req.PayloadJSON, &payload))
+			require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
 			if n == 1 {
 				// Tool call consumes 600,000 tokens -> exceeds 500,000 budget!
 				raw := `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"budget test\"}"}}]}}]}`
@@ -941,7 +940,7 @@ func TestSkillsPlazaLimitsFreeVsPaidDepsCheckOnlyImportAndAdminModeration(t *tes
 			Items []SkillReportAdminView `json:"items"`
 		} `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.NoError(t, common.Unmarshal(listRec.Body.Bytes(), &listResp))
 	require.True(t, listResp.Success)
 	require.Len(t, listResp.Data.Items, 1)
 
@@ -958,5 +957,208 @@ func TestSkillsPlazaLimitsFreeVsPaidDepsCheckOnlyImportAndAdminModeration(t *tes
 	require.NoError(t, err)
 	for _, item := range afterHide {
 		assert.NotEqual(t, created.ID, item.ID, "moderated hidden skill must be excluded from community plaza")
+	}
+}
+
+func TestBeforePromptBuildHookDocAutoSummaryStripInlinedAndPreserveMultimodal(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	blobStore, err := workspace.NewLocalFSBlobStore(filepath.Join(t.TempDir(), "hook-blobs"))
+	require.NoError(t, err)
+	prevStore := workspace.DefaultBlobStore()
+	workspace.SetDefaultBlobStore(blobStore)
+	t.Cleanup(func() { workspace.SetDefaultBlobStore(prevStore) })
+
+	user := seedAgentTestUser(t, db, 301, "hook_user", common.RoleCommonUser)
+	ctx := context.Background()
+
+	// Save settings with low chunk threshold (10,000) so our ~15k-token markdown doc & paste trigger smart chunking!
+	s := DefaultUserAdvancedSettings(user.Id)
+	s.SmartContextOpt = true
+	s.DocAutoSummary = true
+	s.DocChunkThreshold = 10_000
+	s.MaxSubmitTokens = 500_000
+	require.NoError(t, SaveAdvancedSettings(db, &s))
+
+	// Create an oversized .md attachment (~15,000+ tokens)
+	longDocBody := "# Section One: Architecture\n" + strings.Repeat("Distributed gateway routing pipeline telemetry and quota accounting details. ", 700) +
+		"\n## Section Two: Security\n" + strings.Repeat("Strict multi-tenant isolation and sandbox enforcement rules. ", 700)
+	docAsset, err := workspace.SaveAssetRecord(ctx, db, blobStore, workspace.SaveAssetInput{
+		UserID:              user.Id,
+		Filename:            "big_spec.md",
+		DeclaredContentType: "text/markdown",
+		Name:                "big_spec.md",
+		Data:                []byte(longDocBody),
+	})
+	require.NoError(t, err)
+
+	var summarizerCalls atomic.Int32
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		summarizerCalls.Add(1)
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"- Covers Architecture and Security sections."}}]}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":300,"completion_tokens":15,"total_tokens":315}}`)))
+		return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 25}, nil
+	})
+
+	conv := &workspace.WorkspaceConversation{
+		ID:        "conv_hook_1",
+		UserID:    user.Id,
+		Title:     "Spec Review",
+		ModelName: "gpt-4o",
+	}
+	attRef := workspace.MessageAttachmentRef{
+		AssetID:   docAsset.ID,
+		Kind:      "document",
+		Name:      docAsset.Name,
+		MimeType:  docAsset.MimeType,
+		SizeBytes: docAsset.SizeBytes,
+	}
+
+	// Simulate Wave-2 buildOpenAIUserContent which inlined the raw text document into the user message!
+	inlinedPrompt := "Please review this spec.\n\n[Document: big_spec.md]\n" + longDocBody
+	hctx1 := &workspace.ChatHookContext{
+		UserID:       user.Id,
+		Conversation: conv,
+		UserMessage:  &workspace.WorkspaceMessage{ID: "u1", Role: "user", Content: "Please review this spec."},
+		Attachments:  []workspace.MessageAttachmentRef{attRef},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": inlinedPrompt},
+		},
+	}
+	require.NoError(t, beforePromptBuildHook(ctx, hctx1))
+	assert.Equal(t, int32(1), summarizerCalls.Load(), "doc_auto_summary=ON must invoke real gateway summarizer (A17-2)")
+
+	finalMsg1 := hctx1.OpenAIMessages[len(hctx1.OpenAIMessages)-1]
+	finalText1 := messageTextForTokenCount(finalMsg1)
+	assert.Contains(t, finalText1, "Please review this spec.")
+	assert.Contains(t, finalText1, "Covers Architecture and Security sections.")
+	assert.NotContains(t, finalText1, "[Document: big_spec.md]\n", "raw inlined document block MUST be stripped (A17-3)")
+	assert.Less(t, len(finalText1), len(longDocBody)/4, "final prompt must stay compact after stripping raw inlined text doc")
+
+	// Second call with same doc MUST hit mowan_doc_summary_cache without calling gateway summarizer again!
+	hctx2 := &workspace.ChatHookContext{
+		UserID:       user.Id,
+		Conversation: conv,
+		UserMessage:  &workspace.WorkspaceMessage{ID: "u2", Role: "user", Content: "Follow-up on spec."},
+		Attachments:  []workspace.MessageAttachmentRef{attRef},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": "Follow-up on spec.\n\n[Document: big_spec.md]\n" + longDocBody},
+		},
+	}
+	require.NoError(t, beforePromptBuildHook(ctx, hctx2))
+	assert.Equal(t, int32(1), summarizerCalls.Load(), "second call must reuse cached gateway AI summary")
+
+	// Now turn doc_auto_summary=OFF -> must NOT call summarizer and must inject structural Outline instead!
+	s.DocAutoSummary = false
+	require.NoError(t, SaveAdvancedSettings(db, &s))
+	docAsset2, err := workspace.SaveAssetRecord(ctx, db, blobStore, workspace.SaveAssetInput{
+		UserID:              user.Id,
+		Filename:            "outline_spec.md",
+		DeclaredContentType: "text/markdown",
+		Name:                "outline_spec.md",
+		Data:                []byte(longDocBody),
+	})
+	require.NoError(t, err)
+	hctxOff := &workspace.ChatHookContext{
+		UserID:       user.Id,
+		Conversation: conv,
+		UserMessage:  &workspace.WorkspaceMessage{ID: "u3", Role: "user", Content: "Check outline."},
+		Attachments: []workspace.MessageAttachmentRef{{
+			AssetID:   docAsset2.ID,
+			Kind:      "document",
+			Name:      docAsset2.Name,
+			MimeType:  docAsset2.MimeType,
+			SizeBytes: docAsset2.SizeBytes,
+		}},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": "Check outline.\n\n[Document: outline_spec.md]\n" + longDocBody},
+		},
+	}
+	require.NoError(t, beforePromptBuildHook(ctx, hctxOff))
+	assert.Equal(t, int32(1), summarizerCalls.Load(), "doc_auto_summary=OFF must NOT call gateway summarizer")
+	finalTextOff := messageTextForTokenCount(hctxOff.OpenAIMessages[len(hctxOff.OpenAIMessages)-1])
+	assert.Contains(t, finalTextOff, "Section One: Architecture")
+	assert.Contains(t, finalTextOff, "Section Two: Security")
+	assert.NotContains(t, finalTextOff, "[Document: outline_spec.md]\n")
+
+	// Oversized pasted text + attached image_url in the same turn MUST preserve the image_url part!
+	hugePaste := strings.Repeat("Long pasted diagnostic log payload line for chunking verification.\n", 1400)
+	hctxMulti := &workspace.ChatHookContext{
+		UserID:       user.Id,
+		Conversation: conv,
+		UserMessage:  &workspace.WorkspaceMessage{ID: "u4", Role: "user", Content: hugePaste},
+		OpenAIMessages: []map[string]any{
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "text", "text": hugePaste},
+					{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}},
+				},
+			},
+		},
+	}
+	require.NoError(t, beforePromptBuildHook(ctx, hctxMulti))
+	multiMsg := hctxMulti.OpenAIMessages[len(hctxMulti.OpenAIMessages)-1]
+	parts, ok := multiMsg["content"].([]map[string]any)
+	require.True(t, ok, "multimodal content parts slice must be preserved when pasted text is chunked (A17-3)")
+	require.Len(t, parts, 2)
+	assert.Equal(t, "text", parts[0]["type"])
+	assert.Contains(t, parts[0]["text"], "Long Pasted Text Externalized")
+	assert.Equal(t, "image_url", parts[1]["type"])
+	imgURLMap, _ := parts[1]["image_url"].(map[string]any)
+	assert.Equal(t, "data:image/png;base64,iVBORw0KGgo=", imgURLMap["url"])
+}
+
+func TestLayer2TruncationDropsOrphanToolMessages(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 302, "orphan_guard_user", common.RoleCommonUser)
+
+	var seenRoles []string
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		var payload struct {
+			Messages []struct {
+				Role string `json:"role"`
+			} `json:"messages"`
+		}
+		require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+		for _, m := range payload.Messages {
+			seenRoles = append(seenRoles, m.Role)
+		}
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Done cleanly."}}]}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":5,"total_tokens":55}}`)))
+		return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 10}, nil
+	})
+
+	eff := ComputeEffectiveSettings(DefaultUserAdvancedSettings(user.Id), false)
+	// Tiny ModelContextWin forces Layer-2 truncation right across an assistant(tool_calls) + tool boundary!
+	_, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:          user.Id,
+		ConversationID:  "conv_orphan",
+		AssistantMsgID:  "msg_orphan",
+		ModelName:       "gpt-4o",
+		ModelContextWin: 600,
+		Settings:        eff,
+		InitialMessages: []*schema.Message{
+			schema.SystemMessage("System prompt."),
+			schema.UserMessage(strings.Repeat("old context words ", 180)),
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{
+					{ID: "tc_1", Type: "function", Function: schema.FunctionCall{Name: "web_search", Arguments: `{"query":"old"}`}},
+				},
+			},
+			{Role: schema.Tool, ToolCallID: "tc_1", Content: "short tool result"},
+			schema.UserMessage("Current final question."),
+		},
+		DB: db,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, seenRoles)
+	// Find first non-system role — it must NEVER be an orphaned "tool" message!
+	for _, r := range seenRoles {
+		if r == "system" {
+			continue
+		}
+		assert.NotEqual(t, "tool", r, "trimmed Layer-2 window must never begin with an orphaned role=tool message")
+		break
 	}
 }

@@ -22,6 +22,7 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 var registerAgentKitExecutorsOnce sync.Once
@@ -69,14 +70,14 @@ func executeAgentKitToolChatRelay(ctx context.Context, req agentkit.InternalTool
 	}, err
 }
 
-func executeInternalGatewayPost(
+func executeInternalGatewayRoute(
 	ctx context.Context,
 	userID int,
 	tokenName string,
 	path string,
-	relayFormat types.RelayFormat,
 	overrideModel string,
 	body []byte,
+	routeHandlers ...gin.HandlerFunc,
 ) (respBody []byte, statusCode int, quotaCost int64, channelID int, err error) {
 	user, uErr := model.GetUserById(userID, false)
 	if uErr != nil {
@@ -96,7 +97,9 @@ func executeInternalGatewayPost(
 
 	rec := newStreamingRelayWriter(nil)
 	engine := gin.New()
-	engine.POST(path,
+	handlers := make([]gin.HandlerFunc, 0, 3+len(routeHandlers))
+	handlers = append(handlers,
+		middleware.RouteTag("relay"),
 		middleware.BodyStorageCleanup(),
 		func(c *gin.Context) {
 			c.Set("id", user.Id)
@@ -120,13 +123,9 @@ func executeInternalGatewayPost(
 			channelID = c.GetInt("channel_id")
 			quotaCost = int64(c.GetInt("mowan_settled_quota"))
 		},
-		middleware.SystemPerformanceCheck(),
-		middleware.RoutingModelRequestRateLimit(),
-		middleware.Distribute(),
-		func(c *gin.Context) {
-			Relay(c, relayFormat)
-		},
 	)
+	handlers = append(handlers, routeHandlers...)
+	engine.POST(path, handlers...)
 
 	engine.ServeHTTP(rec, httpReq)
 	raw := rec.jsonBuf.Bytes()
@@ -134,6 +133,45 @@ func executeInternalGatewayPost(
 		return raw, rec.status, quotaCost, channelID, errors.New(extractRelayErrorMessage(raw, rec.status))
 	}
 	return raw, rec.status, quotaCost, channelID, nil
+}
+
+func executeInternalGatewayPost(
+	ctx context.Context,
+	userID int,
+	tokenName string,
+	path string,
+	relayFormat types.RelayFormat,
+	overrideModel string,
+	body []byte,
+) (respBody []byte, statusCode int, quotaCost int64, channelID int, err error) {
+	return executeInternalGatewayRoute(
+		ctx,
+		userID,
+		tokenName,
+		path,
+		overrideModel,
+		body,
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, relayFormat)
+		},
+	)
+}
+
+func buildEmbeddingAbilityQuery(ctx context.Context, db *gorm.DB, userGroup string) *gorm.DB {
+	q := db.WithContext(ctx).Model(&model.Ability{}).Select("model").Where("enabled = ?", true)
+	trimmedGroup := strings.TrimSpace(userGroup)
+	if trimmedGroup != "" {
+		groups := []string{trimmedGroup}
+		if trimmedGroup != "default" {
+			groups = append(groups, "default")
+		}
+		groupCol := db.Statement.Quote("group")
+		q = q.Where(groupCol+" IN ?", groups)
+	}
+	return q.Where("model LIKE ? OR model LIKE ?", "%embedding%", "%bge%").Limit(50)
 }
 
 func findAvailableEmbeddingModel(ctx context.Context, userGroup string) string {
@@ -149,11 +187,7 @@ func findAvailableEmbeddingModel(ctx context.Context, userGroup string) string {
 		"BAAI/bge-m3",
 	}
 	var abilities []model.Ability
-	q := model.DB.WithContext(ctx).Select("model").Where("enabled = ?", true)
-	if strings.TrimSpace(userGroup) != "" {
-		q = q.Where(model.DB.Where("`group` = ?", userGroup).Or("`group` = ?", "default"))
-	}
-	if err := q.Where("model LIKE ? OR model LIKE ?", "%embedding%", "%bge%").Limit(50).Find(&abilities).Error; err != nil || len(abilities) == 0 {
+	if err := buildEmbeddingAbilityQuery(ctx, model.DB, userGroup).Find(&abilities).Error; err != nil || len(abilities) == 0 {
 		return ""
 	}
 	avail := make(map[string]bool, len(abilities))
@@ -288,9 +322,21 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			bodyMap["size"] = strings.TrimSpace(req.Size)
 		}
 		payload, _ := common.Marshal(bodyMap)
-		raw, _, quota, chID, err := executeInternalGatewayPost(
+		// Match router/task-plugin-protocol-router.go openai_image.generate chain so both
+		// task-plugin-claimed image models (e.g. Wan/Qwen-Image) and native OpenAI image channels work!
+		raw, _, quota, chID, err := executeInternalGatewayRoute(
 			ctx, req.UserID, "workspace-agent-image",
-			"/v1/images/generations", types.RelayFormatOpenAIImage, req.ModelName, payload,
+			"/v1/images/generations", req.ModelName, payload,
+			middleware.SystemPerformanceCheck(),
+			middleware.RoutingModelRequestRateLimit(),
+			middleware.RouteTaskPluginEndpoint(),
+			middleware.PrepareTaskPluginEndpoint(),
+			middleware.Distribute(),
+			func(c *gin.Context) {
+				RelayTaskPluginEndpoint(c, func(c *gin.Context) {
+					Relay(c, types.RelayFormatOpenAIImage)
+				})
+			},
 		)
 		if err != nil {
 			return nil, err
@@ -457,9 +503,19 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			"prompt":   req.Prompt,
 			"duration": dur,
 		})
-		raw, _, quota, chID, err := executeInternalGatewayPost(
+		// Match router/video-router.go /v1/video/generations chain using RelayTaskPluginEndpoint(..., RelayTask)
+		// (never Relay(c, RelayFormatTask), which rejects task format with HTTP 400).
+		raw, _, quota, chID, err := executeInternalGatewayRoute(
 			ctx, req.UserID, "workspace-agent-video",
-			"/v1/video/generations", types.RelayFormatTask, req.ModelName, payload,
+			"/v1/video/generations", req.ModelName, payload,
+			middleware.SystemPerformanceCheck(),
+			middleware.PinTaskPluginEndpoint(),
+			middleware.TaskPluginEndpointOnly(middleware.RoutingModelRequestRateLimit()),
+			middleware.PrepareTaskPluginEndpoint(),
+			middleware.Distribute(),
+			func(c *gin.Context) {
+				RelayTaskPluginEndpoint(c, RelayTask)
+			},
 		)
 		if err != nil {
 			return nil, err
@@ -469,30 +525,43 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			ID     string `json:"id"`
 			Status string `json:"status"`
 			URL    string `json:"url"`
+			Data   any    `json:"data"`
 		}
 		_ = common.Unmarshal(raw, &parsed)
-		taskID := parsed.TaskID
+		taskID := strings.TrimSpace(parsed.TaskID)
 		if taskID == "" {
-			taskID = parsed.ID
+			taskID = strings.TrimSpace(parsed.ID)
+		}
+		if taskID == "" {
+			switch d := parsed.Data.(type) {
+			case string:
+				taskID = strings.TrimSpace(d)
+			case map[string]any:
+				if v, ok := d["task_id"].(string); ok && strings.TrimSpace(v) != "" {
+					taskID = strings.TrimSpace(v)
+				} else if v, ok := d["id"].(string); ok && strings.TrimSpace(v) != "" {
+					taskID = strings.TrimSpace(v)
+				}
+			}
 		}
 		if taskID == "" {
 			taskID = "chat_vid_" + strings.ReplaceAll(common.GetUUID(), "-", "")
 		}
-		status := parsed.Status
+		status := strings.TrimSpace(parsed.Status)
 		if status == "" {
 			status = "queued"
 		}
-		item := agentkit.MediaGenerationItem{
-			URL:       parsed.URL,
-			MimeType:  "video/mp4",
-			Filename:  "chat-video.mp4",
-			TaskID:    taskID,
-			Status:    status,
-			ModelName: req.ModelName,
-		}
-		if model.DB != nil && chID > 0 {
+		// Avoid creating duplicate model.Task rows when RelayTask already persisted the durable task record.
+		if model.DB != nil && taskID != "" {
 			var existing model.Task
-			if model.DB.WithContext(ctx).First(&existing, "task_id = ?", taskID).Error != nil {
+			if model.DB.WithContext(ctx).First(&existing, "task_id = ?", taskID).Error == nil {
+				if quota == 0 && existing.Quota > 0 {
+					quota = int64(existing.Quota)
+				}
+				if parsed.URL == "" && existing.GetResultURL() != "" {
+					parsed.URL = existing.GetResultURL()
+				}
+			} else if chID > 0 {
 				taskRow := &model.Task{
 					CreatedAt:  now,
 					UpdatedAt:  now,
@@ -515,6 +584,14 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 				}
 				_ = model.DB.WithContext(ctx).Create(taskRow).Error
 			}
+		}
+		item := agentkit.MediaGenerationItem{
+			URL:       parsed.URL,
+			MimeType:  "video/mp4",
+			Filename:  "chat-video.mp4",
+			TaskID:    taskID,
+			Status:    status,
+			ModelName: req.ModelName,
 		}
 		return &agentkit.MediaGenerationResult{
 			Kind:      "video",

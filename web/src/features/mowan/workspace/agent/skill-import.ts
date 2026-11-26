@@ -47,7 +47,33 @@ export async function extractSkillTextFromFile(
       throw new Error('ZIP file exceeds 5 MB limit')
     }
     const buf = new Uint8Array(await file.arrayBuffer())
-    const entries = unzipSync(buf)
+    // Zip-bomb & zip-slip defense-in-depth BEFORE decompression via fflate filter!
+    let declaredUncompressedBytes = 0
+    let filterErr: Error | null = null
+    const entries = unzipSync(buf, {
+      filter(entry) {
+        if (!isSafeZipEntryPath(entry.name)) {
+          filterErr = new Error(`Unsafe zip entry path blocked: ${entry.name}`)
+          return false
+        }
+        if (entry.name.endsWith('/')) return false
+        const origSize = entry.originalSize ?? 0
+        if (origSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
+          filterErr = new Error('ZIP extracted content exceeds 2 MB limit')
+          return false
+        }
+        declaredUncompressedBytes += origSize
+        if (declaredUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+          filterErr = new Error('ZIP extracted content exceeds 2 MB limit')
+          return false
+        }
+        const lowerEntry = entry.name.toLowerCase()
+        return lowerEntry.endsWith('.md') || lowerEntry.endsWith('.txt')
+      },
+    })
+    if (filterErr) {
+      throw filterErr
+    }
     let totalBytes = 0
     const candidates: Array<{ name: string; bytes: Uint8Array }> = []
     for (const [entryPath, data] of Object.entries(entries)) {

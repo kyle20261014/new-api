@@ -266,6 +266,20 @@ describe('AdvancedSettingsDialog — 29 settings, ? HelpPopovers, 4 guards & lon
     fireEvent.click(screen.getByTestId('adv-switch-cross_chat_recall'))
     expect(toastWarningSpy).toHaveBeenCalled()
 
+    // 5b. A16-2 regression: carry_history=OFF with history_recall=OFF and smart_context_opt=ON
+    // MUST display carryHistoryAllOffHint (AI will not remember prior conversation content)!
+    fireEvent.click(screen.getByTestId('adv-switch-carry_history'))
+    expect(screen.getByTestId('adv-carry-history-off-hint').textContent).toBe(
+      i18n.t('workspace.advancedSettings.carryHistoryAllOffHint')
+    )
+    // Turning history_recall ON switches inline hint to on-demand tool recall message
+    fireEvent.click(screen.getByTestId('adv-switch-history_recall'))
+    expect(screen.getByTestId('adv-carry-history-off-hint').textContent).toBe(
+      i18n.t('workspace.advancedSettings.carryHistoryOffWithRecallHint')
+    )
+    // Restore carry_history ON
+    fireEvent.click(screen.getByTestId('adv-switch-carry_history'))
+
     // 6. Smart Context Opt OFF pops 3-paragraph Risk Confirmation Modal
     fireEvent.click(screen.getByTestId('adv-switch-smart_context_opt'))
     const smartRisk = await screen.findByTestId('smart-context-risk-paragraphs')
@@ -679,6 +693,19 @@ describe('SkillsDialog — free vs $ paid dependency split, AI Polish Undo, ffla
     })
     await expect(extractSkillTextFromFile(badZipFile)).rejects.toThrow(
       /Unsafe zip entry path/i
+    )
+
+    // Zip-bomb pre-decompression filter rejects oversized entry > 2 MB before inflating!
+    const hugeCompressed = zipSync(
+      { 'bomb.md': strToU8('A'.repeat(2_100_000)) },
+      { level: 9 }
+    )
+    expect(hugeCompressed.byteLength).toBeLessThan(100_000)
+    const bombFile = new File([hugeCompressed], 'bomb.zip', {
+      type: 'application/zip',
+    })
+    await expect(extractSkillTextFromFile(bombFile)).rejects.toThrow(
+      /exceeds 2 MB limit/i
     )
   })
 })

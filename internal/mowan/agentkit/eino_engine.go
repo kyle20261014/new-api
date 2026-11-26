@@ -504,6 +504,10 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			if keepNonSys < len(nonSys) {
 				nonSys = nonSys[len(nonSys)-keepNonSys:]
 			}
+			// Prevent leaving orphaned leading role="tool" messages separated from their assistant(tool_calls) turn.
+			for len(nonSys) > 1 && nonSys[0].Role == schema.Tool {
+				nonSys = nonSys[1:]
+			}
 			st.messages = append(sysMsgs, nonSys...)
 		}
 		return st, nil
@@ -1522,6 +1526,17 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 
 	// 4. Handle Target #1 (Oversized document attachments + DocAutoSummary ON/OFF Outline fallback)
 	//    and Target #2 (Directly pasted long user text > effectiveDocThreshold).
+	currentUserMsg := map[string]any{"role": "user", "content": ""}
+	if len(hctx.OpenAIMessages) > 0 {
+		currentUserMsg = cloneUserMessageMap(hctx.OpenAIMessages[len(hctx.OpenAIMessages)-1])
+	}
+	userText, mediaParts := splitUserMessageTextAndMedia(currentUserMsg)
+
+	var docSummarizer DocSummarizerFunc
+	if eff.DocAutoSummary && getToolChatRelayExecutor() != nil {
+		docSummarizer = buildGatewayDocSummarizer(hctx.UserID, hctx.Conversation.ModelName, hctx.Routing)
+	}
+
 	var docInjections []string
 	if len(hctx.Attachments) > 0 {
 		for _, att := range hctx.Attachments {
@@ -1532,17 +1547,16 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 			if rErr != nil || asset == nil || len(raw) == 0 {
 				continue
 			}
-			docRes, dErr := PrepareDocumentForContext(ctx, model.DB, hctx.UserID, hctx.Conversation.ID, hctx.Conversation.ModelName, *asset, raw, eff, nil)
+			docRes, dErr := PrepareDocumentForContext(ctx, model.DB, hctx.UserID, hctx.Conversation.ID, hctx.Conversation.ModelName, *asset, raw, eff, docSummarizer)
 			if dErr == nil && docRes != nil && docRes.PromptInjection != "" {
+				// Strip Wave-2 buildOpenAIUserContent's raw inlined document text (up to 512 KB)
+				// or stub marker so oversized text docs are genuinely replaced by compact summary/Outline!
+				userText = stripInlinedDocumentBlock(userText, *asset, raw)
 				docInjections = append(docInjections, docRes.PromptInjection)
 			}
 		}
 	}
 
-	currentUserMsg := map[string]any{"role": "user", "content": ""}
-	if len(hctx.OpenAIMessages) > 0 {
-		currentUserMsg = hctx.OpenAIMessages[len(hctx.OpenAIMessages)-1]
-	}
 	if eff.SmartContextOpt && hctx.UserMessage != nil && strings.TrimSpace(hctx.UserMessage.Content) != "" {
 		if pastedRes, pErr := IndexOversizedContent(ctx, model.DB, IndexContentInput{
 			UserID:         hctx.UserID,
@@ -1558,18 +1572,21 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 				"[Long Pasted Text Externalized | source_id=%q | %d tokens | %d chunks]\nHead excerpt:\n%s\n\nChunk Directory (use `fetch_memory_chunk` to read exact sections):\n%s",
 				pastedRes.SourceID, pastedRes.TotalTokens, pastedRes.ChunkCount, pastedRes.HeadPreview, strings.Join(pastedRes.DirectoryLines, "\n"),
 			)
-			currentUserMsg = map[string]any{"role": "user", "content": replacement}
+			// Replace ONLY the oversized pasted user text while preserving non-document snippets
+			// AND all multimodal parts (such as image_url attachments in the same turn)!
+			if strings.Contains(userText, hctx.UserMessage.Content) {
+				userText = strings.Replace(userText, hctx.UserMessage.Content, replacement, 1)
+			} else {
+				userText = replacement
+			}
 		}
 	}
 	if len(docInjections) > 0 {
-		existingStr := messageTextForTokenCount(currentUserMsg)
-		appended := strings.TrimSpace(existingStr + "\n\n" + strings.Join(docInjections, "\n\n"))
-		if parts, ok := currentUserMsg["content"].([]map[string]any); ok && len(parts) > 0 {
-			parts[0]["text"] = appended
-		} else {
-			currentUserMsg["content"] = appended
-		}
+		userText = strings.TrimSpace(userText + "\n\n" + strings.Join(docInjections, "\n\n"))
+	} else {
+		userText = strings.TrimSpace(userText)
 	}
+	currentUserMsg = assembleUserMessageWithMedia(currentUserMsg, userText, mediaParts)
 
 	// Assemble final system + filtered history (text only!) + current user message.
 	rebuilt := make([]map[string]any, 0, len(selectedHistory)+3)
@@ -1606,6 +1623,144 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	hctx.ExtraParams["_agentkit_effective_settings"] = eff
 	hctx.ExtraParams["_agentkit_on_demand_skills"] = onDemand
 	return nil
+}
+
+func buildGatewayDocSummarizer(userID int, modelName string, routing *workspace.ResolvedUserRouting) DocSummarizerFunc {
+	return func(ctx context.Context, filename string, docText string) (string, error) {
+		chatModel := NewGatewayChatModel(GatewayChatModelConfig{
+			UserID:    userID,
+			ModelName: modelName,
+			Routing:   routing,
+		})
+		resp, err := chatModel.Generate(ctx, []*schema.Message{
+			schema.SystemMessage("You summarize uploaded documents concisely for downstream context retrieval. Produce a clear, factual 3-6 bullet summary capturing key topics, entities, metrics, and structure."),
+			schema.UserMessage(fmt.Sprintf("Document filename: %s\n\nExcerpt:\n%s", filename, docText)),
+		})
+		if err != nil {
+			return "", err
+		}
+		if resp == nil || strings.TrimSpace(resp.Content) == "" {
+			return "", errors.New("empty document summary response")
+		}
+		return strings.TrimSpace(resp.Content), nil
+	}
+}
+
+func cloneUserMessageMap(msg map[string]any) map[string]any {
+	out := make(map[string]any, len(msg))
+	for k, v := range msg {
+		out[k] = v
+	}
+	if _, ok := out["role"]; !ok {
+		out["role"] = "user"
+	}
+	return out
+}
+
+func splitUserMessageTextAndMedia(msg map[string]any) (string, []map[string]any) {
+	switch c := msg["content"].(type) {
+	case string:
+		return c, nil
+	case []map[string]any:
+		var textParts []string
+		var mediaParts []map[string]any
+		for _, p := range c {
+			pType, _ := p["type"].(string)
+			if pType == "text" {
+				if txt, ok := p["text"].(string); ok {
+					textParts = append(textParts, txt)
+				}
+			} else {
+				cp := make(map[string]any, len(p))
+				for k, v := range p {
+					cp[k] = v
+				}
+				mediaParts = append(mediaParts, cp)
+			}
+		}
+		return strings.Join(textParts, "\n"), mediaParts
+	case []any:
+		var textParts []string
+		var mediaParts []map[string]any
+		for _, item := range c {
+			p, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			pType, _ := p["type"].(string)
+			if pType == "text" {
+				if txt, ok := p["text"].(string); ok {
+					textParts = append(textParts, txt)
+				}
+			} else {
+				cp := make(map[string]any, len(p))
+				for k, v := range p {
+					cp[k] = v
+				}
+				mediaParts = append(mediaParts, cp)
+			}
+		}
+		return strings.Join(textParts, "\n"), mediaParts
+	default:
+		return "", nil
+	}
+}
+
+func assembleUserMessageWithMedia(base map[string]any, text string, mediaParts []map[string]any) map[string]any {
+	out := cloneUserMessageMap(base)
+	if len(mediaParts) == 0 {
+		out["content"] = text
+		return out
+	}
+	parts := make([]map[string]any, 0, 1+len(mediaParts))
+	parts = append(parts, map[string]any{
+		"type": "text",
+		"text": text,
+	})
+	parts = append(parts, mediaParts...)
+	out["content"] = parts
+	return out
+}
+
+// stripInlinedDocumentBlock removes Wave-2 buildOpenAIUserContent's raw inlined document
+// content (up to 512 KB for text/*, application/json, application/xml) or stub line so
+// oversized documents are replaced cleanly by the compact summary/Outline + chunk index.
+func stripInlinedDocumentBlock(userText string, asset workspace.WorkspaceAsset, raw []byte) string {
+	// 1. Remove exact raw inline block emitted by workspace.buildOpenAIUserContent
+	const maxWave2InlineBytes = 512 * 1024
+	inlineSlice := raw
+	if len(inlineSlice) > maxWave2InlineBytes {
+		inlineSlice = inlineSlice[:maxWave2InlineBytes]
+	}
+	header := "[Document: " + asset.Name + "]\n"
+	exactBlock := "\n\n" + header + string(inlineSlice)
+	if strings.Contains(userText, exactBlock) {
+		userText = strings.Replace(userText, exactBlock, "", 1)
+	} else if trimmedBlock := header + string(inlineSlice); strings.Contains(userText, trimmedBlock) {
+		userText = strings.Replace(userText, trimmedBlock, "", 1)
+	} else if fullBlock := "\n\n" + header + string(raw); strings.Contains(userText, fullBlock) {
+		userText = strings.Replace(userText, fullBlock, "", 1)
+	} else if idx := strings.Index(userText, header); idx >= 0 {
+		// Fallback if raw bytes differed slightly (e.g. BOM/newline normalization): remove from header to next marker or end.
+		start := idx
+		if start >= 2 && userText[start-2:start] == "\n\n" {
+			start -= 2
+		}
+		rest := userText[idx+len(header):]
+		endOffset := len(rest)
+		for _, marker := range []string{"\n\n[Document: ", "\n\n[Attached ", "\n\n[Text Asset: ", "\n\n[SVG Image: "} {
+			if mIdx := strings.Index(rest, marker); mIdx >= 0 && mIdx < endOffset {
+				endOffset = mIdx
+			}
+		}
+		userText = userText[:start] + rest[endOffset:]
+	}
+
+	// 2. Remove Wave-2 non-text document stub if present
+	stub := fmt.Sprintf("[Attached Document: %s (%s, %d bytes)]", asset.Name, asset.MimeType, asset.SizeBytes)
+	userText = strings.Replace(userText, "\n\n"+stub, "", 1)
+	userText = strings.Replace(userText, stub, "", 1)
+	return strings.TrimSpace(userText)
 }
 
 func selectHistoryByTurns(msgs []workspace.WorkspaceMessage, maxTurns int) []workspace.WorkspaceMessage {
