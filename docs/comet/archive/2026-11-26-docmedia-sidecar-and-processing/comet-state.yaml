@@ -1,0 +1,161 @@
+schema: comet.native.v4
+name: docmedia-sidecar-and-processing
+language: zh-CN
+phase: archive
+status: done
+state_version: 1
+brief: brief.md
+spec_changes: []
+workspace:
+  isolation: worktree
+  change_branch: comet/supervisor/llm-workspace/docmedia-sidecar-and-processing
+  target_branch: comet/llm-workspace
+  finish: merge
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 1
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A10
+    source: specs/llm-workspace/spec.md
+    text: 18 项音视频与图像媒体处理引擎：结合受控宿主机 ffmpeg/ffprobe 异步队列（参数数组白名单、-protocol_whitelist
+      file,pipe、并发信号量与超时熔断）与前端 Canvas/WebCodecs，完整跑通 1 项探测 query、6
+      项图片处理（convert/compress/resize/crop/rotate/flip）、10
+      项视频处理（trim/gif/extract/mute/dub/bgm/speed/join/screenshot/reverse）与 1
+      项音频音量调节 volume，产物可下载并一键存回资产库。
+    result: passed
+    reason:
+      text: All 18 controlled ffmpeg/ffprobe ops, typed exec.CommandContext args,
+        -protocol_whitelist file,pipe, path confinement, semaphore/timeout,
+        MIME/size/billing.md saturation guards, PG-safe mowan_media_jobs, Range
+        streaming, delete, and save-asset verified.
+      truncated: false
+  - id: A11
+    source: specs/llm-workspace/spec.md
+    text: 媒体处理多入口与对话内双向素材联动：支持从输入框工具条、资产库、生图/生视频结果卡片一键带入素材，以及在开启媒体处理的聊天中同时支持直接剪辑处理用户上传的附件和本对话内
+      AI 刚生成的图/视频/音频结果，在会话流与历史记录中返回真实可播放/下载的处理卡片。
+    result: passed
+    reason:
+      text: Frontend 18-op workbench, Canvas fast path, HelpPopover per op, 133-key
+        7-locale parity, multi-entry prefill, and bidirectional chat_attachment
+        + chat_generated processing + ChatMediaResultCard verified.
+      truncated: false
+  - id: A9
+    source: specs/llm-workspace/spec.md
+    text: 可插拔 Python 文档/媒体 Sidecar 与纯 Go 保底引擎：交付 uv 管理的无状态 Python
+      Sidecar（workers/docmedia/：PyMuPDF + pdfplumber 高精跨页表格、文档章节大纲 Outline 与
+      bbox 坐标提取、python-pptx 母版级 PPTX 生成、python-docx/docxtpl 标准 DOCX
+      生成，扫描页按需回调网关视觉/OCR 模型）与 Go excelize/v2 + 基础解析及大纲保底实现，Sidecar
+      在线时输出高精解析与文档产物，离线时平滑降级不阻塞主网关。
+    result: passed
+    reason:
+      text: uv Python Sidecar (PyMuPDF/pdfplumber outline+bbox+cross-page
+        tables+scanned pages, python-pptx/python-docx/docxtpl) + Go
+        HybridEngine/SidecarClient/GoFallbackEngine (excelize/v2,
+        OOXML/MD/CSV/basic PDF) + normalized non-null JSON contract, FastAPI 422
+        array detail parsing, Pydantic v2 None coercion, direct go.mod deps, and
+        live uvicorn interop verified.
+      truncated: false
+builder_handoff:
+  candidate_id: 58981d4e081921ad6c02a7b5c1083395e02f9eca
+  identity_provider: skill-coordinated
+  builder_execution_ref: 59a7725f-27fe-49c7-a9f3-dc8c8503bae9
+  iteration: 1
+  summary:
+    text: "Resolved A9-DEFECT-1 (Go->Python FastAPI Pydantic v2 JSON null contract)
+      and go.mod direct dependency hygiene: deep-normalized nil slices/maps in
+      SidecarClient.GenerateDOCX/GeneratePPTX and added omitempty on
+      TableSpec.Headers/Rows, upgraded extractSidecarErrorDetail for FastAPI
+      array 422 details, hardened workers/docmedia Pydantic models with
+      mode='before' None coercers, ran go mod tidy promoting excelize/v2 to
+      direct dependency, and added both Go JSON-contract tests and Python live
+      TestClient interop tests."
+    truncated: false
+  addressed_acceptance_ids:
+    - A10
+    - A11
+    - A9
+  checks: []
+  checks_truncated: false
+  known_limits: []
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-26T21:34:51+08:00
+blockers: []
+verification:
+  candidate_id: 58981d4e081921ad6c02a7b5c1083395e02f9eca
+  identity_provider: skill-coordinated
+  verifier_execution_ref: 23504c01-914e-4812-9f4a-cb3908685036
+  iteration: 1
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks: []
+  reported_checks:
+    - name:
+        text: python-sidecar-pytest-and-live-interop
+        truncated: false
+      result: passed
+      note:
+        text: uv run --no-sync pytest -v (7/7) + live uvicorn docmedia.app:app HTTP
+          interop for programmatic DOCX, docxtpl DOCX, cover-only/sparse PPTX,
+          422 array detail, and PDF parse all passed
+        truncated: false
+    - name:
+        text: go-test-docproc-mediaworker-router
+        truncated: false
+      result: passed
+      note:
+        text: GOWORK=off go test ./internal/mowan/docproc/... (4/4),
+          ./internal/mowan/mediaworker/... (3/3 incl. all 18 real ffmpeg ops),
+          ./router/... passed
+        truncated: false
+    - name:
+        text: go-vet-gofmt-isolation
+        truncated: false
+      result: passed
+      note:
+        text: go vet on docproc/mediaworker/router/middleware/relaykit/tokenkit passed;
+          gofmt clean; go.mod direct excelize/v2 verified
+        truncated: false
+    - name:
+        text: frontend-vitest-typecheck-lint-format-i18n
+        truncated: false
+      result: passed
+      note:
+        text: vitest (6 files/19 tests), typecheck (1,818 files), scoped oxlint (0
+          warnings/errors), oxfmt --check, 133-key 7-locale parity all passed
+        truncated: false
+  summary:
+    text: Independent R2 read-only verification of docmedia-sidecar-and-processing
+      at 58981d4e081921ad6c02a7b5c1083395e02f9eca passed across A9, A10, and
+      A11, including live uvicorn FastAPI HTTP interop against exact Go-wire
+      DOCX/PPTX/PDF payloads, all 18 real ffmpeg/ffprobe ops,
+      security/saturation guards, 133-key 7-locale parity, vitest 19/19, and
+      clean git status.
+    truncated: false
+  risks: []
+  risks_truncated: false
+  completed_at: 2026-11-26T21:34:51+08:00
+history: []
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-26T21:34:51+08:00
