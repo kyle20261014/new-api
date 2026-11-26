@@ -1,0 +1,19 @@
+/* Host boundaries only; the original Source stylesheet owns layout and media queries. */
+.source-avatar{height:100%;min-height:0;min-width:0}
+.source-avatar .szr-sy{height:100%;min-height:0}
+.source-avatar-note{color:var(--gs-wen-ci,var(--demo-text-muted));font-size:.75rem}
+.source-avatar-card-preview[data-slot=button]{display:block;width:100%;height:100%;padding:0;border:0;border-radius:0}
+.source-avatar-dialog{--gs-wen-zhu:var(--demo-text);--gs-wen-ci:var(--demo-text-muted);color:var(--demo-text);max-height:calc(100dvh - 2rem)}
+.source-avatar-dialog-wide{max-width:var(--gs-tanchuang-da,56rem)}
+.source-avatar-dialog [data-slot=button].szr-xk-ka{display:block;white-space:normal;height:auto;padding:0;text-align:left}
+.source-avatar-dialog [data-slot=button].szr-xj-leixing-ka{height:auto;white-space:normal}
+.source-avatar-dialog [data-slot=input][type=checkbox]{width:1rem;height:1rem;flex-shrink:0;padding:0;appearance:auto}
+.source-avatar-dialog [data-slot=input][type=range]{padding:0;appearance:auto;border:0}
+.source-avatar-dialog [data-slot=button].szr-bd-xingxiang,.source-avatar-dialog [data-slot=button].szr-bd-yinse{height:auto;white-space:normal;padding:0}
+.source-avatar-dialog [data-slot=button].szr-xj-tu{padding:0}
+.source-avatar-dialog [data-slot=button].szr-xk-yeqian-xiang{height:auto}
+.source-avatar-dialog .gs-shuru{color:inherit}
+.source-avatar-detail{max-width:100%;max-height:60dvh;object-fit:contain}
+.source-avatar :focus-visible,.source-avatar-dialog :focus-visible{outline:2px solid var(--demo-accent);outline-offset:2px}
+.source-avatar video,.source-avatar-dialog audio{max-width:100%}
+.source-avatar button.szr-al-bofang{border:0;padding:0;text-align:inherit}

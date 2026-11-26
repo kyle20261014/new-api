@@ -1,0 +1,373 @@
+import type { SettingsState } from '../types'
+
+export const DEFAULT_SETTINGS: SettingsState = {
+  webSearch: true,
+  maxSearches: 20,
+  pageRead: true,
+  carryHistory: true,
+  recentTurns: 'auto',
+  historyRecall: true,
+  longTermMemory: true,
+  autoRecall: true,
+  crossChatRecall: false,
+  memoryTidy: false,
+  contextOptimize: true,
+  docThreshold: 100_000,
+  toolThreshold: 50_000,
+  docSummary: true,
+  deepResearch: false,
+  imageGen: false,
+  imageGenMax: 10,
+  videoGen: false,
+  videoGenMax: 1,
+  audioGen: false,
+  audioGenMax: 1,
+  docGen: true,
+  mediaProcess: true,
+  mindmap: true,
+  chart: true,
+  webGen: true,
+  maxToolLoops: 30,
+  maxSubmitTokens: 500_000,
+  taskBudget: 1_000_000,
+}
+
+export type SettingGroup = 'tools' | 'generation' | 'limits'
+
+export type SettingBadge = 'free' | 'limited' | 'billed' | 'high'
+
+export interface SettingRow {
+  key: keyof SettingsState
+  group: SettingGroup
+  labelKey: string
+  tooltipKey: string
+  badge?: SettingBadge
+  kind: 'switch' | 'number' | 'select'
+  min?: number
+  max?: number
+  step?: number
+  options?: string[]
+  childOf?: keyof SettingsState
+  disabledByDeepResearch?: boolean
+}
+
+export const SETTING_ROWS: SettingRow[] = [
+  {
+    key: 'webSearch',
+    group: 'tools',
+    labelKey: 'settings.webSearch',
+    tooltipKey: 'settings.webSearchTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'maxSearches',
+    group: 'tools',
+    labelKey: 'settings.maxSearches',
+    tooltipKey: 'settings.maxSearchesTip',
+    kind: 'number',
+    min: 1,
+    max: 20,
+    step: 1,
+    childOf: 'webSearch',
+    disabledByDeepResearch: true,
+  },
+  {
+    key: 'pageRead',
+    group: 'tools',
+    labelKey: 'settings.pageRead',
+    tooltipKey: 'settings.pageReadTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'carryHistory',
+    group: 'tools',
+    labelKey: 'settings.carryHistory',
+    tooltipKey: 'settings.carryHistoryTip',
+    kind: 'switch',
+  },
+  {
+    key: 'recentTurns',
+    group: 'tools',
+    labelKey: 'settings.recentTurns',
+    tooltipKey: 'settings.recentTurnsTip',
+    kind: 'select',
+    options: ['auto', '5', '10', '20', '30', '50'],
+    childOf: 'carryHistory',
+  },
+  {
+    key: 'historyRecall',
+    group: 'tools',
+    labelKey: 'settings.historyRecall',
+    tooltipKey: 'settings.historyRecallTip',
+    badge: 'free',
+    kind: 'switch',
+  },
+  {
+    key: 'longTermMemory',
+    group: 'tools',
+    labelKey: 'settings.longTermMemory',
+    tooltipKey: 'settings.longTermMemoryTip',
+    badge: 'free',
+    kind: 'switch',
+  },
+  {
+    key: 'autoRecall',
+    group: 'tools',
+    labelKey: 'settings.autoRecall',
+    tooltipKey: 'settings.autoRecallTip',
+    badge: 'free',
+    kind: 'switch',
+  },
+  {
+    key: 'crossChatRecall',
+    group: 'tools',
+    labelKey: 'settings.crossChatRecall',
+    tooltipKey: 'settings.crossChatRecallTip',
+    kind: 'switch',
+  },
+  {
+    key: 'memoryTidy',
+    group: 'tools',
+    labelKey: 'settings.memoryTidy',
+    tooltipKey: 'settings.memoryTidyTip',
+    badge: 'free',
+    kind: 'switch',
+  },
+  {
+    key: 'contextOptimize',
+    group: 'tools',
+    labelKey: 'settings.contextOptimize',
+    tooltipKey: 'settings.contextOptimizeTip',
+    badge: 'free',
+    kind: 'switch',
+  },
+  {
+    key: 'docThreshold',
+    group: 'tools',
+    labelKey: 'settings.docThreshold',
+    tooltipKey: 'settings.docThresholdTip',
+    kind: 'number',
+    min: 10_000,
+    max: 1_000_000,
+    step: 10_000,
+    childOf: 'contextOptimize',
+  },
+  {
+    key: 'toolThreshold',
+    group: 'tools',
+    labelKey: 'settings.toolThreshold',
+    tooltipKey: 'settings.toolThresholdTip',
+    kind: 'number',
+    min: 10_000,
+    max: 1_000_000,
+    step: 10_000,
+    childOf: 'contextOptimize',
+  },
+  {
+    key: 'docSummary',
+    group: 'tools',
+    labelKey: 'settings.docSummary',
+    tooltipKey: 'settings.docSummaryTip',
+    badge: 'billed',
+    kind: 'switch',
+  },
+  {
+    key: 'deepResearch',
+    group: 'tools',
+    labelKey: 'settings.deepResearch',
+    tooltipKey: 'settings.deepResearchTip',
+    badge: 'high',
+    kind: 'switch',
+  },
+  {
+    key: 'imageGen',
+    group: 'generation',
+    labelKey: 'settings.imageGen',
+    tooltipKey: 'settings.imageGenTip',
+    badge: 'billed',
+    kind: 'switch',
+  },
+  {
+    key: 'imageGenMax',
+    group: 'generation',
+    labelKey: 'settings.imageGenMax',
+    tooltipKey: 'settings.imageGenMaxTip',
+    kind: 'number',
+    min: 1,
+    max: 100,
+    step: 1,
+    childOf: 'imageGen',
+  },
+  {
+    key: 'videoGen',
+    group: 'generation',
+    labelKey: 'settings.videoGen',
+    tooltipKey: 'settings.videoGenTip',
+    badge: 'billed',
+    kind: 'switch',
+  },
+  {
+    key: 'videoGenMax',
+    group: 'generation',
+    labelKey: 'settings.videoGenMax',
+    tooltipKey: 'settings.videoGenMaxTip',
+    kind: 'number',
+    min: 1,
+    max: 30,
+    step: 1,
+    childOf: 'videoGen',
+  },
+  {
+    key: 'audioGen',
+    group: 'generation',
+    labelKey: 'settings.audioGen',
+    tooltipKey: 'settings.audioGenTip',
+    badge: 'billed',
+    kind: 'switch',
+  },
+  {
+    key: 'audioGenMax',
+    group: 'generation',
+    labelKey: 'settings.audioGenMax',
+    tooltipKey: 'settings.audioGenMaxTip',
+    kind: 'number',
+    min: 1,
+    max: 30,
+    step: 1,
+    childOf: 'audioGen',
+  },
+  {
+    key: 'docGen',
+    group: 'generation',
+    labelKey: 'settings.docGen',
+    tooltipKey: 'settings.docGenTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'mediaProcess',
+    group: 'generation',
+    labelKey: 'settings.mediaProcess',
+    tooltipKey: 'settings.mediaProcessTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'mindmap',
+    group: 'generation',
+    labelKey: 'settings.mindmap',
+    tooltipKey: 'settings.mindmapTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'chart',
+    group: 'generation',
+    labelKey: 'settings.chart',
+    tooltipKey: 'settings.chartTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'webGen',
+    group: 'generation',
+    labelKey: 'settings.webGen',
+    tooltipKey: 'settings.webGenTip',
+    badge: 'limited',
+    kind: 'switch',
+  },
+  {
+    key: 'maxToolLoops',
+    group: 'limits',
+    labelKey: 'settings.maxToolLoops',
+    tooltipKey: 'settings.maxToolLoopsTip',
+    kind: 'number',
+    min: 1,
+    max: 100,
+    step: 1,
+    disabledByDeepResearch: true,
+  },
+  {
+    key: 'maxSubmitTokens',
+    group: 'limits',
+    labelKey: 'settings.maxSubmitTokens',
+    tooltipKey: 'settings.maxSubmitTokensTip',
+    kind: 'number',
+    min: 10_000,
+    max: 1_000_000,
+    step: 10_000,
+  },
+  {
+    key: 'taskBudget',
+    group: 'limits',
+    labelKey: 'settings.taskBudget',
+    tooltipKey: 'settings.taskBudgetTip',
+    kind: 'number',
+    min: 10_000,
+    max: 2_000_000,
+    step: 10_000,
+  },
+]
+
+export interface SettingEffect {
+  key: keyof SettingsState
+  event: string
+  observable: string
+}
+
+/** Every switch has a visible simulated consequence, not just a stored boolean. */
+export const SETTING_EFFECTS: SettingEffect[] = [
+  {
+    key: 'webSearch',
+    event: 'chat.search',
+    observable: '搜索卡片数量、引用角标',
+  },
+  { key: 'pageRead', event: 'chat.read', observable: '深读页面卡片与正文摘要' },
+  {
+    key: 'carryHistory',
+    event: 'chat.history',
+    observable: '上下文携带轮数徽标',
+  },
+  {
+    key: 'historyRecall',
+    event: 'chat.recall',
+    observable: '历史回忆命中卡片',
+  },
+  { key: 'longTermMemory', event: 'chat.memory', observable: '记忆命中卡片' },
+  { key: 'autoRecall', event: 'chat.autoRecall', observable: '语义检索提示' },
+  {
+    key: 'crossChatRecall',
+    event: 'chat.crossChat',
+    observable: '跨对话来源引用',
+  },
+  { key: 'memoryTidy', event: 'memory.tidy', observable: '整理记录提示与撤销' },
+  {
+    key: 'contextOptimize',
+    event: 'chat.context',
+    observable: '外部记忆切块统计',
+  },
+  { key: 'docSummary', event: 'chat.summary', observable: '大文档摘要卡片' },
+  {
+    key: 'deepResearch',
+    event: 'chat.research',
+    observable: '研究计划与引用数',
+  },
+  { key: 'imageGen', event: 'artifact.image', observable: '聊天内出图卡片' },
+  { key: 'videoGen', event: 'artifact.video', observable: '聊天内视频卡片' },
+  { key: 'audioGen', event: 'artifact.audio', observable: '聊天内音频卡片' },
+  { key: 'docGen', event: 'artifact.doc', observable: 'Office 文件卡片与下载' },
+  {
+    key: 'mediaProcess',
+    event: 'artifact.media',
+    observable: '处理前后媒体卡片',
+  },
+  {
+    key: 'mindmap',
+    event: 'artifact.mindmap',
+    observable: '可折叠思维导图卡片',
+  },
+  { key: 'chart', event: 'artifact.chart', observable: '可切换图表卡片' },
+  { key: 'webGen', event: 'artifact.web', observable: '网页运行与停止预览' },
+]

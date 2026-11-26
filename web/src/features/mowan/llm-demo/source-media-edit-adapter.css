@@ -1,0 +1,101 @@
+/* Source theme declarations from imageEdit--UB4OgoS.css; host selectors adapted, native geometry bridges retained. */
+.source-media-edit-root {
+  --ie-bg: #0b0d12;
+  --ie-panel: #12151c;
+  --ie-panel-2: #171b24;
+  --ie-panel-3: #1e2330;
+  --ie-border: #232836;
+  --ie-border-strong: #2f3647;
+  --ie-text-1: rgba(240, 244, 255, .94);
+  --ie-text-2: rgba(240, 244, 255, .66);
+  --ie-text-3: rgba(240, 244, 255, .4);
+  --ie-accent: #4c7dff;
+  --ie-accent-2: #8b5cf6;
+  --ie-accent-soft: rgba(76, 125, 255, .14);
+  --ie-accent-border: rgba(110, 140, 255, .55);
+  --ie-grad: linear-gradient(90deg, #4c7dff 0%, #8b5cf6 100%);
+  --ie-on-accent: #ffffff;
+  --ie-danger: #f87171;
+  --ie-success: #34d399;
+  --ie-checker-a: #1a1e28;
+  --ie-checker-b: #141821;
+  --ie-stage: #0e1016;
+  --ie-shadow: 0 16px 40px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .35);
+  --ie-glow: radial-gradient(60% 50% at 50% 0%, rgba(76, 125, 255, .16), transparent 70%), radial-gradient(40% 40% at 80% 20%, rgba(139, 92, 246, .12), transparent 70%);
+  --ie-scroll: rgba(255, 255, 255, .14);
+  --ie-scroll-hover: rgba(255, 255, 255, .26);
+  --ie-r: 12px;
+  --ie-r-sm: 8px;
+  --ie-ease: cubic-bezier(.22, .61, .36, 1);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex: 1;
+}
+/* Native DOM/SVG replaces Source's Canvas overlay, using the same displayed image bounds for normalized geometry. */
+.source-media-edit-root .media-edit-world {
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+}
+.source-media-edit-root .media-edit-selection,
+.source-media-edit-root .media-edit-mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.source-media-edit-root .media-edit-mask { pointer-events: none; }
+.source-media-edit-root .media-edit-rect {
+  position: absolute;
+  border: 1px dashed white;
+  outline: 1px solid black;
+  pointer-events: none;
+}
+/* Source supplies its brush cursor via Canvas; the native overlay keeps an accessible visible crosshair. */
+.source-media-edit-root .ie-stage.tool-brush { cursor: crosshair; }
+.source-media-edit-root .media-edit-prompt.docked {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: auto;
+  flex-shrink: 0;
+}
+.source-media-edit-root .media-edit-preview-note { position: absolute; inset: auto 0 0; text-align: center; pointer-events: none; }
+.source-media-edit-root .media-edit-region-geometry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.source-media-edit-root .media-edit-region-geometry label { min-width: 0; }
+.source-media-edit-root .media-edit-region-geometry input { width: 100%; }
+/* Comparison uses independent source/sample media; contain both without claiming pixel-identical processed frames. */
+.source-media-edit-root .media-edit-compare-frame { position: relative; width: 100%; height: 100%; }
+.source-media-edit-root .ve-cmp-bar [data-slot=slider] { flex: 1; }
+.source-media-edit-root .ie-bubble-row label { min-width: 0; flex: 1; }
+.source-media-edit-root .ie-bubble-row input { width: 100%; }
+.source-media-edit-root .ie-root a.ie-btn,
+.source-media-edit-root a.ie-btn { display: inline-flex; align-items: center; justify-content: center; }
+.source-media-edit-root .ve-empty { margin: auto; }
+
+[data-theme=light] .source-media-edit-root,
+.source-media-edit-root[data-theme=light] {
+  --ie-bg: #f3f5fa;
+  --ie-panel: #ffffff;
+  --ie-panel-2: #f6f8fc;
+  --ie-panel-3: #eceff6;
+  --ie-border: #e1e5ee;
+  --ie-border-strong: #cfd5e2;
+  --ie-text-1: rgba(10, 14, 26, .94);
+  --ie-text-2: rgba(10, 14, 26, .86);
+  --ie-text-3: rgba(10, 14, 26, .58);
+  --ie-accent: #3b6cf2;
+  --ie-accent-2: #7c4ddf;
+  --ie-accent-soft: rgba(59, 108, 242, .1);
+  --ie-accent-border: rgba(59, 108, 242, .5);
+  --ie-grad: linear-gradient(90deg, #3b6cf2 0%, #7c4ddf 100%);
+  --ie-checker-a: #e7eaf1;
+  --ie-checker-b: #f5f6fa;
+  --ie-stage: #e9ecf3;
+  --ie-shadow: 0 14px 36px rgba(20, 30, 60, .12), 0 2px 8px rgba(20, 30, 60, .06);
+  --ie-glow: radial-gradient(60% 50% at 50% 0%, rgba(59, 108, 242, .1), transparent 70%), radial-gradient(40% 40% at 80% 20%, rgba(124, 77, 223, .08), transparent 70%);
+  --ie-scroll: rgba(0, 0, 0, .16);
+  --ie-scroll-hover: rgba(0, 0, 0, .3);
+}

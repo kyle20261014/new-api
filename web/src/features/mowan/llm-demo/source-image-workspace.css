@@ -1,0 +1,214 @@
+/* Host-shell constraints and native React control adapters only. Source owns geometry. */
+.source-image-workspace.sts2-yemian {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  --s2-accent: rgb(var(--s2-accent-rgb));
+  --s2-accent-soft: rgba(var(--s2-accent-rgb), 0.1);
+  --s2-accent-border: rgba(var(--s2-accent-rgb), 0.4);
+  --s2-accent-text: rgb(var(--s2-accent-rgb));
+}
+.source-image-workspace *,
+.source-image-settings * {
+  box-sizing: border-box;
+}
+.source-image-workspace :is(button, a, input, textarea, summary):focus-visible,
+.source-image-settings :is(button, input, select):focus-visible {
+  outline: 2px solid var(--s2-accent);
+  outline-offset: 3px;
+}
+.source-image-start.qsy-moban-rongqi {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.source-image-workspace
+  :is(
+    .initial-upload,
+    .image-preview,
+    .unified-upload-component,
+    .sts2-tubiao-btn,
+    .config-btn,
+    .send-button,
+    .sts2-shuru-fasong,
+    .sts2-shuru-fujian
+  ) {
+  padding: 0;
+}
+.source-image-workspace .sts2-rukou-chip small {
+  font-size: var(--s2-fs-xs);
+  opacity: 0.7;
+}
+.source-image-workspace .sts2-rukou-shuru {
+  min-width: 0;
+  box-shadow: none;
+}
+.source-image-workspace [role='alert'] {
+  color: var(--s2-danger);
+  overflow-wrap: anywhere;
+}
+.source-image-workspace > .sts2-gongzuo {
+  flex: 1;
+  min-height: 0;
+}
+.source-image-workspace .sts2-gongzuo-shen,
+.source-image-workspace .sts2-duihualiu {
+  min-height: 0;
+}
+.source-image-workspace .sts2-yonghu-wen,
+.source-image-preserve {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-image-workspace .sts2-huabu-shen {
+  overflow: auto;
+}
+.source-image-workspace .sts2-huabu-tabs {
+  max-width: 100%;
+}
+.source-image-workspace .sts2-huabu-tab {
+  flex: none;
+}
+.source-image-workspace .sts2-jueseka-zhuguan-shen p {
+  margin-bottom: var(--s2-sp-3);
+  overflow-wrap: anywhere;
+}
+.source-image-switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2-sp-2);
+}
+.source-image-reference-list,
+.source-image-upload-controls,
+.source-image-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2-sp-2);
+}
+.source-image-reference {
+  position: relative;
+  width: 5rem;
+  height: 5rem;
+  border: 1px solid var(--s2-border);
+  border-radius: var(--s2-r-md);
+  overflow: hidden;
+}
+.source-image-reference-preview {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+.source-image-reference img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.source-image-remove {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  background: var(--s2-surface-3);
+}
+.source-image-run-parameters summary {
+  cursor: pointer;
+  color: var(--s2-text-2);
+  padding: var(--s2-sp-2);
+}
+.source-image-run-parameters .sts2-rukou-hang {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.source-image-results figure {
+  overflow: hidden;
+  margin: 0;
+}
+.source-image-result-preview {
+  display: flex;
+  width: 100%;
+  height: auto;
+  padding: 0;
+}
+.source-image-result-preview img {
+  width: 100%;
+  height: auto;
+  max-height: 24rem;
+  object-fit: contain;
+}
+.source-image-results figcaption {
+  padding: var(--s2-sp-2);
+  font-size: var(--s2-fs-xs);
+  background: var(--s2-surface-1);
+  color: var(--s2-text-2);
+}
+.source-image-result-actions {
+  justify-content: space-between;
+}
+.source-image-image-error {
+  min-height: 8rem;
+  padding: var(--s2-sp-4);
+}
+.source-image-workspace .sts2-wa-ka header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2-sp-2);
+}
+.source-image-settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2-sp-4);
+  min-width: 0;
+}
+.source-image-settings-grid > label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2-sp-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.source-image-settings-grid fieldset {
+  min-width: 0;
+}
+.source-image-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2-sp-2);
+  max-height: 16rem;
+  overflow: auto;
+  padding-top: var(--s2-sp-2);
+}
+.source-image-model-list [aria-pressed='true'] {
+  border-color: var(--s2-accent-border);
+  color: var(--s2-accent-text);
+}
+.source-image-history-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2-sp-2);
+}
+.source-image-history-select {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+.source-image-history-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-image-history-select small {
+  flex: none;
+}
+.source-image-preview-dialog img {
+  max-width: 100%;
+  max-height: 75dvh;
+  object-fit: contain;
+  margin: auto;
+}

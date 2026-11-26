@@ -1,0 +1,61 @@
+/* Host integration only; the nine Source stylesheets remain untouched. */
+.source-desktop-workspace {
+  min-height: 0;
+  flex: 1;
+}
+.source-desktop-workspace > .content-wrapper {
+  min-height: 0;
+  overflow: auto;
+}
+.source-desktop-workspace .ability-card {
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+  border: 0;
+}
+.source-desktop-workspace .cta-btn,
+.source-desktop-workspace .cta-btn-secondary,
+.source-desktop-workspace .xz-chip {
+  height: auto;
+  white-space: normal;
+}
+.source-desktop-workspace .cta-btn:disabled {
+  opacity: 1;
+}
+.source-desktop-workspace button:focus-visible {
+  outline: 2px solid var(--text-primary, #e2e8f0);
+  outline-offset: 4px;
+}
+.source-desktop-workspace .desktop-local-notice {
+  max-width: 52rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  margin: 0.75rem auto 0;
+  color: var(--text-secondary, #afbecd);
+  text-align: center;
+}
+.source-desktop-workspace .desktop-local-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.source-desktop-workspace .desktop-local-actions button {
+  height: auto;
+  font-size: 0.75rem;
+  white-space: normal;
+  color: var(--text-secondary, #afbecd);
+}
+.desktop-source-url {
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .source-desktop-workspace *,
+  .source-desktop-workspace *::before,
+  .source-desktop-workspace *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

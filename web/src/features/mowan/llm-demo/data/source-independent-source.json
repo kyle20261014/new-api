@@ -1,0 +1,533 @@
+{
+  "duomoxing": {
+    "scopes": {
+      "MoXingXuanZe": "data-v-e1d7eebe",
+      "ZongJieQu": "data-v-23fca381",
+      "DuiHuaItem": "data-v-0a63ca35",
+      "XinDuiHua": "data-v-cf3026ac",
+      "Chat_Duo": "data-v-9cf5a2d2"
+    },
+    "limits": {
+      "answerModelsMin": 2,
+      "answerModelsMax": 5,
+      "upload": "依赖attachmentConfig，不能宣称固定9张"
+    },
+    "defaults": {
+      "fallbackAnswerModels": "列表前3，列表不足时满足min2；系统推荐/已存选择优先",
+      "summaryModel": null
+    },
+    "options": {},
+    "family": "多模型并行回答+可选综合总结，Chat_Duo独立模板"
+  },
+  "dianshangshipin": {
+    "scopes": {
+      "JieDianMianBan": "data-v-1345d504",
+      "TanChuang_PeiZhi": "data-v-6d85ae42",
+      "dianshangshipin": "data-v-e277cd91",
+      "ShuRuQu": "data-v-417c2dd3"
+    },
+    "limits": {
+      "images": 9,
+      "documents": 0,
+      "totalFiles": 9,
+      "textLength": 5000,
+      "note": "来自父级调用+ShuRuQu默认；真实单文件MB由上传组件/API配置"
+    },
+    "defaults": {
+      "规划视频上限": 10,
+      "提示词语言": "中文",
+      "横竖屏": "横屏",
+      "渠道分组策略": "综合最优"
+    },
+    "options": {},
+    "family": "旧电商视频，节点式独立模板（不是ShiPinS2）"
+  },
+  "wuxianhuabu1": {
+    "scopes": {
+      "TanChuang_ChuangJian": "data-v-81f34043",
+      "TanChuang_PeiZhi": "data-v-5f9383c3",
+      "JieDian_WenBenShuRu": "data-v-c88326f6",
+      "JieDian_TuPianShangChuan": "data-v-e664ef6e",
+      "JieDian_ShiPinShuRu": "data-v-da484526",
+      "JieDian_YinPinShuRu": "data-v-514e4fbd",
+      "JieDian_HeCheng": "data-v-ab0ae541",
+      "HuaBu": "data-v-3b0aeb2a"
+    },
+    "limits": {
+      "nameMaxLength": 100,
+      "templatesPageSize": 20,
+      "upload": "各节点分别限制；没有统一可静态确证的9图上限"
+    },
+    "defaults": {
+      "creationType": "blank",
+      "name": "本地时间 YYYY-MM-DD HH:mm",
+      "templateId": null
+    },
+    "options": {},
+    "family": "新版画布，内置HuaBu + VueFlow节点/连线"
+  },
+  "wuxianhuabu": {
+    "scopes": {
+      "RenWuGuanLi": "data-v-d09dfda8",
+      "ChuangJianHuaBu": "data-v-12a35f85",
+      "TanChuang_PeiZhi": "data-v-9ebd5583",
+      "wuxianhuabu": "data-v-8319af76"
+    },
+    "limits": {
+      "zoomStep": "finite round clamp1..50, invalid5",
+      "fontSizes": [
+        10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48
+      ]
+    },
+    "defaults": {
+      "节点吸附网格": false,
+      "缩放需要Ctrl": true,
+      "双击空白适应": true,
+      "展示技巧提示": true,
+      "滚轮缩放比例": 5,
+      "基准字体": 14,
+      "滚轮平移画布": false,
+      "空格拖动画布": false,
+      "blankName": "未命名画布locale值"
+    },
+    "options": {},
+    "family": "旧/另一版画布入口，目录+模板/广场创建；非PPT"
+  },
+  "gushizhuanshipin": {
+    "scopes": {
+      "SheZhiTanChuang": "data-v-4ae8cdca",
+      "ShiChangXuanZe": "data-v-bbea8061",
+      "GongJuTiao": "data-v-30800379",
+      "ShuRuKuang": "data-v-405a154f",
+      "QiShiYe": "data-v-7cb99f9c",
+      "BuZhouTiao": "data-v-1b51ac5d",
+      "JuBenJinDu": "data-v-8739fe52",
+      "FenJingKa": "data-v-20b4f9c5",
+      "ChangJingZu": "data-v-f8ba2503",
+      "JuBenLiShiTanChuang": "data-v-69073464",
+      "JuBenYe": "data-v-ca5c6e39",
+      "JueSeKa": "data-v-455eaddc",
+      "ChuangJianXingXiang": "data-v-b2414f94",
+      "XingXiangKuTanChuang": "data-v-92259eee",
+      "XingXiangLiShiTanChuang": "data-v-8f2da09e",
+      "ChuangJianJueSeTanChuang": "data-v-cc614cb4",
+      "SheDingKa": "data-v-81b5383a",
+      "SheDingBianJiTanChuang": "data-v-69aab05e",
+      "SheDingWangGe": "data-v-1c3e3cae",
+      "JueSeYe": "data-v-db9da416",
+      "DuanLuoLieBiao": "data-v-2a31176b",
+      "AIGaiTuMianBan": "data-v-68d86fbb",
+      "HuaMianYuLan": "data-v-1ca2ad12",
+      "ShengYinSheZhi": "data-v-c47e59a8",
+      "HuaMianTiShiCiShuRu": "data-v-f7c6e629",
+      "LiShiTuPian": "data-v-aeb33d44",
+      "LiShiDongTai": "data-v-2fea6848",
+      "ChuJingJueSeTanChuang": "data-v-6208768c",
+      "SheDingBangDing": "data-v-508db26c",
+      "JingTouXuanZe": "data-v-a8f94b4c",
+      "TiShiCiJiaoChengTanChuang": "data-v-78010583",
+      "HuaMianSheZhi": "data-v-af04f013",
+      "DuanLuoBianJi": "data-v-0c87248d",
+      "ZhuanDongTaiTanChuang": "data-v-7278d9a1",
+      "PiLiangZhuanDongTaiTanChuang": "data-v-fc073cb7",
+      "XiaYiBuTanChuang": "data-v-5e415954",
+      "ShengTuYe": "data-v-e8133a1c",
+      "YuLanBoFangQi": "data-v-440865c8",
+      "ZiMuSheZhi": "data-v-b7d0150a",
+      "PeiYinZhunBei": "data-v-9aa925db",
+      "ChengPianKa": "data-v-f22f7310",
+      "BeiJingYinYueTanChuang": "data-v-6e2db772",
+      "ShengChengShiPinTanChuang": "data-v-60022118",
+      "BianJiYe": "data-v-f54db162"
+    },
+    "limits": {
+      "storyCodepointMax": 20000,
+      "customStoryboardMin": 1
+    },
+    "defaults": {
+      "durationModeComponent": "智能",
+      "customStoryboardCountComponent": 0,
+      "otherDefaults": "由useXiangMu/启动API状态注入，未擅填"
+    },
+    "options": {},
+    "family": "故事转视频专用QiShiYe+五编辑页签"
+  },
+  "yinyuemv": {
+    "scopes": {
+      "YinYueMV": "data-v-d92dd83c",
+      "HeroZhuTu": "data-v-138dabe3",
+      "NengLiKa": "data-v-8736934f",
+      "ZuoPinKa": "data-v-a49fdd59",
+      "JingTouKa": "data-v-de44a62b",
+      "GeShouXuanZe": "data-v-0b37a132",
+      "XinJianTanChuang": "data-v-ec736a11",
+      "ShouYe": "data-v-65c07361",
+      "ShengJingKa": "data-v-4d5f6c13",
+      "ShiJianZhou": "data-v-ee8378c2",
+      "ChengPianMianBan": "data-v-c4f9ee91",
+      "BianJiYe": "data-v-71e559de"
+    },
+    "limits": {
+      "audioExtensions": ["mp3", "wav"],
+      "audioDefaultMiB": 50,
+      "audioMaxOverride": "getUploadLimits 音频，可由API覆盖",
+      "audioDurationSeconds": "15..600（0=metadata未识别，代码不直接拒绝）",
+      "lyricMax": 6000,
+      "supplementMax": 3000
+    },
+    "defaults": {
+      "audioSource": "shang=本地上传",
+      "画面比例": "16:9",
+      "节奏": "适中",
+      "唱段数量偏好": "适中"
+    },
+    "options": {
+      "ratio": ["16:9", "9:16", "1:1"],
+      "rhythm": ["舒缓", "适中", "快切"],
+      "singing": ["少量", "适中", "较多"],
+      "styles": ["dianYing", "niHong", "riXi", "guoFeng", "jiaoPian", "dongHua"]
+    },
+    "family": "音乐MV独立首页/新建弹窗/镜头时间轴编辑"
+  },
+  "baokuanfuke": {
+    "scopes": {
+      "TiHuanBianJi": "data-v-038b1083",
+      "QuJianXuanZe": "data-v-d04512a5",
+      "YinPinXuanZe": "data-v-49d181e2",
+      "XinJianTanChuang": "data-v-d63aec6e",
+      "ShouYe": "data-v-a13e4c96",
+      "BianJiYe": "data-v-6e46c354"
+    },
+    "limits": {
+      "requirementsLength": 1000,
+      "video": "静态UI文案不限大小；代码分片上传，不能写成已确证后端无限制",
+      "replacementAudio": "mp3/wav/m4a/aac/flac/ogg；克隆另有音色依赖"
+    },
+    "defaults": {
+      "audioMode": "原声",
+      "ratio": "空串=跟随原视频",
+      "originalHasSubtitles": false,
+      "rangeStart": 0,
+      "rangeEnd": "读取视频时长"
+    },
+    "options": {
+      "ratio": ["9:16", "16:9", "1:1", "3:4", "4:3"],
+      "audio": ["原声", "替换", "静音", "克隆"],
+      "resolution": ["480p", "720p", "1080p"]
+    },
+    "family": "爆款复刻，参考视频+区间+替换设定+音频专用模板"
+  },
+  "shuziren": {
+    "scopes": {
+      "XinJianZuoPinTanChuang": "data-v-34a8ee8d",
+      "ShouYe": "data-v-34a96efe",
+      "FenDuanKa": "data-v-bc5d1b38",
+      "BianJiYe": "data-v-57f167e5",
+      "XingXiangXinJianTanChuang": "data-v-86aecf50",
+      "ShuZiRenTanChuang": "data-v-764d0d68"
+    },
+    "limits": {
+      "aiBriefMax": 2000,
+      "segmentsMax": 20,
+      "segmentCharsMax": 300,
+      "manualTotalMax": 6000,
+      "workTitleMax": 50,
+      "avatarNameMax": 30,
+      "portraitUploadMiB": 20,
+      "speedRange": [0.5, 2, 0.05],
+      "productImageCaps": "Fr/Ir本地常量调用在原entry，未在此无依据填写"
+    },
+    "defaults": {
+      "类型": "口播",
+      "比例": "9:16",
+      "scriptMode": "ai",
+      "期望时长": 30,
+      "语速": 1,
+      "shapeType": "虚拟（可用性可能覆盖）"
+    },
+    "options": {
+      "type": ["口播", "带货", "创意"],
+      "ratio": ["9:16", "16:9", "1:1"],
+      "durationSeconds": [15, 30, 60, 90, 120]
+    },
+    "family": "数字人库+新建作品双阶段+分段编辑"
+  },
+  "dianshangshipins2": {
+    "scopes": {
+      "JingTouBiaoGe": "data-v-80e6c0ac",
+      "CanKaoTuGongZuoTai": "data-v-a1123f65",
+      "HuaBu": "data-v-f7238d5c",
+      "SheZhi": "data-v-5398071e",
+      "ShiPinS2": "data-v-6af7557e",
+      "QiShiYe": "data-v-d0e24d39"
+    },
+    "limits": {
+      "images": 9,
+      "customFieldMax": 30,
+      "combinedStyleTendencyMax": 99
+    },
+    "defaults": {
+      "横竖屏": "竖屏",
+      "画面风格": "不限",
+      "内容侧重": "不限",
+      "提示词语言": "自适应",
+      "默认条数": 10,
+      "分辨率上限": "",
+      "时长上限": 0,
+      "渠道分组策略": "综合最优",
+      "联网搜索": true,
+      "网页拓印": true
+    },
+    "options": {
+      "direction": ["竖屏", "横屏"],
+      "style": [
+        "不限",
+        "简洁干净",
+        "高级质感",
+        "生活种草",
+        "促销热卖",
+        "科技酷炫",
+        "自定义"
+      ],
+      "focus": [
+        "不限",
+        "卖点展示",
+        "使用场景",
+        "开箱体验",
+        "细节质感",
+        "对比测评",
+        "自定义"
+      ]
+    },
+    "family": "ShiPinS2通用视频协作台+电商QiShiYe真实独立表单"
+  },
+  "shangpintugongfang": {
+    "scopes": {
+      "GongJuLie": "data-v-f5810d21",
+      "ShengChengLan": "data-v-7e685fd8",
+      "GongZuoTai": "data-v-fba3047d",
+      "PiLiangShiTu": "data-v-eb32be24",
+      "JianCeBaoGao": "data-v-7abd024f",
+      "HeGuiShiTu": "data-v-e66da8f4"
+    },
+    "limits": {
+      "promptMax": 1000,
+      "upload": "图片MIME，具体MB需依赖通用上传配置；不杜撰"
+    },
+    "defaults": {
+      "tool": "scene（localStorage可覆盖）",
+      "templateId": 0,
+      "prompt": "",
+      "ratio": "由模型/模板选项决定",
+      "count": 1,
+      "batchCount": 2,
+      "modelId": 0,
+      "persona": "woman_20s",
+      "channel": null
+    },
+    "options": {
+      "tool": ["scene", "whitebg", "model", "resize", "enhance"],
+      "personas": [
+        "woman_20s",
+        "woman_30s",
+        "man_20s",
+        "man_30s",
+        "mature",
+        "hands"
+      ],
+      "count": [1, 2, 3, 4],
+      "platform": [
+        "taotian",
+        "jd",
+        "pdd",
+        "douyin",
+        "xiaohongshu",
+        "amazon",
+        "shopify",
+        "tiktok"
+      ],
+      "templateStyle": [
+        "studio",
+        "lifestyle",
+        "nature",
+        "seasonal",
+        "luxury",
+        "ugc",
+        "mine"
+      ]
+    },
+    "family": "商品图工坊：工作台/批量/合规三视图+5工具"
+  },
+  "imageedit": {
+    "scopes": {
+      "UploadZone": "data-v-2d392d11",
+      "StartView": "data-v-4f9e6dd5",
+      "ToolBar": "data-v-850f3740",
+      "PromptBubble": "data-v-fb8eec06",
+      "FunctionBar": "data-v-d9364a66",
+      "LayerPanel": "data-v-0f65abcf",
+      "ResultPanel": "data-v-4cd936a3",
+      "EditorView": "data-v-c78e6a01"
+    },
+    "limits": {
+      "imageTypes": ["image/png", "image/jpeg", "image/webp"],
+      "maxMiB": 30,
+      "minWidthHeight": 64,
+      "maxWidthHeight": 8192,
+      "maxPixels": 36000000,
+      "brushRange": [4, 400, 2]
+    },
+    "defaults": {
+      "tool": "rect",
+      "operation": "edit",
+      "count": 2,
+      "feather": 0,
+      "brushSize": 48,
+      "expand": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "repairBackground": true,
+      "upscaleScale": 2
+    },
+    "options": {
+      "operations": ["edit", "remove", "expand", "text", "cutout", "upscale"],
+      "toolKeys": ["V", "M", "L", "B", "W", "C", "H"],
+      "count": [1, 2, 3, 4]
+    },
+    "family": "图像局部编辑器：StartView→EditorView/Stage/LayerPanel/ResultPanel"
+  },
+  "videoerase": {
+    "scopes": {
+      "UploadZone": "data-v-870f1a02",
+      "StartView": "data-v-1ed96ed1",
+      "AreaStage": "data-v-f1ee0786",
+      "Timeline": "data-v-400f0eed",
+      "SidePanel": "data-v-4b1eba69",
+      "EditorView": "data-v-452feebe",
+      "ComparePlayer": "data-v-7d2c653a",
+      "TaskView": "data-v-764f2596"
+    },
+    "limits": {
+      "maxMiB": 200,
+      "durationRejectAboveSeconds": 600.5,
+      "uiMinutes": 10,
+      "rejectShortEdgeAbove": 2160,
+      "areasMax": 10,
+      "timeStepSeconds": 0.1
+    },
+    "defaults": {
+      "newArea": {
+        "start": 0,
+        "end": 0
+      },
+      "meaning": "start=end=0表示整片",
+      "mode": "优先本地保存选择，静态两模式已证"
+    },
+    "options": {
+      "mode": ["watermark", "subtitle"]
+    },
+    "family": "视频去水印/去字幕：StartView→区域/时间轴编辑→TaskView对比"
+  },
+  "dianshang": {
+    "scopes": {
+      "TanChuang_PeiZhi": "data-v-cf3548b2",
+      "JieDianMianBan": "data-v-51c9615f",
+      "dianshang": "data-v-b40941d4",
+      "ShuRuQu": "data-v-417c2dd3"
+    },
+    "limits": {
+      "images": 9,
+      "documents": 0,
+      "files": 9,
+      "textMax": 5000
+    },
+    "defaults": {
+      "planningImageCap": 30,
+      "strategy": "综合最优",
+      "autopilotImagesPerPlan": 2,
+      "autopilotPromptLanguage": "中文"
+    },
+    "options": {},
+    "family": "将下线旧电商生图节点式，复用旧ShuRuQu（不等于ShengTuS2）"
+  },
+  "tongyongyijianshengtu": {
+    "scopes": {
+      "TanChuang_PeiZhi": "data-v-18d5dc76",
+      "JieDianMianBan": "data-v-9adb6102",
+      "tongyongyijianshengtu": "data-v-3d5d9120",
+      "ShuRuQu": "data-v-417c2dd3"
+    },
+    "limits": {
+      "images": 9,
+      "documents": 0,
+      "files": 9,
+      "textMax": 5000
+    },
+    "defaults": {
+      "planningImageCap": 30,
+      "strategy": "综合最优",
+      "autopilotImagesPerPlan": 2,
+      "autopilotPromptLanguage": "中文"
+    },
+    "options": {},
+    "family": "将下线通用生图节点式，旧电商族分叉"
+  },
+  "manju-s2": {
+    "scopes": {
+      "QiShiYe": "data-v-7e9f8901",
+      "TanChuang_XiangMu": "data-v-47987e82",
+      "TanChuang_ZhangJie": "data-v-a73268a1",
+      "XiangMuMianBan": "data-v-d2dacf80",
+      "ShuRuQu": "data-v-76e86758",
+      "TanChuang_YinQing": "data-v-5cb3d003",
+      "TanChuang_PeiZhi": "data-v-a3ebf08a"
+    },
+    "limits": {
+      "referenceImages": 9,
+      "otherUploadCaps": "项目封面/正文参考图各自逻辑，以组件原文为准"
+    },
+    "defaults": {
+      "projectName": "",
+      "projectDescription": "",
+      "styleId": null,
+      "orientation": "横屏",
+      "cover": "",
+      "strategy": "综合最优",
+      "chapterNumber": 1,
+      "engineMode": "常规",
+      "promptLanguage": "自适应"
+    },
+    "options": {},
+    "family": "漫剧S2：项目/章节→意图/剧本/资产/分镜/制作独立节点台"
+  },
+  "zhineng-duozhen": {
+    "scopes": {
+      "QiShiYe": "data-v-d22404b9",
+      "ShiChangXuanZe": "data-v-6f3d7fa2",
+      "ChuangYiFangXiang": "data-v-f35c12d5",
+      "ChuangYiDaGang": "data-v-454788cd",
+      "FenDuanGuiHua": "data-v-e4076ad6",
+      "HuaMianFengGe": "data-v-e18df49b",
+      "ZhuTiShiBie": "data-v-962c9951",
+      "GuanJianZhen": "data-v-828f505d",
+      "ShiPinPianDuan": "data-v-8bb53fc3",
+      "ZhiNengDuoZhen": "data-v-3d5a96c7"
+    },
+    "limits": {
+      "images": 9,
+      "customDurationMin": 10,
+      "customDurationMax": 180
+    },
+    "defaults": {
+      "durationComponentDefault": 60,
+      "modeFallback": "step"
+    },
+    "options": {
+      "presetDuration": [30, 60, 90, 120, 150, 180]
+    },
+    "family": "智能多帧：多参考图→首尾帧→连贯视频节点台"
+  }
+}

@@ -1,0 +1,147 @@
+/* React/Base UI bridge only; original scoped Source layout, media queries and animations stay in source-old-manju-source.css. */
+.old-manju-local .old-manju-project-toggle[data-v-b637662e] {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  gap: 0.5rem;
+  padding: 0;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.old-manju-local .card-info[data-v-b637662e],
+.old-manju-local .card-title[data-v-b637662e],
+.old-manju-local .card-meta[data-v-b637662e] {
+  display: block;
+}
+.old-manju-local .chapter-content[data-v-b637662e] {
+  height: auto;
+  padding: 0;
+  align-items: flex-start;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-align: left;
+}
+.old-manju-local .resource-card[data-v-b637662e],
+.old-manju-local .engine-btn[data-v-b637662e],
+.old-manju-local .cta-btn[data-v-f13a99fc],
+.old-manju-local .fenjing-card.add-card[data-v-3ed462f1] {
+  height: auto;
+  white-space: normal;
+}
+.old-manju-local .engine-btn[data-v-b637662e] {
+  height: 3rem;
+}
+.old-manju-local .old-manju-shot-open[data-v-3ed462f1] {
+  display: block;
+  width: 100%;
+  height: auto;
+  text-align: left;
+  white-space: pre-wrap;
+}
+.old-manju-local .old-manju-results {
+  overflow: auto;
+}
+.old-manju-local .old-manju-material-bar,
+.old-manju-local .old-manju-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.old-manju-local .old-manju-header-actions {
+  margin-left: auto;
+}
+.old-manju-local .old-manju-conversation {
+  margin: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--w-10);
+  border-radius: 0.75rem;
+  white-space: pre-wrap;
+}
+.old-manju-local .old-manju-sample-reply {
+  color: var(--w-50);
+}
+.old-manju-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.old-manju-popup .modal-header {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+.old-manju-popup .header-title {
+  margin: 0;
+}
+.old-manju-popup .modal-content {
+  overflow: auto;
+  min-height: 0;
+}
+.old-manju-popup .modal-footer {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.old-manju-popup .old-manju-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.old-manju-popup .old-manju-cover-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.old-manju-popup .old-manju-cover-choices img {
+  width: 4rem;
+  height: 3rem;
+  object-fit: cover;
+}
+.old-manju-popup .old-manju-cover-choices button {
+  padding: 0.25rem;
+  height: auto;
+}
+.old-manju-popup button[aria-pressed='true'] {
+  outline: 1px solid var(--c-primary);
+  outline-offset: 2px;
+}
+.old-manju-popup video {
+  width: 100%;
+}
+.old-manju-local audio {
+  max-width: 100%;
+}
+.old-manju-popup .form-item {
+  display: block;
+}
+.old-manju-popup .form-label {
+  display: block;
+}
+.old-manju-popup label > textarea {
+  display: block;
+  width: 100%;
+}
+.old-manju-popup.xinzeng-fenjing-modal {
+  width: 40rem;
+  max-width: calc(100% - 2rem);
+}
+.old-manju-popup.xinzeng-fenjing-modal .modal-header,
+.old-manju-popup.xinzeng-fenjing-modal .modal-content,
+.old-manju-popup.xinzeng-fenjing-modal .modal-footer {
+  padding: 1.25rem;
+}
+.old-manju-local button:focus-visible,
+.old-manju-popup button:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
+}
