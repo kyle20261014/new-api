@@ -21,6 +21,7 @@ import type { DynamicRouting, ModelCategory } from './types'
 export function DynamicExclusionsDialog(props: {
   value: DynamicRouting
   tokenId?: number
+  keyName?: string
   groups?: string[]
   onSave: (value: DynamicRouting) => void
   onClose: () => void
@@ -150,7 +151,9 @@ export function DynamicExclusionsDialog(props: {
           >
             <Settings2 className='size-4' />
           </span>
-          {t('Exclusion settings')}
+          {props.keyName
+            ? t('Exclusion settings · {{name}}', { name: props.keyName })
+            : t('Exclusion settings')}
         </span>
       }
       description={
@@ -161,10 +164,10 @@ export function DynamicExclusionsDialog(props: {
         </span>
       }
       contentClassName='h-[min(720px,calc(100dvh-2rem))] gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(1120px,calc(100vw-2rem))] sm:p-0 [&>div:nth-child(2)]:mx-0 [&>div:nth-child(2)]:flex-1 [&>div:nth-child(2)]:overflow-hidden'
-      headerClassName='border-b px-5 py-3.5 pr-14'
+      headerClassName='border-b px-5 py-3 pr-14'
       contentHeight='100%'
       bodyClassName='h-full px-0 py-0'
-      footerClassName='mx-0 mb-0 flex-row flex-wrap items-center gap-2 border-t px-5 py-3 sm:mx-0 sm:mb-0 sm:px-5 sm:py-3'
+      footerClassName='mx-0 mb-0 flex-row flex-wrap items-center gap-2 border-t px-5 py-2.5 sm:mx-0 sm:mb-0 sm:px-5 sm:py-2.5'
       footer={
         <>
           <p
@@ -183,14 +186,14 @@ export function DynamicExclusionsDialog(props: {
           <Button
             type='button'
             variant='outline'
-            className='rounded-full px-4'
+            className='h-8 rounded-full px-4 text-xs'
             onClick={props.onClose}
           >
             {t('Cancel')}
           </Button>
           <Button
             type='button'
-            className='rounded-full px-5'
+            className='h-8 rounded-full bg-sky-500 px-5 text-xs text-white hover:bg-sky-600 dark:bg-sky-500 dark:hover:bg-sky-400'
             disabled={!routingIsValid(draft)}
             onClick={() => props.onSave(draft)}
           >
@@ -227,12 +230,12 @@ export function DynamicExclusionsDialog(props: {
             setPage(1)
           }}
         />
-        <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_272px] lg:overflow-hidden'>
+        <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:grid md:grid-cols-[minmax(0,1fr)_248px] md:overflow-hidden lg:grid-cols-[minmax(0,1fr)_268px]'>
           <section
-            className='min-h-0 min-w-0 shrink-0 space-y-3 p-4 lg:overflow-y-auto'
+            className='min-h-0 min-w-0 shrink-0 space-y-2.5 px-5 py-3 md:overflow-y-auto'
             aria-label={t('Routing candidates')}
           >
-            <div className='flex flex-wrap items-start justify-between gap-2'>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
               <div className='min-w-0'>
                 <h3 className='text-sm font-semibold break-all'>
                   {activeModelMeta?.display_name || model || t('All models')}
@@ -254,7 +257,7 @@ export function DynamicExclusionsDialog(props: {
                   type='button'
                   size='sm'
                   variant='outline'
-                  className='h-8 rounded-full px-3 text-xs'
+                  className='h-7 rounded-full px-3 text-xs'
                   disabled={!items.length || query.isFetching}
                   onClick={() => updatePairs(items, true)}
                 >
@@ -264,7 +267,7 @@ export function DynamicExclusionsDialog(props: {
                   type='button'
                   size='sm'
                   variant='outline'
-                  className='h-8 rounded-full px-3 text-xs'
+                  className='h-7 rounded-full px-3 text-xs'
                   disabled={!items.length || query.isFetching}
                   onClick={() =>
                     updatePairs(
@@ -277,28 +280,25 @@ export function DynamicExclusionsDialog(props: {
                 >
                   {t('Exclude this page')}
                 </Button>
-                {model && (
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    className='h-8 rounded-full px-3 text-xs'
-                    disabled={
-                      !draft.excluded_models?.includes(model) &&
-                      !draft.excluded_model_groups?.[model]?.length
-                    }
-                    onClick={() => restoreModel(model)}
-                  >
-                    {t('Restore this entire model')}
-                  </Button>
-                )}
-                {model && (
+                {model &&
+                  (draft.excluded_models?.includes(model) ||
+                  draft.excluded_model_groups?.[model]?.length ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      className='h-7 rounded-full px-2.5 text-xs text-sky-600 hover:text-sky-700 dark:text-sky-400'
+                      onClick={() => restoreModel(model)}
+                    >
+                      {t('Restore this entire model')}
+                    </Button>
+                  ) : null)}
+                {model && !draft.excluded_models?.includes(model) && (
                   <Button
                     type='button'
                     size='sm'
                     variant='ghost'
-                    className='text-destructive hover:text-destructive h-8 rounded-full px-3 text-xs'
-                    disabled={draft.excluded_models?.includes(model)}
+                    className='text-muted-foreground hover:text-destructive h-7 rounded-full px-2.5 text-xs'
                     onClick={() =>
                       setDraft((current) => ({
                         ...current,
@@ -396,10 +396,10 @@ export function DynamicExclusionsDialog(props: {
             />
           </section>
           <aside
-            className='flex min-h-0 min-w-0 shrink-0 flex-col border-t lg:border-t-0 lg:border-l'
+            className='flex min-h-0 min-w-0 shrink-0 flex-col border-t md:border-t-0 md:border-l'
             aria-label={t('Exclusion list')}
           >
-            <div className='flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3'>
+            <div className='flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5'>
               <div className='min-w-0'>
                 <h3 className='text-sm font-semibold'>{t('Exclusion list')}</h3>
               </div>
@@ -421,7 +421,7 @@ export function DynamicExclusionsDialog(props: {
                 {t('Restore all')}
               </Button>
             </div>
-            <div className='min-h-0 flex-1 space-y-4 overflow-y-auto p-4'>
+            <div className='min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3'>
               {!!draft.excluded_groups?.length && (
                 <p className='text-muted-foreground text-[11px] leading-relaxed'>
                   {t(

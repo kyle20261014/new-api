@@ -1,5 +1,5 @@
 import { Info } from 'lucide-react'
-import type { MouseEvent } from 'react'
+import { Fragment, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -9,7 +9,7 @@ import { formatNumber } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import { candidatePriceRows } from './candidate-prices'
+import { candidatePriceRows, candidatePriceSections } from './candidate-prices'
 import { routingReasonLabel } from './labels'
 import type { RoutingCandidate, RoutingHealth, RoutingMetrics } from './types'
 
@@ -108,6 +108,7 @@ export function CandidateCard(props: {
   const candidate = props.candidate
   const quote = candidate.quote
   const priceLines = candidatePriceRows(quote, t, language, locale)
+  const priceSections = candidatePriceSections(quote, t, language, locale)
   const number = (value: number) => formatNumber(value, locale)
   const percent = (value: number | null) =>
     value === null
@@ -225,17 +226,17 @@ export function CandidateCard(props: {
       <span
         aria-hidden='true'
         className={cn(
-          'pointer-events-none absolute inset-y-0 left-0 w-1',
+          'pointer-events-none absolute inset-y-0 left-0 w-[3px]',
           healthStyle.accent
         )}
       />
-      <div className='grid min-w-0 @min-[480px]:grid-cols-[minmax(196px,0.85fr)_minmax(0,1.15fr)]'>
+      <div className='grid min-w-0 @min-[480px]:grid-cols-[minmax(188px,0.76fr)_minmax(0,1.24fr)]'>
         <div
           className={cn(
-            'min-w-0 space-y-2 py-3 pr-3 pl-4',
+            'min-w-0 space-y-1.5 py-2.5 pr-3 pl-3.5',
             props.selected
               ? 'bg-sky-500/[0.06] dark:bg-sky-400/[0.09]'
-              : 'bg-muted/25'
+              : 'bg-muted/20'
           )}
         >
           <div className='flex min-w-0 items-start gap-2'>
@@ -255,15 +256,15 @@ export function CandidateCard(props: {
             )}
             {props.showModel && candidate.icon && (
               <span className='mt-0.5 shrink-0' aria-hidden='true'>
-                {getLobeIcon(candidate.icon, 18)}
+                {getLobeIcon(candidate.icon, 16)}
               </span>
             )}
             <div className='min-w-0 flex-1'>
-              <h4 className='leading-snug font-semibold break-all'>
+              <h4 className='text-[13px] leading-snug font-semibold break-all'>
                 {candidate.group}
               </h4>
               {props.showModel && (
-                <p className='text-muted-foreground text-xs break-all'>
+                <p className='text-muted-foreground text-[11px] break-all'>
                   {candidate.display_name || candidate.model}
                 </p>
               )}
@@ -281,7 +282,7 @@ export function CandidateCard(props: {
               {healthLabels[candidate.health]}
             </span>
           </div>
-          <div className='flex flex-col items-start gap-1.5 text-xs tabular-nums'>
+          <div className='flex flex-col items-start gap-1 text-[11px] tabular-nums'>
             <span
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium',
@@ -329,46 +330,18 @@ export function CandidateCard(props: {
             </span>
           </div>
           {!candidate.available && (
-            <p className='text-destructive text-xs font-medium'>
+            <p className='text-destructive text-[11px] font-medium'>
               {t('Unavailable')}
             </p>
           )}
           {props.selectionHint && (
-            <p className='text-muted-foreground text-[11px] leading-relaxed'>
+            <p className='bg-muted/60 text-muted-foreground inline-block rounded-md px-2 py-0.5 text-[11px] leading-snug'>
               {props.selectionHint}
             </p>
           )}
-          <details className='text-muted-foreground pt-0.5 text-xs'>
-            <summary className='hover:text-foreground inline-flex cursor-pointer items-center text-[11px]'>
-              {t('Protocol observations')}
-            </summary>
-            <div className='mt-2 space-y-1.5'>
-              {candidate.reason && (
-                <p>{routingReasonLabel(candidate.reason, t)}</p>
-              )}
-              {!candidate.variants?.length && metricDetails(candidate.metrics)}
-              {!!candidate.variants?.length && (
-                <ul className='space-y-2'>
-                  {candidate.variants.map((variant) => (
-                    <li
-                      key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
-                      className='space-y-1 break-words'
-                    >
-                      <p className='text-foreground font-medium'>
-                        {variant.provider_key} · {variant.operation_key} ·{' '}
-                        {variant.protocol_class} ·{' '}
-                        {healthLabels[variant.health]}
-                      </p>
-                      {metricDetails(variant)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </details>
         </div>
-        <div className='relative min-w-0 border-t px-3.5 py-2.5 @min-[480px]:border-t-0 @min-[480px]:border-l'>
-          <div className='absolute top-2 right-2 z-10 flex items-center gap-0.5'>
+        <div className='relative min-w-0 border-t px-3 py-2.5 @min-[480px]:border-t-0 @min-[480px]:border-l'>
+          <div className='absolute top-2.5 right-2.5 z-10 flex items-center gap-0.5'>
             <CopyButton
               value={
                 priceLines.length
@@ -387,108 +360,172 @@ export function CandidateCard(props: {
               }
               aria-label={t('Copy effective prices')}
               size='icon'
-              className='text-muted-foreground hover:text-foreground size-7 shrink-0'
+              className='text-muted-foreground hover:text-foreground size-6 shrink-0'
             />
           </div>
-          {priceLines.length > 0 ? (
-            <div
-              className={cn(
-                'overflow-hidden rounded-lg',
-                hasPriceDetails ? 'pr-16' : 'pr-8'
-              )}
-            >
+          {priceSections.length > 0 ? (
+            <div className='border-border/65 bg-muted/20 mr-14 overflow-hidden rounded-lg border'>
               <table className='w-full table-fixed text-start text-xs'>
                 <caption className='sr-only'>{t('Current prices')}</caption>
-                <thead className='text-muted-foreground sr-only'>
+                <thead className='bg-muted/45 text-muted-foreground border-border/50 border-b text-[11px]'>
                   <tr>
-                    <th scope='col'>{t('Specification')}</th>
-                    <th scope='col'>{t('Price')}</th>
+                    <th
+                      scope='col'
+                      className='w-[46%] px-2.5 py-1 text-start font-medium'
+                    >
+                      {t('Specification')}
+                    </th>
+                    <th
+                      scope='col'
+                      className='px-2.5 py-1 text-start font-medium'
+                    >
+                      {t('Price')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className='divide-border/50 divide-y'>
-                  {priceLines.map((price) => (
-                    <tr key={`${price.label}:${price.value}`}>
-                      <th
-                        scope='row'
-                        className='text-muted-foreground w-[44%] py-1.5 pr-2 text-start font-normal break-words'
-                      >
-                        {price.label}
-                      </th>
-                      <td className='py-1.5 font-medium break-words tabular-nums'>
-                        {price.value}
-                      </td>
-                    </tr>
+                  {priceSections.map((section) => (
+                    <Fragment
+                      key={
+                        section.heading ||
+                        section.rows
+                          .map((row) => `${row.label}:${row.value}`)
+                          .join('|')
+                      }
+                    >
+                      {section.heading && (
+                        <tr className='bg-muted/35'>
+                          <th
+                            colSpan={2}
+                            scope='colgroup'
+                            className='text-muted-foreground px-2.5 py-1 text-start text-[11px] font-medium break-words'
+                          >
+                            {section.heading}
+                          </th>
+                        </tr>
+                      )}
+                      {section.rows.map((price) => (
+                        <tr
+                          key={`${section.heading}:${price.label}:${price.value}`}
+                        >
+                          <th
+                            scope='row'
+                            className='text-muted-foreground px-2.5 py-1.5 text-start font-normal break-words'
+                          >
+                            {price.label}
+                          </th>
+                          <td className='px-2.5 py-1.5 font-medium break-words tabular-nums'>
+                            {price.value}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <div className='text-muted-foreground space-y-1 py-2 pr-14 text-xs'>
+            <div className='text-muted-foreground mr-14 space-y-1 py-1.5 text-xs'>
               <p className='text-foreground/80 font-medium'>
                 {rules.length ? t('Special pricing') : t('Price unavailable')}
               </p>
               {quote.reason && <p>{routingReasonLabel(quote.reason, t)}</p>}
             </div>
           )}
-          {hasPriceDetails && (
-            <details className='text-muted-foreground text-xs'>
-              <summary
-                aria-label={t('Pricing details')}
-                className='text-muted-foreground hover:text-foreground absolute top-2 right-10 flex size-7 cursor-pointer list-none items-center justify-center rounded-md focus-visible:outline-2 [&::-webkit-details-marker]:hidden'
-              >
-                <Info className='size-3.5' aria-hidden='true' />
-              </summary>
-              <div className='mt-2 space-y-1.5 border-t pt-2'>
-                {priceLines.length > 0 && quote.reason && (
-                  <p>{routingReasonLabel(quote.reason, t)}</p>
-                )}
-                {quote.expression && (
-                  <p>
-                    {t('Group ratio')}: {number(quote.expression.group_ratio)}
-                  </p>
-                )}
-                {rules.map((rule) => (
-                  <pre
-                    key={rule}
-                    className='bg-muted my-1.5 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] break-all whitespace-pre-wrap'
-                  >
-                    {rule}
-                  </pre>
-                ))}
-                {candidate.variants
-                  ?.filter(
-                    (variant) =>
-                      variant.quote?.expression &&
-                      quote.expression?.rule !== variant.quote.expression.rule
-                  )
-                  .map((variant) => (
-                    <section
-                      key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
-                      className='mt-2 space-y-1'
+          <details className='text-muted-foreground text-xs'>
+            <summary
+              aria-label={t('Pricing details')}
+              className='text-muted-foreground hover:text-foreground absolute top-2.5 right-9 flex size-6 cursor-pointer list-none items-center justify-center rounded-md focus-visible:outline-2 [&::-webkit-details-marker]:hidden'
+            >
+              <Info className='size-3.5' aria-hidden='true' />
+            </summary>
+            <div className='mt-2 space-y-2 border-t pt-2'>
+              {hasPriceDetails && (
+                <div className='space-y-1.5'>
+                  {priceLines.length > 0 && quote.reason && (
+                    <p>{routingReasonLabel(quote.reason, t)}</p>
+                  )}
+                  {quote.expression && (
+                    <p>
+                      {t('Group ratio')}: {number(quote.expression.group_ratio)}
+                    </p>
+                  )}
+                  {rules.map((rule) => (
+                    <pre
+                      key={rule}
+                      className='bg-muted my-1.5 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] break-all whitespace-pre-wrap'
                     >
-                      <p className='font-medium'>
-                        {variant.provider_key} · {variant.operation_key} ·{' '}
-                        {variant.protocol_class}
-                      </p>
-                      {variant.quote &&
-                        candidatePriceRows(
-                          variant.quote,
-                          t,
-                          language,
-                          locale
-                        ).map((row) => (
-                          <p key={`${row.label}:${row.value}`}>
-                            {row.label}: {row.value}
-                          </p>
-                        ))}
-                      <pre className='max-h-40 overflow-auto break-all whitespace-pre-wrap'>
-                        {variant.quote?.expression?.rule}
-                      </pre>
-                    </section>
+                      {rule}
+                    </pre>
                   ))}
-              </div>
-            </details>
-          )}
+                  {candidate.variants
+                    ?.filter(
+                      (variant) =>
+                        variant.quote?.expression &&
+                        quote.expression?.rule !== variant.quote.expression.rule
+                    )
+                    .map((variant) => (
+                      <section
+                        key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
+                        className='mt-2 space-y-1'
+                      >
+                        <p className='font-medium'>
+                          {variant.provider_key} · {variant.operation_key} ·{' '}
+                          {variant.protocol_class}
+                        </p>
+                        {variant.quote &&
+                          candidatePriceRows(
+                            variant.quote,
+                            t,
+                            language,
+                            locale
+                          ).map((row) => (
+                            <p key={`${row.label}:${row.value}`}>
+                              {row.label}: {row.value}
+                            </p>
+                          ))}
+                        <pre className='max-h-40 overflow-auto break-all whitespace-pre-wrap'>
+                          {variant.quote?.expression?.rule}
+                        </pre>
+                      </section>
+                    ))}
+                </div>
+              )}
+              <section
+                aria-label={t('Protocol observations')}
+                className={cn(
+                  'space-y-1.5',
+                  hasPriceDetails && 'border-t pt-2'
+                )}
+              >
+                <h5 className='text-foreground/80 text-[11px] font-medium'>
+                  {t('Protocol observations')}
+                </h5>
+                {candidate.reason && (
+                  <p>{routingReasonLabel(candidate.reason, t)}</p>
+                )}
+                {!candidate.variants?.length &&
+                  metricDetails(candidate.metrics)}
+                {!!candidate.variants?.length && (
+                  <ul className='space-y-2'>
+                    {candidate.variants.map((variant) => (
+                      <li
+                        key={`${variant.provider_key}:${variant.operation_key}:${variant.protocol_class}`}
+                        className='space-y-1 break-words'
+                      >
+                        <p className='text-foreground font-medium'>
+                          {variant.provider_key} · {variant.operation_key} ·{' '}
+                          {variant.protocol_class} ·{' '}
+                          {healthLabels[variant.health]}
+                        </p>
+                        {metricDetails(variant)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </details>
         </div>
       </div>
     </article>

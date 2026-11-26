@@ -135,26 +135,6 @@ export function useApiKeysColumns(
         meta: { mobileTitle: true },
       },
       {
-        accessorKey: 'status',
-        header: t('Status'),
-        cell: ({ row }) => {
-          const statusConfig =
-            API_KEY_STATUSES[row.getValue('status') as number]
-          if (!statusConfig) return null
-          return (
-            <StatusBadge
-              label={t(statusConfig.label)}
-              variant={statusConfig.variant}
-              copyable={false}
-              className='-ml-1.5'
-            />
-          )
-        },
-        filterFn: (row, id, value) => value.includes(String(row.getValue(id))),
-        size: 120,
-        meta: { mobileBadge: true },
-      },
-      {
         id: 'key',
         accessorKey: 'key',
         header: t('API Key'),
@@ -163,18 +143,10 @@ export function useApiKeysColumns(
         size: 260,
       },
       {
-        id: 'quota',
-        accessorKey: 'remain_quota',
-        header: `${t('Quota')} (${quotaUnit})`,
-        cell: ({ row }) => <ApiKeyQuotaCell apiKey={row.original} now={now} />,
-        size: 260,
-        minSize: 260,
-      },
-      {
         accessorKey: 'group',
         header: () => (
           <span className='inline-flex items-center gap-1'>
-            <span>{t('Group')}</span>
+            <span>{t('Routing strategy')}</span>
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -223,6 +195,34 @@ export function useApiKeysColumns(
         },
         size: 220,
         meta: { mobileHidden: true },
+      },
+      {
+        id: 'quota',
+        accessorKey: 'remain_quota',
+        header: `${t('Quota')} (${quotaUnit})`,
+        cell: ({ row }) => <ApiKeyQuotaCell apiKey={row.original} now={now} />,
+        size: 260,
+        minSize: 260,
+      },
+      {
+        accessorKey: 'status',
+        header: t('Status'),
+        cell: ({ row }) => {
+          const statusConfig =
+            API_KEY_STATUSES[row.getValue('status') as number]
+          if (!statusConfig) return null
+          return (
+            <StatusBadge
+              label={t(statusConfig.label)}
+              variant={statusConfig.variant}
+              copyable={false}
+              className='-ml-1.5'
+            />
+          )
+        },
+        filterFn: (row, id, value) => value.includes(String(row.getValue(id))),
+        size: 120,
+        meta: { mobileBadge: true },
       },
       {
         id: 'model_limits',

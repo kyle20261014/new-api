@@ -359,7 +359,13 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
   await renderKeysPage()
-  for (const name of ['Name', 'API Key', 'Group', 'Models', 'IP Restriction']) {
+  for (const name of [
+    'Name',
+    'API Key',
+    'Routing strategy',
+    'Models',
+    'IP Restriction',
+  ]) {
     expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
   }
   expect(screen.getByRole('columnheader', { name: 'Time' })).toBeInTheDocument()
@@ -413,7 +419,8 @@ it.each([
         status: nextStatus,
       })
     )
-    await screen.findByText(nextLabel)
+    const row = screen.getByRole('row', { name: /production/ })
+    await within(row).findByText(nextLabel)
     expect(post).not.toHaveBeenCalled()
   }
 )
@@ -423,8 +430,9 @@ it('keeps expired status when the server refuses reactivation', async () => {
   put.mockResolvedValue({ data: { success: false, message: 'Token expired' } })
   await userEvent.click(screen.getByRole('button', { name: 'Enable' }))
   await screen.findByText('Token expired')
-  expect(screen.getByText('Expired')).toBeInTheDocument()
-  expect(screen.queryByText('Enabled')).not.toBeInTheDocument()
+  const row = screen.getByRole('row', { name: /production/ })
+  expect(within(row).getByText('Expired')).toBeInTheDocument()
+  expect(within(row).queryByText('Enabled')).not.toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -549,6 +557,17 @@ it('filters keys by strategy tab and updates routing inline with expected CAS ve
   await user.click(within(tablist).getByRole('tab', { name: /Price first/ }))
   expect(screen.queryByText('production')).not.toBeInTheDocument()
   await user.click(within(tablist).getByRole('tab', { name: /Balanced/ }))
+  expect(screen.getByText('production')).toBeInTheDocument()
+
+  expect(
+    screen.getByRole('button', { name: 'Copy API URL: http://localhost:3000' })
+  ).toBeVisible()
+  const statusGroup = screen.getByRole('group', { name: 'Status' })
+  await user.click(
+    within(statusGroup).getByRole('button', { name: /Disabled/ })
+  )
+  expect(screen.queryByText('production')).not.toBeInTheDocument()
+  await user.click(within(statusGroup).getByRole('button', { name: /All/ }))
   expect(screen.getByText('production')).toBeInTheDocument()
 
   await user.click(

@@ -352,11 +352,14 @@ test('protocol observations preserve separate response kinds, unknowns, samples 
       <CandidateCard candidate={candidate} />
     </I18nextProvider>
   )
-  await userEvent.click(screen.getByText('Protocol observations'))
-  const observations = screen
-    .getByText('Protocol observations')
+  await userEvent.click(screen.getByLabelText('Pricing details'))
+  const detailsPanel = screen
+    .getByLabelText('Pricing details')
     .closest('details')
-  if (!observations) throw new Error('Missing protocol observations')
+  if (!detailsPanel) throw new Error('Missing details panel')
+  const observations = within(detailsPanel).getByRole('region', {
+    name: 'Protocol observations',
+  })
   const entries = within(observations).getAllByRole('listitem')
   expect(entries[0]).toHaveTextContent(
     'Time to start replying · Last hour: 3 ms · Calls counted: 2'
@@ -423,4 +426,52 @@ test('submission references survive nested API errors without accepting invalid 
   expect(
     getSubmissionReference({ submission_id: 'id', submission_status: 'failed' })
   ).toBeUndefined()
+})
+
+test('multi-tier card deduplicates condition labels and groups rows cleanly under a compact tier header', () => {
+  const tiered: RoutingCandidate = {
+    model: 'DeepSeek-V4.1-Flash',
+    display_name: 'DeepSeek-V4.1-Flash',
+    group: 'xrtc',
+    category: 'text',
+    available: true,
+    health: 'normal',
+    quote: {
+      comparison: 'available',
+      currency: 'USD',
+      prices: [],
+      expression: {
+        rule: '(hour("UTC") >= 9 && hour("UTC") < 12) ? tier("UTC 09-12", p * 2 + c * 8) : tier("UTC other", p * 1 + c * 4)',
+        task: false,
+        group_ratio: 1,
+      },
+    },
+    metrics: {
+      protocol_class: 'openai',
+      response_kind: 'ttft',
+      response_ms_1h: null,
+      response_samples_1h: 0,
+      success_24h: null,
+      samples_24h: 0,
+      updated_at: null,
+      stale: false,
+    },
+  }
+  render(
+    <I18nextProvider i18n={i18n}>
+      <CandidateCard candidate={tiered} />
+    </I18nextProvider>
+  )
+  const table = screen.getByRole('table')
+  expect(
+    within(table).getByRole('columnheader', { name: 'Specification' })
+  ).toBeVisible()
+  expect(
+    within(table).getByRole('columnheader', { name: 'Price' })
+  ).toBeVisible()
+  // Tier condition is emitted as a colgroup header once per tier rather than repeated on every price row.
+  expect(within(table).getAllByText('Input')).toHaveLength(2)
+  expect(within(table).getAllByText('Output')).toHaveLength(2)
+  expect(table).not.toHaveTextContent('UTC 09-12')
+  expect(table).not.toHaveTextContent('UTC other')
 })

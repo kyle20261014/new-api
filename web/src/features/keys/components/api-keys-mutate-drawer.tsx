@@ -534,6 +534,10 @@ export function ApiKeysMutateDrawer({
                       groups={availableAutoGroupNames}
                       legacyGroup={selectedGroup}
                       tokenId={currentRowId}
+                      keyName={
+                        form.watch('name')?.trim() ||
+                        (isUpdate ? currentRow?.name : t('New key'))
+                      }
                     />
                     <FormMessage />
                   </FormItem>
@@ -616,30 +620,6 @@ export function ApiKeysMutateDrawer({
                   )}
                 </div>
               )}
-              <FormField
-                control={form.control}
-                name='allow_routing_self_write'
-                render={({ field }) => (
-                  <FormItem className={sideDrawerSwitchItemClassName()}>
-                    <div>
-                      <FormLabel className='text-sm'>
-                        {t('Allow key to edit its routing')}
-                      </FormLabel>
-                      <FormDescription className='text-xs'>
-                        {t(
-                          'Off by default. This key may read its policy via GET /api/mowan/smart-routing/self. When enabled, PUT with expected_version and routing changes only this key’s routing within existing permissions. Quota, IP, model limits and this switch cannot be changed by the key.'
-                        )}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={!!field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
 
               {!routing && (
                 <FormField
@@ -949,11 +929,53 @@ export function ApiKeysMutateDrawer({
                 </CollapsibleContent>
               </SideDrawerSection>
             </Collapsible>
+
+            <SideDrawerSection>
+              <FormField
+                control={form.control}
+                name='allow_routing_self_write'
+                render={({ field }) => (
+                  <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <div className='flex flex-col gap-0.5'>
+                      <FormLabel className='text-sm'>
+                        {t('Allow key to edit its routing')}
+                      </FormLabel>
+                      <FormDescription className='text-xs'>
+                        {t(
+                          'Off by default. Lets this API key read and update its own routing within existing permissions.'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={!!field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+              <details className='text-muted-foreground text-xs'>
+                <summary className='hover:text-foreground inline-flex cursor-pointer items-center font-medium'>
+                  {t('Which endpoints does this control?')}
+                </summary>
+                <p className='bg-muted/30 mt-2 rounded-lg border p-2.5 text-xs leading-relaxed'>
+                  {t(
+                    'Off by default. This key may read its policy via GET /api/mowan/smart-routing/self. When enabled, PUT with expected_version and routing changes only this key’s routing within existing permissions. Quota, IP, model limits and this switch cannot be changed by the key.'
+                  )}
+                </p>
+              </details>
+            </SideDrawerSection>
           </form>
         </Form>
         <SheetFooter className={sideDrawerFooterClassName()}>
           <SheetClose
-            render={<Button variant='outline' className='w-full sm:w-auto' />}
+            render={
+              <Button
+                variant='outline'
+                className='w-full rounded-full sm:w-auto'
+              />
+            }
           >
             {t('Close')}
           </SheetClose>
@@ -961,7 +983,7 @@ export function ApiKeysMutateDrawer({
             type='button'
             onClick={form.handleSubmit(onSubmit, onInvalid)}
             disabled={!isFormInitialized || isSubmitting}
-            className='w-full sm:w-auto'
+            className='w-full rounded-full bg-sky-500 text-white hover:bg-sky-600 sm:w-auto dark:bg-sky-500 dark:hover:bg-sky-400'
           >
             {isSubmitting ? t('Saving...') : t('Save changes')}
           </Button>

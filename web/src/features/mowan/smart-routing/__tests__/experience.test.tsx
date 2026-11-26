@@ -56,6 +56,11 @@ test('visitors can read shared help without querying private candidates or price
   const user = userEvent.setup()
   const trigger = screen.getByRole('button', { name: 'How to choose?' })
   await user.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const detailTrigger = screen.getByRole('button', {
+    name: 'View detailed guide',
+  })
+  await user.click(detailTrigger)
   const help = await screen.findByRole('dialog', {
     name: 'How should I choose a routing strategy?',
   })
@@ -69,7 +74,7 @@ test('visitors can read shared help without querying private candidates or price
   ).not.toBeInTheDocument()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(help).not.toBeInTheDocument())
-  await waitFor(() => expect(trigger).toHaveFocus())
+  await waitFor(() => expect(detailTrigger).toHaveFocus())
   expect(screen.getByRole('dialog', { name: 'Try image-model' })).toBeVisible()
   expect(onOpenChange).not.toHaveBeenCalled()
   expect(get).not.toHaveBeenCalled()
@@ -97,11 +102,15 @@ test('signed-in media experience uses the same routing workbench without writing
   const user = userEvent.setup()
   const trigger = screen.getByRole('button', { name: 'How to choose?' })
   await user.click(trigger)
+  const detailTrigger = screen.getByRole('button', {
+    name: 'View detailed guide',
+  })
+  await user.click(detailTrigger)
   const help = await screen.findByRole('dialog', {
     name: 'How should I choose a routing strategy?',
   })
   await user.click(within(help).getByRole('button', { name: 'Close' }))
-  await waitFor(() => expect(trigger).toHaveFocus())
+  await waitFor(() => expect(detailTrigger).toHaveFocus())
   await user.click(screen.getByRole('button', { name: 'Exclusion settings' }))
   await screen.findByRole('heading', { name: 'Exclusion settings' })
   await user.click(screen.getByRole('button', { name: 'Cancel' }))

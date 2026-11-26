@@ -20,11 +20,12 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from 'lucide-react'
+import { Database, Globe } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
@@ -72,6 +73,7 @@ import {
   ERROR_MESSAGES,
   SUCCESS_MESSAGES,
 } from '../constants'
+import { useResolvedApiAddresses } from '../lib/use-resolved-api-addresses'
 import type { ApiKey } from '../types'
 import { ApiKeyQuotaCell } from './api-key-quota-cell'
 import { ApiKeyActivityCell } from './api-key-timestamp-cell'
@@ -262,6 +264,7 @@ export function ApiKeysTable() {
   )
   const strategies = useRoutingStrategies()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { addresses } = useResolvedApiAddresses()
 
   const { data: userGroups } = useQuery({
     queryKey: ['user-groups'],
@@ -489,6 +492,27 @@ export function ApiKeysTable() {
       : []),
   ]
 
+  const statusFilterValue =
+    (table.getColumn('status')?.getFilterValue() as string[] | undefined) ?? []
+  const activeStatusValue =
+    statusFilterValue.length === 1 ? statusFilterValue[0] : 'all'
+  const expiredCount = apiKeys.filter(
+    (item) => item.status === API_KEY_STATUS.EXPIRED
+  ).length
+  const statusTabs = [
+    { value: 'all', label: t('All'), count: apiKeys.length },
+    ...API_KEY_STATUS_OPTIONS.filter(
+      (opt) =>
+        opt.value !== String(API_KEY_STATUS.EXPIRED) ||
+        expiredCount > 0 ||
+        activeStatusValue === opt.value
+    ).map((opt) => ({
+      value: opt.value,
+      label: t(opt.label),
+      count: apiKeys.filter((item) => String(item.status) === opt.value).length,
+    })),
+  ]
+
   const customInitialValue: CustomRouting =
     customTarget?.routing?.mode === 'smart' &&
     customTarget.routing.strategy === 'custom'
@@ -521,32 +545,102 @@ export function ApiKeysTable() {
         applyHeaderSize
         toolbar={
           <div className='space-y-2.5'>
+            <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs'>
+              <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                <span className='inline-flex items-center gap-1.5 font-medium'>
+                  <Globe className='size-3.5 text-sky-500' aria-hidden='true' />
+                  {t('API Addresses')}
+                </span>
+                {addresses.slice(0, 2).map((address) => (
+                  <span
+                    key={address.url}
+                    className='bg-background inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-0.5'
+                  >
+                    {address.route && (
+                      <span className='bg-muted text-muted-foreground shrink-0 rounded px-1 py-0.5 text-[10px] leading-none font-medium'>
+                        {address.route}
+                      </span>
+                    )}
+                    <code className='max-w-[260px] truncate text-xs select-all'>
+                      {address.url}
+                    </code>
+                    <CopyButton
+                      value={address.url}
+                      size='icon'
+                      tooltip={t('Copy API URL')}
+                      aria-label={`${t('Copy API URL')}: ${address.url}`}
+                      className='size-5'
+                    />
+                  </span>
+                ))}
+              </div>
+              <span className='text-muted-foreground hidden text-[11px] xl:inline'>
+                {t(
+                  'Use any listed address; switch to a backup URL if the primary one is unreachable.'
+                )}
+              </span>
+            </div>
             <DataTableToolbar
               table={table}
               searchPlaceholder={t('Filter by name...')}
               searchDebounceMs={500}
               additionalSearch={
-                <Input
-                  placeholder={t('Filter by API key...')}
-                  aria-label={t('Filter by API key...')}
-                  value={tokenFilterInput}
-                  onChange={(e) => setTokenFilterInput(e.target.value)}
-                  className='w-full sm:w-50 lg:w-60'
-                />
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Input
+                    placeholder={t('Filter by API key...')}
+                    aria-label={t('Filter by API key...')}
+                    value={tokenFilterInput}
+                    onChange={(e) => setTokenFilterInput(e.target.value)}
+                    className='w-full sm:w-36 lg:w-44'
+                  />
+                  <div
+                    role='group'
+                    aria-label={t('Status')}
+                    className='bg-muted/35 inline-flex flex-wrap items-center gap-0.5 rounded-full border p-0.5'
+                  >
+                    {statusTabs.map((tab) => {
+                      const isActive = activeStatusValue === tab.value
+                      return (
+                        <button
+                          key={tab.value}
+                          type='button'
+                          aria-pressed={isActive}
+                          onClick={() =>
+                            table
+                              .getColumn('status')
+                              ?.setFilterValue(
+                                tab.value === 'all' ? undefined : [tab.value]
+                              )
+                          }
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors',
+                            isActive
+                              ? 'bg-background text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
+                        >
+                          <span>{tab.label}</span>
+                          <span
+                            className={cn(
+                              'rounded-full px-1 text-[11px] tabular-nums',
+                              isActive
+                                ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                                : 'text-muted-foreground/80'
+                            )}
+                          >
+                            {formatNumber(tab.count, locale)}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               }
-              filters={[
-                {
-                  columnId: 'status',
-                  title: t('Status'),
-                  options: API_KEY_STATUS_OPTIONS,
-                  singleSelect: true,
-                },
-              ]}
             />
             <div
               role='tablist'
               aria-label={t('Filter by routing strategy')}
-              className='bg-muted/50 inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl p-1'
+              className='bg-muted/35 inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border p-1'
             >
               {strategyTabs.map((tab) => {
                 const isActive = strategyFilter === tab.value
@@ -558,7 +652,7 @@ export function ApiKeysTable() {
                     aria-selected={isActive}
                     onClick={() => setStrategyFilter(tab.value)}
                     className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
                       isActive
                         ? 'bg-background text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground'

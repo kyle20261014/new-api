@@ -249,6 +249,12 @@ describe('API key group table cell', () => {
     })
     expect(trigger).toHaveTextContent('Balanced')
     await user.click(trigger)
+    const exclusionShortcut = await screen.findByRole('menuitem', {
+      name: /Exclusion settings/,
+    })
+    expect(
+      exclusionShortcut.closest('.bg-sky-500\\/\\[0\\.08\\]')
+    ).toContainElement(screen.getByRole('menuitemradio', { name: /Balanced/ }))
     await user.click(
       await screen.findByRole('menuitemradio', { name: /Price first/ })
     )

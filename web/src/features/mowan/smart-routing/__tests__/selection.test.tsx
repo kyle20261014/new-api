@@ -181,6 +181,11 @@ test('healthy selection survives filters, manual keyboard reorder preserves focu
   expect(
     screen.getByRole('button', { name: 'Remove chat-model / standard' })
   ).toBeInTheDocument()
+  await user.click(
+    screen.getByRole('switch', {
+      name: 'Try chat-model / standard while temporarily offline',
+    })
+  )
   await waitFor(() =>
     expect(
       screen.getByRole('button', { name: 'Next: Scheduling configuration' })
@@ -199,11 +204,6 @@ test('healthy selection survives filters, manual keyboard reorder preserves focu
   expect(
     screen.getByRole('button', { name: 'Move standard down' })
   ).toBeDisabled()
-  await user.click(
-    screen.getByRole('switch', {
-      name: 'Try chat-model / standard while temporarily offline',
-    })
-  )
   await user.click(
     screen.getByRole('button', { name: 'Use this configuration' })
   )
