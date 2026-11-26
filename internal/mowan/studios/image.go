@@ -167,56 +167,128 @@ func ValidateAndNormalizeImageRequest(req *ImageGenerateRequest) (resolvedSize s
 		}
 	}
 
-	// Cascade 3: Adaptive ratio + adaptive/unspecified resolution -> effective resolution defaults to 1K!
+	// Cascade 3: Adaptive ratio + adaptive/unspecified resolution -> effective resolution defaults to model minimum (1K, or 2K for Seedream 5.0/4.5).
+	minRes := modelMinImageResolution(req.ModelName)
 	effectiveResolution := req.Resolution
 	if strings.EqualFold(req.AspectRatio, "adaptive") &&
 		(effectiveResolution == "" || strings.EqualFold(effectiveResolution, "adaptive")) {
-		effectiveResolution = "1K"
+		effectiveResolution = minRes
+	} else if minRes == "2K" && (effectiveResolution == "" || strings.EqualFold(effectiveResolution, "adaptive") || strings.EqualFold(effectiveResolution, "1K")) {
+		effectiveResolution = "2K"
 	}
 
 	resolvedSize = resolveImageDimensions(req.AspectRatio, effectiveResolution)
 	return resolvedSize, nil
 }
 
-func resolveImageDimensions(aspectRatio, resolution string) string {
-	base := 1024
-	switch strings.ToUpper(strings.TrimSpace(resolution)) {
-	case "2K":
-		base = 2048
-	case "4K":
-		base = 3840
-	default:
-		base = 1024
+func modelMinImageResolution(modelName string) string {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(lower, "doubao-seedream-5-0-260128") ||
+		strings.Contains(lower, "doubao-seedream-5-0-lite") ||
+		strings.Contains(lower, "doubao-seedream-4-5") {
+		return "2K"
 	}
-	switch strings.TrimSpace(aspectRatio) {
-	case "16:9":
-		if base == 2048 {
+	return "1K"
+}
+
+func resolveImageDimensions(aspectRatio, resolution string) string {
+	resUpper := strings.ToUpper(strings.TrimSpace(resolution))
+	switch resUpper {
+	case "1.5K":
+		switch strings.TrimSpace(aspectRatio) {
+		case "16:9":
 			return "1920x1080"
-		}
-		if base == 3840 {
-			return "3840x2160"
-		}
-		return "1344x768"
-	case "9:16":
-		if base == 2048 {
+		case "9:16":
 			return "1080x1920"
+		case "4:3":
+			return "1728x1296"
+		case "3:4":
+			return "1296x1728"
+		case "3:2":
+			return "1824x1216"
+		case "2:3":
+			return "1216x1824"
+		case "21:9":
+			return "2268x972"
+		default:
+			return "1536x1536"
 		}
-		if base == 3840 {
+	case "2K":
+		switch strings.TrimSpace(aspectRatio) {
+		case "16:9":
+			return "2560x1440"
+		case "9:16":
+			return "1440x2560"
+		case "4:3":
+			return "2304x1728"
+		case "3:4":
+			return "1728x2304"
+		case "3:2":
+			return "2496x1664"
+		case "2:3":
+			return "1664x2496"
+		case "21:9":
+			return "3024x1296"
+		default:
+			return "2048x2048"
+		}
+	case "3K":
+		switch strings.TrimSpace(aspectRatio) {
+		case "16:9":
+			return "3840x2160"
+		case "9:16":
 			return "2160x3840"
+		case "4:3":
+			return "3456x2592"
+		case "3:4":
+			return "2592x3456"
+		case "3:2":
+			return "3744x2496"
+		case "2:3":
+			return "2496x3744"
+		case "21:9":
+			return "4536x1944"
+		default:
+			return "3072x3072"
 		}
-		return "768x1344"
-	case "4:3":
-		return "1152x896"
-	case "3:4":
-		return "896x1152"
-	case "3:2":
-		return "1216x832"
-	case "2:3":
-		return "832x1216"
-	case "21:9":
-		return "1536x640"
+	case "4K":
+		switch strings.TrimSpace(aspectRatio) {
+		case "16:9":
+			return "3840x2160"
+		case "9:16":
+			return "2160x3840"
+		case "4:3":
+			return "4096x3072"
+		case "3:4":
+			return "3072x4096"
+		case "3:2":
+			return "4096x2730"
+		case "2:3":
+			return "2730x4096"
+		case "21:9":
+			return "4096x1756"
+		default:
+			return "3840x3840"
+		}
 	default:
-		return fmt.Sprintf("%dx%d", base, base)
+		switch strings.TrimSpace(aspectRatio) {
+		case "16:9":
+			return "1344x768"
+		case "9:16":
+			return "768x1344"
+		case "4:3":
+			return "1152x896"
+		case "3:4":
+			return "896x1152"
+		case "3:2":
+			return "1216x832"
+		case "2:3":
+			return "832x1216"
+		case "21:9":
+			return "1536x640"
+		default:
+			return "1024x1024"
+		}
 	}
 }
 

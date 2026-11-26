@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/tokenkit"
 	"github.com/gin-gonic/gin"
@@ -193,6 +194,11 @@ func GetConversation(c *gin.Context) {
 		if (msgs[i].Status == "streaming" || msgs[i].Status == "pending") && !slices.Contains(activeIDs, msgs[i].ID) {
 			msgs[i].Status = "interrupted"
 			_ = db.Model(&WorkspaceMessage{}).Where("id = ?", msgs[i].ID).Update("status", "interrupted").Error
+		}
+		for j := range msgs[i].Attachments {
+			if msgs[i].Attachments[j].URL != "" {
+				msgs[i].Attachments[j].URL = middleware.SignWorkspaceMediaURL(msgs[i].Attachments[j].URL, userID)
+			}
 		}
 	}
 	common.ApiSuccess(c, gin.H{

@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
+import { getFreshAuthHeaders } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import type { ArtifactFileInfo } from '../agent/types'
@@ -84,7 +85,15 @@ export function DocumentArtifactCard(props: DocumentArtifactCardProps) {
       if (props.file.data_base64) {
         blob = base64ToBlob(props.file.data_base64, props.file.mime_type)
       } else if (props.file.url) {
-        const resp = await fetch(props.file.url, { credentials: 'include' })
+        const authHeaders = await getFreshAuthHeaders()
+        const headers: Record<string, string> = {}
+        if (authHeaders.Authorization) {
+          headers.Authorization = authHeaders.Authorization
+        }
+        const resp = await fetch(props.file.url, {
+          credentials: 'include',
+          headers,
+        })
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         blob = await resp.blob()
       } else {

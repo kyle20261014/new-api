@@ -27,10 +27,11 @@ func RegisterRoutes(api *gin.RouterGroup) {
 	grp.POST("/jobs", middleware.UserCriticalRateLimit("workspace-media-job"), HandleCreateJob)
 	grp.GET("/jobs", HandleListJobs)
 	grp.GET("/jobs/:id", HandleGetJob)
-	grp.GET("/jobs/:id/output", HandleServeJobOutput)
 	grp.POST("/jobs/:id/save-asset", HandleSaveJobToAssets)
 	grp.DELETE("/jobs/:id", HandleDeleteJob)
 	grp.POST("/chat-execute", middleware.UserCriticalRateLimit("workspace-media-chat"), HandleChatExecute)
+
+	api.GET("/mowan/workspace/media/jobs/:id/output", middleware.DisableCache(), middleware.WorkspaceMediaAuth(), HandleServeJobOutput)
 }
 
 type MediaJobResponse struct {
@@ -80,8 +81,9 @@ func toJobResponse(job *MediaJob) MediaJobResponse {
 		_ = common.UnmarshalJsonStr(job.OutputMetaJSON, &resp.OutputMeta)
 	}
 	if job.Status == JobStatusSucceeded {
-		resp.OutputURL = "/api/mowan/workspace/media/jobs/" + job.ID + "/output"
-		resp.DownloadURL = resp.OutputURL + "?download=1"
+		baseOutput := "/api/mowan/workspace/media/jobs/" + job.ID + "/output"
+		resp.OutputURL = middleware.SignWorkspaceMediaURL(baseOutput, job.UserID)
+		resp.DownloadURL = middleware.SignWorkspaceMediaURL(baseOutput+"?download=1", job.UserID)
 	}
 	return resp
 }

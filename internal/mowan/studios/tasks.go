@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -92,8 +93,18 @@ func toStudioTaskDTO(row *StudioTask) StudioTaskDTO {
 	if dto.Outputs == nil {
 		dto.Outputs = []StudioTaskOutput{}
 	}
+	for i := range dto.Outputs {
+		if dto.Outputs[i].URL != "" {
+			dto.Outputs[i].URL = middleware.SignWorkspaceMediaURL(dto.Outputs[i].URL, row.UserID)
+		}
+	}
 	if dto.ReferenceAssets == nil {
 		dto.ReferenceAssets = []StudioRefAsset{}
+	}
+	for i := range dto.ReferenceAssets {
+		if dto.ReferenceAssets[i].URL != "" {
+			dto.ReferenceAssets[i].URL = middleware.SignWorkspaceMediaURL(dto.ReferenceAssets[i].URL, row.UserID)
+		}
 	}
 	return dto
 }

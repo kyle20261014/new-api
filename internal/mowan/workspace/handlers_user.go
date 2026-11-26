@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
@@ -85,6 +86,7 @@ func GetBootstrap(c *gin.Context) {
 	support, _ := LoadSupportConfig(db)
 	unread, _ := countUnreadSiteMessages(db, userID)
 
+	prefs.CustomBgURL = middleware.SignWorkspaceCustomBgURL(prefs.CustomBgURL, userID)
 	common.ApiSuccess(c, gin.H{
 		"prefs":                prefs,
 		"models":               models,
@@ -105,6 +107,7 @@ func GetPrefs(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load workspace preferences"))
 		return
 	}
+	prefs.CustomBgURL = middleware.SignWorkspaceCustomBgURL(prefs.CustomBgURL, userID)
 	common.ApiSuccess(c, prefs)
 }
 
@@ -285,6 +288,7 @@ func PutPrefs(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to save workspace preferences"))
 		return
 	}
+	prefs.CustomBgURL = middleware.SignWorkspaceCustomBgURL(prefs.CustomBgURL, userID)
 	common.ApiSuccess(c, prefs)
 }
 
@@ -761,7 +765,7 @@ func UploadEvidence(c *gin.Context) {
 	}
 	common.ApiSuccess(c, gin.H{
 		"id":         record.ID,
-		"url":        urlStr,
+		"url":        middleware.SignWorkspaceMediaURL(urlStr, userID),
 		"mime_type":  record.MimeType,
 		"size_bytes": record.SizeBytes,
 	})

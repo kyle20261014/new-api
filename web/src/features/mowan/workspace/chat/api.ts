@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ApiResponse } from '@/features/keys/types'
 import { api } from '@/lib/api'
+import { getFreshAuthHeaders, refreshAuthentication } from '@/lib/auth-session'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
@@ -212,7 +213,7 @@ export interface ParsedSSEEvent {
 
 /**
  * Shared POST SSE stream reader backed by fetch + ReadableStream + AbortSignal.
- * Safely passes session cookies via `credentials: 'include'` and supports immediate abort.
+ * Attaches fresh dashboard Bearer auth headers (refreshing once on 401) and supports immediate abort.
  */
 export async function streamPostSSE(
   url: string,
@@ -220,16 +221,28 @@ export async function streamPostSSE(
   onEvent: (ev: ParsedSSEEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const response = await fetch(url, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify(body),
-    signal,
-  })
+  const sendRequest = async (): Promise<Response> => {
+    const authHeaders = await getFreshAuthHeaders()
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(body),
+      signal,
+    })
+  }
+
+  let response = await sendRequest()
+  if (response.status === 401 && !signal?.aborted) {
+    const refreshed = await refreshAuthentication()
+    if (refreshed.kind === 'authenticated') {
+      response = await sendRequest()
+    }
+  }
 
   if (!response.ok) {
     let errMessage = `HTTP ${response.status}`

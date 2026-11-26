@@ -70,11 +70,16 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	ws.GET("/feedbacks", workspace.ListFeedbacks)
 	ws.POST("/feedbacks", middleware.UserCriticalRateLimit("workspace-feedback"), workspace.CreateFeedback)
 	ws.POST("/uploads/evidence", middleware.UserCriticalRateLimit("workspace-upload"), workspace.UploadEvidence)
-	ws.GET("/uploads/:id", workspace.ServeUpload)
 	ws.GET("/help", workspace.ListHelpArticles)
 	ws.GET("/support", workspace.GetSupportConfig)
 	controller.RegisterWorkspaceRelayExecutors()
 	workspace.RegisterChatAssetRoutes(ws)
+
+	// Read-only workspace media endpoints accept either standard Authorization headers
+	// (including PATs with scope checks) or short-lived path-bound HMAC signatures for browser media tags.
+	wsMedia := api.Group("/mowan/workspace", middleware.DisableCache(), middleware.WorkspaceMediaAuth())
+	wsMedia.GET("/uploads/:id", workspace.ServeUpload)
+	wsMedia.GET("/assets/:id/content", workspace.ServeAssetContent)
 
 	docproc.RegisterRoutes(api)
 	mediaworker.RegisterRoutes(api)

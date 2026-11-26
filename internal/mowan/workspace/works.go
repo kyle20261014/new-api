@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"gorm.io/gorm"
@@ -219,6 +220,11 @@ func ListUserWorks(ctx context.Context, db *gorm.DB, userID int, kindFilter, ran
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].CreatedAt > items[j].CreatedAt
 	})
+	for i := range items {
+		if items[i].URL != "" {
+			items[i].URL = middleware.SignWorkspaceMediaURL(items[i].URL, userID)
+		}
+	}
 	return items, nil
 }
 

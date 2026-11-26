@@ -147,7 +147,8 @@ func ValidateEvidenceURLs(db *gorm.DB, userID int, urls []string) ([]string, err
 			continue
 		}
 		if strings.HasPrefix(item, "/api/mowan/workspace/uploads/") {
-			id := strings.TrimPrefix(item, "/api/mowan/workspace/uploads/")
+			cleanItem, _, _ := strings.Cut(item, "?")
+			id := strings.TrimPrefix(cleanItem, "/api/mowan/workspace/uploads/")
 			if id == "" || strings.ContainsAny(id, "/\\?#") {
 				return nil, common.NewMessage("Invalid evidence upload URL")
 			}
@@ -189,7 +190,8 @@ func ValidateCustomBgURL(db *gorm.DB, userID int, raw string) (string, error) {
 		return "", common.NewMessage("Unsafe custom background value")
 	}
 	if strings.HasPrefix(trimmed, "/api/mowan/workspace/uploads/") {
-		id := strings.TrimPrefix(trimmed, "/api/mowan/workspace/uploads/")
+		cleanPath, _, _ := strings.Cut(trimmed, "?")
+		id := strings.TrimPrefix(cleanPath, "/api/mowan/workspace/uploads/")
 		var up WorkspaceUpload
 		if err := db.First(&up, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 			return "", common.NewMessage("Background upload does not exist or belongs to another user")
@@ -198,7 +200,8 @@ func ValidateCustomBgURL(db *gorm.DB, userID int, raw string) (string, error) {
 	}
 	if strings.HasPrefix(lower, "url(\"/api/mowan/workspace/uploads/") && strings.HasSuffix(trimmed, "\")") {
 		inner := strings.TrimSuffix(strings.TrimPrefix(trimmed[4:], "\""), "\")")
-		id := strings.TrimPrefix(inner, "/api/mowan/workspace/uploads/")
+		cleanInner, _, _ := strings.Cut(inner, "?")
+		id := strings.TrimPrefix(cleanInner, "/api/mowan/workspace/uploads/")
 		var up WorkspaceUpload
 		if err := db.First(&up, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 			return "", common.NewMessage("Background upload does not exist or belongs to another user")

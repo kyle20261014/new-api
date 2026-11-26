@@ -90,6 +90,7 @@ export interface ImageStudioCapabilities {
   versions: string[]
   ratios: string[]
   resolutions: string[]
+  defaultResolution: string
   outputFormats: string[]
 }
 
@@ -117,9 +118,44 @@ export function resolveImageCapabilities(
     versions = ['v7', 'v6.1', 'niji6']
   }
 
+  let defaultResolutions = ['adaptive', '1K', '2K', '4K']
+  let defaultResolution = '1K'
+  let defaultSupportsTransparent = !isMidjourney
+  if (
+    lower.includes('doubao-seedream-5-0-260128') ||
+    lower.includes('doubao-seedream-5-0-lite')
+  ) {
+    defaultResolutions = ['adaptive', '2K', '3K', '4K']
+    defaultResolution = '2K'
+    defaultSupportsTransparent = false
+  } else if (lower.includes('doubao-seedream-4-5')) {
+    defaultResolutions = ['adaptive', '2K', '4K']
+    defaultResolution = '2K'
+    defaultSupportsTransparent = false
+  } else if (
+    lower.includes('doubao-seedream-5-0-pro') ||
+    lower.includes('doubao-seedream-5-0-flash')
+  ) {
+    defaultResolutions = ['adaptive', '1K', '1.5K', '2K']
+    defaultResolution = '1K'
+  }
+  const resolutions = Array.isArray(schema.resolutions)
+    ? (schema.resolutions as string[])
+    : defaultResolutions
+  if (
+    !resolutions.includes(defaultResolution) &&
+    resolutions.some((r) => r !== 'adaptive')
+  ) {
+    defaultResolution =
+      resolutions.find((r) => r !== 'adaptive') ?? defaultResolution
+  }
+
   return {
     referenceMax: Math.max(0, Math.min(16, refMaxRaw)),
-    supportsTransparent: schema.supports_transparent !== false && !isMidjourney,
+    supportsTransparent:
+      schema.supports_transparent !== undefined
+        ? Boolean(schema.supports_transparent) && !isMidjourney
+        : defaultSupportsTransparent,
     supportsGif: Boolean(schema.supports_gif) || lower.includes('gif'),
     supportsWebSearch:
       Boolean(schema.supports_web_search) ||
@@ -134,9 +170,8 @@ export function resolveImageCapabilities(
     ratios: Array.isArray(schema.ratios)
       ? (schema.ratios as string[])
       : ['adaptive', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'],
-    resolutions: Array.isArray(schema.resolutions)
-      ? (schema.resolutions as string[])
-      : ['adaptive', '1K', '2K', '4K'],
+    resolutions,
+    defaultResolution,
     outputFormats: Array.isArray(schema.output_formats)
       ? (schema.output_formats as string[])
       : ['PNG', 'JPEG', 'WEBP', 'SVG', 'GIF'],
@@ -179,7 +214,8 @@ export function validateImageCount(
  */
 export function applyImageParamChange(
   prev: ImageParamsState,
-  patch: Partial<ImageParamsState>
+  patch: Partial<ImageParamsState>,
+  defaultResolution = '1K'
 ): ImageParamsState {
   const next: ImageParamsState = { ...prev, ...patch }
 
@@ -188,7 +224,7 @@ export function applyImageParamChange(
     if (patch.ratio === 'adaptive') {
       next.resolution = 'adaptive'
     } else if (prev.ratio === 'adaptive' && next.resolution === 'adaptive') {
-      next.resolution = '1K'
+      next.resolution = defaultResolution
     }
   }
   if ('resolution' in patch && patch.resolution !== prev.resolution) {

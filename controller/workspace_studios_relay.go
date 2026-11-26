@@ -155,6 +155,7 @@ func extractWorkspaceAssetID(ref studios.StudioRefAsset) string {
 		return id
 	}
 	u := strings.TrimSpace(ref.URL)
+	u, _, _ = strings.Cut(u, "?")
 	const prefix = "/api/mowan/workspace/assets/"
 	const suffix = "/content"
 	if strings.HasPrefix(u, prefix) && strings.HasSuffix(u, suffix) {
@@ -309,6 +310,41 @@ func hydrateGatewayTaskQuota(userID int, protocol string, res *studios.StudioExe
 	}
 }
 
+func isOpenAIGPTImageModel(modelName string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	return strings.Contains(lower, "gpt-image") || strings.Contains(lower, "chatgpt-image")
+}
+
+func normalizeOpenAIGPTImageQuality(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "standard":
+		return "auto"
+	case "hd":
+		return "high"
+	case "low", "medium", "high", "auto":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "auto"
+	}
+}
+
+func normalizeOpenAIGPTImageSize(size, ratio string) string {
+	switch strings.ToLower(strings.TrimSpace(size)) {
+	case "1024x1024", "1536x1024", "1024x1536", "auto":
+		return strings.ToLower(strings.TrimSpace(size))
+	}
+	switch strings.TrimSpace(ratio) {
+	case "16:9", "4:3", "3:2", "21:9":
+		return "1536x1024"
+	case "9:16", "3:4", "2:3":
+		return "1024x1536"
+	case "adaptive":
+		return "auto"
+	default:
+		return "1024x1024"
+	}
+}
+
 func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*studios.StudioExecutionResult, error) {
 	user, err := loadEnabledStudioUser(req.UserID)
 	if err != nil {
@@ -354,10 +390,18 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			_ = writer.WriteField("n", strconv.Itoa(req.Count))
 		}
 		if req.Size != "" {
-			_ = writer.WriteField("size", req.Size)
+			if isOpenAIGPTImageModel(req.ModelName) {
+				_ = writer.WriteField("size", normalizeOpenAIGPTImageSize(req.Size, req.Ratio))
+			} else {
+				_ = writer.WriteField("size", req.Size)
+			}
 		}
 		if req.Quality != "" {
-			_ = writer.WriteField("quality", req.Quality)
+			if isOpenAIGPTImageModel(req.ModelName) {
+				_ = writer.WriteField("quality", normalizeOpenAIGPTImageQuality(req.Quality))
+			} else {
+				_ = writer.WriteField("quality", req.Quality)
+			}
 		}
 		if req.OutputFormat != "" {
 			_ = writer.WriteField("output_format", strings.ToLower(req.OutputFormat))
@@ -396,16 +440,25 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			"prompt": req.Prompt,
 			"n":      req.Count,
 		}
+		isGPTImage := isOpenAIGPTImageModel(req.ModelName)
 		if req.Size != "" {
-			payload["size"] = req.Size
+			if isGPTImage {
+				payload["size"] = normalizeOpenAIGPTImageSize(req.Size, req.Ratio)
+			} else {
+				payload["size"] = req.Size
+			}
 		}
 		if req.Quality != "" {
-			payload["quality"] = req.Quality
+			if isGPTImage {
+				payload["quality"] = normalizeOpenAIGPTImageQuality(req.Quality)
+			} else {
+				payload["quality"] = req.Quality
+			}
 		}
-		if req.Ratio != "" && req.Ratio != "adaptive" {
+		if !isGPTImage && req.Ratio != "" && req.Ratio != "adaptive" {
 			payload["aspect_ratio"] = req.Ratio
 		}
-		if req.Resolution != "" && req.Resolution != "adaptive" {
+		if !isGPTImage && req.Resolution != "" && req.Resolution != "adaptive" {
 			payload["resolution"] = req.Resolution
 		}
 		if req.OutputFormat != "" {

@@ -94,6 +94,10 @@ export function resolveLegacyRoute(rawHref: string): string | null {
     return buildTargetHref(chatID ? `/chat/${chatID}` : '/dashboard', source)
   }
 
+  if (pathname === '/console/mowan' || pathname.startsWith('/console/mowan/')) {
+    return null
+  }
+
   const target = legacyConsoleRoutes[pathname]
   if (target) return buildTargetHref(target, source)
   if (pathname.startsWith('/console/')) {

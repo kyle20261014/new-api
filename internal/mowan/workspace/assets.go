@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -873,7 +874,7 @@ type AssetDTO struct {
 func toAssetDTO(a WorkspaceAsset) AssetDTO {
 	urlStr := ""
 	if a.Kind != "text" {
-		urlStr = AssetContentURL(a.ID)
+		urlStr = middleware.SignWorkspaceMediaURL(AssetContentURL(a.ID), a.UserID)
 	}
 	meta := a.Meta
 	if meta == nil {

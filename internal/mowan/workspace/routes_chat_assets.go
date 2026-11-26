@@ -16,7 +16,6 @@ func RegisterChatAssetRoutes(ws *gin.RouterGroup) {
 	ws.GET("/assets/:id", GetAsset)
 	ws.PUT("/assets/:id", UpdateAsset)
 	ws.DELETE("/assets/:id", DeleteAsset)
-	ws.GET("/assets/:id/content", ServeAssetContent)
 
 	// A6 / A7 / A8 — Cloud Multi-Conversation Streaming, Message Actions, History & Export
 	ws.GET("/conversations", ListConversations)

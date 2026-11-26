@@ -31,6 +31,7 @@ func newTestChatAssetsEngine(userID int, role int) *gin.Engine {
 	})
 	ws := engine.Group("/api/mowan/workspace")
 	RegisterChatAssetRoutes(ws)
+	ws.GET("/assets/:id/content", ServeAssetContent)
 	return engine
 }
 

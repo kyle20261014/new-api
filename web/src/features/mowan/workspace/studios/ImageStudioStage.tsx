@@ -82,7 +82,13 @@ function normalizeRestoredImageMode(
 
 export function ImageStudioStage(props: WorkspaceStageProps) {
   if (!props.activeModel) return null
-  return <ImageStudioStageInner {...props} model={props.activeModel} />
+  return (
+    <ImageStudioStageInner
+      key={props.activeModel.model_name}
+      {...props}
+      model={props.activeModel}
+    />
+  )
 }
 
 function ImageStudioStageInner(
@@ -102,6 +108,7 @@ function ImageStudioStageInner(
   const [prompt, setPrompt] = useState('')
   const [params, setParams] = useState<ImageParamsState>(() => ({
     ...DEFAULT_IMAGE_PARAMS,
+    resolution: caps.defaultResolution,
     version: caps.versions[0] ?? '',
   }))
   const [useCustomRatio, setUseCustomRatio] = useState(false)
@@ -112,7 +119,9 @@ function ImageStudioStageInner(
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
 
   const updateParams = (patch: Partial<ImageParamsState>) => {
-    setParams((prev) => applyImageParamChange(prev, patch))
+    setParams((prev) =>
+      applyImageParamChange(prev, patch, caps.defaultResolution)
+    )
   }
 
   const effectiveRatio = useMemo(() => {

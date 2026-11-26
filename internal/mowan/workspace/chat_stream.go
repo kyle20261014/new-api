@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/tokenkit"
 	"github.com/gin-gonic/gin"
@@ -448,7 +449,7 @@ func validateMessageAttachments(ctx context.Context, db *gorm.DB, userID int, li
 		orderedAssets = append(orderedAssets, asset)
 		urlStr := ""
 		if asset.Kind != "text" {
-			urlStr = AssetContentURL(asset.ID)
+			urlStr = middleware.SignWorkspaceMediaURL(AssetContentURL(asset.ID), userID)
 		}
 		refs = append(refs, MessageAttachmentRef{
 			AssetID:     asset.ID,

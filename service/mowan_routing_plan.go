@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,6 +99,32 @@ func RoutingPlanFor(c *gin.Context) *RoutingPlan {
 	return p
 }
 
+func isAllowedPlaygroundRoutingPath(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return false
+	}
+	p := c.Request.URL.Path
+	if p == "/pg/chat/completions" {
+		return true
+	}
+	if !c.GetBool("mowan_workspace_internal_relay") {
+		return false
+	}
+	switch p {
+	case "/v1/chat/completions",
+		"/v1/images/generations",
+		"/v1/images/edits",
+		"/v1/videos",
+		"/v1/audio/speech",
+		"/v1/audio/transcriptions",
+		"/v1/embeddings",
+		"/mj/submit/imagine":
+		return true
+	default:
+		return strings.HasPrefix(p, "/v1/videos/") && strings.HasSuffix(p, "/remix")
+	}
+}
+
 func routingFailure(reason string) *ChannelSelectError {
 	status := http.StatusServiceUnavailable
 	if reason == "routing_model_not_configured" || reason == "routing_model_forbidden" || reason == "routing_identity_unavailable" || reason == "routing_ip_forbidden" {
@@ -150,7 +177,7 @@ func routingAuthority(c *gin.Context, name string, fn func(*gorm.DB, *model.Toke
 			value, _ := c.Get(smartrouting.ContextKey)
 			row, _ = value.(*model.TokenRouting)
 		} else if c.GetBool("mowan_routing_playground") {
-			if c.Request == nil || c.Request.URL.Path != "/pg/chat/completions" || c.GetInt("token_id") != 0 || c.GetInt("access_token_id") > 0 || c.GetString("access_token_ref") != "" || c.GetBool("access_token_legacy") {
+			if c.Request == nil || !isAllowedPlaygroundRoutingPath(c) || c.GetInt("token_id") != 0 || c.GetInt("access_token_id") > 0 || c.GetString("access_token_ref") != "" || c.GetBool("access_token_legacy") {
 				return errors.New("routing_identity_unavailable")
 			}
 			value, _ := c.Get(smartrouting.ContextKey)
