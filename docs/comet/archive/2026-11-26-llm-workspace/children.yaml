@@ -1,0 +1,42 @@
+schema: comet.native.children.v2
+children:
+  - name: workspace-foundation
+    depends_on: []
+    covers:
+      - A1
+      - A2
+      - A3
+      - A4
+  - name: cloud-chat-and-assets
+    depends_on:
+      - workspace-foundation
+    covers:
+      - A5
+      - A6
+      - A7
+      - A8
+  - name: docmedia-sidecar-and-processing
+    depends_on:
+      - workspace-foundation
+    covers:
+      - A9
+      - A10
+      - A11
+  - name: multimodal-studios
+    depends_on:
+      - cloud-chat-and-assets
+      - docmedia-sidecar-and-processing
+    covers:
+      - A12
+      - A13
+      - A14
+      - A15
+  - name: chat-agent-enhancements
+    depends_on:
+      - cloud-chat-and-assets
+      - docmedia-sidecar-and-processing
+    covers:
+      - A16
+      - A17
+      - A18
+      - A19
