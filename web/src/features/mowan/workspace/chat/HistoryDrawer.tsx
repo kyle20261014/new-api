@@ -412,7 +412,12 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                             <div className='text-muted-foreground mt-0.5 truncate text-[11px]'>
                               {conv.model_name}
                               {conv.message_count
-                                ? ` · ${formatNumber(conv.message_count, locale)} msgs`
+                                ? ` · ${t('workspace.history.msgCount', {
+                                    count: formatNumber(
+                                      conv.message_count,
+                                      locale
+                                    ),
+                                  })}`
                                 : ''}
                             </div>
                             {conv.snippet ? (

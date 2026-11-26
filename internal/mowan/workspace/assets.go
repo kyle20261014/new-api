@@ -3,8 +3,10 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -124,10 +127,39 @@ var (
 		".xml":  "application/xml",
 	}
 
-	svgDangerousTagRe = regexp.MustCompile(`(?is)<\s*(script|foreignobject|iframe|object|embed|applet)\b[^>]*>.*?<\s*/\s*(script|foreignobject|iframe|object|embed|applet)\s*>`)
-	svgSelfClosingRe  = regexp.MustCompile(`(?is)<\s*(script|foreignobject|iframe|object|embed|applet)\b[^>]*/?\s*>`)
-	svgEventAttrRe    = regexp.MustCompile(`(?is)\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	svgDangerousURIRe = regexp.MustCompile(`(?is)\b(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text/html)[^']*')`)
+	xmlCommentRe        = regexp.MustCompile(`(?s)<!--.*?-->`)
+	svgOpenTagRe        = regexp.MustCompile(`(?i)<\s*(?:[a-z0-9_-]+:)?svg(?:[\s/>]|$)`)
+	svgPostEventAttrRe  = regexp.MustCompile(`(?i)[\s/<]on[a-z0-9_-]+\s*=`)
+	activeHTMLTagRe     = regexp.MustCompile(`(?i)(?:<!doctype\s+html\b|<\s*(?:html|script|iframe|object|embed|foreignobject|applet)\b|<\s*meta\b[^>]*http-equiv\b)`)
+	svgStyleExternalURL = regexp.MustCompile(`(?i)url\(\s*['"]?\s*([^)'"]+)`)
+
+	forbiddenSVGElements = map[string]struct{}{
+		"script":           {},
+		"foreignobject":    {},
+		"iframe":           {},
+		"object":           {},
+		"embed":            {},
+		"applet":           {},
+		"meta":             {},
+		"link":             {},
+		"base":             {},
+		"animate":          {},
+		"animatemotion":    {},
+		"animatetransform": {},
+		"set":              {},
+		"handler":          {},
+		"listener":         {},
+	}
+
+	svgURIAttributes = map[string]struct{}{
+		"href":       {},
+		"src":        {},
+		"action":     {},
+		"formaction": {},
+		"data":       {},
+		"poster":     {},
+		"background": {},
+	}
 )
 
 // AssetLimitForKind returns the hard upload byte limit for an asset kind.
@@ -146,29 +178,221 @@ func AssetLimitForKind(kind string) int64 {
 	}
 }
 
-// SanitizeSVG removes active scripting elements, event handlers, and dangerous URIs from SVG payloads.
-// Returns an error if the payload is not a valid SVG document or retains disallowed script markers.
-func SanitizeSVG(raw []byte) ([]byte, error) {
-	if len(raw) == 0 || !utf8.Valid(raw) {
-		return nil, common.NewMessage("Invalid SVG payload")
+func stripXMLComments(data []byte) []byte {
+	stripped := xmlCommentRe.ReplaceAll(data, nil)
+	// Strip any unclosed trailing XML comment so attackers cannot hide tags after it.
+	if idx := bytes.Index(stripped, []byte("<!--")); idx >= 0 {
+		stripped = stripped[:idx]
 	}
-	lower := bytes.ToLower(raw)
-	if !bytes.Contains(lower, []byte("<svg")) {
-		return nil, common.NewMessage("Invalid SVG payload")
-	}
-	cleaned := svgDangerousTagRe.ReplaceAll(raw, nil)
-	cleaned = svgSelfClosingRe.ReplaceAll(cleaned, nil)
-	cleaned = svgEventAttrRe.ReplaceAll(cleaned, nil)
-	cleaned = svgDangerousURIRe.ReplaceAll(cleaned, nil)
+	return stripped
+}
 
-	checkLower := bytes.ToLower(cleaned)
-	if bytes.Contains(checkLower, []byte("<script")) ||
-		bytes.Contains(checkLower, []byte("javascript:")) ||
-		bytes.Contains(checkLower, []byte("vbscript:")) ||
-		bytes.Contains(checkLower, []byte("<foreignobject")) ||
-		bytes.Contains(checkLower, []byte("<iframe")) ||
-		bytes.Contains(checkLower, []byte("<object")) ||
-		bytes.Contains(checkLower, []byte("<embed")) {
+func normalizeSVGAttrValue(val string) string {
+	decoded := val
+	for range 3 {
+		next := html.UnescapeString(decoded)
+		if next == decoded {
+			break
+		}
+		decoded = next
+	}
+	var b strings.Builder
+	b.Grow(len(decoded))
+	for _, r := range decoded {
+		if r <= 0x20 || unicode.IsSpace(r) || unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+func hasDangerousSVGScheme(normalized string) bool {
+	return strings.Contains(normalized, "javascript:") ||
+		strings.Contains(normalized, "vbscript:") ||
+		strings.Contains(normalized, "data:text/html") ||
+		strings.Contains(normalized, "data:image/svg+xml") ||
+		strings.Contains(normalized, "data:application/")
+}
+
+func isUnsafeSVGStyle(val string) bool {
+	norm := normalizeSVGAttrValue(val)
+	if hasDangerousSVGScheme(norm) ||
+		strings.Contains(norm, "expression(") ||
+		strings.Contains(norm, "@import") ||
+		strings.Contains(norm, "-moz-binding") ||
+		strings.Contains(norm, "behavior:") {
+		return true
+	}
+	// Allow only internal fragment references url(#id) in style; block external or data URLs.
+	for _, m := range svgStyleExternalURL.FindAllStringSubmatch(val, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		target := normalizeSVGAttrValue(m[1])
+		if target != "" && !strings.HasPrefix(target, "#") {
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeSVG parses SVG payloads with strict XML token decoding and re-encodes only safe
+// elements and attributes, stripping/rejecting active elements, all on* handlers, dangerous URIs,
+// style expressions/external URLs, and XML directives (DOCTYPE/ENTITY).
+func SanitizeSVG(raw []byte) ([]byte, error) {
+	if len(raw) == 0 || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return nil, common.NewMessage("Invalid SVG payload")
+	}
+	// Strip UTF-8 BOM if present.
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Strict = true
+	dec.Entity = xml.HTMLEntity
+
+	var out bytes.Buffer
+	enc := xml.NewEncoder(&out)
+
+	skipDepth := 0
+	rootChecked := false
+	sawSVGRoot := false
+
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, common.NewMessage("Unsafe or malformed SVG payload rejected")
+		}
+
+		switch t := tok.(type) {
+		case xml.Directive:
+			// Reject <!DOCTYPE ...> / <!ENTITY ...> to eliminate XXE and entity expansion vectors.
+			return nil, common.NewMessage("Unsafe SVG directive rejected")
+		case xml.Comment, xml.ProcInst:
+			// Drop comments and processing instructions (e.g., <?xml-stylesheet?>).
+			continue
+		case xml.StartElement:
+			local := strings.ToLower(strings.TrimSpace(t.Name.Local))
+			if local == "" {
+				return nil, common.NewMessage("Invalid SVG element")
+			}
+			if !rootChecked {
+				rootChecked = true
+				if local != "svg" {
+					return nil, common.NewMessage("Invalid SVG root element")
+				}
+				sawSVGRoot = true
+			}
+			if skipDepth > 0 {
+				skipDepth++
+				continue
+			}
+			if _, forbidden := forbiddenSVGElements[local]; forbidden {
+				skipDepth++
+				continue
+			}
+
+			cleanAttrs := make([]xml.Attr, 0, len(t.Attr)+1)
+			if local == "svg" {
+				cleanAttrs = append(cleanAttrs, xml.Attr{
+					Name:  xml.Name{Local: "xmlns"},
+					Value: "http://www.w3.org/2000/svg",
+				})
+			}
+
+			for _, attr := range t.Attr {
+				attrLocal := strings.ToLower(strings.TrimSpace(attr.Name.Local))
+				attrSpace := strings.ToLower(strings.TrimSpace(attr.Name.Space))
+				if attrLocal == "" {
+					continue
+				}
+				// Drop xmlns / namespace re-declarations to avoid duplicate xmlns or injected namespaces.
+				if attrLocal == "xmlns" || attrSpace == "xmlns" {
+					continue
+				}
+				// Strip ALL event handlers regardless of prefix/casing (onload, onclick, onerror, etc.).
+				if strings.HasPrefix(attrLocal, "on") {
+					continue
+				}
+
+				normVal := normalizeSVGAttrValue(attr.Value)
+				if hasDangerousSVGScheme(normVal) {
+					continue
+				}
+				if attrLocal == "style" && isUnsafeSVGStyle(attr.Value) {
+					continue
+				}
+
+				isURIAttr := attrSpace == "http://www.w3.org/1999/xlink" || attrSpace == "xlink"
+				if !isURIAttr {
+					_, isURIAttr = svgURIAttributes[attrLocal]
+				}
+				if isURIAttr {
+					// Block external references on <use> and any unsafe scheme on URI attrs.
+					if local == "use" && normVal != "" && !strings.HasPrefix(normVal, "#") {
+						continue
+					}
+					if strings.HasPrefix(normVal, "data:") {
+						continue
+					}
+					// Normalize xlink:href to clean SVG2 href.
+					cleanAttrs = append(cleanAttrs, xml.Attr{
+						Name:  xml.Name{Local: attr.Name.Local},
+						Value: attr.Value,
+					})
+					continue
+				}
+
+				cleanAttrs = append(cleanAttrs, xml.Attr{
+					Name:  xml.Name{Local: attr.Name.Local},
+					Value: attr.Value,
+				})
+			}
+
+			cleanStart := xml.StartElement{
+				Name: xml.Name{Local: t.Name.Local},
+				Attr: cleanAttrs,
+			}
+			if err := enc.EncodeToken(cleanStart); err != nil {
+				return nil, common.NewMessage("Failed to encode sanitized SVG")
+			}
+
+		case xml.EndElement:
+			if skipDepth > 0 {
+				skipDepth--
+				continue
+			}
+			if err := enc.EncodeToken(xml.EndElement{Name: xml.Name{Local: t.Name.Local}}); err != nil {
+				return nil, common.NewMessage("Failed to encode sanitized SVG")
+			}
+
+		case xml.CharData:
+			if skipDepth > 0 {
+				continue
+			}
+			if err := enc.EncodeToken(t.Copy()); err != nil {
+				return nil, common.NewMessage("Failed to encode sanitized SVG")
+			}
+		}
+	}
+
+	if !sawSVGRoot {
+		return nil, common.NewMessage("Invalid SVG payload")
+	}
+	if err := enc.Flush(); err != nil {
+		return nil, common.NewMessage("Failed to flush sanitized SVG")
+	}
+
+	cleaned := out.Bytes()
+	// Final defense-in-depth post-check on serialized output.
+	checkStr := html.UnescapeString(string(cleaned))
+	checkLower := strings.ToLower(checkStr)
+	if activeHTMLTagRe.MatchString(checkLower) ||
+		svgPostEventAttrRe.MatchString(checkLower) ||
+		hasDangerousSVGScheme(normalizeSVGAttrValue(checkStr)) {
 		return nil, common.NewMessage("Unsafe SVG payload rejected")
 	}
 	return cleaned, nil
@@ -182,16 +406,26 @@ type ValidatedAssetPayload struct {
 	Data     []byte
 }
 
-func looksLikeSVG(data []byte) bool {
-	head := bytes.ToLower(bytes.TrimSpace(data[:min(len(data), 1024)]))
-	return bytes.Contains(head, []byte("<svg"))
+func looksLikeSVG(data []byte, extLower string, declaredBase string) bool {
+	if len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return false
+	}
+	if extLower == ".svg" || declaredBase == "image/svg+xml" {
+		return true
+	}
+	stripped := bytes.TrimSpace(stripXMLComments(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})))
+	if !bytes.HasPrefix(stripped, []byte("<")) {
+		return false
+	}
+	return svgOpenTagRe.Match(stripped)
 }
 
 func looksLikeActiveHTML(data []byte) bool {
-	head := bytes.ToLower(bytes.TrimSpace(data[:min(len(data), 1024)]))
-	return bytes.Contains(head, []byte("<!doctype html")) ||
-		bytes.Contains(head, []byte("<html")) ||
-		bytes.Contains(head, []byte("<script"))
+	if len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return false
+	}
+	stripped := stripXMLComments(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	return activeHTMLTagRe.Match(stripped)
 }
 
 // ValidateAssetUpload inspects actual magic bytes via mimetype (never trusting client Content-Type
@@ -207,8 +441,9 @@ func ValidateAssetUpload(filename string, declaredContentType string, data []byt
 		declaredBase = strings.TrimSpace(base)
 	}
 
-	// Explicit SVG handling before generic MIME detection so embedded script tags are sanitized cleanly.
-	if looksLikeSVG(data) {
+	// Explicit SVG handling before generic MIME detection so comment-prefixed or embedded script SVGs
+	// are always parsed with strict XML token sanitization (never stored raw as application/xml).
+	if looksLikeSVG(data, extLower, declaredBase) {
 		if int64(len(data)) > MaxAssetImageBytes {
 			return nil, common.NewMessage("Image file exceeds 20 MB limit")
 		}

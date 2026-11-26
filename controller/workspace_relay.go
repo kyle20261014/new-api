@@ -1,12 +1,10 @@
 package controller
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -20,7 +18,6 @@ import (
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
-	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -304,11 +301,11 @@ func executeWorkspaceAudioTranscribe(ctx context.Context, req workspace.Internal
 		return nil, err
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/pg/audio/transcriptions", bytes.NewReader(body.Bytes()))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/audio/transcriptions", bytes.NewReader(body.Bytes()))
 	if err != nil {
 		return nil, err
 	}
-	httpReq.RequestURI = "/pg/audio/transcriptions"
+	httpReq.RequestURI = "/v1/audio/transcriptions"
 	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
 	httpReq.RemoteAddr = "127.0.0.1:0"
 
@@ -316,12 +313,12 @@ func executeWorkspaceAudioTranscribe(ctx context.Context, req workspace.Internal
 	rec := newStreamingRelayWriter(nil)
 
 	engine := gin.New()
-	engine.POST("/pg/audio/transcriptions",
+	engine.POST("/v1/audio/transcriptions",
 		middleware.BodyStorageCleanup(),
 		func(c *gin.Context) {
 			c.Set("id", user.Id)
 			c.Set("role", user.Role)
-			c.Set("relay_mode", relayconstant.RelayModeAudioTranscription)
+			c.Set("mowan_workspace_internal_relay", true)
 			c.Set(common.RequestIdKey, common.GetUUID())
 			user.ToBaseUser().WriteContext(c)
 			_ = middleware.SetupContextForToken(c, &model.Token{
@@ -368,9 +365,3 @@ func executeWorkspaceAudioTranscribe(ctx context.Context, req workspace.Internal
 	result.Text = strings.TrimSpace(parsed.Text)
 	return result, nil
 }
-
-// Keep unused imports guard satisfied cleanly.
-var (
-	_ *bufio.Scanner
-	_ io.Reader
-)

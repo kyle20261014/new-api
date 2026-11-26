@@ -539,7 +539,11 @@ export function CompareDialog(props: CompareDialogProps) {
                       <span>{formatNumber(col.latencyMs, locale)} ms</span>
                     </div>
                     <div className='flex items-center gap-2'>
-                      <span>{formatNumber(col.totalTokens, locale)} tok</span>
+                      <span>
+                        {t('workspace.compare.tokenCount', {
+                          count: formatNumber(col.totalTokens, locale),
+                        })}
+                      </span>
                       <span className='inline-flex items-center gap-0.5 text-amber-500'>
                         <Zap className='size-3' aria-hidden='true' />
                         <span>{quotaStr}</span>

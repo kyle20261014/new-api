@@ -239,4 +239,55 @@ describe('Workspace Asset Library Dialogs (A5)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm (1)' }))
     expect(onConfirm).toHaveBeenCalledWith([SAMPLE_ASSETS[0]])
   })
+
+  it('retains selected items across filter changes and localizes semantic tag badges (A5-MINOR-2)', async () => {
+    vi.spyOn(assetsApi, 'listWorkspaceAssets').mockImplementation(
+      async (params) => {
+        const filtered = SAMPLE_ASSETS.filter((item) => {
+          if (
+            params?.semantic_tag &&
+            params.semantic_tag !== 'all' &&
+            item.semantic_tag !== params.semantic_tag
+          ) {
+            return false
+          }
+          return true
+        })
+        return { items: filtered, total: filtered.length }
+      }
+    )
+    const onConfirm = vi.fn()
+    const onOpenChange = vi.fn()
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ReferenceAssetPickerDialog
+          open
+          onOpenChange={onOpenChange}
+          allowedKinds={['image']}
+          maxSelect={3}
+          onConfirm={onConfirm}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('Hero Character Sheet')).toBeInTheDocument()
+    // Badge MUST be localized ('Character') rather than raw enum ('character')
+    expect(screen.queryByText(/^character$/)).not.toBeInTheDocument()
+
+    // Select Hero Character Sheet, then switch filter to Scene so Hero disappears from filteredItems
+    const checkboxes = screen.getAllByRole('checkbox')
+    fireEvent.click(checkboxes[0])
+    expect(checkboxes[0]).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scene' }))
+    await waitFor(() => {
+      expect(screen.queryByText('Hero Character Sheet')).not.toBeInTheDocument()
+    })
+    expect(await screen.findByText('Cyberpunk Alley')).toBeInTheDocument()
+
+    // Confirm MUST still return the previously selected Character asset!
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm (1)' }))
+    expect(onConfirm).toHaveBeenCalledWith([SAMPLE_ASSETS[0]])
+  })
 })

@@ -35,7 +35,14 @@ import {
   StickyNote,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -55,15 +62,16 @@ import {
 } from '../assets/api'
 import { ReferenceAssetPickerDialog } from '../assets/ReferenceAssetPickerDialog'
 import { TextAssetPickerDialog } from '../assets/TextAssetPickerDialog'
-import {
-  ASSET_LIMIT_BYTES_BY_KIND,
-  type AssetKind,
-  type MessageAttachmentRef,
-} from '../assets/types'
+import type { AssetKind, MessageAttachmentRef } from '../assets/types'
 import { BillingRuleModal } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceModelItem } from '../types'
 import { transcribeWorkspaceAudio } from './api'
+import {
+  getSupportedAttachmentKinds,
+  validateAttachmentAddition,
+  validateAttachmentBatch,
+} from './attachment-validation'
 import { estimateDraftTokens, parseModelSpeedTiers } from './export-utils'
 import { getChatComposerSlots } from './extensions'
 import type { ChatDraftState } from './types'
@@ -99,20 +107,24 @@ export function ChatComposer(props: ChatComposerProps) {
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const [fullscreenDraft, setFullscreenDraft] = useState('')
 
-  // Long-press voice recording state (A7)
+  // Long-press voice recording state (A7) with explicit intent guard against async getUserMedia races
+  type VoiceIntent = 'idle' | 'holding' | 'cancelled' | 'released'
   const [recording, setRecording] = useState(false)
+  const [voiceActive, setVoiceActive] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [recordSeconds, setRecordSeconds] = useState(0)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const cancelledVoiceRef = useRef(false)
+  const voiceIntentRef = useRef<VoiceIntent>('idle')
+  const voiceSessionSeqRef = useRef(0)
   const recordTimerRef = useRef<number | null>(null)
 
   const limits = props.model.attachment_limits
   const supportedTypes = useMemo<AssetKind[]>(
-    () => (limits.supported_types as AssetKind[]).filter(Boolean),
-    [limits.supported_types]
+    () => getSupportedAttachmentKinds(limits),
+    [limits]
   )
   const speedTiers = useMemo(
     () => parseModelSpeedTiers(props.model.param_schema),
@@ -128,7 +140,7 @@ export function ChatComposer(props: ChatComposerProps) {
 
   const composerSlots = getChatComposerSlots()
 
-  const stopTracks = () => {
+  const stopTracks = useCallback(() => {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current)
       recordTimerRef.current = null
@@ -140,11 +152,13 @@ export function ChatComposer(props: ChatComposerProps) {
       streamRef.current = null
     }
     recorderRef.current = null
-  }
+  }, [])
 
-  const cancelVoiceRecording = () => {
-    if (!recording) return
+  const cancelVoiceRecording = useCallback(() => {
+    if (voiceIntentRef.current !== 'holding' && !recording) return
+    voiceIntentRef.current = 'cancelled'
     cancelledVoiceRef.current = true
+    setVoiceActive(false)
     setRecording(false)
     setRecordSeconds(0)
     try {
@@ -156,10 +170,16 @@ export function ChatComposer(props: ChatComposerProps) {
     }
     stopTracks()
     toast.info(t('workspace.chat.voiceCancelled'))
-  }
+  }, [recording, stopTracks, t])
 
-  const finishVoiceRecording = () => {
-    if (!recording) return
+  const finishVoiceRecording = useCallback(() => {
+    if (voiceIntentRef.current !== 'holding' && !recording) return
+    voiceIntentRef.current = 'released'
+    setVoiceActive(false)
+    if (!recording) {
+      // Pointer released before getUserMedia resolved: resolved stream will stop immediately.
+      return
+    }
     cancelledVoiceRef.current = false
     setRecording(false)
     try {
@@ -168,11 +188,19 @@ export function ChatComposer(props: ChatComposerProps) {
       }
     } catch {
       stopTracks()
+      voiceIntentRef.current = 'idle'
     }
-  }
+  }, [recording, stopTracks])
 
   const startVoiceRecording = async () => {
-    if (recording || transcribing || props.isStreaming) return
+    if (
+      recording ||
+      voiceIntentRef.current === 'holding' ||
+      transcribing ||
+      props.isStreaming
+    ) {
+      return
+    }
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -181,13 +209,31 @@ export function ChatComposer(props: ChatComposerProps) {
       toast.error(t('workspace.chat.voiceUnsupported'))
       return
     }
+    const sessionId = ++voiceSessionSeqRef.current
+    voiceIntentRef.current = 'holding'
+    cancelledVoiceRef.current = false
+    setVoiceActive(true)
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: true,
       })
+      // Race guard (A7-MODERATE-2): if pointerUp/pointerLeave/Esc/unmount happened before
+      // getUserMedia resolved, stop all tracks immediately and never start MediaRecorder!
+      if (
+        voiceSessionSeqRef.current !== sessionId ||
+        voiceIntentRef.current !== 'holding'
+      ) {
+        for (const track of mediaStream.getTracks()) {
+          track.stop()
+        }
+        if (voiceSessionSeqRef.current === sessionId) {
+          voiceIntentRef.current = 'idle'
+          setVoiceActive(false)
+        }
+        return
+      }
       streamRef.current = mediaStream
       chunksRef.current = []
-      cancelledVoiceRef.current = false
       const recorder = new MediaRecorder(mediaStream)
       recorderRef.current = recorder
       recorder.ondataavailable = (event) => {
@@ -202,6 +248,8 @@ export function ChatComposer(props: ChatComposerProps) {
         chunksRef.current = []
         stopTracks()
         setRecordSeconds(0)
+        voiceIntentRef.current = 'idle'
+        setVoiceActive(false)
         if (wasCancelled || blob.size === 0) return
 
         setTranscribing(true)
@@ -231,14 +279,18 @@ export function ChatComposer(props: ChatComposerProps) {
         setRecordSeconds((s) => s + 1)
       }, 1000)
     } catch (err) {
+      if (voiceSessionSeqRef.current === sessionId) {
+        voiceIntentRef.current = 'idle'
+        setVoiceActive(false)
+      }
       stopTracks()
       handleServerError(err, t('workspace.chat.voicePermissionDenied'))
     }
   }
 
-  // Cancel active voice recording on Escape
+  // Cancel pending or active voice recording on Escape
   useEffect(() => {
-    if (!recording) return
+    if (!voiceActive && !recording) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -247,84 +299,27 @@ export function ChatComposer(props: ChatComposerProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [cancelVoiceRecording, recording, voiceActive])
 
-  useEffect(() => () => stopTracks(), [])
+  useEffect(() => {
+    return () => {
+      voiceSessionSeqRef.current += 1
+      voiceIntentRef.current = 'cancelled'
+      stopTracks()
+    }
+  }, [stopTracks])
 
   const validateAndAttachFile = async (file: File) => {
     const kind = inferAssetKindFromFile(file)
-    if (supportedTypes.length > 0 && !supportedTypes.includes(kind)) {
-      toast.error(
-        t('workspace.chat.attachmentUnsupportedType', {
-          type: kind,
-          allowed: supportedTypes.join(', '),
-        })
-      )
-      return
-    }
-    const maxCount = limits.max_count || 10
-    if (props.draft.attachments.length >= maxCount) {
-      toast.error(
-        t('workspace.chat.attachmentMaxCountError', {
-          max: formatNumber(maxCount, locale),
-        })
-      )
-      return
-    }
-    if (kind === 'image' && limits.max_image_count > 0) {
-      const currentImages = props.draft.attachments.filter(
-        (a) => a.kind === 'image'
-      ).length
-      if (currentImages >= limits.max_image_count) {
-        toast.error(
-          t('workspace.chat.attachmentMaxImageError', {
-            max: formatNumber(limits.max_image_count, locale),
-          })
-        )
-        return
-      }
-    }
-    if (kind === 'document' && limits.max_doc_count > 0) {
-      const currentDocs = props.draft.attachments.filter(
-        (a) => a.kind === 'document'
-      ).length
-      if (currentDocs >= limits.max_doc_count) {
-        toast.error(
-          t('workspace.chat.attachmentMaxDocError', {
-            max: formatNumber(limits.max_doc_count, locale),
-          })
-        )
-        return
-      }
-    }
-    const perKindLimit =
-      kind === 'text' ? 5000 * 4 : ASSET_LIMIT_BYTES_BY_KIND[kind]
-    const singleLimitBytes =
-      kind === 'video'
-        ? Math.min((limits.max_total_mb || 300) * 1024 * 1024, perKindLimit)
-        : Math.min((limits.max_single_mb || 100) * 1024 * 1024, perKindLimit)
-    if (file.size > singleLimitBytes) {
-      toast.error(
-        t('workspace.chat.attachmentSingleTooLarge', {
-          limit: formatNumber(
-            Math.round(singleLimitBytes / (1024 * 1024)),
-            locale
-          ),
-        })
-      )
-      return
-    }
-    const currentTotal = props.draft.attachments.reduce(
-      (sum, item) => sum + item.size_bytes,
-      0
+    const validationErr = validateAttachmentAddition(
+      { kind, size_bytes: file.size },
+      props.draft.attachments,
+      limits,
+      t,
+      locale
     )
-    const totalLimitBytes = (limits.max_total_mb || 300) * 1024 * 1024
-    if (currentTotal + file.size > totalLimitBytes) {
-      toast.error(
-        t('workspace.chat.attachmentTotalTooLarge', {
-          limit: formatNumber(limits.max_total_mb || 300, locale),
-        })
-      )
+    if (validationErr) {
+      toast.error(validationErr)
       return
     }
 
@@ -715,7 +710,9 @@ export function ChatComposer(props: ChatComposerProps) {
               }}
               onPointerUp={finishVoiceRecording}
               onPointerLeave={() => {
-                if (recording) cancelVoiceRecording()
+                if (voiceIntentRef.current === 'holding' || recording) {
+                  cancelVoiceRecording()
+                }
               }}
               onPointerCancel={cancelVoiceRecording}
               className='mowan-workspace-muted h-7 gap-1 rounded-full px-2.5 text-xs select-none'
@@ -884,7 +881,16 @@ export function ChatComposer(props: ChatComposerProps) {
         initialSelectedIds={props.draft.attachments.map((a) => a.asset_id)}
         onConfirm={(picked) => {
           const refs: MessageAttachmentRef[] = picked.map(assetToAttachmentRef)
-          props.onDraftChange((prev) => ({ ...prev, attachments: refs }))
+          const { accepted, firstError } = validateAttachmentBatch(
+            refs,
+            limits,
+            t,
+            locale
+          )
+          if (firstError) {
+            toast.error(firstError)
+          }
+          props.onDraftChange((prev) => ({ ...prev, attachments: accepted }))
         }}
       />
 

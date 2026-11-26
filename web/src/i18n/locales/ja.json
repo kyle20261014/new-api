@@ -8650,6 +8650,8 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "workspace.history.msgCount": "{{count}} 件のメッセージ",
+    "workspace.compare.tokenCount": "{{count}} トークン"
   }
 }

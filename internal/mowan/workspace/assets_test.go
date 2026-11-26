@@ -178,7 +178,7 @@ func TestAssetValidationSVGSanitizationAndSizeLimits(t *testing.T) {
 	assert.Error(t, err)
 
 	// SVG sanitization strips <script>, event handlers, javascript: href, and <foreignObject>
-	dirtySVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert('xss')</script><foreignObject><div>bad</div></foreignObject><a xlink:href="javascript:alert(2)"><rect width="10" height="10" onclick="evil()"/></a></svg>`)
+	dirtySVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="alert(1)"><script>alert('xss')</script><foreignObject><div>bad</div></foreignObject><a xlink:href="javascript:alert(2)"><rect width="10" height="10" onclick="evil()"/></a></svg>`)
 	svgVal, err := ValidateAssetUpload("icon.svg", "image/svg+xml", dirtySVG)
 	require.NoError(t, err)
 	assert.Equal(t, "image", svgVal.Kind)
@@ -190,6 +190,45 @@ func TestAssetValidationSVGSanitizationAndSizeLimits(t *testing.T) {
 	assert.NotContains(t, cleanStr, "javascript:")
 	assert.NotContains(t, cleanStr, "foreignObject")
 	assert.Contains(t, cleanStr, "<rect")
+
+	// A5-SECURITY-1 regression: slash-separated event handlers MUST be rejected (no surviving onload)
+	_, err = ValidateAssetUpload("slash-quoted.svg", "image/svg+xml", []byte(`<svg/onload="alert(1)"><rect/></svg>`))
+	assert.Error(t, err, "malformed <svg/onload=...> must be rejected")
+
+	_, err = ValidateAssetUpload("slash-unquoted.svg", "image/svg+xml", []byte(`<svg/onload=alert(1)>`))
+	assert.Error(t, err, "unquoted <svg/onload=alert(1)> must be rejected")
+
+	// A5-SECURITY-1 regression: >2KB XML comment prefix before <svg><script> MUST NOT bypass detection or store active script as application/xml
+	longComment := "<!--" + string(bytes.Repeat([]byte("A"), 2500)) + "-->"
+	commentPrefixedSVG := []byte(longComment + `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="12" height="12"/></svg>`)
+	prefixedVal, err := ValidateAssetUpload("disguised.xml", "application/xml", commentPrefixedSVG)
+	require.NoError(t, err)
+	assert.Equal(t, "image/svg+xml", prefixedVal.MimeType)
+	assert.NotContains(t, string(prefixedVal.Data), "<script")
+	assert.NotContains(t, string(prefixedVal.Data), "alert(1)")
+	assert.Contains(t, string(prefixedVal.Data), "<rect")
+
+	// >2KB comment before active HTML/script XML MUST be rejected
+	commentPrefixedHTML := []byte(longComment + `<html><script>alert(1)</script></html>`)
+	_, err = ValidateAssetUpload("disguised-html.xml", "application/xml", commentPrefixedHTML)
+	assert.Error(t, err)
+
+	// A5-SECURITY-1 regression: data:text/html and HTML-entity-obfuscated javascript: URIs MUST be stripped
+	obfuscatedSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript:alert(1)"><rect width="4" height="4"/></a><a href="data:text/html,&lt;script&gt;alert(2)&lt;/script&gt;"><circle r="2"/></a><rect style="background:url(https://evil.example/x);width:expression(alert(3))" width="5" height="5"/></svg>`)
+	obfVal, err := ValidateAssetUpload("obfuscated.svg", "image/svg+xml", obfuscatedSVG)
+	require.NoError(t, err)
+	obfStr := string(obfVal.Data)
+	assert.NotContains(t, obfStr, "javascript:")
+	assert.NotContains(t, obfStr, "data:text/html")
+	assert.NotContains(t, obfStr, "expression(")
+	assert.NotContains(t, obfStr, "https://evil.example")
+	assert.Contains(t, obfStr, "<rect")
+	assert.Contains(t, obfStr, "<circle")
+
+	// DOCTYPE / XXE directive in SVG MUST be rejected
+	xxeSVG := []byte(`<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"><text>&xxe;</text></svg>`)
+	_, err = ValidateAssetUpload("xxe.svg", "image/svg+xml", xxeSVG)
+	assert.Error(t, err)
 
 	// Oversized image (>20 MB) rejected even with valid PNG magic header
 	oversizedPNG := make([]byte, MaxAssetImageBytes+64)

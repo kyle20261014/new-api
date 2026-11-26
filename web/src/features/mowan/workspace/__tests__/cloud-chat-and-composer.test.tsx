@@ -462,4 +462,197 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       'Draft for Model A'
     )
   })
+
+  it('handles voice STT hold/release, Esc cancel, pointerLeave cancel, and early pointer release before getUserMedia resolves (A7-MODERATE-2)', async () => {
+    const transcribeSpy = vi
+      .spyOn(chatApi, 'transcribeWorkspaceAudio')
+      .mockResolvedValue({
+        text: 'Hello from voice STT',
+        model_name: 'whisper-1',
+        quota_cost: 50,
+      })
+
+    const createdRecorders: Array<{
+      state: string
+      mimeType: string
+      ondataavailable: ((e: { data: Blob }) => void) | null
+      onstop: (() => void) | null
+      start: ReturnType<typeof vi.fn>
+      stop: ReturnType<typeof vi.fn>
+    }> = []
+
+    class FakeMediaRecorder {
+      state = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start = vi.fn(() => {
+        this.state = 'recording'
+      })
+      stop = vi.fn(() => {
+        if (this.state === 'inactive') return
+        this.state = 'inactive'
+        this.ondataavailable?.({
+          data: new Blob(['audio-data'], { type: this.mimeType }),
+        })
+        this.onstop?.()
+      })
+      constructor() {
+        createdRecorders.push(this)
+      }
+    }
+
+    const origMediaDevices = navigator.mediaDevices
+    const origMediaRecorder = globalThis.MediaRecorder
+
+    const trackStops: Array<ReturnType<typeof vi.fn>> = []
+    const deferredResolvers: Array<() => void> = []
+    let deferNextGetUserMedia = false
+
+    const getUserMediaMock = vi.fn(() => {
+      const stopFn = vi.fn()
+      trackStops.push(stopFn)
+      const fakeStream = {
+        getTracks: () => [{ stop: stopFn }],
+      } as unknown as MediaStream
+      if (deferNextGetUserMedia) {
+        deferNextGetUserMedia = false
+        return new Promise<MediaStream>((resolve) => {
+          deferredResolvers.push(() => resolve(fakeStream))
+        })
+      }
+      return Promise.resolve(fakeStream)
+    })
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock },
+    })
+    Object.defineProperty(globalThis, 'MediaRecorder', {
+      configurable: true,
+      value: FakeMediaRecorder,
+    })
+
+    try {
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <CloudChatStage
+            activeModel={MODEL_A}
+            models={[MODEL_A, MODEL_B]}
+            prefs={DEFAULT_PREFS}
+            sessionEpoch={1}
+            onOpenGuide={vi.fn()}
+            onToggleEnterToSend={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      const voiceBtn = screen.getByTestId('voice-stt-btn')
+
+      // (a) Pointer hold -> release -> transcribes and appends to draft
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(1)
+        expect(createdRecorders[0].start).toHaveBeenCalledTimes(1)
+      })
+      fireEvent.pointerUp(voiceBtn)
+      await waitFor(() => {
+        expect(transcribeSpy).toHaveBeenCalledTimes(1)
+        expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+          'Hello from voice STT'
+        )
+      })
+      expect(trackStops[0]).toHaveBeenCalled()
+
+      // (b) Escape cancels active recording without calling transcribe
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(2)
+      })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(createdRecorders[1].stop).toHaveBeenCalled()
+      expect(trackStops[1]).toHaveBeenCalled()
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+
+      // (c) pointerLeave cancels active recording without calling transcribe
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(3)
+      })
+      fireEvent.pointerLeave(voiceBtn)
+      expect(createdRecorders[2].stop).toHaveBeenCalled()
+      expect(trackStops[2]).toHaveBeenCalled()
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+
+      // (d) Releasing pointer BEFORE getUserMedia resolves: tracks stop immediately, MediaRecorder NEVER created!
+      deferNextGetUserMedia = true
+      fireEvent.pointerDown(voiceBtn)
+      fireEvent.pointerUp(voiceBtn)
+      expect(deferredResolvers).toHaveLength(1)
+      deferredResolvers[0]()
+      await waitFor(() => {
+        expect(trackStops[3]).toHaveBeenCalledTimes(1)
+      })
+      expect(createdRecorders).toHaveLength(3)
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: origMediaDevices,
+      })
+      Object.defineProperty(globalThis, 'MediaRecorder', {
+        configurable: true,
+        value: origMediaRecorder,
+      })
+    }
+  })
+
+  it('validates model attachment limits when attaching from AssetsDialog and refreshes settled state on Stop (A7-MINOR-3, A6)', async () => {
+    const unsupportedVideoAsset = {
+      id: 'ast_vid_99',
+      user_id: 10,
+      kind: 'video' as const,
+      semantic_tag: '' as const,
+      name: 'Trailer.mp4',
+      description: '',
+      mime_type: 'video/mp4',
+      file_ext: '.mp4',
+      size_bytes: 1024 * 1024,
+      url: '/api/mowan/workspace/assets/ast_vid_99/content',
+      meta: {},
+      pinned: false,
+      locked: false,
+      permanent: false,
+      expires_at: '2026-12-26T00:00:00Z',
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }
+    vi.spyOn(assetsApi, 'listWorkspaceAssets').mockResolvedValue({
+      items: [unsupportedVideoAsset],
+      total: 1,
+    })
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // Open Assets Hub and try to select an unsupported video on MODEL_A (which only supports image/document/text)
+    fireEvent.click(screen.getByRole('button', { name: 'Assets' }))
+    expect(await screen.findByText('Trailer.mp4')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+
+    // Video attachment must NOT be added to composer draft!
+    expect(
+      screen.queryByRole('button', { name: /Remove Trailer\.mp4/i })
+    ).not.toBeInTheDocument()
+  })
 })

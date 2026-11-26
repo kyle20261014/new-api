@@ -78,6 +78,19 @@ const SEMANTIC_OPTIONS: ReadonlyArray<{
  * Enforces caller-specified `allowedKinds` and `maxSelect`, supports semantic tag filtering
  * (`character/scene/prop`) and in-dialog instant upload.
  */
+function semanticTagLabelKey(tag: AssetSemanticTag): string {
+  switch (tag) {
+    case 'character':
+      return 'workspace.assets.tagCharacter'
+    case 'scene':
+      return 'workspace.assets.tagScene'
+    case 'prop':
+      return 'workspace.assets.tagProp'
+    default:
+      return 'workspace.assets.tagNone'
+  }
+}
+
 function renderReferencePreview(item: WorkspaceAssetItem) {
   if (item.kind === 'image' && item.url) {
     return (
@@ -133,6 +146,9 @@ function ReferenceAssetPickerDialogContent(
   const [selectedIds, setSelectedIds] = useState<string[]>(
     () => props.initialSelectedIds ?? []
   )
+  const [selectedMap, setSelectedMap] = useState<
+    Map<string, WorkspaceAssetItem>
+  >(() => new Map())
 
   const query = useQuery({
     queryKey: [
@@ -180,6 +196,11 @@ function ReferenceAssetPickerDialogContent(
     },
     onSuccess: (uploaded) => {
       void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
+      setSelectedMap((prev) => {
+        const next = new Map(prev)
+        next.set(uploaded.id, uploaded)
+        return next
+      })
       setSelectedIds((prev) => {
         if (prev.includes(uploaded.id) || prev.length >= props.maxSelect) {
           return prev
@@ -191,10 +212,15 @@ function ReferenceAssetPickerDialogContent(
     onError: (err) => handleServerError(err),
   })
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = (item: WorkspaceAssetItem) => {
     setSelectedIds((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id)
+      if (prev.includes(item.id)) {
+        setSelectedMap((m) => {
+          const next = new Map(m)
+          next.delete(item.id)
+          return next
+        })
+        return prev.filter((existing) => existing !== item.id)
       }
       if (prev.length >= props.maxSelect) {
         toast.warning(
@@ -204,14 +230,19 @@ function ReferenceAssetPickerDialogContent(
         )
         return prev
       }
-      return [...prev, id]
+      setSelectedMap((m) => {
+        const next = new Map(m)
+        next.set(item.id, item)
+        return next
+      })
+      return [...prev, item.id]
     })
   }
 
   const handleConfirm = () => {
     const byId = new Map(filteredItems.map((item) => [item.id, item]))
     const picked = selectedIds
-      .map((id) => byId.get(id))
+      .map((id) => selectedMap.get(id) ?? byId.get(id))
       .filter((item): item is WorkspaceAssetItem => Boolean(item))
     props.onConfirm(picked)
     props.onOpenChange(false)
@@ -319,7 +350,7 @@ function ReferenceAssetPickerDialogContent(
                   type='button'
                   role='checkbox'
                   aria-checked={selected}
-                  onClick={() => toggleSelect(item.id)}
+                  onClick={() => toggleSelect(item)}
                   className={cn(
                     'relative flex flex-col gap-1.5 rounded-xl border p-2 text-left transition-colors',
                     selected
@@ -344,7 +375,7 @@ function ReferenceAssetPickerDialogContent(
                         variant='secondary'
                         className='shrink-0 px-1 py-0 text-[10px]'
                       >
-                        {item.semantic_tag}
+                        {t(semanticTagLabelKey(item.semantic_tag))}
                       </Badge>
                     ) : null}
                   </div>

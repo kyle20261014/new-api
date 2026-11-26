@@ -40,6 +40,7 @@ import {
   stopWorkspaceMessageStream,
   streamConversationMessage,
 } from './api'
+import { validateAttachmentAddition } from './attachment-validation'
 import { ChatComposer } from './ChatComposer'
 import { ChatMessageCard } from './ChatMessageCard'
 import { CompareDialog } from './CompareDialog'
@@ -414,19 +415,21 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     })
   }
 
-  const handleStop = () => {
+  const handleStop = async () => {
     const activeId = streamingMsgId
     const convId = conversation?.id
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
     }
+    setStreamingMsgId(null)
     if (convId && activeId) {
-      void stopWorkspaceMessageStream(convId, activeId).catch(() => {
+      await stopWorkspaceMessageStream(convId, activeId).catch(() => {
         // best effort
       })
+      // Immediately re-fetch authoritative server state so settled partial tokens/quota appear without reload.
+      await loadConversationFromServer(convId)
     }
-    setStreamingMsgId(null)
   }
 
   const handleEditResend = async (
@@ -628,7 +631,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
               onDraftChange={updateCurrentDraft}
               onToggleEnterToSend={props.onToggleEnterToSend}
               onSend={() => void handleSend()}
-              onStop={handleStop}
+              onStop={() => void handleStop()}
               onOpenAssetsHub={() => setAssetsOpen(true)}
               onOpenCompare={() => setCompareOpen(true)}
             />
@@ -636,8 +639,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         </div>
       </div>
 
-      {/* Right-Hand Collapsible Turn Navigator (A8) */}
+      {/* Right-Hand Collapsible Turn Navigator (A8) — keyed by conversation ID so selection/search resets cleanly */}
       <TurnNavigator
+        key={conversation?.id ?? 'none'}
         conversation={conversation}
         messages={messages}
         onJumpToTurn={handleJumpToTurn}
@@ -658,6 +662,22 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             }))
           } else {
             const ref = assetToAttachmentRef(asset)
+            if (
+              currentDraft.attachments.some((a) => a.asset_id === ref.asset_id)
+            ) {
+              return
+            }
+            const validationErr = validateAttachmentAddition(
+              ref,
+              currentDraft.attachments,
+              model.attachment_limits,
+              t,
+              locale
+            )
+            if (validationErr) {
+              toast.error(validationErr)
+              return
+            }
             updateCurrentDraft((prev) => {
               if (prev.attachments.some((a) => a.asset_id === ref.asset_id)) {
                 return prev
