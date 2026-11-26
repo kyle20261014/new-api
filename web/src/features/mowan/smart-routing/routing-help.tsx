@@ -1,5 +1,6 @@
-import { HelpCircleIcon, Settings03Icon } from '@hugeicons/core-free-icons'
+import { HelpCircleIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { Lightbulb, Settings2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,12 +14,20 @@ export function RoutingHelp() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const strategies = useRoutingStrategies()
+  const overviewOrder = ['balanced', 'price', 'speed', 'success', 'custom']
+  const overviewStrategies = [...strategies].sort(
+    (left, right) =>
+      overviewOrder.indexOf(left.value) - overviewOrder.indexOf(right.value)
+  )
   return (
-    <section className='min-w-0 space-y-3'>
+    <section className='min-w-0'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h3 className='flex items-center gap-3 font-semibold'>
-          <span className='rounded-full bg-amber-500/10 p-2.5 text-amber-700 dark:text-amber-300'>
-            <HugeiconsIcon icon={Settings03Icon} size={18} aria-hidden='true' />
+        <h3 className='flex items-center gap-2.5 text-sm leading-none font-semibold tracking-tight'>
+          <span
+            className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400'
+            aria-hidden='true'
+          >
+            <Settings2 className='size-4' />
           </span>
           {t('Routing strategy')}
         </h3>
@@ -27,36 +36,68 @@ export function RoutingHelp() {
           open={open}
           onOpenChange={setOpen}
           trigger={
-            <Button type='button' variant='ghost' className='min-h-11'>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='text-muted-foreground hover:text-foreground h-8 gap-1 rounded-lg px-2 text-xs font-normal'
+            >
               <HugeiconsIcon
                 icon={HelpCircleIcon}
-                size={16}
+                size={15}
                 aria-hidden='true'
               />
               {t('How to choose?')}
             </Button>
           }
-          contentHeight='min(70dvh, 720px)'
+          contentHeight='min(72dvh, 720px)'
           bodyClassName='space-y-4'
           showCloseButton={false}
           footer={
             <Button
               type='button'
-              className='min-h-11'
+              className='min-h-10 rounded-full px-5'
               onClick={() => setOpen(false)}
             >
               {t('Close')}
             </Button>
           }
         >
-          <p className='text-sm leading-relaxed'>
-            {t(
-              'A routing strategy decides which group to try first. If you are unsure, choose Balanced.'
-            )}
-          </p>
+          <div className='space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3.5'>
+            <div className='flex flex-wrap items-center gap-1.5 text-xs'>
+              <Lightbulb
+                className='size-4 shrink-0 text-amber-600 dark:text-amber-400'
+                aria-hidden='true'
+              />
+              <span className='text-foreground font-semibold'>
+                {t('Four smart strategies + one custom mode')}
+              </span>
+              <span className='text-muted-foreground'>
+                {t(
+                  'A routing strategy decides which group to try first. If you are unsure, choose Balanced.'
+                )}
+              </span>
+            </div>
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+              {overviewStrategies.map((option) => (
+                <span
+                  key={option.value}
+                  className='inline-flex items-center gap-1.5 text-xs'
+                >
+                  <StrategyBadge strategy={option.value} size='sm' />
+                  <span className='text-muted-foreground'>
+                    {option.shortTag}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
           <dl className='grid gap-3 text-sm sm:grid-cols-2'>
             {strategies.map((option) => (
-              <div key={option.value} className='space-y-1.5'>
+              <div
+                key={option.value}
+                className='bg-muted/20 space-y-1.5 rounded-xl border p-3'
+              >
                 <dt>
                   <StrategyBadge strategy={option.value} />
                 </dt>
@@ -65,9 +106,9 @@ export function RoutingHelp() {
                 </dd>
               </div>
             ))}
-            <div>
-              <dt className='font-medium'>{t('Fixed group')}</dt>
-              <dd>
+            <div className='bg-muted/20 space-y-1.5 rounded-xl border p-3'>
+              <dt className='text-sm font-medium'>{t('Fixed group')}</dt>
+              <dd className='text-muted-foreground text-xs leading-relaxed'>
                 {t(
                   'Uses only your chosen group and does not switch groups if it fails.'
                 )}
@@ -78,7 +119,7 @@ export function RoutingHelp() {
             <h4 className='text-sm font-semibold'>
               {t('Which groups will the system use?')}
             </h4>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'Smart routing chooses from models and groups you can use and have not excluded. Newly available groups join automatically. The Key’s model, IP and quota limits still apply.'
               )}
@@ -86,17 +127,17 @@ export function RoutingHelp() {
             <h4 className='text-sm font-semibold'>
               {t('How should I read prices, speed and success rates?')}
             </h4>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'Price first compares the estimated cost of this request. Unknown prices do not mean free. Different billing methods may prevent a direct comparison.'
               )}
             </p>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'Speed uses successful calls from the last hour; success rate uses call records from the last 24 hours. If records are too few or too old, price is used first.'
               )}
             </p>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'Cards show timing from the last hour: when chat starts replying, when a regular request returns a result, or when an image or video task finishes. Submitting a task does not mean it is complete.'
               )}
@@ -104,18 +145,18 @@ export function RoutingHelp() {
             <h4 className='text-sm font-semibold'>
               {t('How do custom routing and a fixed group differ?')}
             </h4>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'Custom routing uses only your selected models and groups, automatically or in your chosen order. If a model has only one selected group, there is no other selected group to try if it fails.'
               )}
             </p>
-            <p>
+            <p className='text-muted-foreground'>
               {t(
                 'A fixed group always uses the specified group. Different channels within that group may still be tried, but it will not switch groups.'
               )}
             </p>
           </section>
-          <p className='border-t border-amber-500/20 pt-3 text-xs leading-relaxed'>
+          <p className='text-muted-foreground border-t border-amber-500/20 pt-3 text-xs leading-relaxed'>
             {t(
               'These strategies help you choose; they do not guarantee the lowest price, fastest response or success every time. Switching groups after a failure may cost more. Final charges depend on actual usage and the group that succeeds.'
             )}

@@ -1,15 +1,22 @@
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation } from '@tanstack/react-query'
+import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import { previewRouting } from './api'
 import { CandidateCard } from './candidate-card'
@@ -42,6 +49,7 @@ export function RoutingControl(props: {
   const { t, i18n } = useTranslation()
   const [customOpen, setCustomOpen] = useState(false)
   const [exclusionsOpen, setExclusionsOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [customDraft, setCustomDraft] = useState<CustomRouting>({
     schema_version: 1,
     mode: 'smart',
@@ -99,6 +107,8 @@ export function RoutingControl(props: {
       })
     }
   }
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const formatCount = (value: number) => formatNumber(value, locale)
   const groupNames = [...new Set(props.groups ?? [])].filter(
     (group) => group !== 'auto' && group !== 'all'
   )
@@ -120,20 +130,137 @@ export function RoutingControl(props: {
           : t('Legacy routing · original behavior'),
     })
   }
+  const excludedModelGroups = dynamic?.excluded_model_groups ?? {}
+  const excludedPairModels = Object.keys(excludedModelGroups).length
+  const excludedPairs = Object.values(excludedModelGroups).reduce(
+    (sum, groups) => sum + groups.length,
+    0
+  )
+  const excludedGlobalModels = dynamic?.excluded_models?.length ?? 0
+  const excludedGlobalGroups = dynamic?.excluded_groups?.length ?? 0
   const exclusionCount =
-    (dynamic?.excluded_models?.length ?? 0) +
-    (dynamic?.excluded_groups?.length ?? 0) +
-    Object.values(dynamic?.excluded_model_groups ?? {}).reduce(
-      (sum, groups) => sum + groups.length,
-      0
-    )
+    excludedGlobalModels + excludedGlobalGroups + excludedPairs
+  const exclusionSummary = (() => {
+    if (!exclusionCount) {
+      return t(
+        'All available groups are used by default. Exclude any you do not want here.'
+      )
+    }
+    if (
+      excludedGlobalModels === 0 &&
+      excludedGlobalGroups === 0 &&
+      excludedPairs > 0
+    ) {
+      return t(
+        'Excluded {{groups}} groups from {{models}} models; remaining groups route normally.',
+        {
+          models: formatCount(excludedPairModels),
+          groups: formatCount(excludedPairs),
+        }
+      )
+    }
+    return t('{{count}} exclusions set', {
+      count: formatCount(exclusionCount),
+    })
+  })()
+
+  const customModels =
+    props.value?.mode === 'smart' && props.value.strategy === 'custom'
+      ? Object.entries(props.value.models)
+      : []
+  const customGroupCount = customModels.reduce(
+    (sum, [, config]) => sum + config.groups.length,
+    0
+  )
+
+  const previewSection = (
+    <div className='space-y-3'>
+      {!props.model && (
+        <div className='flex flex-col gap-2 sm:flex-row'>
+          <Input
+            aria-label={t('Model for preview')}
+            placeholder={t('Model for preview')}
+            value={previewModel}
+            onChange={(event) => {
+              setPreviewModel(event.target.value)
+              preview.reset()
+            }}
+            className='min-h-10 flex-1 rounded-xl'
+          />
+          <Button
+            type='button'
+            variant='outline'
+            className='min-h-10 shrink-0 rounded-xl'
+            disabled={preview.isPending || !(props.model || previewModel)}
+            onClick={runPreview}
+          >
+            {preview.isPending
+              ? t('Loading...')
+              : t('Preview routing and prices')}
+          </Button>
+        </div>
+      )}
+      {props.model && (
+        <Button
+          type='button'
+          variant='outline'
+          className='min-h-10 rounded-xl'
+          disabled={preview.isPending}
+          onClick={runPreview}
+        >
+          {preview.isPending
+            ? t('Loading...')
+            : t('Preview routing and prices')}
+        </Button>
+      )}
+      {preview.isError && previewIsCurrent && (
+        <ErrorState
+          description={t(
+            'Preview failed. Check the model name and group settings, then retry.'
+          )}
+          onRetry={runPreview}
+        />
+      )}
+      {preview.data && previewIsCurrent && (
+        <div className='space-y-3' role='status'>
+          <div className='bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs'>
+            <span className='text-muted-foreground break-words'>
+              {routingReasonLabel(preview.data.reason, t)}
+            </span>
+            <span className='font-medium break-all'>
+              {t('Group')}: {preview.data.selected_group || t('Unknown')}
+            </span>
+          </div>
+          {preview.data.items.length === 0 && (
+            <EmptyState
+              title={t('No routing candidates')}
+              description={t(
+                'No matches found. Try another keyword or clear the filters.'
+              )}
+            />
+          )}
+          {preview.data.items.map((candidate) => (
+            <CandidateCard
+              key={`${candidate.model}:${candidate.group}`}
+              candidate={candidate}
+              showModel
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <fieldset
       disabled={props.disabled}
-      className='bg-muted/10 min-w-0 space-y-4 rounded-3xl border p-4 [&_button]:min-h-11'
+      className={cn(
+        'min-w-0 space-y-3',
+        !props.keyConfiguration && 'bg-muted/30 rounded-2xl border p-4'
+      )}
     >
       <RoutingHelp />
-      <div className='bg-background/40 space-y-4 rounded-2xl border p-3'>
+      <div className='bg-background space-y-3.5 rounded-xl border p-3.5 shadow-2xs'>
         <RoutingSelect
           label={t('Routing mode')}
           value={props.value?.mode ?? 'legacy'}
@@ -145,7 +272,7 @@ export function RoutingControl(props: {
           }}
         />
         {!props.value && (
-          <p className='text-muted-foreground text-sm break-words'>
+          <p className='text-muted-foreground text-xs leading-relaxed break-words'>
             {t(
               'The original settings stay in use until you change the routing.'
             )}{' '}
@@ -171,7 +298,7 @@ export function RoutingControl(props: {
                 })
               }
             />
-            <p className='text-muted-foreground text-sm leading-relaxed'>
+            <p className='text-muted-foreground text-xs leading-relaxed'>
               {t(
                 'Uses only your chosen group and does not switch groups if it fails.'
               )}
@@ -207,7 +334,7 @@ export function RoutingControl(props: {
                 })
               }}
             />
-            <p className='text-muted-foreground text-sm leading-relaxed'>
+            <p className='text-muted-foreground text-xs leading-relaxed'>
               {
                 strategies.find(
                   (item) =>
@@ -218,19 +345,33 @@ export function RoutingControl(props: {
             </p>
             {props.value.strategy === 'custom' && (
               <div className='space-y-2 border-t pt-3'>
-                <p className='text-muted-foreground text-sm break-words'>
-                  {Object.keys(props.value.models).join(' · ')}
+                <p className='text-muted-foreground text-xs break-words'>
+                  {t('{{models}} models · {{groups}} selected groups', {
+                    models: formatCount(customModels.length),
+                    groups: formatCount(customGroupCount),
+                  })}
+                  {customModels.length > 0 &&
+                    ` · ${customModels.map(([name]) => name).join(' · ')}`}
                 </p>
                 <Button
                   type='button'
                   variant='outline'
-                  className='w-full justify-between rounded-full'
+                  className='h-auto min-h-10 w-full justify-between gap-2 rounded-xl px-3 py-2 text-start text-xs font-normal whitespace-normal'
                   onClick={() => setCustomOpen(true)}
                 >
-                  {t('Configure models and groups')}
+                  <span className='flex min-w-0 items-center gap-2'>
+                    <SlidersHorizontal
+                      className='text-muted-foreground size-3.5 shrink-0'
+                      aria-hidden='true'
+                    />
+                    <span className='min-w-0'>
+                      {t('Configure models and groups')}
+                    </span>
+                  </span>
                   <HugeiconsIcon
                     icon={ArrowRight01Icon}
-                    size={16}
+                    size={15}
+                    className='text-muted-foreground shrink-0'
                     aria-hidden='true'
                   />
                 </Button>
@@ -240,93 +381,60 @@ export function RoutingControl(props: {
         )}
         {dynamic && (
           <div className='space-y-2 border-t pt-3'>
-            <p className='text-sm font-medium'>{t('Routing exclusions')}</p>
+            <p className='text-xs font-medium'>{t('Routing exclusions')}</p>
             <Button
               type='button'
               variant='outline'
               aria-label={t('Exclusion settings')}
-              className='h-auto w-full justify-between rounded-2xl py-3 text-start whitespace-normal'
+              className='h-auto min-h-10 w-full justify-between gap-2 rounded-xl px-3 py-2.5 text-start text-xs font-normal whitespace-normal'
               onClick={() => setExclusionsOpen(true)}
             >
-              <span>
-                {exclusionCount
-                  ? t('{{count}} exclusions set', {
-                      count: formatNumber(
-                        exclusionCount,
-                        toIntlLocale(i18n.resolvedLanguage || i18n.language)
-                      ),
-                    })
-                  : t(
-                      'All available groups are used by default. Exclude any you do not want here.'
-                    )}
+              <span className='flex min-w-0 items-center gap-2'>
+                <SlidersHorizontal
+                  className='text-muted-foreground size-3.5 shrink-0'
+                  aria-hidden='true'
+                />
+                <span className='min-w-0'>{exclusionSummary}</span>
               </span>
               <HugeiconsIcon
                 icon={ArrowRight01Icon}
-                size={16}
+                size={15}
+                className='text-muted-foreground shrink-0'
                 aria-hidden='true'
               />
             </Button>
           </div>
         )}
       </div>
-      {props.value && (
-        <div className='space-y-3 border-t pt-3'>
-          {!props.model && (
-            <Input
-              aria-label={t('Model for preview')}
-              placeholder={t('Model for preview')}
-              value={previewModel}
-              onChange={(event) => {
-                setPreviewModel(event.target.value)
-                preview.reset()
-              }}
-              className='min-h-11'
-            />
-          )}
-          <Button
-            type='button'
-            variant='outline'
-            disabled={preview.isPending || !(props.model || previewModel)}
-            onClick={runPreview}
-          >
-            {preview.isPending
-              ? t('Loading...')
-              : t('Preview routing and prices')}
-          </Button>
-          {preview.isError && previewIsCurrent && (
-            <ErrorState
-              description={t(
-                'Preview failed. Check the model name and group settings, then retry.'
-              )}
-              onRetry={runPreview}
-            />
-          )}
-          {preview.data && previewIsCurrent && (
-            <div className='space-y-3' role='status'>
-              <p className='text-sm break-words'>
-                {routingReasonLabel(preview.data.reason, t)}
-              </p>
-              <p className='text-sm break-all'>
-                {t('Group')}: {preview.data.selected_group || t('Unknown')}
-              </p>
-              {preview.data.items.length === 0 && (
-                <EmptyState
-                  title={t('No routing candidates')}
-                  description={t(
-                    'No matches found. Try another keyword or clear the filters.'
-                  )}
+      {props.value &&
+        (props.keyConfiguration && !props.model ? (
+          <Collapsible open={previewOpen} onOpenChange={setPreviewOpen}>
+            <CollapsibleTrigger
+              render={
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='text-muted-foreground hover:text-foreground h-8 w-full justify-between rounded-lg px-2 text-xs font-normal'
                 />
-              )}
-              {preview.data.items.map((candidate) => (
-                <CandidateCard
-                  key={`${candidate.model}:${candidate.group}`}
-                  candidate={candidate}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+              }
+            >
+              <span>{t('Preview routing and prices')}</span>
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform',
+                  previewOpen && 'rotate-180'
+                )}
+                aria-hidden='true'
+              />
+            </CollapsibleTrigger>
+            <CollapsibleContent className='pt-2'>
+              {previewSection}
+            </CollapsibleContent>
+          </Collapsible>
+        ) : (
+          <div className='border-t pt-3'>{previewSection}</div>
+        ))}
       {customOpen && (
         <CustomRoutingDialog
           keyConfiguration={props.keyConfiguration}

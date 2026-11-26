@@ -216,4 +216,49 @@ describe('API key group table cell', () => {
     expect(screen.queryByText('Auto')).not.toBeInTheDocument()
     expect(screen.queryByText('自动')).not.toBeInTheDocument()
   })
+
+  test('inline strategy switcher offers all strategies and exclusion shortcut for smart keys', async () => {
+    const user = userEvent.setup()
+    let selectedStrategy: string | null = null
+    let openedExclusions = false
+    render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <ApiKeyGroupCell
+            group=''
+            routing={{
+              schema_version: 1,
+              mode: 'smart',
+              strategy: 'balanced',
+              excluded_model_groups: { chat: ['vip'] },
+            }}
+            crossGroupRetry={false}
+            shouldReduceMotion={false}
+            onQuickSelectStrategy={(next) => {
+              selectedStrategy = next
+            }}
+            onQuickOpenExclusions={() => {
+              openedExclusions = true
+            }}
+          />
+        </TooltipProvider>
+      </I18nextProvider>
+    )
+    const trigger = screen.getByRole('button', {
+      name: 'Change routing strategy',
+    })
+    expect(trigger).toHaveTextContent('Balanced')
+    await user.click(trigger)
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: /Price first/ })
+    )
+    expect(selectedStrategy).toBe('price')
+    if (!screen.queryByRole('menuitem', { name: /Exclusion settings/ })) {
+      await user.click(trigger)
+    }
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Exclusion settings/ })
+    )
+    expect(openedExclusions).toBe(true)
+  })
 })

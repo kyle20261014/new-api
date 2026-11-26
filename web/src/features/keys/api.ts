@@ -85,6 +85,20 @@ export async function updateApiKey(
   return res.data
 }
 
+// Update only an API key's routing policy with optimistic CAS version protection
+export async function updateApiKeyRouting(
+  id: number,
+  routing: NonNullable<ApiKeyFormData['routing']>,
+  expectedRoutingVersion: number
+): Promise<ApiResponse<ApiKey>> {
+  const res = await api.put('/api/token/', {
+    id,
+    routing,
+    expected_routing_version: expectedRoutingVersion,
+  })
+  return res.data
+}
+
 // Delete a single API key
 export async function deleteApiKey(id: number): Promise<ApiResponse> {
   const res = await api.delete(`/api/token/${id}/`)

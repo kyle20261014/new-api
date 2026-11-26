@@ -317,8 +317,16 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
     data: { success: true, data: { key: 'fake-key-for-test-only' } },
   })
   const put = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
-    const update = data as { id: number; status: number }
-    currentKey = { ...currentKey, status: update.status }
+    const update = data as {
+      id: number
+      status?: number
+      routing?: ApiKey['routing']
+    }
+    currentKey = {
+      ...currentKey,
+      ...(update.status !== undefined ? { status: update.status } : {}),
+      ...(update.routing !== undefined ? { routing: update.routing } : {}),
+    }
     return { data: { success: true, data: currentKey } }
   })
   const client = new QueryClient({
@@ -524,4 +532,43 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   details = await screen.findByRole('dialog')
   expect(within(details).getByText('192.0.2.1')).toBeVisible()
   expect(within(details).getByText('2001:db8::1')).toBeVisible()
+})
+
+it('filters keys by strategy tab and updates routing inline with expected CAS version', async () => {
+  const user = userEvent.setup()
+  const { put } = await renderKeysPage(1, {
+    routing: { schema_version: 1, mode: 'smart', strategy: 'balanced' },
+    routing_version: 4,
+  })
+  const tablist = screen.getByRole('tablist', {
+    name: 'Filter by routing strategy',
+  })
+  expect(
+    within(tablist).getByRole('tab', { name: /All strategies/ })
+  ).toHaveAttribute('aria-selected', 'true')
+  await user.click(within(tablist).getByRole('tab', { name: /Price first/ }))
+  expect(screen.queryByText('production')).not.toBeInTheDocument()
+  await user.click(within(tablist).getByRole('tab', { name: /Balanced/ }))
+  expect(screen.getByText('production')).toBeInTheDocument()
+
+  await user.click(
+    screen.getByRole('button', { name: 'Change routing strategy' })
+  )
+  await user.click(
+    await screen.findByRole('menuitemradio', { name: /Speed first/ })
+  )
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/token/',
+      expect.objectContaining({
+        id: 7,
+        routing: expect.objectContaining({
+          schema_version: 1,
+          mode: 'smart',
+          strategy: 'speed',
+        }),
+        expected_routing_version: 4,
+      })
+    )
+  )
 })
