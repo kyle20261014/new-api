@@ -32,4 +32,21 @@ export {
   computeHelpPopoverPlacement,
   getActiveHelpPopoverId,
 } from './components/shared'
+export {
+  ChatMediaResultCard,
+  MEDIA_OPERATIONS,
+  MediaProcessorDialog,
+  MediaProcessorHost,
+  closeMediaProcessor,
+  openMediaProcessor,
+  resolveBidirectionalChatMediaTargets,
+  useMediaToolsStore,
+} from './media-tools'
+export type {
+  ChatMediaExecutionResult,
+  ChatMediaTarget,
+  MediaJobRecord,
+  MediaOperationId,
+  MediaProcessorPrefill,
+} from './media-tools'
 export * from './types'

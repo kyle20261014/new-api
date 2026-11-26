@@ -50,6 +50,7 @@ import { WorkspaceStage } from './components/WorkspaceStage'
 import { storedLocaleToUiCode } from './constants'
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
 import { resolveWorkspacePalette } from './lib/theme'
+import { MediaProcessorHost } from './media-tools'
 import type {
   AuthorizedTopMenuItemId,
   SupportConfig,
@@ -613,6 +614,8 @@ export function WorkspaceApp() {
         support={support}
         onUpdatePrefs={handleUpdatePrefs}
       />
+
+      <MediaProcessorHost />
     </div>
   )
 }

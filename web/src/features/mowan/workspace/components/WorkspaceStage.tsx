@@ -23,6 +23,7 @@ import {
   Lightbulb,
   Paperclip,
   Send,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
@@ -33,6 +34,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
+import { openMediaProcessor } from '../media-tools'
 import type { UserPrefs, WorkspaceModelItem } from '../types'
 import { BillingRuleModal, HelpPopover, ModelAvatar } from './shared'
 import { SmartRoutingPicker } from './SmartRoutingControls'
@@ -193,6 +195,18 @@ export function WorkspaceStage(props: WorkspaceStageProps) {
             </HelpPopover>
 
             <SmartRoutingPicker model={model} />
+
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              data-testid='workspace-open-media-tools-btn'
+              onClick={() => openMediaProcessor()}
+              className='h-7 gap-1 rounded-full px-2.5 text-xs'
+            >
+              <SlidersHorizontal className='size-3.5' aria-hidden='true' />
+              <span>{t('workspace.mediaTools.toolbarBtn')}</span>
+            </Button>
           </div>
 
           <BillingRuleModal
