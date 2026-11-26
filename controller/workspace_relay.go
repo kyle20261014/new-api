@@ -1,0 +1,376 @@
+package controller
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"strings"
+	"sync"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	hostdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/internal/mowan/smartrouting"
+	"github.com/QuantumNous/new-api/internal/mowan/workspace"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+)
+
+var registerWorkspaceRelayOnce sync.Once
+
+// RegisterWorkspaceRelayExecutors binds the workspace chat and audio transcription seams
+// to the real in-process gateway Relay, smart routing, channel constraints, and billing engine.
+func RegisterWorkspaceRelayExecutors() {
+	registerWorkspaceRelayOnce.Do(func() {
+		workspace.SetChatRelayExecutor(executeWorkspaceChatRelay)
+		workspace.SetAudioTranscribeExecutor(executeWorkspaceAudioTranscribe)
+	})
+}
+
+// streamingRelayWriter implements http.ResponseWriter + http.Flusher, forwarding OpenAI SSE
+// lines incrementally to onData while capturing non-SSE JSON error payloads cleanly.
+type streamingRelayWriter struct {
+	header   http.Header
+	status   int
+	wroteHdr bool
+	isSSE    bool
+	lineBuf  bytes.Buffer
+	jsonBuf  bytes.Buffer
+	onData   func([]byte) error
+}
+
+func newStreamingRelayWriter(onData func([]byte) error) *streamingRelayWriter {
+	return &streamingRelayWriter{
+		header: http.Header{},
+		status: http.StatusOK,
+		onData: onData,
+	}
+}
+
+func (w *streamingRelayWriter) Header() http.Header { return w.header }
+
+func (w *streamingRelayWriter) WriteHeader(code int) {
+	if w.wroteHdr {
+		return
+	}
+	w.status = code
+	w.wroteHdr = true
+	ct := strings.ToLower(w.header.Get("Content-Type"))
+	w.isSSE = strings.Contains(ct, "text/event-stream")
+}
+
+func (w *streamingRelayWriter) Write(p []byte) (int, error) {
+	if !w.wroteHdr {
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.isSSE {
+		// Re-check in case upstream wrote SSE framing without Content-Type header yet.
+		if bytes.HasPrefix(bytes.TrimSpace(p), []byte("data:")) {
+			w.isSSE = true
+		}
+	}
+	if !w.isSSE {
+		_, _ = w.jsonBuf.Write(p)
+		return len(p), nil
+	}
+	_, _ = w.lineBuf.Write(p)
+	for {
+		data := w.lineBuf.Bytes()
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(data[:idx]))
+		w.lineBuf.Next(idx + 1)
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+		if payload, ok := strings.CutPrefix(line, "data:"); ok {
+			trimmed := strings.TrimSpace(payload)
+			if trimmed != "" && w.onData != nil {
+				if err := w.onData([]byte(trimmed)); err != nil {
+					return len(p), err
+				}
+			}
+		}
+	}
+	return len(p), nil
+}
+
+func (w *streamingRelayWriter) Flush() {}
+
+func (w *streamingRelayWriter) flushRemaining() {
+	if w.isSSE && w.lineBuf.Len() > 0 {
+		line := strings.TrimSpace(w.lineBuf.String())
+		w.lineBuf.Reset()
+		if payload, ok := strings.CutPrefix(line, "data:"); ok && w.onData != nil {
+			trimmed := strings.TrimSpace(payload)
+			if trimmed != "" {
+				_ = w.onData([]byte(trimmed))
+			}
+		}
+	} else if !w.isSSE && w.status < 400 && w.jsonBuf.Len() > 0 && w.onData != nil {
+		// Upstream returned a synchronous JSON chat completion payload instead of SSE.
+		_ = w.onData(w.jsonBuf.Bytes())
+	}
+}
+
+func extractRelayErrorMessage(raw []byte, fallbackStatus int) string {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if common.Unmarshal(raw, &parsed) == nil {
+		if parsed.Error.Message != "" {
+			return parsed.Error.Message
+		}
+		if parsed.Message != "" {
+			return parsed.Message
+		}
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed != "" && len(trimmed) < 300 {
+		return trimmed
+	}
+	return fmt.Sprintf("upstream gateway error (HTTP %d)", fallbackStatus)
+}
+
+func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRelayRequest) (*workspace.InternalChatRelayResult, error) {
+	user, err := model.GetUserById(req.UserID, false)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace user: %w", err)
+	}
+	if user.Status != common.UserStatusEnabled {
+		return nil, errors.New("user account is disabled")
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/pg/chat/completions", bytes.NewReader(req.PayloadJSON))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.RequestURI = "/pg/chat/completions"
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.RemoteAddr = "127.0.0.1:0"
+
+	// Build temporary smart routing policy matching user's saved model routing preferences (A3/A6).
+	var routingRow *model.TokenRouting
+	if req.RoutingStrategy != "manual" && len(req.OrderedGroups) > 0 {
+		strat := req.RoutingStrategy
+		switch strat {
+		case "balanced", "price", "speed", "success":
+		default:
+			strat = "balanced"
+		}
+		policy := smartrouting.Policy{
+			SchemaVersion: 1,
+			Mode:          "smart",
+			Strategy:      "custom",
+			Models: map[string]smartrouting.ModelPolicy{
+				req.ModelName: {
+					Strategy: strat,
+					Groups:   req.OrderedGroups,
+				},
+			},
+		}
+		if canonical, pErr := policy.CanonicalJSON(); pErr == nil {
+			routingRow = &model.TokenRouting{
+				SchemaVersion: 1,
+				Mode:          "smart",
+				PolicyJSON:    canonical,
+				Version:       1,
+			}
+		}
+	}
+
+	res := &workspace.InternalChatRelayResult{StatusCode: http.StatusOK}
+	writer := newStreamingRelayWriter(req.OnRawSSELine)
+
+	engine := gin.New()
+	engine.POST("/pg/chat/completions",
+		middleware.BodyStorageCleanup(),
+		func(c *gin.Context) {
+			c.Set("id", user.Id)
+			c.Set("role", user.Role)
+			c.Set(common.RequestIdKey, common.GetUUID())
+			user.ToBaseUser().WriteContext(c)
+			_ = middleware.SetupContextForToken(c, &model.Token{
+				UserId:         user.Id,
+				Name:           "workspace-chat",
+				Group:          user.Group,
+				Status:         common.TokenStatusEnabled,
+				ExpiredTime:    -1,
+				UnlimitedQuota: true,
+			})
+			usingGroup := user.Group
+			if len(req.OrderedGroups) > 0 {
+				usingGroup = req.OrderedGroups[0]
+			}
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
+
+			constraints := service.GetChannelConstraints(c)
+			if req.ManualChannelID != nil && *req.ManualChannelID > 0 {
+				// Manual lock: single attempt on chosen channel with zero failover (A3).
+				constraints.AddPin(hostdto.ChannelPin{
+					ChannelId: *req.ManualChannelID,
+					Source:    hostdto.PinSourceToken,
+					Rank:      hostdto.PinRankToken,
+					RetryMode: hostdto.PinRetrySingleAttempt,
+				})
+			} else if len(req.ParticipatingIDs) > 0 {
+				// Enforce user-configured participating channel subset!
+				constraints.AddFilter(hostdto.ChannelFilter{
+					Kind:              hostdto.FilterAllowedChannelIDs,
+					AllowedChannelIDs: req.ParticipatingIDs,
+				})
+			}
+
+			if routingRow != nil && (req.ManualChannelID == nil || *req.ManualChannelID <= 0) {
+				c.Set("mowan_routing_playground", true)
+				c.Set(smartrouting.ContextKey, routingRow)
+			}
+
+			c.Next()
+
+			res.ChannelID = c.GetInt("channel_id")
+			res.ChannelName = c.GetString("channel_name")
+			res.UsingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			res.QuotaCost = int64(c.GetInt("mowan_settled_quota"))
+		},
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, types.RelayFormatOpenAI)
+		},
+	)
+
+	engine.ServeHTTP(writer, httpReq)
+	writer.flushRemaining()
+	res.StatusCode = writer.status
+
+	if writer.status >= 400 {
+		res.ErrorMessage = extractRelayErrorMessage(writer.jsonBuf.Bytes(), writer.status)
+		return res, errors.New(res.ErrorMessage)
+	}
+	return res, nil
+}
+
+func executeWorkspaceAudioTranscribe(ctx context.Context, req workspace.InternalAudioTranscribeRequest) (*workspace.InternalAudioTranscribeResult, error) {
+	user, err := model.GetUserById(req.UserID, false)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace user: %w", err)
+	}
+	if user.Status != common.UserStatusEnabled {
+		return nil, errors.New("user account is disabled")
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.ReplaceAll(req.Filename, `"`, "")))
+	ct := strings.TrimSpace(req.ContentType)
+	if ct == "" {
+		ct = "audio/webm"
+	}
+	h.Set("Content-Type", ct)
+	part, err := mw.CreatePart(h)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(req.AudioBytes); err != nil {
+		return nil, err
+	}
+	_ = mw.WriteField("model", req.ModelName)
+	_ = mw.WriteField("response_format", "json")
+	if req.Language != "" {
+		_ = mw.WriteField("language", req.Language)
+	}
+	if req.Prompt != "" {
+		_ = mw.WriteField("prompt", req.Prompt)
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/pg/audio/transcriptions", bytes.NewReader(body.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.RequestURI = "/pg/audio/transcriptions"
+	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
+	httpReq.RemoteAddr = "127.0.0.1:0"
+
+	result := &workspace.InternalAudioTranscribeResult{ModelName: req.ModelName}
+	rec := newStreamingRelayWriter(nil)
+
+	engine := gin.New()
+	engine.POST("/pg/audio/transcriptions",
+		middleware.BodyStorageCleanup(),
+		func(c *gin.Context) {
+			c.Set("id", user.Id)
+			c.Set("role", user.Role)
+			c.Set("relay_mode", relayconstant.RelayModeAudioTranscription)
+			c.Set(common.RequestIdKey, common.GetUUID())
+			user.ToBaseUser().WriteContext(c)
+			_ = middleware.SetupContextForToken(c, &model.Token{
+				UserId:         user.Id,
+				Name:           "workspace-audio-stt",
+				Group:          user.Group,
+				Status:         common.TokenStatusEnabled,
+				ExpiredTime:    -1,
+				UnlimitedQuota: true,
+			})
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, user.Group)
+			c.Next()
+			result.ChannelID = c.GetInt("channel_id")
+			result.ChannelName = c.GetString("channel_name")
+			result.QuotaCost = int64(c.GetInt("mowan_settled_quota"))
+		},
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, types.RelayFormatOpenAIAudio)
+		},
+	)
+
+	engine.ServeHTTP(rec, httpReq)
+	rawResp := rec.jsonBuf.Bytes()
+	if rec.status >= 400 {
+		return nil, errors.New(extractRelayErrorMessage(rawResp, rec.status))
+	}
+
+	var parsed struct {
+		Text string `json:"text"`
+	}
+	if err := common.Unmarshal(rawResp, &parsed); err == nil && strings.TrimSpace(parsed.Text) != "" {
+		result.Text = strings.TrimSpace(parsed.Text)
+		return result, nil
+	}
+	// Some OpenAI-compatible STT providers return plain text when response_format is ignored.
+	trimmed := strings.TrimSpace(string(rawResp))
+	if trimmed != "" && !strings.HasPrefix(trimmed, "{") {
+		result.Text = trimmed
+		return result, nil
+	}
+	result.Text = strings.TrimSpace(parsed.Text)
+	return result, nil
+}
+
+// Keep unused imports guard satisfied cleanly.
+var (
+	_ *bufio.Scanner
+	_ io.Reader
+)

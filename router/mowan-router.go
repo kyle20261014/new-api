@@ -69,6 +69,8 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	ws.GET("/uploads/:id", workspace.ServeUpload)
 	ws.GET("/help", workspace.ListHelpArticles)
 	ws.GET("/support", workspace.GetSupportConfig)
+	controller.RegisterWorkspaceRelayExecutors()
+	workspace.RegisterChatAssetRoutes(ws)
 
 	wsAdmin := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/models", authz.WorkspaceAdminRead, workspace.AdminListModels)

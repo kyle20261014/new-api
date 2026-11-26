@@ -39,10 +39,12 @@ import { SmartRoutingPicker } from './SmartRoutingControls'
 
 export interface WorkspaceStageProps {
   activeModel: WorkspaceModelItem | null
+  models?: WorkspaceModelItem[]
   prefs: UserPrefs
   sessionEpoch: number
   onOpenGuide: () => void
   onToggleEnterToSend: (enterToSend: boolean) => void
+  onSelectModel?: (modelName: string) => void
 }
 
 export type WorkspaceStageCustomRenderer = (
