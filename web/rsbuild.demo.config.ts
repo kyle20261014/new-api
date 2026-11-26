@@ -34,5 +34,6 @@ export default defineConfig({
   server: {
     port: 4173,
     host: '127.0.0.1',
+    publicDir: [{ name: 'public' }, { name: 'demo-public' }],
   },
 })

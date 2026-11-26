@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { readSkillFile } from '../lib/skill-import'
 
-const fixtureRoot = path.resolve(process.cwd(), 'public/llm-demo/fixtures')
+const fixtureRoot = path.resolve(process.cwd(), 'demo-public/llm-demo/fixtures')
 
 describe('real skill file import', () => {
   it('parses the delivered ZIP and reads its SKILL.md content', async () => {

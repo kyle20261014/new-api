@@ -48,7 +48,7 @@ interface FixtureManifestEntry {
   }
 }
 
-const fixtureRoot = path.resolve(process.cwd(), 'public/llm-demo/fixtures')
+const fixtureRoot = path.resolve(process.cwd(), 'demo-public/llm-demo/fixtures')
 const fixtureManifest = JSON.parse(
   readFileSync(path.join(fixtureRoot, 'fixture-manifest.json'), 'utf8')
 ) as FixtureManifestEntry[]

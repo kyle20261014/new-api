@@ -26,7 +26,7 @@ bun run demo:preview   # 静态预览 http://127.0.0.1:4173
 
 ## 数据与状态
 
-- 样例文件：`public/llm-demo/fixtures/`，清单见 `data/artifacts.ts` 与 `/llm-demo/fixtures/fixture-manifest.json`。
+- 样例文件：`demo-public/llm-demo/fixtures/`，清单见 `data/artifacts.ts` 与 `/llm-demo/fixtures/fixture-manifest.json`。
 - 本地状态：Zustand 持久化键 `mowan-llm-demo-v1`；附件 Blob 存 IndexedDB `mowan-llm-demo/asset-blobs`。
 - 刷新后未完成任务会继续；重置入口在侧栏“演示控制”，会清空任务、账本、资产与本地状态。
 - 演示异常开关：失败、超时、断流、额度不足、慢网络；均只影响下一次本地模拟。
