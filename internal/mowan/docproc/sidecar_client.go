@@ -261,22 +261,87 @@ func (c *SidecarClient) GeneratePPTX(ctx context.Context, reqSpec GenerateDocReq
 		"accent_color":     emptyToNil(reqSpec.AccentColor),
 		"background_color": emptyToNil(reqSpec.BackgroundColor),
 		"template_base64":  emptyToNil(reqSpec.TemplateBase64),
-		"slides":           reqSpec.Slides,
+		"slides":           normalizeSlidesForSidecar(reqSpec.Slides),
 	}
 	return c.postJSONForBinary(ctx, "/v1/generate/pptx", payload)
 }
 
 func (c *SidecarClient) GenerateDOCX(ctx context.Context, reqSpec GenerateDocRequest) ([]byte, error) {
+	tplCtx := reqSpec.TemplateContext
+	if tplCtx == nil {
+		tplCtx = map[string]any{}
+	}
 	payload := map[string]any{
 		"title":            reqSpec.Title,
 		"subtitle":         reqSpec.Subtitle,
 		"author":           reqSpec.Author,
 		"style_preset":     defaultStr(reqSpec.StylePreset, "standard"),
-		"sections":         reqSpec.Sections,
+		"sections":         normalizeSectionsForSidecar(reqSpec.Sections),
 		"template_base64":  emptyToNil(reqSpec.TemplateBase64),
-		"template_context": reqSpec.TemplateContext,
+		"template_context": tplCtx,
 	}
 	return c.postJSONForBinary(ctx, "/v1/generate/docx", payload)
+}
+
+func normalizeTableForSidecar(tbl *TableSpec) *TableSpec {
+	if tbl == nil {
+		return nil
+	}
+	headers := make([]string, len(tbl.Headers))
+	copy(headers, tbl.Headers)
+	rows := make([][]string, len(tbl.Rows))
+	for i, row := range tbl.Rows {
+		if row == nil {
+			rows[i] = []string{}
+			continue
+		}
+		cloned := make([]string, len(row))
+		copy(cloned, row)
+		rows[i] = cloned
+	}
+	return &TableSpec{
+		Headers: headers,
+		Rows:    rows,
+	}
+}
+
+func normalizeSlidesForSidecar(slides []PptxSlideSpec) []PptxSlideSpec {
+	out := make([]PptxSlideSpec, len(slides))
+	for i, s := range slides {
+		s.Bullets = nonNilStrings(s.Bullets)
+		s.Paragraphs = nonNilStrings(s.Paragraphs)
+		s.Table = normalizeTableForSidecar(s.Table)
+		if strings.TrimSpace(s.Layout) == "" {
+			s.Layout = "content"
+		}
+		out[i] = s
+	}
+	return out
+}
+
+func normalizeSectionsForSidecar(sections []DocxSectionSpec) []DocxSectionSpec {
+	out := make([]DocxSectionSpec, len(sections))
+	for i, sec := range sections {
+		if sec.Level <= 0 {
+			sec.Level = 1
+		} else if sec.Level > 4 {
+			sec.Level = 4
+		}
+		sec.Paragraphs = nonNilStrings(sec.Paragraphs)
+		sec.Bullets = nonNilStrings(sec.Bullets)
+		sec.Table = normalizeTableForSidecar(sec.Table)
+		out[i] = sec
+	}
+	return out
+}
+
+func nonNilStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }
 
 func (c *SidecarClient) postJSONForBinary(ctx context.Context, endpoint string, payload any) ([]byte, error) {
@@ -317,11 +382,42 @@ func (c *SidecarClient) postJSONForBinary(ctx context.Context, endpoint string, 
 }
 
 func extractSidecarErrorDetail(body []byte, status int) string {
-	var errObj struct {
-		Detail string `json:"detail"`
+	var envelope struct {
+		Detail common.RawMessage `json:"detail"`
 	}
-	if common.Unmarshal(body, &errObj) == nil && strings.TrimSpace(errObj.Detail) != "" {
-		return errObj.Detail
+	if common.Unmarshal(body, &envelope) == nil && len(bytes.TrimSpace(envelope.Detail)) > 0 {
+		var strDetail string
+		if common.Unmarshal(envelope.Detail, &strDetail) == nil && strings.TrimSpace(strDetail) != "" {
+			return strings.TrimSpace(strDetail)
+		}
+		var validationErrs []struct {
+			Loc []any  `json:"loc"`
+			Msg string `json:"msg"`
+		}
+		if common.Unmarshal(envelope.Detail, &validationErrs) == nil && len(validationErrs) > 0 {
+			parts := make([]string, 0, len(validationErrs))
+			for _, item := range validationErrs {
+				msg := strings.TrimSpace(item.Msg)
+				if msg == "" {
+					continue
+				}
+				if len(item.Loc) > 0 {
+					locParts := make([]string, 0, len(item.Loc))
+					for _, seg := range item.Loc {
+						locParts = append(locParts, fmt.Sprint(seg))
+					}
+					parts = append(parts, fmt.Sprintf("%s: %s", strings.Join(locParts, "."), msg))
+				} else {
+					parts = append(parts, msg)
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "; ")
+			}
+		}
+		if raw := strings.TrimSpace(string(envelope.Detail)); raw != "" && raw != "null" {
+			return raw
+		}
 	}
 	return fmt.Sprintf("HTTP %d", status)
 }

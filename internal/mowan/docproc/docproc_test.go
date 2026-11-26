@@ -381,3 +381,151 @@ func TestDocProcHTTPHandlersAndMagicByteSecurity(t *testing.T) {
 	assert.True(t, strings.Contains(recDL.Header().Get("Content-Disposition"), "attachment"))
 	assert.True(t, bytes.HasPrefix(recDL.Body.Bytes(), []byte("PK\x03\x04")))
 }
+
+func TestSidecarClientJSONContractNoNullCollectionsAndFastAPI422DetailParsing(t *testing.T) {
+	ctx := context.Background()
+	capturedBodies := map[string][]byte{}
+	fakeZip := []byte("PK\x03\x04dummy")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		capturedBodies[r.URL.Path+"#"+r.Header.Get("X-Case")] = body
+		if r.URL.Path == "/v1/generate/fail422" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"detail":[{"type":"dict_type","loc":["body","template_context"],"msg":"Input should be a valid dictionary"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(fakeZip)
+	}))
+	defer srv.Close()
+
+	client := NewSidecarClient(srv.URL, "", 5*time.Second)
+
+	// 1. Programmatic DOCX with nil TemplateContext and nil TableSpec.Headers / Bullets / Paragraphs
+	var capturedProgDOCX []byte
+	srvProg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		capturedProgDOCX, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(fakeZip)
+	}))
+	defer srvProg.Close()
+	cProg := NewSidecarClient(srvProg.URL, "", 5*time.Second)
+
+	_, err := cProg.GenerateDOCX(ctx, GenerateDocRequest{
+		Format: "docx",
+		Title:  "Programmatic Report",
+		Sections: []DocxSectionSpec{
+			{
+				Heading: "Findings",
+				// Level intentionally omitted (0 -> coerced to 1), Bullets/Paragraphs nil
+				Table: &TableSpec{Headers: nil, Rows: [][]string{{"A", "B"}}},
+			},
+		},
+		TemplateContext: nil,
+	})
+	require.NoError(t, err)
+
+	var progMap map[string]any
+	require.NoError(t, json.Unmarshal(capturedProgDOCX, &progMap))
+	assert.IsType(t, map[string]any{}, progMap["template_context"], "template_context must serialize as {} not null")
+	sections, ok := progMap["sections"].([]any)
+	require.True(t, ok)
+	require.Len(t, sections, 1)
+	sec0 := sections[0].(map[string]any)
+	assert.Equal(t, float64(1), sec0["level"])
+	tbl0 := sec0["table"].(map[string]any)
+	// headers is omitted (omitempty on empty) or non-null array — never JSON null!
+	if hVal, exists := tbl0["headers"]; exists {
+		assert.IsType(t, []any{}, hVal)
+	}
+	assert.IsType(t, []any{}, tbl0["rows"])
+	assert.NotContains(t, string(capturedProgDOCX), `"template_context":null`)
+	assert.NotContains(t, string(capturedProgDOCX), `"headers":null`)
+	assert.NotContains(t, string(capturedProgDOCX), `"rows":null`)
+
+	// 2. Template DOCX with nil Sections
+	var capturedTplDOCX []byte
+	srvTpl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		capturedTplDOCX, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(fakeZip)
+	}))
+	defer srvTpl.Close()
+	cTpl := NewSidecarClient(srvTpl.URL, "", 5*time.Second)
+
+	_, err = cTpl.GenerateDOCX(ctx, GenerateDocRequest{
+		Format:          "docx",
+		Title:           "Template Contract",
+		Sections:        nil,
+		TemplateBase64:  base64.StdEncoding.EncodeToString(fakeZip),
+		TemplateContext: map[string]any{"client": "Mowan"},
+	})
+	require.NoError(t, err)
+	var tplMap map[string]any
+	require.NoError(t, json.Unmarshal(capturedTplDOCX, &tplMap))
+	assert.IsType(t, []any{}, tplMap["sections"], "sections must serialize as [] not null")
+	assert.NotContains(t, string(capturedTplDOCX), `"sections":null`)
+
+	// 3. Cover-only PPTX (nil Slides) AND Slide with nil TableSpec Headers/Rows
+	var capturedPPTXs [][]byte
+	srvPPTX := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		capturedPPTXs = append(capturedPPTXs, b)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(fakeZip)
+	}))
+	defer srvPPTX.Close()
+	cPPTX := NewSidecarClient(srvPPTX.URL, "", 5*time.Second)
+
+	_, err = cPPTX.GeneratePPTX(ctx, GenerateDocRequest{
+		Format: "pptx",
+		Title:  "Cover Only Deck",
+		Slides: nil,
+	})
+	require.NoError(t, err)
+	_, err = cPPTX.GeneratePPTX(ctx, GenerateDocRequest{
+		Format: "pptx",
+		Title:  "Sparse Table Deck",
+		Slides: []PptxSlideSpec{
+			{
+				Title: "Sparse Slide",
+				Table: &TableSpec{Headers: nil, Rows: nil},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, capturedPPTXs, 2)
+
+	var coverMap map[string]any
+	require.NoError(t, json.Unmarshal(capturedPPTXs[0], &coverMap))
+	assert.IsType(t, []any{}, coverMap["slides"], "slides must serialize as [] not null")
+	assert.NotContains(t, string(capturedPPTXs[0]), `"slides":null`)
+	assert.NotContains(t, string(capturedPPTXs[1]), `"headers":null`)
+	assert.NotContains(t, string(capturedPPTXs[1]), `"rows":null`)
+
+	// 4. FastAPI 422 validation array detail parsing (and string detail + fallback)
+	arrayDetail := extractSidecarErrorDetail(
+		[]byte(`{"detail":[{"type":"list_type","loc":["body","slides"],"msg":"Input should be a valid list"}]}`),
+		http.StatusUnprocessableEntity,
+	)
+	assert.Contains(t, arrayDetail, "body.slides")
+	assert.Contains(t, arrayDetail, "Input should be a valid list")
+
+	strDetail := extractSidecarErrorDetail([]byte(`{"detail":"Invalid template"}`), http.StatusBadRequest)
+	assert.Equal(t, "Invalid template", strDetail)
+
+	fallbackDetail := extractSidecarErrorDetail([]byte(`not-json`), http.StatusUnprocessableEntity)
+	assert.Equal(t, "HTTP 422", fallbackDetail)
+
+	// Verify 422 error propagation from postJSONForBinary includes parsed validation message
+	_, err = client.postJSONForBinary(ctx, "/v1/generate/fail422", map[string]any{"title": "bad"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "body.template_context: Input should be a valid dictionary")
+}

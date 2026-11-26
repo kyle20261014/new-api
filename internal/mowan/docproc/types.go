@@ -78,8 +78,8 @@ type ParseOptions struct {
 }
 
 type TableSpec struct {
-	Headers []string   `json:"headers"`
-	Rows    [][]string `json:"rows"`
+	Headers []string   `json:"headers,omitempty"`
+	Rows    [][]string `json:"rows,omitempty"`
 }
 
 type PptxSlideSpec struct {

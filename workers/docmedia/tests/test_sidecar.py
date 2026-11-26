@@ -378,3 +378,102 @@ def test_generate_docx_programmatic_and_docxtpl_template():
     rendered = DocxDocument(io.BytesIO(tpl_resp.content))
     rendered_text = "\n".join(p.text for p in rendered.paragraphs)
     assert "Contract for Mowan Corp — Amount: USD 50,000" in rendered_text
+
+
+def test_go_sidecar_interop_normalized_and_explicit_null_payloads():
+    """
+    Regression test for A9-DEFECT-1:
+    Verifies FastAPI/Pydantic v2 accepts BOTH Go-normalized empty collections
+    AND explicit JSON null edge payloads without HTTP 422.
+    """
+    client = TestClient(create_app())
+
+    # 1. Programmatic DOCX with explicit null template_context, null bullets/paragraphs, null table headers
+    r_prog = client.post(
+        "/v1/generate/docx",
+        json={
+            "title": "Programmatic Null Tolerant Doc",
+            "subtitle": "",
+            "author": "",
+            "style_preset": "standard",
+            "sections": [
+                {
+                    "heading": "Summary",
+                    "level": None,
+                    "paragraphs": None,
+                    "bullets": None,
+                    "table": {"headers": None, "rows": [["Metric", "100"]]},
+                }
+            ],
+            "template_base64": None,
+            "template_context": None,
+        },
+    )
+    assert r_prog.status_code == 200, r_prog.text
+    prog_doc = DocxDocument(io.BytesIO(r_prog.content))
+    assert any("Summary" in p.text for p in prog_doc.paragraphs)
+    assert len(prog_doc.tables) == 1
+    assert prog_doc.tables[0].cell(0, 0).text == "Metric"
+
+    # 2. docxtpl DOCX with explicit null sections
+    tpl_doc = DocxDocument()
+    tpl_doc.add_paragraph("Hello {{ user }}")
+    tpl_buf = io.BytesIO()
+    tpl_doc.save(tpl_buf)
+    tpl_b64 = base64.b64encode(tpl_buf.getvalue()).decode("ascii")
+
+    r_tpl = client.post(
+        "/v1/generate/docx",
+        json={
+            "title": "Template Null Sections",
+            "subtitle": "",
+            "author": "",
+            "style_preset": "standard",
+            "sections": None,
+            "template_base64": tpl_b64,
+            "template_context": {"user": "GoClient"},
+        },
+    )
+    assert r_tpl.status_code == 200, r_tpl.text
+    rendered_doc = DocxDocument(io.BytesIO(r_tpl.content))
+    assert "Hello GoClient" in "\n".join(p.text for p in rendered_doc.paragraphs)
+
+    # 3. Cover-only PPTX with explicit null slides AND normalized empty slides
+    for slides_val in (None, []):
+        r_cover = client.post(
+            "/v1/generate/pptx",
+            json={
+                "title": "Cover Only Presentation",
+                "subtitle": "Executive Title",
+                "theme_preset": "corporate",
+                "primary_color": None,
+                "accent_color": None,
+                "background_color": None,
+                "template_base64": None,
+                "slides": slides_val,
+            },
+        )
+        assert r_cover.status_code == 200, r_cover.text
+        prs = Presentation(io.BytesIO(r_cover.content))
+        assert len(prs.slides) == 1
+
+    # 4. PPTX slide with explicit null bullets/paragraphs/layout and null TableSpec headers/rows
+    r_sparse = client.post(
+        "/v1/generate/pptx",
+        json={
+            "title": "Sparse Slide Deck",
+            "slides": [
+                {
+                    "title": "Data Slide",
+                    "bullets": None,
+                    "paragraphs": None,
+                    "layout": None,
+                    "table": {"headers": None, "rows": [["Row1", "Val1"]]},
+                }
+            ],
+        },
+    )
+    assert r_sparse.status_code == 200, r_sparse.text
+    prs_sparse = Presentation(io.BytesIO(r_sparse.content))
+    assert len(prs_sparse.slides) == 2
+    assert any(s.has_table for s in prs_sparse.slides[1].shapes)
