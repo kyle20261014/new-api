@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { RoutingPrice } from '@/features/mowan/smart-routing/types'
+import type { BillingUsageSchema } from '@/features/pricing/types'
 
 export type WorkspaceThemePreset = 'dark' | 'light' | 'mint' | 'sky' | 'system'
 
@@ -94,6 +95,7 @@ export interface WorkspaceCatalogQuote {
     rule: string
     group_ratio: number
     task: boolean
+    usage_schema?: BillingUsageSchema
   }
 }
 
@@ -135,6 +137,8 @@ export interface WorkspaceChannelItem {
   latency_ms: number | null
   response_samples_1h: number
   response_kind: string
+  diagnostic_status?: string
+  diagnostic_at?: number | null
   quote: WorkspaceCatalogQuote
 }
 

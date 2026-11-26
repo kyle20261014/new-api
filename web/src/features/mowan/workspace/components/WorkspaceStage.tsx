@@ -34,7 +34,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import type { UserPrefs, WorkspaceModelItem } from '../types'
-import { BillingRuleModal, HelpPopover } from './shared'
+import { BillingRuleModal, HelpPopover, ModelAvatar } from './shared'
 import { SmartRoutingPicker } from './SmartRoutingControls'
 
 export interface WorkspaceStageProps {
@@ -103,9 +103,11 @@ export function WorkspaceStage(props: WorkspaceStageProps) {
         >
           <div className='flex flex-wrap items-start justify-between gap-3'>
             <div className='flex items-center gap-3'>
-              <div className='flex size-12 shrink-0 items-center justify-center rounded-2xl bg-sky-500/12 text-lg font-bold text-sky-500'>
-                {model.display_name.slice(0, 1).toUpperCase()}
-              </div>
+              <ModelAvatar
+                iconUrl={model.icon_url}
+                displayName={model.display_name}
+                className='size-12 rounded-2xl text-lg'
+              />
               <div>
                 <div className='flex flex-wrap items-center gap-2'>
                   <h1 className='text-lg font-bold tracking-tight'>

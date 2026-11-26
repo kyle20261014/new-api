@@ -22,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   AgentsWorkspace,
-  GalleryCategories,
   InspirationWorkspace,
 } from '@/features/mowan/llm-demo/components/SourceWorkspaces'
 import type { DemoLanguage } from '@/features/mowan/llm-demo/i18n/messages'
@@ -76,14 +75,7 @@ export function DemoPreviewBridge(props: DemoPreviewBridgeProps) {
         {props.mode === 'agents' ? (
           <AgentsWorkspace key={safeAgentId} onOpenAssets={() => undefined} />
         ) : (
-          <div className='flex min-h-full flex-col lg:flex-row'>
-            <div className='border-border/60 w-full shrink-0 border-b lg:w-64 lg:border-r lg:border-b-0'>
-              <GalleryCategories onSelect={() => undefined} />
-            </div>
-            <div className='min-w-0 flex-1'>
-              <InspirationWorkspace />
-            </div>
-          </div>
+          <InspirationWorkspace />
         )}
       </div>
     </div>

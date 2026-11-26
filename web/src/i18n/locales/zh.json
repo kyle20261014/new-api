@@ -8167,6 +8167,7 @@
     "workspace.admin.fieldDisplayName": "展示名称",
     "workspace.admin.fieldEnabled": "在工作台展示",
     "workspace.admin.fieldGuide": "使用说明 (Markdown)",
+    "workspace.admin.fieldIconUrl": "模型图标 URL",
     "workspace.admin.fieldParamSchema": "参数 Schema (JSON)",
     "workspace.admin.fieldPublished": "已发布",
     "workspace.admin.fieldSortOrder": "排序权重",

@@ -46,6 +46,7 @@ import {
   adminUpdateSupportConfig,
   adminUpsertWorkspaceModelMeta,
 } from '@/features/mowan/workspace/api'
+import { ModelAvatar } from '@/features/mowan/workspace/components/shared'
 import type {
   AdminModelListItem,
   HelpArticleCategory,
@@ -208,9 +209,16 @@ function AdminModelsSection() {
           >
             <div>
               <div className='flex items-center justify-between gap-2'>
-                <span className='text-foreground truncate font-semibold'>
-                  {item.meta?.display_name || item.model_name}
-                </span>
+                <div className='flex min-w-0 items-center gap-2'>
+                  <ModelAvatar
+                    iconUrl={item.meta?.icon_url}
+                    displayName={item.meta?.display_name || item.model_name}
+                    className='size-8 rounded-lg'
+                  />
+                  <span className='text-foreground truncate font-semibold'>
+                    {item.meta?.display_name || item.model_name}
+                  </span>
+                </div>
                 <span
                   className={cn(
                     'rounded-full px-2 py-0.5 text-[10px] font-medium',
@@ -314,6 +322,16 @@ function AdminModelsSection() {
               type='number'
               value={sortOrder}
               onChange={(e) => setSortOrder(Number(e.target.value) || 0)}
+            />
+          </label>
+          <label className='space-y-1 sm:col-span-2'>
+            <span className='font-medium'>
+              {t('workspace.admin.fieldIconUrl')}
+            </span>
+            <Input
+              value={iconUrl}
+              onChange={(e) => setIconUrl(e.target.value)}
+              placeholder='https://...'
             />
           </label>
           <label className='space-y-1 sm:col-span-2'>

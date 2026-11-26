@@ -22,10 +22,11 @@ import { useTranslation } from 'react-i18next'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
+import { resolveWorkspaceQuoteSections } from '../lib/quote-pricing'
 import type { WorkspaceModelItem } from '../types'
+import { ModelAvatar } from './shared'
 
 export interface ModelGuideDialogProps {
   open: boolean
@@ -35,10 +36,13 @@ export interface ModelGuideDialogProps {
 
 export function ModelGuideDialog(props: ModelGuideDialogProps) {
   const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const uiLang = i18n.resolvedLanguage || i18n.language
+  const locale = toIntlLocale(uiLang)
   const model = props.model
 
   if (!model) return null
+
+  const priceSections = resolveWorkspaceQuoteSections(model.quote, t, uiLang)
 
   return (
     <Dialog
@@ -46,6 +50,11 @@ export function ModelGuideDialog(props: ModelGuideDialogProps) {
       onOpenChange={props.onOpenChange}
       title={
         <span className='inline-flex items-center gap-2'>
+          <ModelAvatar
+            iconUrl={model.icon_url}
+            displayName={model.display_name}
+            className='size-6 rounded-md text-[10px]'
+          />
           <Lightbulb className='size-4 text-amber-500' aria-hidden='true' />
           <span>
             {model.display_name} · {t('workspace.guide.title')}
@@ -108,14 +117,31 @@ export function ModelGuideDialog(props: ModelGuideDialogProps) {
             <div className='text-foreground font-semibold'>
               {t('workspace.guide.pricingTitle')}
             </div>
-            <div className='text-muted-foreground mt-1.5 space-y-1'>
-              {model.quote.prices.length > 0 ? (
-                model.quote.prices.slice(0, 3).map((p) => (
-                  <div key={`${p.label}-${p.unit}`}>
-                    {p.label}:{' '}
-                    {p.amount !== undefined
-                      ? `${formatBillingCurrencyFromUSD(p.amount, { locale })} (${p.unit})`
-                      : p.rule || p.unit}
+            <div className='text-muted-foreground mt-1.5 space-y-2'>
+              {priceSections.length > 0 ? (
+                priceSections.map((section) => (
+                  <div
+                    key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
+                    className='space-y-1'
+                  >
+                    {section.heading ? (
+                      <div className='text-foreground/90 text-[11px] font-medium'>
+                        {section.heading}
+                      </div>
+                    ) : null}
+                    <div className='space-y-0.5'>
+                      {section.rows.map((row) => (
+                        <div
+                          key={`${row.label}-${row.value}`}
+                          className='flex items-baseline justify-between gap-2'
+                        >
+                          <span>{row.label}</span>
+                          <span className='text-foreground font-medium'>
+                            {row.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))
               ) : (

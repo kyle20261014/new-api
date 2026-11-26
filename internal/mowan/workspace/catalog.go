@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/internal/mowan/smartrouting"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/service"
 	"gorm.io/gorm"
 )
@@ -67,6 +68,8 @@ type WorkspaceChannelItem struct {
 	LatencyMS         *float64             `json:"latency_ms"` // null when 0 samples
 	ResponseSamples1h int64                `json:"response_samples_1h"`
 	ResponseKind      string               `json:"response_kind"`
+	DiagnosticStatus  string               `json:"diagnostic_status,omitempty"`
+	DiagnosticAt      *int64               `json:"diagnostic_at,omitempty"`
 	Quote             service.CatalogQuote `json:"quote"`
 }
 
@@ -562,10 +565,13 @@ func ListPermittedWorkspaceModels(ctx context.Context, db *gorm.DB, userID int) 
 		if len(mcands) > 0 {
 			catalogCat = mcands[0].Category
 			quote = mcands[0].Quote
-			if iconURL == "" && mcands[0].Icon != "" {
-				iconURL = mcands[0].Icon
-			}
 			for _, c := range mcands {
+				if quote.Comparison != "available" && c.Quote.Comparison == "available" {
+					quote = c.Quote
+				}
+				if iconURL == "" && c.Icon != "" {
+					iconURL = c.Icon
+				}
 				if c.Metrics.Samples24h > 0 && c.Metrics.Success24h != nil {
 					totalSamples24h += c.Metrics.Samples24h
 					weightedSuccess += (*c.Metrics.Success24h) * float64(c.Metrics.Samples24h)
@@ -577,6 +583,36 @@ func ListPermittedWorkspaceModels(ctx context.Context, db *gorm.DB, userID int) 
 			}
 		} else {
 			quote = service.CatalogQuote{Comparison: "unavailable", Currency: "USD", Prices: []service.CatalogPrice{}}
+		}
+
+		// When routing catalog candidates carry 0 samples (e.g. plugin/diagnostic-only observations),
+		// fold weighted observations across the model's permitted active channels while preserving nil on 0 samples.
+		if totalSamples24h == 0 || totalRespSamples1h == 0 {
+			nowObs := time.Now()
+			var chSamples24h int64
+			var chWeightedSuccessPct float64
+			var chSamples1h int64
+			var chWeightedLatencyMS float64
+			for _, ch := range chs {
+				grp := access.channelGroups[name][ch.Id]
+				obs := computeChannelObservations(db.WithContext(ctx), name, grp, ch, nowObs)
+				if obs.samples24h > 0 && obs.successPct != nil {
+					chSamples24h += obs.samples24h
+					chWeightedSuccessPct += (*obs.successPct / 100.0) * float64(obs.samples24h)
+				}
+				if obs.samples1h > 0 && obs.latencyMS != nil {
+					chSamples1h += obs.samples1h
+					chWeightedLatencyMS += (*obs.latencyMS) * float64(obs.samples1h)
+				}
+			}
+			if totalSamples24h == 0 && chSamples24h > 0 {
+				totalSamples24h = chSamples24h
+				weightedSuccess = chWeightedSuccessPct
+			}
+			if totalRespSamples1h == 0 && chSamples1h > 0 {
+				totalRespSamples1h = chSamples1h
+				weightedLatency = chWeightedLatencyMS
+			}
 		}
 
 		var successPct *float64
@@ -688,56 +724,329 @@ func safeChannelDisplayName(ch *model.Channel, group string) string {
 	return fmt.Sprintf("Channel #%d", ch.Id)
 }
 
-func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.Channel, now time.Time) (successPct *float64, samples24h int64, latencyMS *float64, samples1h int64, health string, responseKind string) {
-	health = "unknown"
-	responseKind = "ttft"
-	if db == nil || ch == nil {
-		return
+type channelObservationSummary struct {
+	successPct       *float64
+	samples24h       int64
+	latencyMS        *float64
+	samples1h        int64
+	health           string
+	responseKind     string
+	diagnosticStatus string
+	diagnosticAt     *int64
+}
+
+func resolveBillingModelName(modelName string, ch *model.Channel) string {
+	billingModel := modelName
+	if ch == nil || ch.ModelMapping == nil || *ch.ModelMapping == "" {
+		return billingModel
 	}
-	store := model.RoutingMetricsStore{DB: db}
-	providerKey := "builtin:" + strconv.Itoa(ch.Type) + ":v1"
-	for _, proto := range []string{"stream", "sync", "async"} {
-		for _, op := range []string{"chat", "responses", "image.generate", "video.create", "audio.speech"} {
-			key := model.RoutingMetricKey{
-				ClientModel:   modelName,
-				BusinessGroup: group,
-				ProtocolClass: proto,
-				ProviderKey:   providerKey,
-				OperationKey:  op,
+	var mapping map[string]string
+	if common.UnmarshalJsonStr(*ch.ModelMapping, &mapping) != nil {
+		return billingModel
+	}
+	seen := map[string]bool{}
+	for mapping[billingModel] != "" && mapping[billingModel] != billingModel {
+		if seen[billingModel] {
+			break
+		}
+		seen[billingModel] = true
+		billingModel = mapping[billingModel]
+	}
+	return billingModel
+}
+
+func resolveChannelProviderKeys(modelName string, ch *model.Channel) []string {
+	if ch == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	keys := make([]string, 0, 4)
+	addKey := func(k string) {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+
+	billingModel := resolveBillingModelName(modelName, ch)
+	setting := ch.GetSetting()
+
+	if g := jsplugin.DefaultRegistry.Generation(); g != nil {
+		genStr := strconv.FormatUint(g.Number, 10)
+		for _, plugin := range g.Plugins() {
+			if plugin == nil {
+				continue
 			}
-			stage := model.RoutingStageAttempt
-			if proto == "async" {
-				stage = model.RoutingStageTaskTerminal
+			_, _, serves := model.ResolveTaskPluginModel(g, billingModel, plugin.Meta.Models)
+			if !serves {
+				_, _, serves = model.ResolveTaskPluginModel(g, modelName, plugin.Meta.Models)
 			}
-			day, errDay := store.Fold(key, stage, []int{ch.Id}, now.Add(-24*time.Hour), now)
-			hour, errHour := store.Fold(key, stage, []int{ch.Id}, now.Add(-time.Hour), now)
-			if errDay == nil && day.Eligible > 0 {
-				samples24h += day.Eligible
-				ratio := float64(day.Success) / float64(day.Eligible)
-				successPct = roundPercent(&ratio)
-			}
-			if errHour == nil && hour.SpeedSamples > 0 {
-				samples1h += hour.SpeedSamples
-				mean := hour.SpeedTotalMS / float64(hour.SpeedSamples)
-				latencyMS = roundMS(&mean)
-				if proto == "async" {
-					responseKind = "task_terminal"
-				} else if proto == "sync" {
-					responseKind = "response"
-				}
-			}
-			if h, hErr := store.ReadHealth(key, stage, day.Active, now); hErr == nil && h.Health.LastEventAt > 0 {
-				health = "normal"
-				if h.Congested {
-					health = "congested"
-				}
-				if h.Health.State != model.RoutingHealthClosed {
-					health = "soft_offline"
-				}
+			bound := slices.Contains(plugin.Meta.ChannelTypes, ch.Type) ||
+				((ch.Type == constant.ChannelTypeTaskPlugin || ch.Type == constant.ChannelTypeNewAPI) && setting.BindsTaskPlugin(plugin.Meta.Key))
+			if serves && bound {
+				addKey("plugin:" + plugin.Meta.Key + ":" + genStr)
+				addKey("plugin:" + plugin.Meta.Key + ":v1")
 			}
 		}
 	}
+
+	// Support explicit task plugin bindings on ChannelSetting (including custom/test plugins).
+	boundPluginKeys := make([]string, 0, 1+len(setting.TaskExtendPluginKeys))
+	if pk := strings.TrimSpace(setting.TaskPluginKey); pk != "" {
+		boundPluginKeys = append(boundPluginKeys, pk)
+	}
+	for _, pk := range setting.TaskExtendPluginKeys {
+		if trimmed := strings.TrimSpace(pk); trimmed != "" {
+			boundPluginKeys = append(boundPluginKeys, trimmed)
+		}
+	}
+	for _, pk := range boundPluginKeys {
+		if g := jsplugin.DefaultRegistry.Generation(); g != nil {
+			addKey("plugin:" + pk + ":" + strconv.FormatUint(g.Number, 10))
+		}
+		addKey("plugin:" + pk + ":1")
+		addKey("plugin:" + pk + ":v1")
+	}
+
+	if ch.Type != constant.ChannelTypeTaskPlugin {
+		addKey("builtin:" + strconv.Itoa(ch.Type) + ":v1")
+	}
+	return keys
+}
+
+func queryDiagnosticChannelFallback(db *gorm.DB, modelName string, channelID int, now time.Time) (diagSuccessPct *float64, diagSamples24h int64, diagLatencyMS *float64, diagSamples1h int64, diagStatus string, diagAt *int64) {
+	if db == nil || channelID <= 0 || strings.TrimSpace(modelName) == "" {
+		return
+	}
+	type stepRow struct {
+		StepState   string
+		Complete    bool
+		ErrorCode   string
+		DurationMS  int64
+		UpdatedAt   int64
+		RunState    string
+		CompletedAt int64
+	}
+	var rows []stepRow
+	err := db.Table("mowan_diagnostic_steps AS s").
+		Select("s.state AS step_state, s.complete, s.error_code, s.duration_ms, s.updated_at, r.state AS run_state, r.completed_at").
+		Joins("JOIN mowan_diagnostic_runs AS r ON r.id = s.run_id").
+		Where("r.model_name = ? AND s.channel_id = ? AND s.state IN ?", modelName, channelID, []string{"completed", "failed"}).
+		Order("s.updated_at desc").
+		Limit(200).
+		Scan(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return
+	}
+
+	cutoff24h := now.Add(-24 * time.Hour).Unix()
+	cutoff1h := now.Add(-time.Hour).Unix()
+	var ok24h int64
+	var totalMS1h float64
+
+	latest := rows[0]
+	latestTS := latest.UpdatedAt
+	if latest.CompletedAt > latestTS {
+		latestTS = latest.CompletedAt
+	}
+	if latestTS > 0 {
+		tsCopy := latestTS
+		diagAt = &tsCopy
+	}
+	if latest.Complete && strings.TrimSpace(latest.ErrorCode) == "" {
+		diagStatus = "passed"
+	} else if latest.RunState == "partial" {
+		diagStatus = "partial"
+	} else {
+		diagStatus = "failed"
+	}
+
+	for _, r := range rows {
+		ts := r.UpdatedAt
+		if ts <= 0 {
+			ts = r.CompletedAt
+		}
+		succeeded := r.Complete && strings.TrimSpace(r.ErrorCode) == ""
+		if ts >= cutoff24h {
+			diagSamples24h++
+			if succeeded {
+				ok24h++
+			}
+		}
+		if ts >= cutoff1h && succeeded && r.DurationMS > 0 {
+			diagSamples1h++
+			totalMS1h += float64(r.DurationMS)
+		}
+	}
+	if diagSamples24h > 0 {
+		ratio := float64(ok24h) / float64(diagSamples24h)
+		diagSuccessPct = roundPercent(&ratio)
+	}
+	if diagSamples1h > 0 {
+		mean := totalMS1h / float64(diagSamples1h)
+		diagLatencyMS = roundMS(&mean)
+	}
 	return
+}
+
+func computeChannelObservations(db *gorm.DB, modelName, group string, ch *model.Channel, now time.Time) channelObservationSummary {
+	out := channelObservationSummary{
+		health:       "unknown",
+		responseKind: "ttft",
+	}
+	if db == nil || ch == nil {
+		return out
+	}
+
+	providerKeys := resolveChannelProviderKeys(modelName, ch)
+	defaultOps := []string{
+		"chat",
+		"responses",
+		"responses.compact",
+		"image.generate",
+		"image.edit",
+		"video.create",
+		"audio.speech",
+		"audio.transcription",
+		"audio.translation",
+		"embeddings",
+		"rerank",
+		"moderations",
+		"realtime",
+		"mj.imagine",
+		"mj.video",
+	}
+
+	seenKeys := map[model.RoutingMetricKey]bool{}
+	metricKeys := make([]model.RoutingMetricKey, 0, len(providerKeys)*len(defaultOps))
+	addMetricKey := func(k model.RoutingMetricKey) {
+		if k.ClientModel == "" || k.BusinessGroup == "" || k.ProtocolClass == "" || k.ProviderKey == "" || k.OperationKey == "" {
+			return
+		}
+		if !seenKeys[k] {
+			seenKeys[k] = true
+			metricKeys = append(metricKeys, k)
+		}
+	}
+
+	for _, pk := range providerKeys {
+		protos := []string{"stream", "sync", "async"}
+		if strings.HasPrefix(pk, "plugin:") {
+			protos = []string{"async", "sync", "stream"}
+		}
+		for _, proto := range protos {
+			for _, op := range defaultOps {
+				addMetricKey(model.RoutingMetricKey{
+					ClientModel:   modelName,
+					BusinessGroup: group,
+					ProtocolClass: proto,
+					ProviderKey:   pk,
+					OperationKey:  op,
+				})
+			}
+		}
+	}
+
+	// Also discover any persisted bucket dimensions (e.g. plugin native:<action> or custom plugin keys) for this channel.
+	type bucketDim struct {
+		ProtocolClass string
+		ProviderKey   string
+		OperationKey  string
+	}
+	var discovered []bucketDim
+	_ = db.Model(&model.RoutingMetricBucket{}).
+		Distinct("protocol_class", "provider_key", "operation_key").
+		Where("client_model = ? AND business_group = ? AND channel_id = ?", modelName, group, ch.Id).
+		Find(&discovered).Error
+	for _, d := range discovered {
+		allowedProvider := slices.Contains(providerKeys, d.ProviderKey) ||
+			(ch.Type == constant.ChannelTypeTaskPlugin && strings.HasPrefix(d.ProviderKey, "plugin:"))
+		if allowedProvider {
+			addMetricKey(model.RoutingMetricKey{
+				ClientModel:   modelName,
+				BusinessGroup: group,
+				ProtocolClass: d.ProtocolClass,
+				ProviderKey:   d.ProviderKey,
+				OperationKey:  d.OperationKey,
+			})
+		}
+	}
+
+	store := model.RoutingMetricsStore{DB: db}
+	var totalEligible24h int64
+	var totalSuccess24h int64
+	var totalSpeedSamples1h int64
+	var totalSpeedMS1h float64
+	var dominantSpeedSamples int64
+
+	for _, key := range metricKeys {
+		stage := model.RoutingStageAttempt
+		if key.ProtocolClass == "async" {
+			stage = model.RoutingStageTaskTerminal
+		}
+		day, errDay := store.Fold(key, stage, []int{ch.Id}, now.Add(-24*time.Hour), now)
+		hour, errHour := store.Fold(key, stage, []int{ch.Id}, now.Add(-time.Hour), now)
+		if errDay == nil && day.Eligible > 0 {
+			totalEligible24h += day.Eligible
+			totalSuccess24h += day.Success
+		}
+		if errHour == nil && hour.SpeedSamples > 0 {
+			totalSpeedSamples1h += hour.SpeedSamples
+			totalSpeedMS1h += hour.SpeedTotalMS
+			if hour.SpeedSamples >= dominantSpeedSamples {
+				dominantSpeedSamples = hour.SpeedSamples
+				if key.ProtocolClass == "async" {
+					out.responseKind = "task_terminal"
+				} else if key.ProtocolClass == "sync" {
+					out.responseKind = "response"
+				} else {
+					out.responseKind = "ttft"
+				}
+			}
+		}
+		if h, hErr := store.ReadHealth(key, stage, day.Active, now); hErr == nil && h.Health.LastEventAt > 0 {
+			if h.Health.State != model.RoutingHealthClosed {
+				out.health = "soft_offline"
+			} else if h.Congested && out.health != "soft_offline" {
+				out.health = "congested"
+			} else if out.health == "unknown" {
+				out.health = "normal"
+			}
+		}
+	}
+
+	if totalEligible24h > 0 {
+		out.samples24h = totalEligible24h
+		ratio := float64(totalSuccess24h) / float64(totalEligible24h)
+		out.successPct = roundPercent(&ratio)
+	}
+	if totalSpeedSamples1h > 0 {
+		out.samples1h = totalSpeedSamples1h
+		mean := totalSpeedMS1h / float64(totalSpeedSamples1h)
+		out.latencyMS = roundMS(&mean)
+	}
+
+	// Consult modeldiagnostics per-channel probe history as supplemental metadata & fallback when routing buckets have 0 samples.
+	diagSR, diagS24, diagLat, diagS1h, diagStatus, diagAt := queryDiagnosticChannelFallback(db, modelName, ch.Id, now)
+	out.diagnosticStatus = diagStatus
+	out.diagnosticAt = diagAt
+	if out.samples24h == 0 && diagS24 > 0 && diagSR != nil {
+		out.successPct = diagSR
+		out.samples24h = diagS24
+	}
+	if out.samples1h == 0 && diagS1h > 0 && diagLat != nil {
+		out.latencyMS = diagLat
+		out.samples1h = diagS1h
+		out.responseKind = "response"
+	}
+	if out.health == "unknown" && diagStatus != "" {
+		if diagStatus == "passed" {
+			out.health = "normal"
+		} else if diagStatus == "partial" {
+			out.health = "congested"
+		}
+	}
+	return out
 }
 
 func channelPriceCost(q service.CatalogQuote) float64 {
@@ -884,8 +1193,18 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 		quote := service.CatalogQuote{Comparison: "unavailable", Currency: "USD", Prices: []service.CatalogPrice{}}
 		if hasCand {
 			quote = cand.Quote
+			if len(cand.Variants) > 1 {
+				chProvKeys := resolveChannelProviderKeys(modelName, ch)
+				for _, v := range cand.Variants {
+					if slices.Contains(chProvKeys, v.ProviderKey) && (v.Quote.Comparison == "available" || len(v.Quote.Prices) > 0 || v.Quote.Expression != nil) {
+						quote = v.Quote
+						break
+					}
+				}
+			}
 		}
-		sr, s24, lat, s1h, health, respKind := computeChannelObservations(db.WithContext(ctx), modelName, group, ch, now)
+		obs := computeChannelObservations(db.WithContext(ctx), modelName, group, ch, now)
+		sr, s24, lat, s1h, health, respKind := obs.successPct, obs.samples24h, obs.latencyMS, obs.samples1h, obs.health, obs.responseKind
 		if sr == nil && hasCand && cand.Metrics.Samples24h > 0 && cand.Metrics.Success24h != nil {
 			sr = roundPercent(cand.Metrics.Success24h)
 			s24 = cand.Metrics.Samples24h
@@ -897,7 +1216,7 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 		if health == "unknown" && hasCand && cand.Health != "" {
 			health = cand.Health
 		}
-		if hasCand && cand.Metrics.ResponseKind != "" {
+		if hasCand && cand.Metrics.ResponseKind != "" && obs.samples1h == 0 {
 			respKind = cand.Metrics.ResponseKind
 		}
 		_, isExcluded := excludedSet[ch.Id]
@@ -923,6 +1242,8 @@ func GetModelRoutingView(ctx context.Context, db *gorm.DB, userID int, modelName
 			LatencyMS:         lat,
 			ResponseSamples1h: s1h,
 			ResponseKind:      respKind,
+			DiagnosticStatus:  obs.diagnosticStatus,
+			DiagnosticAt:      obs.diagnosticAt,
 			Quote:             quote,
 		})
 	}

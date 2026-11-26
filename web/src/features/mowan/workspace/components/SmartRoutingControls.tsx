@@ -38,44 +38,21 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import { getWorkspaceRouting, saveWorkspaceRouting } from '../api'
 import { SMART_ROUTING_STRATEGIES } from '../constants'
+import {
+  formatWorkspaceQuoteInlineSummary,
+  resolveWorkspaceQuoteSections,
+} from '../lib/quote-pricing'
 import type {
   AutoRoutingStrategy,
   WorkspaceChannelItem,
   WorkspaceModelItem,
 } from '../types'
-
-function formatChannelPriceSummary(
-  channel: WorkspaceChannelItem,
-  locale: string | undefined,
-  noDataText: string
-): string {
-  const prices = channel.quote.prices
-  if (!prices || prices.length === 0) {
-    if (channel.quote.expression?.rule) {
-      return channel.quote.expression.rule
-    }
-    return noDataText
-  }
-  return prices
-    .slice(0, 2)
-    .map((p) => {
-      if (p.amount !== undefined) {
-        return `${p.label}: ${formatBillingCurrencyFromUSD(p.amount, {
-          locale,
-          digitsSmall: 4,
-        })} (${p.unit})`
-      }
-      return p.rule || p.unit
-    })
-    .join(' · ')
-}
 
 function formatChannelLatency(
   latencyMs: number | null,
@@ -286,6 +263,8 @@ export function ChannelParticipationDialog(
         <div className='space-y-2'>
           {props.channels.map((ch) => {
             const checked = selectedIds.includes(ch.id)
+            const uiLang = i18n.resolvedLanguage || i18n.language
+            const sections = resolveWorkspaceQuoteSections(ch.quote, t, uiLang)
             return (
               <label
                 key={ch.id}
@@ -320,11 +299,32 @@ export function ChannelParticipationDialog(
                       )}
                     </span>
                   </div>
-                  <div className='text-muted-foreground'>
-                    {formatChannelPriceSummary(
-                      ch,
-                      locale,
-                      t('workspace.routing.noData')
+                  <div className='text-muted-foreground space-y-1'>
+                    {sections.length > 0 ? (
+                      sections.map((section) => (
+                        <div
+                          key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
+                          className='space-y-0.5'
+                        >
+                          {section.heading ? (
+                            <div className='text-foreground/85 text-[11px] font-medium'>
+                              {section.heading}
+                            </div>
+                          ) : null}
+                          <div className='flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]'>
+                            {section.rows.map((row) => (
+                              <span key={`${row.label}-${row.value}`}>
+                                {row.label}:{' '}
+                                <span className='text-foreground/90 font-medium'>
+                                  {row.value}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <span>{t('workspace.routing.noData')}</span>
                     )}
                   </div>
                 </div>
@@ -552,10 +552,11 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                       </span>
                     </span>
                   </div>
-                  <div className='text-muted-foreground mt-0.5 truncate text-[11px]'>
-                    {formatChannelPriceSummary(
-                      ch,
-                      locale,
+                  <div className='text-muted-foreground mt-0.5 line-clamp-2 text-[11px]'>
+                    {formatWorkspaceQuoteInlineSummary(
+                      ch.quote,
+                      t,
+                      i18n.resolvedLanguage || i18n.language,
                       t('workspace.routing.noData')
                     )}
                   </div>

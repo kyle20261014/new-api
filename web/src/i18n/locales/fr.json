@@ -8167,6 +8167,7 @@
     "workspace.admin.fieldDisplayName": "Nom affiché",
     "workspace.admin.fieldEnabled": "Afficher dans l’espace",
     "workspace.admin.fieldGuide": "Guide d’utilisation (Markdown)",
+    "workspace.admin.fieldIconUrl": "URL de l’icône",
     "workspace.admin.fieldParamSchema": "Schéma JSON des paramètres",
     "workspace.admin.fieldPublished": "Publié",
     "workspace.admin.fieldSortOrder": "Ordre de tri",

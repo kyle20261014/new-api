@@ -28,6 +28,7 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { WorkspaceModelCategory, WorkspaceModelItem } from '../types'
+import { ModelAvatar } from './shared'
 
 export interface ModelPickerDialogProps {
   open: boolean
@@ -147,12 +148,19 @@ export function ModelPickerDialog(props: ModelPickerDialogProps) {
                 >
                   <div className='space-y-1.5'>
                     <div className='flex items-start justify-between gap-2'>
-                      <div className='min-w-0'>
-                        <div className='text-foreground truncate text-sm font-semibold'>
-                          {item.display_name}
-                        </div>
-                        <div className='text-muted-foreground text-xs'>
-                          {item.vendor} · {item.category}
+                      <div className='flex min-w-0 items-center gap-2.5'>
+                        <ModelAvatar
+                          iconUrl={item.icon_url}
+                          displayName={item.display_name}
+                          badgeNew={item.is_new}
+                        />
+                        <div className='min-w-0'>
+                          <div className='text-foreground truncate text-sm font-semibold'>
+                            {item.display_name}
+                          </div>
+                          <div className='text-muted-foreground text-xs'>
+                            {item.vendor} · {item.category}
+                          </div>
                         </div>
                       </div>
                       {item.success_rate !== null ? (

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -72,6 +73,9 @@ func setupWorkspaceTestEnv(t *testing.T) *gorm.DB {
 		&model.RoutingHealth{},
 		&model.RoutingHealthEvent{},
 		&model.RoutingTerminalObservation{},
+		&model.DiagnosticRun{},
+		&model.DiagnosticStep{},
+		&model.DiagnosticSubmission{},
 		&model.CasbinRule{},
 		&model.AuthzRole{},
 	))
@@ -660,4 +664,247 @@ func toStrInt64(v int64) string {
 		v /= 10
 	}
 	return string(buf[pos:])
+}
+
+func TestChannelObservationsWeightedMultiOpPluginKeyAndDiagnosticsFallback(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	now := time.Now().UTC().Truncate(time.Minute)
+
+	user := model.User{
+		Id:       601,
+		Username: "metrics_user",
+		AffCode:  "aff601",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	// 1) Multi-(proto, op) channel: stream+chat has 90/100 success & 20 samples @ 200ms (4000ms total);
+	//    sync+responses has 50/100 success & 5 samples @ 1200ms (6000ms total).
+	//    Weighted 24h success MUST be (90+50)/200 = 70.0% (NOT 50.0% from last-loop overwrite),
+	//    and weighted 1h latency MUST be (4000+6000)/25 = 400ms (NOT 1200ms).
+	chMultiOp := model.Channel{
+		Id:     61,
+		Name:   "MultiOp Channel",
+		Type:   constant.ChannelTypeOpenAI,
+		Key:    "sk-multi",
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "gpt-4o",
+	}
+
+	// 2) Task-plugin channel (Type 61) binding "kling" with metrics under "plugin:kling:v1".
+	pluginCh := model.Channel{
+		Id:     62,
+		Name:   "Kling Task Plugin Channel",
+		Type:   constant.ChannelTypeTaskPlugin,
+		Key:    "sk-kling",
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "kling-v2",
+	}
+	pluginCh.SetSetting(dto.ChannelSettings{TaskPluginKey: "kling"})
+
+	// 3) Diagnostics-only channel: 0 routing metric buckets, 2 completed diagnostic steps in last 1h/24h.
+	diagCh := model.Channel{
+		Id:     63,
+		Name:   "Diagnostics Fallback Channel",
+		Type:   constant.ChannelTypeAnthropic,
+		Key:    "sk-diag",
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "claude-diag-model",
+	}
+
+	// 4) Zero-sample channel: neither routing buckets nor diagnostics -> must preserve nil/null!
+	zeroCh := model.Channel{
+		Id:     64,
+		Name:   "Fresh Zero Sample Channel",
+		Type:   constant.ChannelTypeOpenAI,
+		Key:    "sk-zero",
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "fresh-zero-model",
+	}
+
+	require.NoError(t, db.Create(&[]model.Channel{chMultiOp, pluginCh, diagCh, zeroCh}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "gpt-4o", ChannelId: 61, Enabled: true},
+		{Group: "default", Model: "kling-v2", ChannelId: 62, Enabled: true},
+		{Group: "default", Model: "claude-diag-model", ChannelId: 63, Enabled: true},
+		{Group: "default", Model: "fresh-zero-model", ChannelId: 64, Enabled: true},
+	}).Error)
+
+	store := model.RoutingMetricsStore{DB: db}
+	obsTime := now.Add(-5 * time.Minute).Truncate(time.Minute)
+
+	keyChat := model.RoutingMetricKey{
+		ClientModel:   "gpt-4o",
+		BusinessGroup: "default",
+		ProtocolClass: "stream",
+		ProviderKey:   "builtin:1:v1",
+		OperationKey:  "chat",
+	}
+	applied, err := store.UpsertSnapshot(model.RoutingMetricBucket{
+		RoutingMetricKey:  keyChat,
+		Stage:             model.RoutingStageAttempt,
+		NodeBootID:        "test-node-1",
+		ChannelID:         61,
+		Minute:            obsTime.Unix(),
+		Revision:          1,
+		Eligible:          100,
+		Success:           90,
+		Failure:           10,
+		Sent:              100,
+		SpeedSamples:      20,
+		SpeedTotalMS:      4000.0, // 20 * 200ms
+		LastObservationAt: obsTime.Unix(),
+	}, now)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	keyResponses := model.RoutingMetricKey{
+		ClientModel:   "gpt-4o",
+		BusinessGroup: "default",
+		ProtocolClass: "sync",
+		ProviderKey:   "builtin:1:v1",
+		OperationKey:  "responses",
+	}
+	applied, err = store.UpsertSnapshot(model.RoutingMetricBucket{
+		RoutingMetricKey:  keyResponses,
+		Stage:             model.RoutingStageAttempt,
+		NodeBootID:        "test-node-1",
+		ChannelID:         61,
+		Minute:            obsTime.Unix(),
+		Revision:          1,
+		Eligible:          100,
+		Success:           50,
+		Failure:           50,
+		Sent:              100,
+		SpeedSamples:      5,
+		SpeedTotalMS:      6000.0, // 5 * 1200ms
+		LastObservationAt: obsTime.Unix(),
+	}, now)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	// Record async task-plugin terminal observations under plugin:kling:v1 with native operation.
+	keyPlugin := model.RoutingMetricKey{
+		ClientModel:   "kling-v2",
+		BusinessGroup: "default",
+		ProtocolClass: "async",
+		ProviderKey:   "plugin:kling:v1",
+		OperationKey:  "native:text2video",
+	}
+	applied, err = store.UpsertSnapshot(model.RoutingMetricBucket{
+		RoutingMetricKey:  keyPlugin,
+		Stage:             model.RoutingStageTaskTerminal,
+		NodeBootID:        "test-node-1",
+		ChannelID:         62,
+		Minute:            obsTime.Unix(),
+		Revision:          1,
+		Eligible:          20,
+		Success:           19,
+		Failure:           1,
+		Sent:              20,
+		SpeedSamples:      8,
+		SpeedTotalMS:      120000.0, // 8 * 15000ms
+		LastObservationAt: obsTime.Unix(),
+	}, now)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	// Record modeldiagnostics completed & failed steps for claude-diag-model on channel 63.
+	runTS := obsTime.Unix()
+	require.NoError(t, db.Create(&model.DiagnosticRun{
+		ID:            "diag_run_1",
+		UserID:        user.Id,
+		SubmissionKey: "sub_1",
+		ModelName:     "claude-diag-model",
+		GroupName:     "default",
+		Kind:          "connection",
+		State:         "completed",
+		CompletedAt:   runTS,
+		UpdatedAt:     runTS,
+	}).Error)
+	require.NoError(t, db.Create(&[]model.DiagnosticStep{
+		{
+			ID:         "diag_step_1",
+			RunID:      "diag_run_1",
+			Ordinal:    0,
+			RequestID:  "diag_req_1",
+			State:      "completed",
+			Complete:   true,
+			ChannelID:  63,
+			DurationMS: 820,
+			UpdatedAt:  runTS,
+		},
+		{
+			ID:         "diag_step_2",
+			RunID:      "diag_run_1",
+			Ordinal:    1,
+			RequestID:  "diag_req_2",
+			State:      "failed",
+			Complete:   false,
+			ErrorCode:  "upstream_timeout",
+			ChannelID:  63,
+			DurationMS: 0,
+			UpdatedAt:  runTS - 60,
+		},
+	}).Error)
+
+	// Verify multi-(proto, op) weighted folding on channel 61.
+	viewMulti, err := GetModelRoutingView(context.Background(), db, user.Id, "gpt-4o")
+	require.NoError(t, err)
+	require.Len(t, viewMulti.Channels, 1)
+	assert.Equal(t, int64(200), viewMulti.Channels[0].Samples24h)
+	require.NotNil(t, viewMulti.Channels[0].SuccessRate)
+	assert.InDelta(t, 70.0, *viewMulti.Channels[0].SuccessRate, 0.01)
+	assert.Equal(t, int64(25), viewMulti.Channels[0].ResponseSamples1h)
+	require.NotNil(t, viewMulti.Channels[0].LatencyMS)
+	assert.InDelta(t, 400.0, *viewMulti.Channels[0].LatencyMS, 0.01)
+
+	// Verify plugin:<key>:v1 lookup on channel 62.
+	viewPlugin, err := GetModelRoutingView(context.Background(), db, user.Id, "kling-v2")
+	require.NoError(t, err)
+	require.Len(t, viewPlugin.Channels, 1)
+	assert.Equal(t, int64(20), viewPlugin.Channels[0].Samples24h)
+	require.NotNil(t, viewPlugin.Channels[0].SuccessRate)
+	assert.InDelta(t, 95.0, *viewPlugin.Channels[0].SuccessRate, 0.01)
+	assert.Equal(t, "task_terminal", viewPlugin.Channels[0].ResponseKind)
+	require.NotNil(t, viewPlugin.Channels[0].LatencyMS)
+	assert.InDelta(t, 15000.0, *viewPlugin.Channels[0].LatencyMS, 0.01)
+
+	// Verify modeldiagnostics fallback on channel 63 (1 passed + 1 failed = 50% success, 820ms latency, latest passed).
+	viewDiag, err := GetModelRoutingView(context.Background(), db, user.Id, "claude-diag-model")
+	require.NoError(t, err)
+	require.Len(t, viewDiag.Channels, 1)
+	assert.Equal(t, "passed", viewDiag.Channels[0].DiagnosticStatus)
+	assert.Equal(t, int64(2), viewDiag.Channels[0].Samples24h)
+	require.NotNil(t, viewDiag.Channels[0].SuccessRate)
+	assert.InDelta(t, 50.0, *viewDiag.Channels[0].SuccessRate, 0.01)
+	require.NotNil(t, viewDiag.Channels[0].LatencyMS)
+	assert.InDelta(t, 820.0, *viewDiag.Channels[0].LatencyMS, 0.01)
+
+	// Verify 0-sample nil preservation on channel 64 and model catalog.
+	viewZero, err := GetModelRoutingView(context.Background(), db, user.Id, "fresh-zero-model")
+	require.NoError(t, err)
+	require.Len(t, viewZero.Channels, 1)
+	assert.Nil(t, viewZero.Channels[0].SuccessRate)
+	assert.Nil(t, viewZero.Channels[0].LatencyMS)
+	assert.Empty(t, viewZero.Channels[0].DiagnosticStatus)
+
+	catalogItems, _, err := ListPermittedWorkspaceModels(context.Background(), db, user.Id)
+	require.NoError(t, err)
+	catByName := map[string]WorkspaceModelItem{}
+	for _, item := range catalogItems {
+		catByName[item.ModelName] = item
+	}
+	require.NotNil(t, catByName["kling-v2"].SuccessRate)
+	assert.InDelta(t, 95.0, *catByName["kling-v2"].SuccessRate, 0.01)
+	require.NotNil(t, catByName["claude-diag-model"].SuccessRate)
+	assert.InDelta(t, 50.0, *catByName["claude-diag-model"].SuccessRate, 0.01)
+	assert.Nil(t, catByName["fresh-zero-model"].SuccessRate)
+	assert.Nil(t, catByName["fresh-zero-model"].LatencyMS)
 }

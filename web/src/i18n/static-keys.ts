@@ -1229,4 +1229,5 @@ export const STATIC_I18N_KEYS = [
   'workspace.feedback.catBug',
   'workspace.feedback.catModel',
   'workspace.feedback.catUx',
+  'workspace.admin.fieldIconUrl',
 ] as const

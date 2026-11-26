@@ -8167,6 +8167,7 @@
     "workspace.admin.fieldDisplayName": "表示名",
     "workspace.admin.fieldEnabled": "ワークスペースに表示",
     "workspace.admin.fieldGuide": "利用ガイド (Markdown)",
+    "workspace.admin.fieldIconUrl": "アイコン URL",
     "workspace.admin.fieldParamSchema": "パラメータスキーマ (JSON)",
     "workspace.admin.fieldPublished": "公開する",
     "workspace.admin.fieldSortOrder": "表示順",

@@ -29,6 +29,8 @@ import {
   X,
 } from 'lucide-react'
 import {
+  Suspense,
+  lazy,
   useEffect,
   useMemo,
   useRef,
@@ -39,6 +41,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import {
   normalizeInterfaceLanguage,
@@ -60,6 +63,12 @@ import type {
   WorkspaceMainView,
   WorkspaceModelItem,
 } from '../types'
+import { ModelAvatar } from './shared'
+
+const LazyDemoCategoriesSidebarBridge = lazy(async () => {
+  const mod = await import('./DemoCategoriesSidebarBridge')
+  return { default: mod.DemoCategoriesSidebarBridge }
+})
 
 export interface WorkspaceSidebarProps {
   collapsed: boolean
@@ -392,7 +401,26 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             })}
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {props.mainView === 'inspiration' ? (
+        <div
+          data-testid='workspace-inspiration-categories'
+          className='flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2'
+        >
+          <Suspense
+            fallback={
+              <div className='flex flex-1 items-center justify-center py-8'>
+                <LoadingState />
+              </div>
+            }
+          >
+            <LazyDemoCategoriesSidebarBridge onSelect={props.onCloseMobile} />
+          </Suspense>
+        </div>
+      ) : null}
+
+      {props.mainView !== 'agents' && props.mainView !== 'inspiration' ? (
         <div className='flex min-h-0 flex-1 flex-col px-3'>
           {/* 6-Category Capsule Slider */}
           <div
@@ -606,14 +634,11 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                     className='ws-model-card mowan-workspace-card group cursor-pointer rounded-xl p-2.5'
                   >
                     <div className='relative z-10 flex items-start gap-2.5'>
-                      <div className='relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-xs font-bold text-sky-500'>
-                        {item.display_name.slice(0, 1).toUpperCase()}
-                        {item.is_new ? (
-                          <span className='absolute -top-1 -right-1 rounded bg-amber-500 px-1 text-[9px] leading-tight font-bold text-slate-950'>
-                            NEW
-                          </span>
-                        ) : null}
-                      </div>
+                      <ModelAvatar
+                        iconUrl={item.icon_url}
+                        displayName={item.display_name}
+                        badgeNew={item.is_new}
+                      />
 
                       <div className='min-w-0 flex-1'>
                         <div className='flex items-center justify-between gap-1.5'>
@@ -681,7 +706,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             ) : null}
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Bottom User Bar (Strictly NO recharge button, NO desktop pet, NO debug bar) */}
       <div className='border-border/60 border-t px-3.5 py-3'>

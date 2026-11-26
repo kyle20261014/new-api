@@ -8167,6 +8167,7 @@
     "workspace.admin.fieldDisplayName": "Отображаемое имя",
     "workspace.admin.fieldEnabled": "Показывать в пространстве",
     "workspace.admin.fieldGuide": "Руководство (Markdown)",
+    "workspace.admin.fieldIconUrl": "URL иконки",
     "workspace.admin.fieldParamSchema": "JSON-схема параметров",
     "workspace.admin.fieldPublished": "Опубликовано",
     "workspace.admin.fieldSortOrder": "Порядок сортировки",

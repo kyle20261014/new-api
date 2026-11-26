@@ -25,3 +25,5 @@ export {
 export type { HelpPopoverProps } from './HelpPopover'
 export { BillingRuleModal } from './BillingRuleModal'
 export type { BillingRuleModalProps } from './BillingRuleModal'
+export { ModelAvatar } from './ModelAvatar'
+export type { ModelAvatarProps } from './ModelAvatar'

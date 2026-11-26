@@ -8167,6 +8167,7 @@
     "workspace.admin.fieldDisplayName": "Tên hiển thị",
     "workspace.admin.fieldEnabled": "Hiển thị trên Workspace",
     "workspace.admin.fieldGuide": "Hướng dẫn sử dụng (Markdown)",
+    "workspace.admin.fieldIconUrl": "URL biểu tượng",
     "workspace.admin.fieldParamSchema": "Schema tham số (JSON)",
     "workspace.admin.fieldPublished": "Đã xuất bản",
     "workspace.admin.fieldSortOrder": "Thứ tự sắp xếp",
