@@ -86,7 +86,7 @@ func SetPluginRouter(outer *gin.Engine) gin.HandlerFunc {
 func newPluginGenerationBuilder(staticRoutes []gin.RouteInfo, trustedProxies []string, handlers pluginRouteHandlers) *pluginGenerationBuilder {
 	builder := &pluginGenerationBuilder{
 		staticRoutes:   append([]gin.RouteInfo(nil), staticRoutes...),
-		hostSegments:   map[string]struct{}{"api": {}},
+		hostSegments:   map[string]struct{}{"api": {}, "workspace": {}, "console": {}, "llm-demo": {}},
 		trustedProxies: append([]string(nil), trustedProxies...),
 		routeHandlers:  handlers,
 	}

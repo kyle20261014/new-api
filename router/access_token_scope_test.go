@@ -86,6 +86,23 @@ var accessTokenHelperRoutes = map[string]authz.Permission{
 	"GET /api/task_plugin_options": authz.TaskPluginBind,
 	"GET /api/audit":               authz.AuditRead,
 	"POST /api/mowan/smart-routing/submissions/:submission_id/reconcile": authz.RoutingReconcile,
+	"GET /api/mowan/admin/workspace/models":                              authz.WorkspaceAdminRead,
+	"POST /api/mowan/admin/workspace/models":                             authz.WorkspaceAdminWrite,
+	"PUT /api/mowan/admin/workspace/models/:model_name":                  authz.WorkspaceAdminWrite,
+	"DELETE /api/mowan/admin/workspace/models/:id":                       authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/help":                                authz.WorkspaceAdminRead,
+	"POST /api/mowan/admin/workspace/help":                               authz.WorkspaceAdminWrite,
+	"PUT /api/mowan/admin/workspace/help/:id":                            authz.WorkspaceAdminWrite,
+	"DELETE /api/mowan/admin/workspace/help/:id":                         authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/messages":                            authz.WorkspaceAdminRead,
+	"POST /api/mowan/admin/workspace/messages":                           authz.WorkspaceAdminWrite,
+	"DELETE /api/mowan/admin/workspace/messages/:id":                     authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/complaints":                          authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/complaints/:id/reply":                authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/feedbacks":                           authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/feedbacks/:id/reply":                 authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminWrite,
 }
 
 func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {

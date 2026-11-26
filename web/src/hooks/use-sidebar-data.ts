@@ -84,6 +84,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
         title: t('Chat'),
         items: [
           {
+            title: t('AI Workspace'),
+            url: '/workspace',
+            icon: Sparkles,
+          },
+          {
             title: t('Playground'),
             url: '/playground',
             icon: FlaskConical,
@@ -176,6 +181,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Models'),
             url: '/models/metadata',
             icon: Box,
+          },
+          {
+            title: t('Workspace Operations'),
+            url: '/console/mowan/workspace/admin',
+            icon: Sparkles,
           },
           {
             title: t('Users'),

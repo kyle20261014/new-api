@@ -451,6 +451,8 @@ var reservedRouteNamespaces = []string{
 	"/setup",
 	"/v1/tasks",
 	"/console",
+	"/workspace",
+	"/llm-demo",
 	"/login",
 	"/forbidden",
 	"/sign-in",

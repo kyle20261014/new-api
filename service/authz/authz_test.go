@@ -53,6 +53,10 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	assert.Equal(t, BuiltInRoleUser, roles[2].Key)
 	assert.True(t, Can(3, common.RoleCommonUser, DiagnosticsRead))
 	assert.True(t, Can(3, common.RoleCommonUser, DiagnosticsCreate))
+	assert.True(t, Can(2, common.RoleAdminUser, WorkspaceAdminRead))
+	assert.True(t, Can(2, common.RoleAdminUser, WorkspaceAdminWrite))
+	assert.False(t, Can(3, common.RoleCommonUser, WorkspaceAdminRead))
+	assert.False(t, Can(3, common.RoleCommonUser, WorkspaceAdminWrite))
 }
 
 func TestInitOnSlaveOnlyLoadsPolicies(t *testing.T) {
@@ -162,6 +166,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		ResourceAudit:       {ActionRead: false},
 		ResourceRouting:     {"reconcile": false},
 		"model_diagnostics": {"read": true, "create": true},
+		ResourceWorkspace:   {ActionRead: true, ActionWrite: true},
 	}, ExplicitUserPermissions(42))
 	assert.Equal(t, PermissionsMap{
 		ResourceChannel: {
@@ -196,6 +201,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 		ResourceAudit:       {ActionRead: false},
 		ResourceRouting:     {"reconcile": false},
 		"model_diagnostics": {"read": true, "create": true},
+		ResourceWorkspace:   {ActionRead: true, ActionWrite: true},
 	}, ExplicitUserPermissions(42))
 	assert.Empty(t, ExplicitUserOverrides(42))
 }
