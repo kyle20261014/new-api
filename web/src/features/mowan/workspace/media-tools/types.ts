@@ -94,7 +94,13 @@ export interface MediaOperationParams {
 }
 
 export interface MediaInputRef {
-  kind: 'upload' | 'job' | 'asset' | 'chat_attachment' | 'chat_generated'
+  kind:
+    | 'upload'
+    | 'job'
+    | 'asset'
+    | 'chat_attachment'
+    | 'chat_generated'
+    | 'studio_task'
   id: string
   file_name?: string
   mime_type?: string
@@ -149,6 +155,8 @@ export interface MediaProcessorPrefill {
   fileName?: string
   mimeType?: string
   assetId?: string
+  studioTaskId?: string
+  outputIndex?: number
   uploadId?: string
   jobId?: string
   conversationId?: string

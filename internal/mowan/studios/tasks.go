@@ -157,6 +157,87 @@ func persistStudioTask(ctx context.Context, db *gorm.DB, row *StudioTask, params
 	return db.WithContext(ctx).Create(row).Error
 }
 
+// ExternalStudioTaskInput captures a media generation task created outside the studio HTTP
+// handlers (such as in-chat agentkit image/video/audio tools) so it syncs cleanly into
+// mowan_studio_tasks and appears in the Studio Task Center (A12 <-> A16).
+type ExternalStudioTaskInput struct {
+	UserID           int
+	Category         string // image | video | audio
+	ModelName        string
+	GatewayTaskID    string
+	Protocol         string
+	Status           string
+	Prompt           string
+	Params           map[string]any
+	Outputs          []StudioTaskOutput
+	ReferenceAssets  []StudioRefAsset
+	ChannelID        int
+	ChannelName      string
+	PreDeductedQuota int64
+	SettledQuota     int64
+	Progress         int
+	FinishedAt       int64
+}
+
+// RecordExternalStudioTask persists an externally created media generation task into
+// mowan_studio_tasks while preserving GatewayTaskID & Protocol for live progress/refund sync.
+func RecordExternalStudioTask(ctx context.Context, db *gorm.DB, in ExternalStudioTaskInput) (*StudioTask, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	if in.UserID <= 0 {
+		return nil, common.NewMessage("Unauthorized")
+	}
+	category := strings.TrimSpace(strings.ToLower(in.Category))
+	if category != "image" && category != "video" && category != "audio" {
+		return nil, common.NewMessage("Unsupported studio task category")
+	}
+	status := strings.TrimSpace(strings.ToLower(in.Status))
+	switch status {
+	case TaskStatusQueued, TaskStatusRunning, TaskStatusSucceeded, TaskStatusFailed, TaskStatusCancelled:
+	case "success", "completed":
+		status = TaskStatusSucceeded
+	case "submitted", "in_progress", "processing":
+		status = TaskStatusRunning
+	default:
+		status = TaskStatusQueued
+	}
+	now := time.Now().Unix()
+	finishedAt := in.FinishedAt
+	progress := in.Progress
+	if status == TaskStatusSucceeded {
+		if finishedAt <= 0 {
+			finishedAt = now
+		}
+		if progress <= 0 {
+			progress = 100
+		}
+	}
+	row := &StudioTask{
+		ID:               newStudioTaskID(category),
+		UserID:           in.UserID,
+		Category:         category,
+		ModelName:        strings.TrimSpace(in.ModelName),
+		GatewayTaskID:    strings.TrimSpace(in.GatewayTaskID),
+		Protocol:         strings.TrimSpace(in.Protocol),
+		Status:           status,
+		Prompt:           in.Prompt,
+		ChannelID:        in.ChannelID,
+		ChannelName:      strings.TrimSpace(in.ChannelName),
+		PreDeductedQuota: in.PreDeductedQuota,
+		SettledQuota:     in.SettledQuota,
+		RefundStatus:     RefundStatusNone,
+		Progress:         progress,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		FinishedAt:       finishedAt,
+	}
+	if err := persistStudioTask(ctx, db, row, in.Params, in.ReferenceAssets, in.Outputs); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
 // inspectGatewayFundingSession reads authoritative gateway funding ledger state
 // (mowan_routing_submissions + mowan_routing_funding_sessions) for a gateway Task/Midjourney row.
 func inspectGatewayFundingSession(ctx context.Context, db *gorm.DB, localTaskID int64, taskKind string) (hasSubmission bool, hasSession bool, fundStatus string, fundQuota int64, err error) {

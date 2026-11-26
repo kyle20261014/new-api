@@ -60,7 +60,21 @@ import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-type AdminTab = 'models' | 'help' | 'messages' | 'tickets' | 'support'
+import {
+  AdminPromptExpertsSection,
+  AdminSkillsSection,
+  AdminVoiceCloneFeesSection,
+} from './WorkspaceAdminSections'
+
+type AdminTab =
+  | 'models'
+  | 'experts'
+  | 'skills'
+  | 'voiceFees'
+  | 'help'
+  | 'messages'
+  | 'tickets'
+  | 'support'
 
 export function WorkspaceAdminPage() {
   const { t } = useTranslation()
@@ -68,6 +82,9 @@ export function WorkspaceAdminPage() {
 
   const tabs: ReadonlyArray<{ id: AdminTab; labelKey: string }> = [
     { id: 'models', labelKey: 'workspace.admin.tabModels' },
+    { id: 'experts', labelKey: 'workspace.admin.tabExperts' },
+    { id: 'skills', labelKey: 'workspace.admin.tabSkills' },
+    { id: 'voiceFees', labelKey: 'workspace.admin.tabVoiceFees' },
     { id: 'help', labelKey: 'workspace.admin.tabHelp' },
     { id: 'messages', labelKey: 'workspace.admin.tabMessages' },
     { id: 'tickets', labelKey: 'workspace.admin.tabTickets' },
@@ -124,6 +141,9 @@ export function WorkspaceAdminPage() {
         </div>
 
         {tab === 'models' ? <AdminModelsSection /> : null}
+        {tab === 'experts' ? <AdminPromptExpertsSection /> : null}
+        {tab === 'skills' ? <AdminSkillsSection /> : null}
+        {tab === 'voiceFees' ? <AdminVoiceCloneFeesSection /> : null}
         {tab === 'help' ? <AdminHelpSection /> : null}
         {tab === 'messages' ? <AdminMessagesSection /> : null}
         {tab === 'tickets' ? <AdminTicketsSection /> : null}

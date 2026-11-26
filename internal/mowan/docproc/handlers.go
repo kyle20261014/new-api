@@ -113,7 +113,8 @@ func HandleHealth(c *gin.Context) {
 }
 
 func HandleParse(c *gin.Context) {
-	if c.GetInt("id") <= 0 {
+	userID := c.GetInt("id")
+	if userID <= 0 {
 		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
 		return
 	}
@@ -147,7 +148,8 @@ func HandleParse(c *gin.Context) {
 	opts := ParseOptions{
 		RenderScanned: strings.EqualFold(strings.TrimSpace(c.PostForm("render_scanned")), "true"),
 	}
-	parsed, err := DefaultEngine().ParseDocument(c.Request.Context(), fileHeader.Filename, data, opts)
+	docCtx := WithUserID(c.Request.Context(), userID)
+	parsed, err := DefaultEngine().ParseDocument(docCtx, fileHeader.Filename, data, opts)
 	if err != nil {
 		writeDocProcError(c, err)
 		return

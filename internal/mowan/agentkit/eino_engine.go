@@ -1117,11 +1117,12 @@ func buildAgentTools(
 					Kind:  "generated_media",
 					Title: fmt.Sprintf("%s (%s)", chosenModel, kind),
 					Media: map[string]any{
-						"kind":       kind,
-						"model_name": chosenModel,
-						"task_id":    res.TaskID,
-						"status":     res.Status,
-						"items":      res.Items,
+						"kind":           kind,
+						"model_name":     chosenModel,
+						"task_id":        res.TaskID,
+						"studio_task_id": res.StudioTaskID,
+						"status":         res.Status,
+						"items":          res.Items,
 					},
 				}
 				state.addArtifact(art)
@@ -1823,17 +1824,22 @@ func collectConversationMediaTargets(hctx *workspace.ChatHookContext) []mediawor
 					if kind, _ := am["kind"].(string); kind == "generated_media" {
 						if med, ok := am["media"].(map[string]any); ok {
 							mKind, _ := med["kind"].(string)
+							parentStudioTaskID, _ := med["studio_task_id"].(string)
 							if items, ok := med["items"].([]any); ok {
-								for _, it := range items {
+								for idx, it := range items {
 									im, ok := it.(map[string]any)
 									if !ok {
 										continue
 									}
 									aid, _ := im["asset_id"].(string)
+									studioTaskID, _ := im["studio_task_id"].(string)
+									if strings.TrimSpace(studioTaskID) == "" {
+										studioTaskID = parentStudioTaskID
+									}
 									urlStr, _ := im["url"].(string)
 									fname, _ := im["filename"].(string)
 									mimeStr, _ := im["mime_type"].(string)
-									if aid != "" {
+									if strings.TrimSpace(aid) != "" {
 										targets = append(targets, mediaworker.ChatMediaTarget{
 											ID:           aid,
 											SourceOrigin: mediaworker.SourceOriginChatGenerated,
@@ -1844,6 +1850,20 @@ func collectConversationMediaTargets(hctx *workspace.ChatHookContext) []mediawor
 											URL:          urlStr,
 											RefKind:      "asset",
 											RefID:        aid,
+											CreatedAt:    m.CreatedAt,
+										})
+									} else if strings.TrimSpace(studioTaskID) != "" {
+										refID := fmt.Sprintf("studio_task:%s:%d", strings.TrimSpace(studioTaskID), idx)
+										targets = append(targets, mediaworker.ChatMediaTarget{
+											ID:           refID,
+											SourceOrigin: mediaworker.SourceOriginChatGenerated,
+											MessageID:    m.ID,
+											MediaType:    mKind,
+											FileName:     fname,
+											MimeType:     mimeStr,
+											URL:          urlStr,
+											RefKind:      "studio_task",
+											RefID:        refID,
 											CreatedAt:    m.CreatedAt,
 										})
 									}

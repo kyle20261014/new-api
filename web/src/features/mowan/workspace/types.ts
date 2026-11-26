@@ -270,3 +270,96 @@ export interface AdminSiteMessageRecord {
   created_by: number
   created_at: number
 }
+
+export type PromptExpertKind = 'image' | 'video'
+
+export interface AdminPromptExpertRecord {
+  id: string
+  kind: PromptExpertKind
+  scope: 'official' | 'user'
+  user_id: number
+  name: string
+  description: string
+  category: string
+  system_prompt: string
+  requires_ref: boolean
+  min_ref_images: number
+  required_slots: string[]
+  supports_camera_rec: boolean
+  sort_order: number
+  enabled: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface AdminPromptExpertInput {
+  kind: PromptExpertKind
+  name: string
+  description: string
+  category: string
+  system_prompt: string
+  requires_ref: boolean
+  min_ref_images: number
+  required_slots: string[]
+  supports_camera_rec: boolean
+  sort_order: number
+  enabled: boolean
+}
+
+export interface AdminWorkspaceSkillRecord {
+  id: string
+  author_user_id: number
+  author_name: string
+  source: 'official' | 'community' | 'user'
+  category: string
+  name: string
+  avatar: string
+  description: string
+  content: string
+  content_hidden: boolean
+  required_tools: string[]
+  is_public: boolean
+  check_only: boolean
+  install_count: number
+  score: number
+  status?: 'active' | 'hidden'
+  created_at: number
+  updated_at: number
+}
+
+export interface AdminUpsertSkillInput {
+  name: string
+  avatar: string
+  category: string
+  description: string
+  content: string
+  required_tools: string[]
+  author_name?: string
+  is_public?: boolean
+  check_only?: boolean
+  status?: 'active' | 'hidden'
+  score?: number
+}
+
+export interface AdminSkillReportRecord {
+  id: number
+  skill_id: string
+  skill_name: string
+  skill_status: string
+  reporter_user_id: number
+  reason: string
+  detail: string
+  status: 'pending' | 'resolved' | 'dismissed'
+  admin_note: string
+  reviewed_by: number
+  reviewed_at: number
+  created_at: number
+}
+
+export interface AdminVoiceCloneFeeConfig {
+  creation_usd: number
+  activation_usd: number
+  creation_quota: number
+  activation_quota: number
+  expiry_days: number
+}

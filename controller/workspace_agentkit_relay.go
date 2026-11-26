@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	hostdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/internal/mowan/agentkit"
+	"github.com/QuantumNous/new-api/internal/mowan/studios"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -381,6 +382,11 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			items = append(items, item)
 		}
 
+		studioTaskID := syncChatMediaToStudioTask(
+			ctx, model.DB, req, taskID, "openai_images", studios.TaskStatusSucceeded,
+			quota, chID, items, map[string]any{"n": n, "size": strings.TrimSpace(req.Size)},
+		)
+
 		// Sync into unified model.Task so Task Center & Profile Center My Works show in-chat creations!
 		if model.DB != nil {
 			taskRow := &model.Task{
@@ -405,16 +411,17 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 					ResultURL: firstURL,
 				},
 			}
-			taskRow.SetData(map[string]any{"items": items, "conversation_id": req.ConversationID})
+			taskRow.SetData(map[string]any{"items": items, "conversation_id": req.ConversationID, "studio_task_id": studioTaskID})
 			_ = model.DB.WithContext(ctx).Create(taskRow).Error
 		}
 		return &agentkit.MediaGenerationResult{
-			Kind:      "image",
-			ModelName: req.ModelName,
-			TaskID:    taskID,
-			Status:    "succeeded",
-			Items:     items,
-			QuotaCost: quota,
+			Kind:         "image",
+			ModelName:    req.ModelName,
+			TaskID:       taskID,
+			StudioTaskID: studioTaskID,
+			Status:       "succeeded",
+			Items:        items,
+			QuotaCost:    quota,
 		}, nil
 
 	case "audio":
@@ -455,6 +462,11 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 				item.URL = workspace.AssetContentURL(saved.ID)
 			}
 		}
+		items := []agentkit.MediaGenerationItem{item}
+		studioTaskID := syncChatMediaToStudioTask(
+			ctx, model.DB, req, taskID, "tts", studios.TaskStatusSucceeded,
+			quota, chID, items, map[string]any{"voice": voice, "response_format": "mp3"},
+		)
 		if model.DB != nil {
 			taskRow := &model.Task{
 				CreatedAt:  now,
@@ -475,19 +487,20 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 					OriginModelName: req.ModelName,
 				},
 				PrivateData: model.TaskPrivateData{
-					ResultURL: item.URL,
+					ResultURL: items[0].URL,
 				},
 			}
-			taskRow.SetData(map[string]any{"items": []agentkit.MediaGenerationItem{item}, "conversation_id": req.ConversationID})
+			taskRow.SetData(map[string]any{"items": items, "conversation_id": req.ConversationID, "studio_task_id": studioTaskID})
 			_ = model.DB.WithContext(ctx).Create(taskRow).Error
 		}
 		return &agentkit.MediaGenerationResult{
-			Kind:      "audio",
-			ModelName: req.ModelName,
-			TaskID:    taskID,
-			Status:    "succeeded",
-			Items:     []agentkit.MediaGenerationItem{item},
-			QuotaCost: quota,
+			Kind:         "audio",
+			ModelName:    req.ModelName,
+			TaskID:       taskID,
+			StudioTaskID: studioTaskID,
+			Status:       "succeeded",
+			Items:        items,
+			QuotaCost:    quota,
 		}, nil
 
 	case "video":
@@ -585,26 +598,102 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 				_ = model.DB.WithContext(ctx).Create(taskRow).Error
 			}
 		}
-		item := agentkit.MediaGenerationItem{
+		items := []agentkit.MediaGenerationItem{{
 			URL:       parsed.URL,
 			MimeType:  "video/mp4",
 			Filename:  "chat-video.mp4",
 			TaskID:    taskID,
 			Status:    status,
 			ModelName: req.ModelName,
-		}
+		}}
+		studioTaskID := syncChatMediaToStudioTask(
+			ctx, model.DB, req, taskID, "task_plugin", status,
+			quota, chID, items, map[string]any{"duration": dur},
+		)
 		return &agentkit.MediaGenerationResult{
-			Kind:      "video",
-			ModelName: req.ModelName,
-			TaskID:    taskID,
-			Status:    status,
-			Items:     []agentkit.MediaGenerationItem{item},
-			QuotaCost: quota,
+			Kind:         "video",
+			ModelName:    req.ModelName,
+			TaskID:       taskID,
+			StudioTaskID: studioTaskID,
+			Status:       status,
+			Items:        items,
+			QuotaCost:    quota,
 		}, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported media generation kind: %s", req.Kind)
 	}
+}
+
+func syncChatMediaToStudioTask(
+	ctx context.Context,
+	db *gorm.DB,
+	req agentkit.MediaGenerationRequest,
+	gatewayTaskID string,
+	protocol string,
+	status string,
+	quota int64,
+	channelID int,
+	items []agentkit.MediaGenerationItem,
+	extraParams map[string]any,
+) string {
+	if db == nil || !db.WithContext(ctx).Migrator().HasTable(&studios.StudioTask{}) {
+		return ""
+	}
+	outputs := make([]studios.StudioTaskOutput, 0, len(items))
+	for i, it := range items {
+		if strings.TrimSpace(it.URL) == "" && strings.TrimSpace(it.AssetID) == "" {
+			continue
+		}
+		outputs = append(outputs, studios.StudioTaskOutput{
+			ID:       fmt.Sprintf("out_%d", i+1),
+			Kind:     req.Kind,
+			URL:      strings.TrimSpace(it.URL),
+			MimeType: strings.TrimSpace(it.MimeType),
+			Filename: strings.TrimSpace(it.Filename),
+			AssetID:  strings.TrimSpace(it.AssetID),
+		})
+	}
+	params := map[string]any{
+		"source":          "chat",
+		"conversation_id": strings.TrimSpace(req.ConversationID),
+	}
+	for k, v := range extraParams {
+		if v != nil && fmt.Sprint(v) != "" {
+			params[k] = v
+		}
+	}
+	settledQuota := int64(0)
+	progress := 0
+	finishedAt := int64(0)
+	if strings.EqualFold(status, studios.TaskStatusSucceeded) || strings.EqualFold(status, "success") {
+		settledQuota = quota
+		progress = 100
+		finishedAt = time.Now().Unix()
+	}
+	st, err := studios.RecordExternalStudioTask(ctx, db, studios.ExternalStudioTaskInput{
+		UserID:           req.UserID,
+		Category:         req.Kind,
+		ModelName:        req.ModelName,
+		GatewayTaskID:    gatewayTaskID,
+		Protocol:         protocol,
+		Status:           status,
+		Prompt:           req.Prompt,
+		Params:           params,
+		Outputs:          outputs,
+		ChannelID:        channelID,
+		PreDeductedQuota: quota,
+		SettledQuota:     settledQuota,
+		Progress:         progress,
+		FinishedAt:       finishedAt,
+	})
+	if err != nil || st == nil {
+		return ""
+	}
+	for i := range items {
+		items[i].StudioTaskID = st.ID
+	}
+	return st.ID
 }
 
 // Compile-time check that hostdto remains aligned with channel constraints used in workspace_relay.go.

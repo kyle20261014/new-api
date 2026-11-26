@@ -150,6 +150,31 @@ type EngineHealth struct {
 // to extract text from scanned PDF pages rendered as PNG bytes.
 type OCRFunc func(ctx context.Context, pageNum int, pngBytes []byte) (string, error)
 
+type docprocUserIDContextKey struct{}
+
+// WithUserID attaches the authenticated workspace user ID to ctx so OCR callbacks
+// wired to the gateway vision relay can resolve the caller's authorized group and billing.
+func WithUserID(ctx context.Context, userID int) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if userID <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, docprocUserIDContextKey{}, userID)
+}
+
+// UserIDFromContext returns the authenticated workspace user ID attached via WithUserID, or 0.
+func UserIDFromContext(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	if v, ok := ctx.Value(docprocUserIDContextKey{}).(int); ok && v > 0 {
+		return v
+	}
+	return 0
+}
+
 // SaveAssetFunc allows Wave 2 asset storage (`mowan_workspace_assets`) to persist
 // generated documents directly into the user's private asset library.
 type SaveAssetFunc func(ctx context.Context, userID int, filename, mimeType string, data []byte) (assetID string, assetURL string, err error)

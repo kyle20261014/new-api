@@ -132,6 +132,17 @@ function buildPrefillRefs(
       file_name: prefill.fileName,
       mime_type: prefill.mimeType,
     })
+  } else if (prefill.studioTaskId) {
+    const outputIdx =
+      typeof prefill.outputIndex === 'number' && prefill.outputIndex >= 0
+        ? Math.floor(prefill.outputIndex)
+        : 0
+    refs.push({
+      kind: 'studio_task',
+      id: `studio_task:${prefill.studioTaskId}:${outputIdx}`,
+      file_name: prefill.fileName,
+      mime_type: prefill.mimeType,
+    })
   }
   if (prefill.secondaryRef) {
     refs.push(prefill.secondaryRef)
@@ -403,7 +414,10 @@ export function MediaProcessorDialog() {
                   {t(`workspace.mediaTools.origin.${prefill.sourceOrigin}`)}
                 </Badge>
                 <span className='truncate font-medium'>
-                  {prefill.fileName || prefill.mediaUrl || prefill.assetId}
+                  {prefill.fileName ||
+                    prefill.mediaUrl ||
+                    prefill.assetId ||
+                    prefill.studioTaskId}
                 </span>
               </div>
               <Button

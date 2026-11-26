@@ -87,23 +87,25 @@ type MediaGenerationRequest struct {
 }
 
 type MediaGenerationItem struct {
-	URL       string `json:"url"`
-	AssetID   string `json:"asset_id,omitempty"`
-	MimeType  string `json:"mime_type,omitempty"`
-	Filename  string `json:"filename,omitempty"`
-	TaskID    string `json:"task_id,omitempty"`
-	Status    string `json:"status,omitempty"`
-	ModelName string `json:"model_name,omitempty"`
+	URL          string `json:"url"`
+	AssetID      string `json:"asset_id,omitempty"`
+	StudioTaskID string `json:"studio_task_id,omitempty"`
+	MimeType     string `json:"mime_type,omitempty"`
+	Filename     string `json:"filename,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	Status       string `json:"status,omitempty"`
+	ModelName    string `json:"model_name,omitempty"`
 }
 
 type MediaGenerationResult struct {
-	Kind      string                `json:"kind"`
-	ModelName string                `json:"model_name"`
-	TaskID    string                `json:"task_id,omitempty"`
-	Status    string                `json:"status"`
-	Items     []MediaGenerationItem `json:"items"`
-	QuotaCost int64                 `json:"quota_cost"`
-	Message   string                `json:"message,omitempty"`
+	Kind         string                `json:"kind"`
+	ModelName    string                `json:"model_name"`
+	TaskID       string                `json:"task_id,omitempty"`
+	StudioTaskID string                `json:"studio_task_id,omitempty"`
+	Status       string                `json:"status"`
+	Items        []MediaGenerationItem `json:"items"`
+	QuotaCost    int64                 `json:"quota_cost"`
+	Message      string                `json:"message,omitempty"`
 }
 
 type MediaGenerationFunc func(ctx context.Context, req MediaGenerationRequest) (*MediaGenerationResult, error)

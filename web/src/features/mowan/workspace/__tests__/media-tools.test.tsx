@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
 
+import { MessageArtifactRenderer } from '../artifacts/ArtifactRenderer'
 import {
   hasMediaToolsHandler,
   openMediaTools,
@@ -448,6 +449,134 @@ describe('Media Tools 18-Operation Catalog, Multi-Entry Prefill, Bidirectional C
       expect(st.selectedOperation).toBe('volume')
       expect(st.prefill?.sourceOrigin).toBe('asset')
       expect(st.prefill?.assetId).toBe('ast_lib_aud_3')
+    })
+  })
+
+  it('Seam 2 (A11 <-> A12/A16): resolves studio_task:<id>:<idx> prefill without assetId from TaskPanel & ArtifactRenderer without selectFileFirst error', async () => {
+    vi.spyOn(mediaApi, 'listMediaJobs').mockResolvedValue([])
+    const submitSpy = vi.spyOn(mediaApi, 'submitMediaJob').mockResolvedValue({
+      id: 'mjob_studio_vid_1',
+      user_id: 10,
+      conversation_id: 'conv_chat_vid',
+      source_origin: 'generation',
+      operation: 'trim',
+      status: 'succeeded',
+      output_mime: 'video/mp4',
+      output_filename: 'trimmed.mp4',
+      output_size_bytes: 102400,
+      output_url: '/api/mowan/workspace/media/jobs/mjob_studio_vid_1/output',
+      download_url:
+        '/api/mowan/workspace/media/jobs/mjob_studio_vid_1/output?download=1',
+      created_at: 1700000000,
+      updated_at: 1700000001,
+    })
+
+    const Wrapper = createQueryWrapper()
+    render(
+      <Wrapper>
+        <MediaProcessorHost />
+        <MessageArtifactRenderer
+          isStreaming={false}
+          message={{
+            id: 'msg_vid_1',
+            conversation_id: 'conv_chat_vid',
+            user_id: 10,
+            turn_index: 1,
+            role: 'assistant',
+            status: 'complete',
+            origin_message_id: '',
+            content: '',
+            reasoning_content: '',
+            attachments: [],
+            prompt_tokens: 10,
+            completion_tokens: 20,
+            reasoning_tokens: 0,
+            total_tokens: 30,
+            quota_cost: 0,
+            channel_id: 1,
+            channel_name: 'test',
+            model_name: 'gpt-4o',
+            latency_ms: 100,
+            created_at: 1700000000,
+            updated_at: 1700000000,
+            meta: {
+              artifacts: [
+                {
+                  id: 'art_vid_1',
+                  kind: 'generated_media',
+                  title: 'sora-2 (video)',
+                  media: {
+                    kind: 'video',
+                    model_name: 'sora-2',
+                    studio_task_id: 'svid_chat_seam2',
+                    status: 'succeeded',
+                    items: [
+                      {
+                        url: 'https://cdn.example.com/sora-clip.mp4',
+                        filename: 'sora-clip.mp4',
+                        mime_type: 'video/mp4',
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          }}
+        />
+      </Wrapper>
+    )
+
+    // 1. Clicking Media Tools on in-chat generated video with NO asset_id passes studioTaskId + outputIndex
+    fireEvent.click(screen.getByTestId('artifact-media-process-0'))
+
+    const banner = await screen.findByTestId('media-tools-prefill-banner')
+    expect(banner).toHaveTextContent('sora-clip.mp4')
+    expect(useMediaToolsStore.getState().prefill?.studioTaskId).toBe(
+      'svid_chat_seam2'
+    )
+    expect(useMediaToolsStore.getState().prefill?.outputIndex).toBe(0)
+
+    // 2. Submitting sends studio_task:svid_chat_seam2:0 ref cleanly without selectFileFirst!
+    fireEvent.click(screen.getByTestId('media-tools-run-btn'))
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'trim',
+          sourceOrigin: 'chat_generated',
+          inputRefs: [
+            expect.objectContaining({
+              kind: 'studio_task',
+              id: 'studio_task:svid_chat_seam2:0',
+              file_name: 'sora-clip.mp4',
+            }),
+          ],
+        })
+      )
+    })
+
+    // 3. Studio TaskPanel prefill with studioTaskId & outputIndex=1 (no assetId) also submits studio_task ref!
+    submitSpy.mockClear()
+    openMediaProcessor({
+      sourceOrigin: 'generation',
+      mediaType: 'video',
+      mediaUrl: 'https://cdn.example.com/studio-out-2.mp4',
+      studioTaskId: 'svid_panel_99',
+      outputIndex: 1,
+      fileName: 'studio-out-2.mp4',
+    })
+    fireEvent.click(await screen.findByTestId('media-tools-run-btn'))
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceOrigin: 'generation',
+          inputRefs: [
+            expect.objectContaining({
+              kind: 'studio_task',
+              id: 'studio_task:svid_panel_99:1',
+            }),
+          ],
+        })
+      )
     })
   })
 })

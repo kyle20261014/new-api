@@ -49,6 +49,8 @@ export interface ChatMessageActionRegistration {
 
 export interface MediaToolsOpenPayload {
   assetId?: string
+  studioTaskId?: string
+  outputIndex?: number
   kind: AssetKind
   url: string
   name: string

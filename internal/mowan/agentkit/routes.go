@@ -52,8 +52,12 @@ func RegisterRoutes(api *gin.RouterGroup) {
 		grp.POST("/skills/:id/report", middleware.UserCriticalRateLimit("workspace-skill-report"), HandleReportSkill)
 	}
 
-	// Admin Skill Report Moderation (Casbin + PAT scope)
+	// Admin Official Skills & Skill Report Moderation (Casbin + PAT scope)
 	adminGrp := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
+	registerAdminPermissionRoute(adminGrp, http.MethodGet, "/skills", authz.WorkspaceAdminRead, HandleAdminListSkills)
+	registerAdminPermissionRoute(adminGrp, http.MethodPost, "/skills", authz.WorkspaceAdminWrite, HandleAdminCreateSkill)
+	registerAdminPermissionRoute(adminGrp, http.MethodPut, "/skills/:id", authz.WorkspaceAdminWrite, HandleAdminUpdateSkill)
+	registerAdminPermissionRoute(adminGrp, http.MethodDelete, "/skills/:id", authz.WorkspaceAdminWrite, HandleAdminDeleteSkill)
 	registerAdminPermissionRoute(adminGrp, http.MethodGet, "/skills/reports", authz.WorkspaceAdminRead, HandleAdminListSkillReports)
 	registerAdminPermissionRoute(adminGrp, http.MethodPut, "/skills/reports/:id", authz.WorkspaceAdminWrite, HandleAdminReviewSkillReport)
 }
@@ -561,8 +565,54 @@ func HandleReportSkill(c *gin.Context) {
 }
 
 // ============================================================================
-// Admin Moderation Handlers (Casbin + PAT Scope Protected)
+// Admin Official Skills & Moderation Handlers (Casbin + PAT Scope Protected)
 // ============================================================================
+
+func HandleAdminListSkills(c *gin.Context) {
+	items, err := AdminListSkills(c.Request.Context(), model.DB, c.DefaultQuery("source", "official"), c.Query("q"))
+	if err != nil {
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"items": items})
+}
+
+func HandleAdminCreateSkill(c *gin.Context) {
+	adminID := c.GetInt("id")
+	var req AdminUpsertSkillInput
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeAgentError(c, common.NewMessage("Invalid skill payload"))
+		return
+	}
+	created, err := AdminCreateOfficialSkill(c.Request.Context(), model.DB, adminID, req)
+	if err != nil {
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, created)
+}
+
+func HandleAdminUpdateSkill(c *gin.Context) {
+	var req AdminUpsertSkillInput
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeAgentError(c, common.NewMessage("Invalid skill payload"))
+		return
+	}
+	updated, err := AdminUpdateSkill(c.Request.Context(), model.DB, c.Param("id"), req)
+	if err != nil {
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, updated)
+}
+
+func HandleAdminDeleteSkill(c *gin.Context) {
+	if err := AdminDeleteSkill(c.Request.Context(), model.DB, c.Param("id")); err != nil {
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"deleted": true})
+}
 
 func HandleAdminListSkillReports(c *gin.Context) {
 	items, err := AdminListSkillReports(c.Request.Context(), model.DB, c.DefaultQuery("status", "all"))

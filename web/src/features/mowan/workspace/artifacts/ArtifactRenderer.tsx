@@ -39,6 +39,7 @@ import { WebSandboxCard } from './WebSandboxCard'
 interface GeneratedMediaItemView {
   url?: string
   asset_id?: string
+  studio_task_id?: string
   mime_type?: string
   filename?: string
   task_id?: string
@@ -153,6 +154,10 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
           const items = Array.isArray(art.media.items)
             ? (art.media.items as GeneratedMediaItemView[])
             : []
+          const parentStudioTaskId =
+            typeof art.media.studio_task_id === 'string'
+              ? art.media.studio_task_id
+              : undefined
           return (
             <section
               key={art.id}
@@ -172,64 +177,73 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
                 </Badge>
               </div>
               <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
-                {items.map((item, idx) => (
-                  <div
-                    key={item.asset_id || item.url || idx}
-                    className='border-border/60 space-y-1.5 rounded-xl border p-2'
-                  >
-                    {kind === 'image' && item.url ? (
-                      <img
-                        src={item.url}
-                        alt={item.filename || art.title}
-                        className='max-h-56 w-full rounded-lg object-contain'
-                      />
-                    ) : null}
-                    {kind === 'video' && item.url ? (
-                      <video
-                        controls
-                        src={item.url}
-                        className='max-h-56 w-full rounded-lg bg-black'
-                      />
-                    ) : null}
-                    {kind === 'audio' && item.url ? (
-                      <audio controls src={item.url} className='w-full' />
-                    ) : null}
-                    <div className='flex flex-wrap items-center gap-1.5'>
-                      {item.url ? (
-                        <a
-                          href={item.url}
-                          download={item.filename || undefined}
-                          className='border-border hover:bg-accent inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px]'
-                        >
-                          <Download className='size-3' aria-hidden='true' />
-                          <span>{t('workspace.artifacts.downloadDocBtn')}</span>
-                        </a>
+                {items.map((item, idx) => {
+                  const studioTaskId = item.studio_task_id || parentStudioTaskId
+                  return (
+                    <div
+                      key={item.asset_id || studioTaskId || item.url || idx}
+                      className='border-border/60 space-y-1.5 rounded-xl border p-2'
+                    >
+                      {kind === 'image' && item.url ? (
+                        <img
+                          src={item.url}
+                          alt={item.filename || art.title}
+                          className='max-h-56 w-full rounded-lg object-contain'
+                        />
                       ) : null}
-                      {mediaReady && item.url ? (
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='ghost'
-                          className='h-6 gap-1 px-2 text-[11px]'
-                          onClick={() =>
-                            openMediaTools({
-                              assetId: item.asset_id,
-                              kind,
-                              url: item.url || '',
-                              name: item.filename || art.title,
-                              conversationId: props.message.conversation_id,
-                              messageId: props.message.id,
-                              sourceOrigin: 'chat_generated',
-                            })
-                          }
-                        >
-                          <Film className='size-3' aria-hidden='true' />
-                          <span>{t('workspace.assets.openMediaTools')}</span>
-                        </Button>
+                      {kind === 'video' && item.url ? (
+                        <video
+                          controls
+                          src={item.url}
+                          className='max-h-56 w-full rounded-lg bg-black'
+                        />
                       ) : null}
+                      {kind === 'audio' && item.url ? (
+                        <audio controls src={item.url} className='w-full' />
+                      ) : null}
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        {item.url ? (
+                          <a
+                            href={item.url}
+                            download={item.filename || undefined}
+                            className='border-border hover:bg-accent inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px]'
+                          >
+                            <Download className='size-3' aria-hidden='true' />
+                            <span>
+                              {t('workspace.artifacts.downloadDocBtn')}
+                            </span>
+                          </a>
+                        ) : null}
+                        {mediaReady &&
+                        (item.url || item.asset_id || studioTaskId) ? (
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='ghost'
+                            data-testid={`artifact-media-process-${idx}`}
+                            className='h-6 gap-1 px-2 text-[11px]'
+                            onClick={() =>
+                              openMediaTools({
+                                assetId: item.asset_id,
+                                studioTaskId,
+                                outputIndex: idx,
+                                kind,
+                                url: item.url || '',
+                                name: item.filename || art.title,
+                                conversationId: props.message.conversation_id,
+                                messageId: props.message.id,
+                                sourceOrigin: 'chat_generated',
+                              })
+                            }
+                          >
+                            <Film className='size-3' aria-hidden='true' />
+                            <span>{t('workspace.assets.openMediaTools')}</span>
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </section>
           )

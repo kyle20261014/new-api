@@ -43,6 +43,8 @@ function handleOpenMediaToolsPayload(payload: MediaToolsOpenPayload): void {
     mediaUrl: payload.url || undefined,
     fileName: payload.name || undefined,
     assetId: payload.assetId || undefined,
+    studioTaskId: payload.studioTaskId || undefined,
+    outputIndex: payload.outputIndex,
     conversationId: payload.conversationId || undefined,
   })
 }

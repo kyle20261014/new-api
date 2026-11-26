@@ -105,6 +105,10 @@ func newAgentKitTestRouter(userID, role int) *gin.Engine {
 	agent.POST("/skills/:id/report", HandleReportSkill)
 
 	admin := engine.Group("/api/mowan/admin/workspace/skills")
+	admin.GET("", middleware.RequirePermission(authz.WorkspaceAdminRead), HandleAdminListSkills)
+	admin.POST("", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminCreateSkill)
+	admin.PUT("/:id", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminUpdateSkill)
+	admin.DELETE("/:id", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminDeleteSkill)
 	admin.GET("/reports", middleware.RequirePermission(authz.WorkspaceAdminRead), HandleAdminListSkillReports)
 	admin.PUT("/reports/:id", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminReviewSkillReport)
 	return engine
@@ -1161,4 +1165,170 @@ func TestLayer2TruncationDropsOrphanToolMessages(t *testing.T) {
 		assert.NotEqual(t, "tool", r, "trimmed Layer-2 window must never begin with an orphaned role=tool message")
 		break
 	}
+}
+
+func TestCollectConversationMediaTargetsSupportsStudioTaskRefWithoutAssetID(t *testing.T) {
+	hctx := &workspace.ChatHookContext{
+		HistoryMessages: []workspace.WorkspaceMessage{
+			{
+				ID:        "msg_asst_vid",
+				Role:      "assistant",
+				CreatedAt: 1700000200,
+				Meta: workspace.JSONAnyMap{
+					"artifacts": []any{
+						map[string]any{
+							"id":   "art_vid_1",
+							"kind": "generated_media",
+							"media": map[string]any{
+								"kind":           "video",
+								"model_name":     "sora-2",
+								"studio_task_id": "svid_seam2_chat_1",
+								"status":         "succeeded",
+								"items": []any{
+									map[string]any{
+										"url":       "https://cdn.example.com/sora-clip.mp4",
+										"filename":  "sora-clip.mp4",
+										"mime_type": "video/mp4",
+									},
+								},
+							},
+						},
+						map[string]any{
+							"id":   "art_img_1",
+							"kind": "generated_media",
+							"media": map[string]any{
+								"kind":       "image",
+								"model_name": "gpt-image-1",
+								"items": []any{
+									map[string]any{
+										"asset_id":       "ast_img_123",
+										"studio_task_id": "simg_seam2_chat_2",
+										"url":            "/api/mowan/workspace/assets/ast_img_123/content",
+										"filename":       "poster.png",
+										"mime_type":      "image/png",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	targets := collectConversationMediaTargets(hctx)
+	require.Len(t, targets, 2)
+
+	// Video item with empty asset_id falls back cleanly to owner-verified studio_task:<id>:<idx> ref!
+	assert.Equal(t, "studio_task:svid_seam2_chat_1:0", targets[0].ID)
+	assert.Equal(t, "studio_task", targets[0].RefKind)
+	assert.Equal(t, "studio_task:svid_seam2_chat_1:0", targets[0].RefID)
+	assert.Equal(t, "video", targets[0].MediaType)
+	assert.Equal(t, "sora-clip.mp4", targets[0].FileName)
+
+	// Asset-backed image item keeps direct asset ref.
+	assert.Equal(t, "ast_img_123", targets[1].ID)
+	assert.Equal(t, "asset", targets[1].RefKind)
+	assert.Equal(t, "ast_img_123", targets[1].RefID)
+}
+
+func TestAdminOfficialSkillsCRUDAndCasbinEnforcement(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	commonUser := seedAgentTestUser(t, db, 401, "common_skill_u", common.RoleCommonUser)
+	adminUser := seedAgentTestUser(t, db, 402, "admin_skill_u", common.RoleAdminUser)
+	ctx := context.Background()
+
+	// 1. Unauthenticated request returns 401
+	realAuthEngine := gin.New()
+	RegisterRoutes(realAuthEngine.Group("/api"))
+	unauthRec := performAgentJSON(t, realAuthEngine, http.MethodGet, "/api/mowan/admin/workspace/skills", nil)
+	assert.Equal(t, http.StatusUnauthorized, unauthRec.Code)
+
+	// 2. Common user without Casbin WorkspaceAdminRead/Write gets 403
+	commonEngine := newAgentKitTestRouter(commonUser.Id, common.RoleCommonUser)
+	assert.Equal(t, http.StatusForbidden, performAgentJSON(t, commonEngine, http.MethodGet, "/api/mowan/admin/workspace/skills", nil).Code)
+	assert.Equal(t, http.StatusForbidden, performAgentJSON(t, commonEngine, http.MethodPost, "/api/mowan/admin/workspace/skills", map[string]any{
+		"name":    "Blocked Skill",
+		"content": "Should fail",
+	}).Code)
+
+	// 3. Grant Casbin permissions to adminUser -> full CRUD succeeds
+	require.NoError(t, authz.SetUserPermissions(adminUser.Id, authz.PermissionsMap{
+		authz.ResourceWorkspace: {"read": true, "write": true},
+	}))
+	adminEngine := newAgentKitTestRouter(adminUser.Id, common.RoleAdminUser)
+
+	// List seeded official skills
+	listRec := performAgentJSON(t, adminEngine, http.MethodGet, "/api/mowan/admin/workspace/skills?source=official", nil)
+	require.Equal(t, http.StatusOK, listRec.Code)
+	var listResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Items []SkillView `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.True(t, listResp.Success)
+	assert.GreaterOrEqual(t, len(listResp.Data.Items), 6)
+
+	// Create official skill
+	createRec := performAgentJSON(t, adminEngine, http.MethodPost, "/api/mowan/admin/workspace/skills", map[string]any{
+		"name":           "Official Financial Auditor",
+		"avatar":         "📊",
+		"category":       "analysis",
+		"description":    "Audits quarterly financial statements.",
+		"content":        "Review balance sheets and cashflow ratios systematically.",
+		"required_tools": []string{"web_search", "chart"},
+		"score":          95.5,
+	})
+	require.Equal(t, http.StatusOK, createRec.Code, createRec.Body.String())
+	var createResp struct {
+		Success bool      `json:"success"`
+		Data    SkillView `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(createRec.Body.Bytes(), &createResp))
+	require.True(t, createResp.Success)
+	createdID := createResp.Data.ID
+	assert.True(t, strings.HasPrefix(createdID, "skill_official_"))
+	assert.Equal(t, "official", createResp.Data.Source)
+	assert.Equal(t, "active", createResp.Data.Status)
+
+	// Bind & report it, then hide via AdminUpdateSkill and verify user plaza hides it
+	_, err := ActivateUserSkill(ctx, db, commonUser.Id, createdID, ActivateSkillInput{
+		Mode:                SkillModeOnDemand,
+		AutoEnableFreeTools: true,
+	})
+	require.NoError(t, err)
+	_, err = CreateSkillReport(ctx, db, commonUser.Id, createdID, "other", "test report")
+	require.NoError(t, err)
+
+	updateRec := performAgentJSON(t, adminEngine, http.MethodPut, "/api/mowan/admin/workspace/skills/"+createdID, map[string]any{
+		"name":           "Official Financial Auditor v2",
+		"avatar":         "📈",
+		"category":       "analysis",
+		"description":    "Updated description",
+		"content":        "Updated audit instructions.",
+		"required_tools": []string{"chart"},
+		"status":         "hidden",
+		"score":          99.0,
+	})
+	require.Equal(t, http.StatusOK, updateRec.Code, updateRec.Body.String())
+
+	userVisible, err := ListSkillsForUser(ctx, db, commonUser.Id, false, ListSkillsFilter{Source: "official"})
+	require.NoError(t, err)
+	for _, sk := range userVisible {
+		assert.NotEqual(t, createdID, sk.ID, "hidden official skill must not appear in user plaza")
+	}
+
+	// Delete official skill -> cleans up skill, bindings, and reports
+	delRec := performAgentJSON(t, adminEngine, http.MethodDelete, "/api/mowan/admin/workspace/skills/"+createdID, nil)
+	require.Equal(t, http.StatusOK, delRec.Code, delRec.Body.String())
+
+	var remainingSkill, remainingBindings, remainingReports int64
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", createdID).Count(&remainingSkill).Error)
+	require.NoError(t, db.Model(&UserSkillBinding{}).Where("skill_id = ?", createdID).Count(&remainingBindings).Error)
+	require.NoError(t, db.Model(&SkillReport{}).Where("skill_id = ?", createdID).Count(&remainingReports).Error)
+	assert.Equal(t, int64(0), remainingSkill)
+	assert.Equal(t, int64(0), remainingBindings)
+	assert.Equal(t, int64(0), remainingReports)
 }

@@ -23,10 +23,17 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import type {
   AdminModelListItem,
   AdminModelMetaRecord,
+  AdminPromptExpertInput,
+  AdminPromptExpertRecord,
   AdminSiteMessageRecord,
+  AdminSkillReportRecord,
+  AdminUpsertSkillInput,
+  AdminVoiceCloneFeeConfig,
+  AdminWorkspaceSkillRecord,
   HelpArticleCategory,
   HelpArticleItem,
   ModelRoutingView,
+  PromptExpertKind,
   SiteMessageCategory,
   SiteMessageItem,
   SupportConfig,
@@ -520,5 +527,156 @@ export async function adminUpdateSupportConfig(
   )
   const body = requireServerSuccess(res.data)
   if (!body.data) throw new Error('Missing updated support config')
+  return body.data
+}
+
+export async function adminGetPromptExperts(
+  kind?: PromptExpertKind | 'all',
+  signal?: AbortSignal
+): Promise<AdminPromptExpertRecord[]> {
+  const params = kind && kind !== 'all' ? { kind } : undefined
+  const res = await api.get<ApiResponse<{ items: AdminPromptExpertRecord[] }>>(
+    '/api/mowan/admin/workspace/prompt-experts',
+    { params, signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data?.items ?? []
+}
+
+export async function adminCreatePromptExpert(
+  payload: AdminPromptExpertInput
+): Promise<AdminPromptExpertRecord> {
+  const res = await api.post<ApiResponse<AdminPromptExpertRecord>>(
+    '/api/mowan/admin/workspace/prompt-experts',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing created prompt expert')
+  return body.data
+}
+
+export async function adminUpdatePromptExpert(
+  id: string,
+  payload: AdminPromptExpertInput
+): Promise<AdminPromptExpertRecord> {
+  const res = await api.put<ApiResponse<AdminPromptExpertRecord>>(
+    `/api/mowan/admin/workspace/prompt-experts/${encodeURIComponent(id)}`,
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing updated prompt expert')
+  return body.data
+}
+
+export async function adminDeletePromptExpert(id: string): Promise<void> {
+  const res = await api.delete<ApiResponse>(
+    `/api/mowan/admin/workspace/prompt-experts/${encodeURIComponent(id)}`
+  )
+  requireServerSuccess(res.data)
+}
+
+export async function adminGetSkills(
+  params?: { source?: 'official' | 'all' | 'community' | 'user'; q?: string },
+  signal?: AbortSignal
+): Promise<AdminWorkspaceSkillRecord[]> {
+  const res = await api.get<
+    ApiResponse<{ items: AdminWorkspaceSkillRecord[] }>
+  >('/api/mowan/admin/workspace/skills', {
+    params,
+    signal,
+    disableDuplicate: true,
+  })
+  const body = requireServerSuccess(res.data)
+  return body.data?.items ?? []
+}
+
+export async function adminCreateOfficialSkill(
+  payload: AdminUpsertSkillInput
+): Promise<AdminWorkspaceSkillRecord> {
+  const res = await api.post<ApiResponse<AdminWorkspaceSkillRecord>>(
+    '/api/mowan/admin/workspace/skills',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing created official skill')
+  return body.data
+}
+
+export async function adminUpdateSkill(
+  id: string,
+  payload: AdminUpsertSkillInput
+): Promise<AdminWorkspaceSkillRecord> {
+  const res = await api.put<ApiResponse<AdminWorkspaceSkillRecord>>(
+    `/api/mowan/admin/workspace/skills/${encodeURIComponent(id)}`,
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing updated skill')
+  return body.data
+}
+
+export async function adminDeleteSkill(id: string): Promise<void> {
+  const res = await api.delete<ApiResponse>(
+    `/api/mowan/admin/workspace/skills/${encodeURIComponent(id)}`
+  )
+  requireServerSuccess(res.data)
+}
+
+export async function adminGetSkillReports(
+  status?: 'all' | 'pending' | 'resolved' | 'dismissed',
+  signal?: AbortSignal
+): Promise<AdminSkillReportRecord[]> {
+  const res = await api.get<ApiResponse<{ items: AdminSkillReportRecord[] }>>(
+    '/api/mowan/admin/workspace/skills/reports',
+    {
+      params: status ? { status } : undefined,
+      signal,
+      disableDuplicate: true,
+    }
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data?.items ?? []
+}
+
+export async function adminReviewSkillReport(
+  id: number,
+  payload: {
+    status: 'pending' | 'resolved' | 'dismissed'
+    admin_note: string
+    hide_skill: boolean
+  }
+): Promise<AdminSkillReportRecord> {
+  const res = await api.put<ApiResponse<AdminSkillReportRecord>>(
+    `/api/mowan/admin/workspace/skills/reports/${id}`,
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing reviewed skill report')
+  return body.data
+}
+
+export async function adminGetVoiceCloneFees(
+  signal?: AbortSignal
+): Promise<AdminVoiceCloneFeeConfig> {
+  const res = await api.get<ApiResponse<AdminVoiceCloneFeeConfig>>(
+    '/api/mowan/admin/workspace/voice-clone-fees',
+    { signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing voice clone fee config')
+  return body.data
+}
+
+export async function adminUpdateVoiceCloneFees(payload: {
+  creation_usd: number
+  activation_usd: number
+  expiry_days: number
+}): Promise<AdminVoiceCloneFeeConfig> {
+  const res = await api.put<ApiResponse<AdminVoiceCloneFeeConfig>>(
+    '/api/mowan/admin/workspace/voice-clone-fees',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing updated voice clone fee config')
   return body.data
 }

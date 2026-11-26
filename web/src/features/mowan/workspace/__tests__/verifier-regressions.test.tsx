@@ -661,4 +661,216 @@ describe('verifier iteration-3 regression suite (A2 light-mode bridge & data-the
       }
     }
   })
+
+  it('Seam 3 (A4 <-> A12/A19): renders Prompt Experts, Skills & Moderation, and Voice Clone Fees tabs in WorkspaceAdminPage and executes admin APIs', async () => {
+    vi.spyOn(workspaceApi, 'adminGetWorkspaceModels').mockResolvedValue([])
+    vi.spyOn(workspaceApi, 'adminGetPromptExperts').mockResolvedValue([
+      {
+        id: 'exp_off_1',
+        kind: 'image',
+        scope: 'official',
+        user_id: 0,
+        name: 'Studio Lighting Master',
+        description: 'Official lighting prompt expert',
+        category: 'photography',
+        system_prompt: 'You craft studio lighting prompts.',
+        requires_ref: false,
+        min_ref_images: 0,
+        required_slots: [],
+        supports_camera_rec: false,
+        sort_order: 1,
+        enabled: true,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+    ])
+    const createExpertSpy = vi
+      .spyOn(workspaceApi, 'adminCreatePromptExpert')
+      .mockResolvedValue({
+        id: 'exp_off_2',
+        kind: 'image',
+        scope: 'official',
+        user_id: 0,
+        name: 'Product Macro Expert',
+        description: 'Macro prompt writer',
+        category: 'ecommerce',
+        system_prompt: 'Write macro product photography prompts.',
+        requires_ref: false,
+        min_ref_images: 0,
+        required_slots: [],
+        supports_camera_rec: false,
+        sort_order: 10,
+        enabled: true,
+        created_at: 1700000001,
+        updated_at: 1700000001,
+      })
+
+    vi.spyOn(workspaceApi, 'adminGetSkills').mockResolvedValue([
+      {
+        id: 'skill_official_1',
+        author_user_id: 0,
+        author_name: '魔丸官方',
+        source: 'official',
+        category: 'research',
+        name: 'Deep Research Pro',
+        avatar: '🔍',
+        description: 'Research analyst skill',
+        content: 'Research prompt content',
+        content_hidden: false,
+        required_tools: ['web_search'],
+        is_public: true,
+        check_only: false,
+        install_count: 100,
+        score: 98,
+        status: 'active',
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+    ])
+    vi.spyOn(workspaceApi, 'adminGetSkillReports').mockResolvedValue([
+      {
+        id: 42,
+        skill_id: 'skl_comm_1',
+        skill_name: 'Spammy Skill',
+        skill_status: 'active',
+        reporter_user_id: 99,
+        reason: 'spam',
+        detail: 'Contains promotional spam',
+        status: 'pending',
+        admin_note: '',
+        reviewed_by: 0,
+        reviewed_at: 0,
+        created_at: 1700000000,
+      },
+    ])
+    const reviewReportSpy = vi
+      .spyOn(workspaceApi, 'adminReviewSkillReport')
+      .mockResolvedValue({
+        id: 42,
+        skill_id: 'skl_comm_1',
+        skill_name: 'Spammy Skill',
+        skill_status: 'hidden',
+        reporter_user_id: 99,
+        reason: 'spam',
+        detail: 'Contains promotional spam',
+        status: 'resolved',
+        admin_note: 'Hidden per policy',
+        reviewed_by: 10,
+        reviewed_at: 1700000100,
+        created_at: 1700000000,
+      })
+
+    vi.spyOn(workspaceApi, 'adminGetVoiceCloneFees').mockResolvedValue({
+      creation_usd: 0.2,
+      activation_usd: 0.8,
+      creation_quota: 100000,
+      activation_quota: 400000,
+      expiry_days: 7,
+    })
+    const updateFeesSpy = vi
+      .spyOn(workspaceApi, 'adminUpdateVoiceCloneFees')
+      .mockResolvedValue({
+        creation_usd: 0.5,
+        activation_usd: 1.5,
+        creation_quota: 250000,
+        activation_quota: 750000,
+        expiry_days: 14,
+      })
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const rootRoute = createRootRoute({
+      component: () => (
+        <QueryClientProvider client={client}>
+          <SidebarProvider>
+            <WorkspaceAdminPage />
+          </SidebarProvider>
+        </QueryClientProvider>
+      ),
+    })
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    await router.load()
+    render(<RouterProvider router={router} />)
+
+    // 1. Prompt Experts tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Prompt Experts' }))
+    expect(
+      await screen.findByTestId('admin-experts-section')
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('Studio Lighting Master')
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('admin-new-expert-btn'))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Product Macro Expert' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('System Prompt'), {
+      target: { value: 'Write macro product photography prompts.' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(createExpertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Product Macro Expert',
+          system_prompt: 'Write macro product photography prompts.',
+        })
+      )
+    })
+
+    // 2. Skills & Moderation tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills & Moderation' }))
+    expect(
+      await screen.findByTestId('admin-skills-section')
+    ).toBeInTheDocument()
+    expect(await screen.findByText(/Deep Research Pro/)).toBeInTheDocument()
+    expect(await screen.findByText('Spammy Skill')).toBeInTheDocument()
+
+    const reportCard = screen.getByTestId('admin-skill-report-42')
+    fireEvent.change(
+      within(reportCard).getByPlaceholderText('Moderation note...'),
+      { target: { value: 'Hidden per policy' } }
+    )
+    fireEvent.click(within(reportCard).getByTestId('admin-review-report-42'))
+    await waitFor(() => {
+      expect(reviewReportSpy).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({
+          status: 'resolved',
+          admin_note: 'Hidden per policy',
+        })
+      )
+    })
+
+    // 3. Voice Clone Fees tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Voice Clone Fees' }))
+    expect(
+      await screen.findByTestId('admin-voice-fees-section')
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-voice-creation-usd')).toHaveValue(0.2)
+    })
+    fireEvent.change(screen.getByTestId('admin-voice-creation-usd'), {
+      target: { value: '0.5' },
+    })
+    fireEvent.change(screen.getByTestId('admin-voice-activation-usd'), {
+      target: { value: '1.5' },
+    })
+    fireEvent.change(screen.getByTestId('admin-voice-expiry-days'), {
+      target: { value: '14' },
+    })
+    fireEvent.click(screen.getByTestId('admin-voice-fees-save'))
+    await waitFor(() => {
+      expect(updateFeesSpy).toHaveBeenCalledWith({
+        creation_usd: 0.5,
+        activation_usd: 1.5,
+        expiry_days: 14,
+      })
+    })
+  })
 })

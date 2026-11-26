@@ -612,6 +612,8 @@ export function TaskPanel(props: TaskPanelProps) {
                                     mediaType: out.kind,
                                     mediaUrl: out.url,
                                     assetId: out.asset_id,
+                                    studioTaskId: task.id,
+                                    outputIndex: idx,
                                     fileName:
                                       out.title ||
                                       `${task.model_name}-${idx + 1}`,

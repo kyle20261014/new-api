@@ -26,7 +26,7 @@ const (
 )
 
 type InputRef struct {
-	Kind     string `json:"kind"` // upload | job | asset | chat_attachment | chat_generated
+	Kind     string `json:"kind"` // upload | job | asset | chat_attachment | chat_generated | studio_task
 	ID       string `json:"id"`
 	FileName string `json:"file_name,omitempty"`
 	MimeType string `json:"mime_type,omitempty"`
@@ -401,7 +401,7 @@ func (w *Worker) stageInputRef(
 ) (string, InputRef, error) {
 	kind := strings.ToLower(strings.TrimSpace(ref.Kind))
 	id := strings.TrimSpace(ref.ID)
-	if id == "" || strings.ContainsAny(id, `/\..`) && strings.Contains(id, "..") {
+	if id == "" || strings.Contains(id, "..") || strings.ContainsAny(id, `/\`) {
 		return "", InputRef{}, common.NewMessage("Invalid input reference identifier")
 	}
 
@@ -433,7 +433,7 @@ func (w *Worker) stageInputRef(
 		fileName = prev.OutputFilename
 		mimeHint = prev.OutputMime
 
-	case "asset", "chat_attachment", "chat_generated":
+	case "asset", "chat_attachment", "chat_generated", "studio_task":
 		w.hooksMu.RLock()
 		resolver := w.resolveAssetPathF
 		w.hooksMu.RUnlock()

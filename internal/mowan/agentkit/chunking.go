@@ -264,7 +264,7 @@ func PrepareDocumentForContext(
 	eff EffectiveSettings,
 	summarizer DocSummarizerFunc,
 ) (*DocumentContextResult, error) {
-	parsed, err := docproc.DefaultEngine().ParseDocument(ctx, asset.Name, rawBytes, docproc.ParseOptions{})
+	parsed, err := docproc.DefaultEngine().ParseDocument(docproc.WithUserID(ctx, userID), asset.Name, rawBytes, docproc.ParseOptions{})
 	if err != nil {
 		return nil, err
 	}

@@ -73,6 +73,7 @@ type SkillView struct {
 	IsOwner       bool     `json:"is_owner"`
 	InstallCount  int64    `json:"install_count"`
 	Score         float64  `json:"score"`
+	Status        string   `json:"status,omitempty"`
 	ActiveMode    string   `json:"active_mode"` // "" | resident | on_demand
 	CreatedAt     int64    `json:"created_at"`
 	UpdatedAt     int64    `json:"updated_at"`
@@ -108,6 +109,7 @@ func toSkillView(s WorkspaceSkill, viewerUserID int, isAdmin bool, activeMode st
 		IsOwner:       isOwner,
 		InstallCount:  s.InstallCount,
 		Score:         s.Score,
+		Status:        s.Status,
 		ActiveMode:    activeMode,
 		CreatedAt:     s.CreatedAt,
 		UpdatedAt:     s.UpdatedAt,
@@ -949,4 +951,188 @@ func PolishSkillContent(ctx context.Context, db *gorm.DB, userID int, modelName,
 		out.QuotaCost = res.QuotaCost
 	}
 	return out, nil
+}
+
+// ============================================================================
+// Admin Official Skills CRUD (A4 <-> A19)
+// ============================================================================
+
+type AdminUpsertSkillInput struct {
+	Name          string   `json:"name"`
+	Avatar        string   `json:"avatar"`
+	Category      string   `json:"category"`
+	Description   string   `json:"description"`
+	Content       string   `json:"content"`
+	RequiredTools []string `json:"required_tools"`
+	AuthorName    string   `json:"author_name"`
+	Source        string   `json:"source"`
+	IsPublic      *bool    `json:"is_public"`
+	CheckOnly     *bool    `json:"check_only"`
+	Status        string   `json:"status"` // active | hidden
+	Score         *float64 `json:"score"`
+}
+
+func AdminListSkills(ctx context.Context, db *gorm.DB, sourceFilter, query string) ([]SkillView, error) {
+	if db == nil {
+		return nil, errors.New("agentkit database unavailable")
+	}
+	q := db.WithContext(ctx).Model(&WorkspaceSkill{})
+	switch strings.TrimSpace(strings.ToLower(sourceFilter)) {
+	case "official", "community", "user":
+		q = q.Where("source = ?", strings.TrimSpace(strings.ToLower(sourceFilter)))
+	}
+	if kw := strings.TrimSpace(query); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("name LIKE ? OR description LIKE ? OR author_name LIKE ?", like, like, like)
+	}
+	var rows []WorkspaceSkill
+	if err := q.Order("source asc, score desc, updated_at desc, id asc").Limit(300).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]SkillView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toSkillView(r, 0, true, ""))
+	}
+	return out, nil
+}
+
+func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in AdminUpsertSkillInput) (*SkillView, error) {
+	if db == nil {
+		return nil, errors.New("agentkit database unavailable")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || utf8.RuneCountInString(name) > MaxSkillNameRunes {
+		return nil, common.NewMessage("Skill name is required and must be within 80 characters")
+	}
+	content := strings.TrimSpace(in.Content)
+	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
+		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
+	}
+	category := strings.TrimSpace(in.Category)
+	if !slices.Contains(AllowedSkillCategories, category) {
+		category = "writing"
+	}
+	avatar := strings.TrimSpace(in.Avatar)
+	if avatar == "" {
+		avatar = "✨"
+	}
+	authorName := strings.TrimSpace(in.AuthorName)
+	if authorName == "" {
+		authorName = "魔丸官方"
+	}
+	status := strings.TrimSpace(strings.ToLower(in.Status))
+	if status != "hidden" {
+		status = "active"
+	}
+	isPublic := true
+	if in.IsPublic != nil {
+		isPublic = *in.IsPublic
+	}
+	checkOnly := false
+	if in.CheckOnly != nil {
+		checkOnly = *in.CheckOnly && isPublic
+	}
+	score := 90.0
+	if in.Score != nil && !math.IsNaN(*in.Score) && !math.IsInf(*in.Score, 0) && *in.Score >= 0 && *in.Score <= 1000 {
+		score = *in.Score
+	}
+
+	now := time.Now().Unix()
+	skill := WorkspaceSkill{
+		ID:            "skill_official_" + strings.ReplaceAll(common.GetUUID(), "-", "")[:16],
+		AuthorUserID:  0,
+		AuthorName:    truncateRunesClean(authorName, 120),
+		Source:        "official",
+		Category:      category,
+		Name:          name,
+		Avatar:        truncateRunesClean(avatar, 16),
+		Description:   truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes),
+		Content:       content,
+		RequiredTools: sanitizeRequiredTools(in.RequiredTools),
+		IsPublic:      isPublic,
+		CheckOnly:     checkOnly,
+		Score:         score,
+		Status:        status,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := db.WithContext(ctx).Create(&skill).Error; err != nil {
+		return nil, err
+	}
+	v := toSkillView(skill, adminID, true, "")
+	return &v, nil
+}
+
+func AdminUpdateSkill(ctx context.Context, db *gorm.DB, skillID string, in AdminUpsertSkillInput) (*SkillView, error) {
+	if db == nil {
+		return nil, errors.New("agentkit database unavailable")
+	}
+	var skill WorkspaceSkill
+	if err := db.WithContext(ctx).First(&skill, "id = ?", strings.TrimSpace(skillID)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, common.NewMessage("Skill not found")
+		}
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || utf8.RuneCountInString(name) > MaxSkillNameRunes {
+		return nil, common.NewMessage("Skill name is required and must be within 80 characters")
+	}
+	content := strings.TrimSpace(in.Content)
+	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
+		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
+	}
+	category := strings.TrimSpace(in.Category)
+	if !slices.Contains(AllowedSkillCategories, category) {
+		category = skill.Category
+	}
+	skill.Name = name
+	if avatar := strings.TrimSpace(in.Avatar); avatar != "" {
+		skill.Avatar = truncateRunesClean(avatar, 16)
+	}
+	if author := strings.TrimSpace(in.AuthorName); author != "" {
+		skill.AuthorName = truncateRunesClean(author, 120)
+	}
+	skill.Category = category
+	skill.Description = truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes)
+	skill.Content = content
+	skill.RequiredTools = sanitizeRequiredTools(in.RequiredTools)
+	if in.IsPublic != nil {
+		skill.IsPublic = *in.IsPublic
+	}
+	if in.CheckOnly != nil {
+		skill.CheckOnly = *in.CheckOnly && skill.IsPublic
+	}
+	if st := strings.TrimSpace(strings.ToLower(in.Status)); st == "active" || st == "hidden" {
+		skill.Status = st
+	}
+	if in.Score != nil && !math.IsNaN(*in.Score) && !math.IsInf(*in.Score, 0) && *in.Score >= 0 && *in.Score <= 1000 {
+		skill.Score = *in.Score
+	}
+	skill.UpdatedAt = time.Now().Unix()
+	if err := db.WithContext(ctx).Save(&skill).Error; err != nil {
+		return nil, err
+	}
+	v := toSkillView(skill, 0, true, "")
+	return &v, nil
+}
+
+func AdminDeleteSkill(ctx context.Context, db *gorm.DB, skillID string) error {
+	if db == nil {
+		return errors.New("agentkit database unavailable")
+	}
+	trimmedID := strings.TrimSpace(skillID)
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("id = ?", trimmedID).Delete(&WorkspaceSkill{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.NewMessage("Skill not found")
+		}
+		if err := tx.Where("skill_id = ?", trimmedID).Delete(&UserSkillBinding{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("skill_id = ?", trimmedID).Delete(&SkillReport{}).Error
+	})
 }
