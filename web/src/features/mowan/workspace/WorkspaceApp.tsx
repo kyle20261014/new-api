@@ -60,6 +60,7 @@ import type {
   WorkspaceStoredLocale,
 } from './types'
 import './chat/register'
+import './studios/register'
 
 import './workspace.css'
 
