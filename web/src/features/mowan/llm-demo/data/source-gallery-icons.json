@@ -1,0 +1,468 @@
+[
+  {
+    "category": "portraits",
+    "nodes": [
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "12",
+          "cy": "8",
+          "r": "5",
+          "key": "1hypcn"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M20 21a8 8 0 0 0-16 0",
+          "key": "rfgkzh"
+        }
+      }
+    ]
+  },
+  {
+    "category": "characterDesign",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z",
+          "key": "1s2grr"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M20 2v4",
+          "key": "1rf3ol"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M22 4h-4",
+          "key": "gwowj6"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "4",
+          "cy": "20",
+          "r": "2",
+          "key": "6kqj1y"
+        }
+      }
+    ]
+  },
+  {
+    "category": "filmShorts",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m12.296 3.464 3.02 3.956",
+          "key": "qash78"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z",
+          "key": "1h7j8b"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+          "key": "4lm6w1"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m6.18 5.276 3.1 3.899",
+          "key": "zjj9t3"
+        }
+      }
+    ]
+  },
+  {
+    "category": "easternStyle",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M10 18v-7",
+          "key": "wt116b"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z",
+          "key": "yxxwt6"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M14 18v-7",
+          "key": "vav6t3"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M18 18v-7",
+          "key": "aexdmj"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3 22h18",
+          "key": "8prr45"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M6 18v-7",
+          "key": "1ivflk"
+        }
+      }
+    ]
+  },
+  {
+    "category": "animeGames",
+    "nodes": [
+      {
+        "tag": "line",
+        "attributes": {
+          "x1": "6",
+          "x2": "10",
+          "y1": "11",
+          "y2": "11",
+          "key": "1gktln"
+        }
+      },
+      {
+        "tag": "line",
+        "attributes": {
+          "x1": "8",
+          "x2": "8",
+          "y1": "9",
+          "y2": "13",
+          "key": "qnk9ow"
+        }
+      },
+      {
+        "tag": "line",
+        "attributes": {
+          "x1": "15",
+          "x2": "15.01",
+          "y1": "12",
+          "y2": "12",
+          "key": "krot7o"
+        }
+      },
+      {
+        "tag": "line",
+        "attributes": {
+          "x1": "18",
+          "x2": "18.01",
+          "y1": "10",
+          "y2": "10",
+          "key": "1lcuu1"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z",
+          "key": "mfqc10"
+        }
+      }
+    ]
+  },
+  {
+    "category": "fantasySciFi",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5",
+          "key": "qeys4"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09",
+          "key": "u4xsad"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z",
+          "key": "676m9"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05",
+          "key": "92ym6u"
+        }
+      }
+    ]
+  },
+  {
+    "category": "eCommerce",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M16 10a4 4 0 0 1-8 0",
+          "key": "1ltviw"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3.103 6.034h17.794",
+          "key": "awc11p"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z",
+          "key": "o988cm"
+        }
+      }
+    ]
+  },
+  {
+    "category": "graphicDesign",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z",
+          "key": "nt11vn"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18",
+          "key": "15qc1e"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m2.3 2.3 7.286 7.286",
+          "key": "1wuzzi"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "11",
+          "cy": "11",
+          "r": "2",
+          "key": "xmgehs"
+        }
+      }
+    ]
+  },
+  {
+    "category": "spacesArchitecture",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3",
+          "key": "irtipd"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z",
+          "key": "1qyhux"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M5 18v2",
+          "key": "ppbyun"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M19 18v2",
+          "key": "gy7782"
+        }
+      }
+    ]
+  },
+  {
+    "category": "sceneryTravel",
+    "nodes": [
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "12",
+          "cy": "12",
+          "r": "10",
+          "key": "1mglay"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z",
+          "key": "9ktpf1"
+        }
+      }
+    ]
+  },
+  {
+    "category": "lifestyle",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z",
+          "key": "zw3jo"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12",
+          "key": "1wduqc"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17",
+          "key": "kqbvx6"
+        }
+      }
+    ]
+  },
+  {
+    "category": "knowledge",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M12 7v14",
+          "key": "1akyts"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+          "key": "ruj8y"
+        }
+      }
+    ]
+  },
+  {
+    "category": "visualStyles",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+          "key": "e79jfc"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "13.5",
+          "cy": "6.5",
+          "r": ".5",
+          "fill": "currentColor",
+          "key": "1okk4w"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "17.5",
+          "cy": "10.5",
+          "r": ".5",
+          "fill": "currentColor",
+          "key": "f64h9f"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "6.5",
+          "cy": "12.5",
+          "r": ".5",
+          "fill": "currentColor",
+          "key": "qy21gx"
+        }
+      },
+      {
+        "tag": "circle",
+        "attributes": {
+          "cx": "8.5",
+          "cy": "7.5",
+          "r": ".5",
+          "fill": "currentColor",
+          "key": "fotxhn"
+        }
+      }
+    ]
+  },
+  {
+    "category": "creativePlay",
+    "nodes": [
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z",
+          "key": "1ldrpk"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7",
+          "key": "11i5po"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "M 7 17h.01",
+          "key": "1euzgo"
+        }
+      },
+      {
+        "tag": "path",
+        "attributes": {
+          "d": "m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8",
+          "key": "o2gii7"
+        }
+      }
+    ]
+  }
+]

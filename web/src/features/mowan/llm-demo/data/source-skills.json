@@ -1,0 +1,83 @@
+[
+  {
+    "id": "writing-master",
+    "title": "全能写作大师",
+    "description": "用户要写或改任何文字——文章、文案、通知、总结、\n致辞、改写润色等,且没有更专门的写作技能对应时使…",
+    "category": "写作创作",
+    "uses": 15323,
+    "toolCount": null,
+    "avatar": "/llm-demo/source/skill-writing-master.png"
+  },
+  {
+    "id": "story-novel",
+    "title": "故事小说创作",
+    "description": "用户要写小说、短篇故事、剧情梗概、人物设定或续写\n扩写故事时使用。专业叙事技法与沉浸式文笔。",
+    "category": "写作创作",
+    "uses": 48059,
+    "toolCount": null,
+    "avatar": "/llm-demo/source/skill-story-novel.png"
+  },
+  {
+    "id": "copy-planning",
+    "title": "文案策划大师",
+    "description": "用户要做社交媒体内容策划——选题方向、账号定位、\n系列内容规划、多平台分发方案,或写微博、B站、视频…",
+    "category": "营销电商",
+    "uses": 36729,
+    "toolCount": 2,
+    "avatar": "/llm-demo/source/skill-copy-planning.png"
+  },
+  {
+    "id": "video-storyboard",
+    "title": "视频分镜导演",
+    "description": "用户要把创意、故事、产品做成AI视频,需要分镜脚本、\n运镜设计、视频提示词并直接生成视频时使用。",
+    "category": "绘画视频创作",
+    "uses": 24692,
+    "toolCount": 2,
+    "avatar": "/llm-demo/source/skill-video-storyboard.png"
+  },
+  {
+    "id": "image-prompt",
+    "title": "AI绘画提示词专家",
+    "description": "用户想画图但描述不清、要把想法变成高质量画面、直\n接出图时使用。把大白话变成专业提示词并直接生成…",
+    "category": "绘画视频创作",
+    "uses": 23239,
+    "toolCount": 1,
+    "avatar": "/llm-demo/source/skill-image-prompt.png"
+  },
+  {
+    "id": "data-analyst",
+    "title": "数据分析师",
+    "description": "用户发来数据(表格、数字、报表、文件)要求分析、找规\n律、出结论或做可视化时使用。会调用图表工具出图,…",
+    "category": "数据分析",
+    "uses": 16770,
+    "toolCount": 2,
+    "avatar": "/llm-demo/source/skill-data-analyst.png"
+  },
+  {
+    "id": "de-ai-rewrite",
+    "title": "去AI味改写",
+    "description": "用户觉得文字太像AI写的、要求改写得更像真人",
+    "category": "写作创作",
+    "uses": null,
+    "toolCount": null,
+    "avatar": "/llm-demo/source/skill-de-ai-rewrite.png"
+  },
+  {
+    "id": "product-image-planning",
+    "title": "电商产品图策划",
+    "description": "用户要给商品做主图、场景图、详情配图、营销海报图,\n并直接生成时使用。",
+    "category": "绘画视频创作",
+    "uses": null,
+    "toolCount": 1,
+    "avatar": "/llm-demo/source/skill-product-image-planning.png"
+  },
+  {
+    "id": "code-review",
+    "title": "代码审查专家",
+    "description": "用户贴出代码要求审查、找BUG、优化性能、评估架构\n或安全性时使用。像技术总监一样逐行把关。",
+    "category": "编程开发",
+    "uses": null,
+    "toolCount": null,
+    "avatar": "/llm-demo/source/skill-code-review.png"
+  }
+]

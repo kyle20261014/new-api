@@ -1,0 +1,31 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgyd-bg" x1="14" y1="10" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B2A44"/>
+      <stop offset="0.55" stop-color="#071526"/>
+      <stop offset="1" stop-color="#0A3B5C"/>
+    </linearGradient>
+    <linearGradient id="bgyd-zhi" x1="30" y1="24" x2="84" y2="100" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F0F9FF"/>
+      <stop offset="1" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <radialGradient id="bgyd-guang" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(84 82) rotate(90) scale(26)">
+      <stop stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgyd-bg)"/>
+  <g stroke="#38BDF8" stroke-opacity="0.16">
+    <path d="M4 34H124M4 64H124M4 94H124M34 4V124M64 4V124M94 4V124"/>
+  </g>
+  <rect x="38" y="26" width="46" height="60" rx="4" fill="#0E3A5A" stroke="#7DD3FC" stroke-opacity="0.5"/>
+  <rect x="30" y="32" width="46" height="60" rx="4" fill="url(#bgyd-zhi)"/>
+  <path d="M38 44H66M38 52H68M38 60H60" stroke="#0369A1" stroke-width="3" stroke-linecap="round"/>
+  <path d="M38 72L45 66L52 70L60 62L68 66" stroke="#F59E0B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M38 80H56" stroke="#0369A1" stroke-opacity="0.5" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="84" cy="82" r="26" fill="url(#bgyd-guang)"/>
+  <circle cx="82" cy="80" r="15" fill="#06121F" fill-opacity="0.55" stroke="#38BDF8" stroke-width="4"/>
+  <path d="M75 80H89M82 73V87" stroke="#FBBF24" stroke-width="2" stroke-linecap="round"/>
+  <path d="M93 91L104 102" stroke="#38BDF8" stroke-width="6" stroke-linecap="round"/>
+  <path d="M22 18H32M22 18V28M106 18H96M106 18V28" stroke="#FBBF24" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

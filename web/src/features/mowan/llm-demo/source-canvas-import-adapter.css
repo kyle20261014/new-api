@@ -1,0 +1,13 @@
+/* Base UI portals are siblings; retain the Source box/overlay sizes and placement. */
+.canvas-import-source.dr-box { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 10000; }
+.canvas-import-source .dr-body { overflow-y: auto; }
+.canvas-import-source .dr-item { width: 100%; height: auto; justify-content: flex-start; border: 0; background: transparent; text-align: left; white-space: normal; }
+.canvas-import-source .dr-item-body, .canvas-import-source .dr-item-name, .canvas-import-source .dr-item-time { display: block; }
+.canvas-import-source .dr-title { margin: 0; }
+.canvas-import-source .dr-tab { height: auto; border-radius: 0; }
+.canvas-import-source .dr-close { padding: 0; }
+.canvas-import-source .dr-close > svg { width: 18px; height: 18px; }
+.canvas-import-source .dr-item-icon > svg { width: 22px; height: 22px; }
+.canvas-import-source .dr-code-box input { height: auto; font: inherit; line-height: normal; }
+.canvas-import-source button:focus-visible, .canvas-import-source input:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .canvas-import-source *, .canvas-import-source *::after { animation: none !important; transition: none !important; } }

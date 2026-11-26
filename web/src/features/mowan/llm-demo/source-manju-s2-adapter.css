@@ -1,0 +1,181 @@
+/* Host/Base UI bridge only; sizes, theme, breakpoints and animation stay in the copied Source sheet. */
+.manju-s2-workspace {
+  min-width: 0;
+  width: 100%;
+}
+.manju-s2-workspace .main-content {
+  min-width: 0;
+}
+.manju-s2-workspace button,
+.manju-s2-popup button {
+  white-space: normal;
+  font: inherit;
+}
+.manju-s2-workspace button.ability-card {
+  height: auto;
+  justify-content: flex-start;
+  text-align: left;
+}
+.manju-s2-workspace .ability-title,
+.manju-s2-workspace .ability-brief {
+  display: block;
+}
+.manju-s2-workspace .s2-field,
+.manju-s2-popup .s2-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.manju-s2-workspace .s2-model-controls,
+.manju-s2-popup .s2-model-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.manju-s2-workspace .s2-model-controls > .s2-field,
+.manju-s2-popup .s2-model-controls > .s2-field {
+  flex: 1;
+}
+.manju-s2-workspace .s2-model-controls select,
+.manju-s2-popup .s2-model-controls select {
+  max-width: 100%;
+}
+.manju-s2-workspace .s2-input-text {
+  width: 100%;
+  resize: vertical;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+}
+.manju-s2-workspace .reference-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.manju-s2-workspace .reference-images img {
+  width: 3rem;
+  height: 3rem;
+  object-fit: cover;
+}
+.manju-s2-workspace .s2-session-actions,
+.manju-s2-workspace .s2-floating-actions,
+.manju-s2-workspace .s2-node-actions,
+.manju-s2-workspace .s2-add-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.manju-s2-workspace .s2-node-text,
+.manju-s2-workspace .s2-result-text,
+.manju-s2-workspace .row-text,
+.manju-s2-workspace .prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.manju-s2-workspace .s2-check,
+.manju-s2-popup .s2-check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.manju-s2-workspace .s2-check input,
+.manju-s2-popup .s2-check input {
+  width: auto;
+  height: auto;
+}
+.manju-s2-workspace .s2-result img,
+.manju-s2-workspace .s2-result video,
+.manju-s2-workspace .s2-result audio {
+  max-width: 100%;
+}
+.manju-s2-workspace .asset-chip img {
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+}
+.manju-s2-workspace .s2-pending,
+.manju-s2-workspace .s2-error {
+  white-space: normal;
+}
+.manju-s2-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  color: var(--text-primary);
+}
+.manju-s2-popup .modal-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.manju-s2-popup .header-title {
+  display: inline;
+  margin: 0;
+}
+.manju-s2-popup .modal-content {
+  overflow: auto;
+  min-height: 0;
+}
+.manju-s2-popup .modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+.manju-s2-popup .s2-reference-picker,
+.manju-s2-popup .item-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.manju-s2-popup .s2-material-option {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  white-space: normal;
+}
+.manju-s2-popup .s2-material-option img {
+  width: 5rem;
+  height: 5rem;
+  object-fit: cover;
+}
+.manju-s2-popup .s2-material-option[aria-pressed='true'] {
+  outline: 2px solid var(--color-primary);
+}
+.manju-s2-popup .s2-preview-image,
+.manju-s2-popup video {
+  max-width: 100%;
+  max-height: 70dvh;
+  object-fit: contain;
+}
+.manju-s2-popup .video-hero-card,
+.manju-s2-popup .video-card {
+  height: auto;
+  text-align: left;
+}
+.manju-s2-popup .video-hero-text,
+.manju-s2-popup .video-card-info {
+  display: flex;
+  flex-direction: column;
+}
+.manju-s2-popup input,
+.manju-s2-popup textarea,
+.manju-s2-popup select {
+  color: inherit;
+}
+.manju-s2-popup .s2-field {
+  margin-block: 0.5rem;
+}
+.manju-s2-workspace :focus-visible,
+.manju-s2-popup :focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

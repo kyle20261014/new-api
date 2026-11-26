@@ -1,0 +1,430 @@
+.dr-overlay[data-v-1cfb9bf1] {
+  position:fixed;
+  inset:0;
+  background:#0009;
+  -webkit-backdrop-filter:blur(4px);
+  backdrop-filter:blur(4px);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  z-index:9999;
+  font-size:var(--canvas-base-font, 14px)
+}
+
+.dr-box[data-v-1cfb9bf1] {
+  width:26rem;
+  max-width:90vw;
+  max-height:80vh;
+  display:flex;
+  flex-direction:column;
+  background:#161a23f2;
+  -webkit-backdrop-filter:blur(20px);
+  backdrop-filter:blur(20px);
+  border:1px solid rgba(6,182,212,.15);
+  border-radius:1rem;
+  box-shadow:0 1.5rem 4rem #0006,0 0 0 1px #ffffff08;
+  overflow:hidden
+}
+
+.dr-header[data-v-1cfb9bf1] {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:1.25rem 1.5rem .75rem;
+  flex-shrink:0
+}
+
+.dr-title[data-v-1cfb9bf1] {
+  font-size:1em;
+  font-weight:600;
+  color:var(--w-90)
+}
+
+.dr-close[data-v-1cfb9bf1] {
+  width:2rem;
+  height:2rem;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:none;
+  border-radius:.5rem;
+  background:transparent;
+  color:var(--w-40);
+  cursor:pointer;
+  transition:all .15s
+}
+
+.dr-close[data-v-1cfb9bf1]:hover {
+  background:var(--w-6);
+  color:var(--w-70)
+}
+
+.dr-tabs[data-v-1cfb9bf1] {
+  display:flex;
+  gap:0;
+  padding:0 1.5rem;
+  border-bottom:1px solid var(--w-6);
+  flex-shrink:0
+}
+
+.dr-tab[data-v-1cfb9bf1] {
+  padding:.5rem .75rem;
+  border:none;
+  background:transparent;
+  color:var(--w-40);
+  font-size:.8125em;
+  font-weight:500;
+  cursor:pointer;
+  transition:all .15s;
+  font-family:inherit;
+  position:relative
+}
+
+.dr-tab[data-v-1cfb9bf1]:hover {
+  color:var(--w-70)
+}
+
+.dr-tab.active[data-v-1cfb9bf1] {
+  color:#22d3eef2
+}
+
+.dr-tab.active[data-v-1cfb9bf1]:after {
+  content:"";
+  position:absolute;
+  bottom:-1px;
+  left:.25rem;
+  right:.25rem;
+  height:2px;
+  background:#06b6d4cc;
+  border-radius:1px
+}
+
+.dr-body[data-v-1cfb9bf1] {
+  flex:1;
+  min-height:0;
+  padding:.5rem
+}
+
+.dr-state[data-v-1cfb9bf1] {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:.5rem;
+  padding:3rem 1rem;
+  color:var(--w-35);
+  font-size:.875em
+}
+
+.dr-state.small[data-v-1cfb9bf1] {
+  padding:1rem
+}
+
+.dr-spin[data-v-1cfb9bf1] {
+  width:1.25rem;
+  height:1.25rem;
+  border:2px solid var(--w-8);
+  border-top-color:#06b6d499;
+  border-radius:50%;
+  animation:dr-spin-1cfb9bf1 .8s linear infinite
+}
+
+.dr-spin.small[data-v-1cfb9bf1] {
+  width:.875rem;
+  height:.875rem;
+  border-width:1.5px
+}
+
+.dr-list[data-v-1cfb9bf1] {
+  max-height:24rem;
+  overflow-y:auto;
+  overflow-x:hidden;
+  scrollbar-width:thin;
+  scrollbar-color:var(--w-8) transparent
+}
+
+.dr-list[data-v-1cfb9bf1]::-webkit-scrollbar {
+  width:4px
+}
+
+.dr-list[data-v-1cfb9bf1]::-webkit-scrollbar-thumb {
+  background:var(--w-8);
+  border-radius:2px
+}
+
+.dr-code-box[data-v-1cfb9bf1] {
+  padding:1rem
+}
+
+.dr-code-box label[data-v-1cfb9bf1] {
+  display:block;
+  margin-bottom:.5rem;
+  color:var(--w-65);
+  font-size:.85rem
+}
+
+.dr-code-box input[data-v-1cfb9bf1] {
+  width:100%;
+  box-sizing:border-box;
+  border:1px solid var(--w-10);
+  border-radius:.7rem;
+  padding:.75rem .85rem;
+  background:var(--w-5);
+  color:var(--w-90);
+  outline:none;
+  letter-spacing:.04em
+}
+
+.dr-code-box p[data-v-1cfb9bf1] {
+  margin:.7rem 0 0;
+  color:var(--w-35);
+  font-size:.78rem
+}
+
+.dr-error[data-v-1cfb9bf1] {
+  margin-top:.8rem;
+  color:#f87171f2;
+  font-size:.82rem
+}
+
+.dr-item[data-v-1cfb9bf1] {
+  display:flex;
+  align-items:center;
+  gap:.75rem;
+  padding:.75rem 1rem;
+  border-radius:.5rem;
+  cursor:pointer;
+  transition:all .15s;
+  margin-bottom:.125rem
+}
+
+.dr-item[data-v-1cfb9bf1]:hover {
+  background:var(--w-4)
+}
+
+.dr-item.active[data-v-1cfb9bf1] {
+  background:#06b6d414;
+  outline:1px solid rgba(6,182,212,.2);
+  outline-offset:-1px
+}
+
+.dr-item.importing[data-v-1cfb9bf1] {
+  opacity:.7;
+  pointer-events:none
+}
+
+.dr-item-icon[data-v-1cfb9bf1] {
+  width:2.25rem;
+  height:2.25rem;
+  flex-shrink:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:var(--w-4);
+  border-radius:.5rem;
+  color:var(--w-40)
+}
+
+.dr-item.active .dr-item-icon[data-v-1cfb9bf1] {
+  background:#06b6d41f;
+  color:#22d3eecc
+}
+
+.dr-item-body[data-v-1cfb9bf1] {
+  flex:1;
+  min-width:0
+}
+
+.dr-item-name[data-v-1cfb9bf1] {
+  font-size:.875em;
+  font-weight:500;
+  color:var(--w-85);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  line-height:1.4
+}
+
+.dr-item.active .dr-item-name[data-v-1cfb9bf1] {
+  color:#22d3eef2
+}
+
+.dr-item-time[data-v-1cfb9bf1] {
+  font-size:.6875em;
+  color:var(--w-30);
+  margin-top:.125rem
+}
+
+.dr-item-check[data-v-1cfb9bf1] {
+  flex-shrink:0;
+  color:#22d3eee6
+}
+
+.dr-item-loading[data-v-1cfb9bf1] {
+  flex-shrink:0
+}
+
+.dr-footer[data-v-1cfb9bf1] {
+  display:flex;
+  justify-content:flex-end;
+  gap:.75rem;
+  padding:1rem 1.5rem;
+  border-top:1px solid var(--w-6);
+  flex-shrink:0
+}
+
+.dr-btn[data-v-1cfb9bf1] {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:.375rem;
+  height:2.5rem;
+  padding:0 1.25rem;
+  border-radius:.5rem;
+  font-size:.875em;
+  font-weight:500;
+  cursor:pointer;
+  transition:all .15s;
+  border:none;
+  font-family:inherit
+}
+
+.dr-btn-cancel[data-v-1cfb9bf1] {
+  background:var(--w-6);
+  color:var(--w-60)
+}
+
+.dr-btn-cancel[data-v-1cfb9bf1]:hover {
+  background:var(--w-8);
+  color:var(--w-80)
+}
+
+.dr-btn-confirm[data-v-1cfb9bf1] {
+  background:linear-gradient(135deg,#06b6d4d9,#06b6d4b3);
+  color:#fff
+}
+
+.dr-btn-confirm[data-v-1cfb9bf1]:hover:not(:disabled) {
+  background:linear-gradient(135deg,#06b6d4,#06b6d4d9)
+}
+
+.dr-btn-confirm[data-v-1cfb9bf1]:disabled {
+  opacity:.4;
+  cursor:not-allowed
+}
+
+.dr-btn-confirm[data-v-1cfb9bf1]:active:not(:disabled) {
+  transform:scale(.98)
+}
+
+html[data-theme=light] .dr-overlay[data-v-1cfb9bf1] {
+  background:#0000004d
+}
+
+html[data-theme=light] .dr-box[data-v-1cfb9bf1] {
+  background:#fffffffa;
+  border-color:#00000014;
+  box-shadow:0 1.5rem 4rem #00000026
+}
+
+html[data-theme=light] .dr-header[data-v-1cfb9bf1] {
+  border-color:#0000000f
+}
+
+html[data-theme=light] .dr-title[data-v-1cfb9bf1] {
+  color:#191e2d
+}
+
+html[data-theme=light] .dr-close[data-v-1cfb9bf1] {
+  color:#828796
+}
+
+html[data-theme=light] .dr-close[data-v-1cfb9bf1]:hover {
+  background:#0000000d;
+  color:#3c4150
+}
+
+html[data-theme=light] .dr-tabs[data-v-1cfb9bf1] {
+  border-color:#0000000f
+}
+
+html[data-theme=light] .dr-tab[data-v-1cfb9bf1] {
+  color:#787d8c
+}
+
+html[data-theme=light] .dr-tab[data-v-1cfb9bf1]:hover {
+  color:#3c4150
+}
+
+html[data-theme=light] .dr-tab.active[data-v-1cfb9bf1] {
+  color:#00829b
+}
+
+html[data-theme=light] .dr-tab.active[data-v-1cfb9bf1]:after {
+  background:#0096b4
+}
+
+html[data-theme=light] .dr-state[data-v-1cfb9bf1] {
+  color:#8c91a0
+}
+
+html[data-theme=light] .dr-spin[data-v-1cfb9bf1] {
+  border-color:#00000014;
+  border-top-color:#0096b4
+}
+
+html[data-theme=light] .dr-item[data-v-1cfb9bf1]:hover {
+  background:#00000008
+}
+
+html[data-theme=light] .dr-item.active[data-v-1cfb9bf1] {
+  background:#06b6d40f;
+  outline-color:#06b6d426
+}
+
+html[data-theme=light] .dr-item-icon[data-v-1cfb9bf1] {
+  background:#0000000a;
+  color:#788296
+}
+
+html[data-theme=light] .dr-item.active .dr-item-icon[data-v-1cfb9bf1] {
+  background:#06b6d414;
+  color:#00829b
+}
+
+html[data-theme=light] .dr-item-name[data-v-1cfb9bf1] {
+  color:#1e2332
+}
+
+html[data-theme=light] .dr-item.active .dr-item-name[data-v-1cfb9bf1] {
+  color:#00829b
+}
+
+html[data-theme=light] .dr-item-time[data-v-1cfb9bf1] {
+  color:#8c91a0
+}
+
+html[data-theme=light] .dr-item-check[data-v-1cfb9bf1] {
+  color:#008caa
+}
+
+html[data-theme=light] .dr-footer[data-v-1cfb9bf1] {
+  border-color:#0000000f
+}
+
+html[data-theme=light] .dr-btn-cancel[data-v-1cfb9bf1] {
+  background:#0000000d;
+  color:#5a5f6e
+}
+
+html[data-theme=light] .dr-btn-cancel[data-v-1cfb9bf1]:hover {
+  background:#00000014;
+  color:#323746
+}
+
+html[data-theme=light] .dr-list[data-v-1cfb9bf1] {
+  scrollbar-color:rgba(0,0,0,.1) transparent
+}
+
+html[data-theme=light] .dr-list[data-v-1cfb9bf1]::-webkit-scrollbar-thumb {
+  background:#0000001a
+}

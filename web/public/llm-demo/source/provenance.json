@@ -1,0 +1,1945 @@
+{
+  "source": "public-static-directory-icons",
+  "credentials": "none; no CookieJar/token; redirects refused",
+  "items": [
+    {
+      "id": "baogaoyandu",
+      "url": "https://ai.lk888.ai/icons/baogaoyandu.svg",
+      "file": "/llm-demo/source/baogaoyandu.svg",
+      "bytes": 2025,
+      "mime": "image/svg+xml",
+      "sha256": "1c97bc45fb0906e6ba583de776461c2103baab5a5d10a3c3090fcac628a75b2c",
+      "status": "downloaded"
+    },
+    {
+      "id": "shipincehuas2",
+      "url": "https://ai.lk888.ai/icons/shipincehua.svg",
+      "file": "/llm-demo/source/shipincehua.svg",
+      "bytes": 1033,
+      "mime": "image/svg+xml",
+      "sha256": "307bc60def34f95285864547c361296aebf54dc0080e4fa7da48f4d02171b6ec",
+      "status": "downloaded"
+    },
+    {
+      "id": "gushis2",
+      "url": "https://ai.lk888.ai/icons/gushi.svg",
+      "file": "/llm-demo/source/gushi.svg",
+      "bytes": 924,
+      "mime": "image/svg+xml",
+      "sha256": "b09420effd36fde7c1a94a50b577190ace5f2282886bd2d642bc2399c4ba7127",
+      "status": "downloaded"
+    },
+    {
+      "id": "duomoxing",
+      "url": "https://ai.lk888.ai/icons/Chat_Duo.svg",
+      "file": "/llm-demo/source/Chat_Duo.svg",
+      "bytes": 3965,
+      "mime": "image/svg+xml",
+      "sha256": "33590bbcf24d599ec99da8105fddcab79359bc1ce550a493bd44aed389a02a58",
+      "status": "downloaded"
+    },
+    {
+      "id": "dianshangshipin",
+      "url": "https://ai.lk888.ai/icons/dianshang.svg",
+      "file": "/llm-demo/source/dianshang.svg",
+      "bytes": 5163,
+      "mime": "image/svg+xml",
+      "sha256": "a508e81c7e9a1e90235a42644f63e4e593af382e7b36714f811968a89f064050",
+      "status": "downloaded"
+    },
+    {
+      "id": "ppt",
+      "url": "https://ai.lk888.ai/icons/ppt.svg",
+      "file": "/llm-demo/source/ppt.svg",
+      "bytes": 3374,
+      "mime": "image/svg+xml",
+      "sha256": "5f1d4d4d3e260904908d7dfb25722e69017e5c9b34ced013c0edbe1d9570faef",
+      "status": "downloaded"
+    },
+    {
+      "id": "wuxianhuabu1",
+      "url": "https://ai.lk888.ai/icons/wuxianhuabu.svg",
+      "file": "/llm-demo/source/wuxianhuabu.svg",
+      "bytes": 1014,
+      "mime": "image/svg+xml",
+      "sha256": "7bc89f0cf15d3e144de986eab5fabf9a4edfc26ddfa03567c68548182296cca3",
+      "status": "downloaded"
+    },
+    {
+      "id": "wuxianhuabu",
+      "url": "https://ai.lk888.ai/icons/wuxianhuabu.svg",
+      "file": "/llm-demo/source/wuxianhuabu.svg",
+      "bytes": 1014,
+      "mime": "image/svg+xml",
+      "sha256": "7bc89f0cf15d3e144de986eab5fabf9a4edfc26ddfa03567c68548182296cca3",
+      "status": "downloaded"
+    },
+    {
+      "id": "xiaoshuos2",
+      "url": "https://ai.lk888.ai/icons/xiaoshuo.svg",
+      "file": "/llm-demo/source/xiaoshuo.svg",
+      "bytes": 1160,
+      "mime": "image/svg+xml",
+      "sha256": "14d5044f5a99e5fce1b3c660ac1a59ab9586847c0b11df537cb8ccba872097fa",
+      "status": "downloaded"
+    },
+    {
+      "id": "jubens2",
+      "url": "https://ai.lk888.ai/icons/juben.svg",
+      "file": "/llm-demo/source/juben.svg",
+      "bytes": 1831,
+      "mime": "image/svg+xml",
+      "sha256": "cb52b26ecd9a7d14fb93138d5acda070498b0d1367516b444a3ff2820342863f",
+      "status": "downloaded"
+    },
+    {
+      "id": "gongwens2",
+      "url": "https://ai.lk888.ai/icons/gongwen.svg",
+      "file": "/llm-demo/source/gongwen.svg",
+      "bytes": 1165,
+      "mime": "image/svg+xml",
+      "sha256": "1d4e5b6909f5ac14bcde8f1fdf55742b109ff736f5b69f1966c5359ab9317c83",
+      "status": "downloaded"
+    },
+    {
+      "id": "shangwus2",
+      "url": "https://ai.lk888.ai/icons/shangwu.svg",
+      "file": "/llm-demo/source/shangwu.svg",
+      "bytes": 1803,
+      "mime": "image/svg+xml",
+      "sha256": "372562f5ec0dfbe63f8cf79135a1e05fea30ba84ebfc87651ea2fd865ac335e5",
+      "status": "downloaded"
+    },
+    {
+      "id": "beikes2",
+      "url": "https://ai.lk888.ai/icons/beike.svg",
+      "file": "/llm-demo/source/beike.svg",
+      "bytes": 1966,
+      "mime": "image/svg+xml",
+      "sha256": "467ca90d8fc9af35d3118116e0477ccf6d871ac91cd48bc7e5c0db09167dbcea",
+      "status": "downloaded"
+    },
+    {
+      "id": "zhiyuancanmous2",
+      "url": "https://ai.lk888.ai/icons/zhiyuancanmou.svg",
+      "file": "/llm-demo/source/zhiyuancanmou.svg",
+      "bytes": 872,
+      "mime": "image/svg+xml",
+      "sha256": "236c252c0f75e69c28c8aa64d3ca9a86cd052d36549ad024d4576072a7f11431",
+      "status": "downloaded"
+    },
+    {
+      "id": "dianshangs2",
+      "url": "https://ai.lk888.ai/icons/dianshangs2.svg",
+      "file": "/llm-demo/source/dianshangs2.svg",
+      "bytes": 5343,
+      "mime": "image/svg+xml",
+      "sha256": "19fbf71f0d1b40c234fa7387a7d452ad3fd818f77bdac77b3c8b87c528bf47b0",
+      "status": "downloaded"
+    },
+    {
+      "id": "gushizhuanshipin",
+      "url": "https://ai.lk888.ai/icons/gushizhuanshipin.svg",
+      "file": "/llm-demo/source/gushizhuanshipin.svg",
+      "bytes": 612,
+      "mime": "image/svg+xml",
+      "sha256": "f3103096abfe96fab74d4369d1f6bfc2ba899355a8645fa05eeaa728b570ca62",
+      "status": "downloaded"
+    },
+    {
+      "id": "yinyuemv",
+      "url": "https://ai.lk888.ai/icons/yinyuemv.svg",
+      "file": "/llm-demo/source/yinyuemv.svg",
+      "bytes": 717,
+      "mime": "image/svg+xml",
+      "sha256": "d28e273a2b17b7b805f09072145ef7beb8fab96d93793d0742cd0616c3338057",
+      "status": "downloaded"
+    },
+    {
+      "id": "baokuanfuke",
+      "url": "https://ai.lk888.ai/icons/baokuanfuke.svg",
+      "file": "/llm-demo/source/baokuanfuke.svg",
+      "bytes": 865,
+      "mime": "image/svg+xml",
+      "sha256": "36b562c412623409e84c248f32f7e3917942423ab2b0b0396e31379750e33055",
+      "status": "downloaded"
+    },
+    {
+      "id": "shuziren",
+      "url": "https://ai.lk888.ai/icons/shuziren.svg",
+      "file": "/llm-demo/source/shuziren.svg",
+      "bytes": 651,
+      "mime": "image/svg+xml",
+      "sha256": "9ee7c95f3efd2e5a23dc782d632f4e9eb6abccf8e76635cc107b2428f2e34da1",
+      "status": "downloaded"
+    },
+    {
+      "id": "dianshangshipins2",
+      "url": "https://ai.lk888.ai/icons/dianshang.svg",
+      "file": "/llm-demo/source/dianshang.svg",
+      "bytes": 5163,
+      "mime": "image/svg+xml",
+      "sha256": "a508e81c7e9a1e90235a42644f63e4e593af382e7b36714f811968a89f064050",
+      "status": "downloaded"
+    },
+    {
+      "id": "shiyijians2",
+      "url": "https://ai.lk888.ai/icons/shiyijian.svg",
+      "file": "/llm-demo/source/shiyijian.svg",
+      "bytes": 5927,
+      "mime": "image/svg+xml",
+      "sha256": "04929a06830c8b55d0cabf76d6896272eae82a958fc9f29cfea19c162418e3b7",
+      "status": "downloaded"
+    },
+    {
+      "id": "haibaos2",
+      "url": "https://ai.lk888.ai/icons/haibao.svg",
+      "file": "/llm-demo/source/haibao.svg",
+      "bytes": 1146,
+      "mime": "image/svg+xml",
+      "sha256": "62337f6112c639542be6a9916a3a52f86f118aaae87262c8d8a42ea09a36b559",
+      "status": "downloaded"
+    },
+    {
+      "id": "wannengs2",
+      "url": "https://ai.lk888.ai/icons/wanneng.svg",
+      "file": "/llm-demo/source/wanneng.svg",
+      "bytes": 1546,
+      "mime": "image/svg+xml",
+      "sha256": "a608fd31b8e75086e0205489ac21312807066cbbf49a6c8d6c1ce809b8f1413f",
+      "status": "downloaded"
+    },
+    {
+      "id": "xiezhens2",
+      "url": "https://ai.lk888.ai/icons/xiezhen.svg",
+      "file": "/llm-demo/source/xiezhen.svg",
+      "bytes": 16966,
+      "mime": "image/svg+xml",
+      "sha256": "a446fbb3daa811726c1ea5cd2ad1c5cdaef86ebd7fe12d4c47083b64b684bd2e",
+      "status": "downloaded"
+    },
+    {
+      "id": "xiaohongshus2",
+      "url": "https://ai.lk888.ai/icons/xiaohongshu.svg",
+      "file": "/llm-demo/source/xiaohongshu.svg",
+      "bytes": 2770,
+      "mime": "image/svg+xml",
+      "sha256": "707f74ff87c994c6919658a67d30ac9a6d2f695e2da27f1f3aeafb694edc217f",
+      "status": "downloaded"
+    },
+    {
+      "id": "gongzhonghaos2",
+      "url": "https://ai.lk888.ai/icons/gongzhonghao.svg",
+      "file": "/llm-demo/source/gongzhonghao.svg",
+      "bytes": 951,
+      "mime": "image/svg+xml",
+      "sha256": "7aa6be32eaff19cfcab44d6868eb14ac7eb27b55a8af1614b48c3e8c9e33aaf1",
+      "status": "downloaded"
+    },
+    {
+      "id": "canyins2",
+      "url": "https://ai.lk888.ai/icons/canyin.svg",
+      "file": "/llm-demo/source/canyin.svg",
+      "bytes": 2727,
+      "mime": "image/svg+xml",
+      "sha256": "1141e54b17701368b8fda04f1b4da595f6bd6d24458392fa284ad77c0bce1559",
+      "status": "downloaded"
+    },
+    {
+      "id": "jiazhuangs2",
+      "url": "https://ai.lk888.ai/icons/jiazhuang.svg",
+      "file": "/llm-demo/source/jiazhuang.svg",
+      "bytes": 2376,
+      "mime": "image/svg+xml",
+      "sha256": "9dd5e7ddb9830785f679376ec4f1036dc99a058310ab2b5bb71195aeb507fcc5",
+      "status": "downloaded"
+    },
+    {
+      "id": "pinpais2",
+      "url": "https://ai.lk888.ai/icons/pinpai.svg",
+      "file": "/llm-demo/source/pinpai.svg",
+      "bytes": 2872,
+      "mime": "image/svg+xml",
+      "sha256": "0772e2bcf26933da1274a0169f421394430bcb00a3cbbd2b0303d22c27470a6a",
+      "status": "downloaded"
+    },
+    {
+      "id": "baozhuangs2",
+      "url": "https://ai.lk888.ai/icons/baozhuang.svg",
+      "file": "/llm-demo/source/baozhuang.svg",
+      "bytes": 1443,
+      "mime": "image/svg+xml",
+      "sha256": "5860256306ffe915b5aa65eaf209a22a8541aedea242820c84dea0cebf6ba27d",
+      "status": "downloaded"
+    },
+    {
+      "id": "huibens2",
+      "url": "https://ai.lk888.ai/icons/huiben.svg",
+      "file": "/llm-demo/source/huiben.svg",
+      "bytes": 2580,
+      "mime": "image/svg+xml",
+      "sha256": "cdd02fb45087cdf2f56048d8640e89287b3c80758351a02a9daab7bfae4e6bbd",
+      "status": "downloaded"
+    },
+    {
+      "id": "chongwus2",
+      "url": "https://ai.lk888.ai/icons/chongwu.svg",
+      "file": "/llm-demo/source/chongwu.svg",
+      "bytes": 6443,
+      "mime": "image/svg+xml",
+      "sha256": "0b70e60deb4e7f31602cf5110032c93233bb156f941527a1f356284843496bf3",
+      "status": "downloaded"
+    },
+    {
+      "id": "hunshas2",
+      "url": "https://ai.lk888.ai/icons/hunsha.svg",
+      "file": "/llm-demo/source/hunsha.svg",
+      "bytes": 3826,
+      "mime": "image/svg+xml",
+      "sha256": "b4ecde8c239f9ea5ed3e99a088f509490e0375d9c21a91dacbf4b0c7236e0bf1",
+      "status": "downloaded"
+    },
+    {
+      "id": "jiaopeis2",
+      "url": "https://ai.lk888.ai/icons/jiaopei.svg",
+      "file": "/llm-demo/source/jiaopei.svg",
+      "bytes": 2587,
+      "mime": "image/svg+xml",
+      "sha256": "cf3eec6d8957b487f094d8a78c32f706164ff257f737310c0a1d17e69ce9ba6a",
+      "status": "downloaded"
+    },
+    {
+      "id": "shangpintugongfang",
+      "url": "https://ai.lk888.ai/icons/shangpintugongfang.svg",
+      "file": "/llm-demo/source/shangpintugongfang.svg",
+      "bytes": 516,
+      "mime": "image/svg+xml",
+      "sha256": "4edbdf78c3aee5bc195308a5a6abb45659921ac628504e98e16f44907318c7b5",
+      "status": "downloaded"
+    },
+    {
+      "id": "imageedit",
+      "url": "https://ai.lk888.ai/icons/imageedit.svg?v=2",
+      "file": "/llm-demo/source/imageedit-269fc203.svg",
+      "bytes": 1948,
+      "mime": "image/svg+xml",
+      "sha256": "d20bd2788788dedafa14c5145ce407e46f30949055f4792bd1355e947f8af965",
+      "status": "downloaded"
+    },
+    {
+      "id": "videoerase",
+      "url": "https://ai.lk888.ai/icons/videoerase.svg",
+      "file": "/llm-demo/source/videoerase.svg",
+      "bytes": 1513,
+      "mime": "image/svg+xml",
+      "sha256": "b127700ac212fbcc84b3adfffbcc2a26982a3d1cecf39fec8fb9845f407cc9fc",
+      "status": "downloaded"
+    },
+    {
+      "id": "dianshang",
+      "url": "https://ai.lk888.ai/icons/dianshang.svg",
+      "file": "/llm-demo/source/dianshang.svg",
+      "bytes": 5163,
+      "mime": "image/svg+xml",
+      "sha256": "a508e81c7e9a1e90235a42644f63e4e593af382e7b36714f811968a89f064050",
+      "status": "downloaded"
+    },
+    {
+      "id": "tongyongyijianshengtu",
+      "url": "https://ai.lk888.ai/icons/tongyongyijianshengtu.svg?v=2",
+      "file": "/llm-demo/source/tongyongyijianshengtu-269fc203.svg",
+      "bytes": 1546,
+      "mime": "image/svg+xml",
+      "sha256": "a608fd31b8e75086e0205489ac21312807066cbbf49a6c8d6c1ce809b8f1413f",
+      "status": "downloaded"
+    },
+    {
+      "id": "aichat",
+      "url": "https://ai.lk888.ai/icons/aichat.svg",
+      "file": "/llm-demo/source/aichat.svg",
+      "bytes": 1455,
+      "mime": "image/svg+xml",
+      "sha256": "517965a53652d50cf5e7d5fed10182f2517dd3bbf6c980c96a6903e7743a6838",
+      "status": "downloaded"
+    },
+    {
+      "id": "codex",
+      "url": "https://ai.lk888.ai/icons/codex.svg",
+      "file": "/llm-demo/source/codex.svg",
+      "bytes": 981,
+      "mime": "image/svg+xml",
+      "sha256": "a781edf78b5909aa63f10567e5be4c40f3eccb92d3cb7c547500309b4c4d4328",
+      "status": "downloaded"
+    },
+    {
+      "id": "claude",
+      "url": "https://ai.lk888.ai/icons/claude.png",
+      "file": "/llm-demo/source/claude.png",
+      "bytes": 27659,
+      "mime": "image/png",
+      "sha256": "28f6dfd7bc66bffe9ac40dac94dc90b7bae9b4a60b123f687c90ab2b86a63eb0",
+      "status": "downloaded"
+    },
+    {
+      "id": "workbuddy",
+      "url": "https://ai.lk888.ai/icons/workbuddy.svg",
+      "file": "/llm-demo/source/workbuddy.svg",
+      "bytes": 305277,
+      "mime": "image/svg+xml",
+      "sha256": "5de48dd5402edcb8fe3f21228b08a4afc029c5e4641861e48fb02c0d0d903405",
+      "status": "downloaded"
+    },
+    {
+      "id": "zcode",
+      "url": "https://ai.lk888.ai/icons/zcode.svg",
+      "file": "/llm-demo/source/zcode.svg",
+      "bytes": 8777,
+      "mime": "image/svg+xml",
+      "sha256": "556eb71561a71573c97711f0336b3c8f30f93017d8e225fe138f845522f270bc",
+      "status": "downloaded"
+    },
+    {
+      "id": "deepseek-harness",
+      "url": "https://ai.lk888.ai/icons/dsh.svg",
+      "file": "/llm-demo/source/dsh.svg",
+      "bytes": 4421,
+      "mime": "image/svg+xml",
+      "sha256": "3097e1f2d0b801ae100365afde7fd1055d992a9397131ae55b9c58651b919f7f",
+      "status": "downloaded"
+    },
+    {
+      "id": "opencode",
+      "url": "https://ai.lk888.ai/icons/opencode.svg",
+      "file": "/llm-demo/source/opencode.svg",
+      "bytes": 618,
+      "mime": "image/svg+xml",
+      "sha256": "3170e5551c0efca021076a9ced9411e5ae64345c846aa87ae99c90bf467c9a3a",
+      "status": "downloaded"
+    },
+    {
+      "id": "openclaw",
+      "url": "https://ai.lk888.ai/icons/longxia.svg",
+      "file": "/llm-demo/source/longxia.svg",
+      "bytes": 1450,
+      "mime": "image/svg+xml",
+      "sha256": "0fe550c7408b16effc9c28fb7c7e132ea9842c30626b1f6ed980d9c0bb1fa835",
+      "status": "downloaded"
+    },
+    {
+      "id": "manju-s2",
+      "url": "https://ai.lk888.ai/icons/manju_s2.0.svg",
+      "file": "/llm-demo/source/manju_s2.0.svg",
+      "bytes": 1890,
+      "mime": "image/svg+xml",
+      "sha256": "42b57ff4b05a8b33a55516c9454d2a2b174de234f3b2643f3d6f2804f60c88a3",
+      "status": "downloaded"
+    },
+    {
+      "id": "manju",
+      "url": "https://ai.lk888.ai/icons/ManJu.svg",
+      "file": "/llm-demo/source/ManJu.svg",
+      "bytes": 1247,
+      "mime": "image/svg+xml",
+      "sha256": "f046bde3605af23deea620996a5d0f415c44b3aa534ddc0c693cc3b1d89a8fab",
+      "status": "downloaded"
+    },
+    {
+      "id": "manju-jieshuo",
+      "url": "https://ai.lk888.ai/icons/jieshuo.svg",
+      "file": "/llm-demo/source/jieshuo.svg",
+      "bytes": 2851,
+      "mime": "image/svg+xml",
+      "sha256": "b84dc7e989cae484e89f7fb2bd93a181eeaa4432e6144c13020a7c7e446def02",
+      "status": "downloaded"
+    },
+    {
+      "id": "zhineng-duozhen",
+      "url": "https://ai.lk888.ai/icons/zhinengduozhen.svg",
+      "file": "/llm-demo/source/zhinengduozhen.svg",
+      "bytes": 2028,
+      "mime": "image/svg+xml",
+      "sha256": "cb386bc8c463d42d1ded4be4cd61b8f2ea6f5ee91747ffe9c7fd87a66a2e3feb",
+      "status": "downloaded"
+    },
+    {
+      "key": "image",
+      "title": "对坐",
+      "tags": [
+        "光影美学",
+        "情侣",
+        "氛围感"
+      ],
+      "url": "https://cos.lingkeai.vip/yonghu/2026.08/20/20260820093027_18cd5f50b57dac33b0c2.jpg?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-image.webp",
+      "mime": "image/webp",
+      "bytes": 26846,
+      "sha256": "9cb222d4f24b4367389477874d35286b53dbb26ba7f00458815a7f2c24cbeb9b",
+      "provenance": "Published gallery work image URL observed by operator; no author profile/avatar/account fields copied."
+    },
+    {
+      "key": "productPhotography",
+      "title": "洁面湿巾设计",
+      "tags": [
+        "产品展示",
+        "人像摄影",
+        "商业摄影"
+      ],
+      "url": "https://cos.lingkeai.vip/uploads/2026.08/25/20260825150247_18cefa5a1d80971a9f6c.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-productPhotography.webp",
+      "mime": "image/webp",
+      "bytes": 24600,
+      "sha256": "74a764b2c13472974f93f3a369b920a92a88d247186d3f795696acceee9ef3ea",
+      "provenance": "Published gallery work image URL observed by operator; no author profile/avatar/account fields copied."
+    },
+    {
+      "key": "commercialCreative",
+      "title": "鲜果簇拥的橙色幽默创意视觉",
+      "tags": [
+        "创意肖像",
+        "商业广告",
+        "多巴胺风"
+      ],
+      "url": "https://cos.lingkeai.vip/uploads/2026.01/22/20260122192027_188d09a3c48a7854dde9.jpg?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-commercialCreative.webp",
+      "mime": "image/webp",
+      "bytes": 86882,
+      "sha256": "c6ec015b500e256ab3a95afbe3bc29712c65ba38927cf2baa790034b50070025",
+      "provenance": "Published gallery work image URL observed by operator; no author profile/avatar/account fields copied."
+    },
+    {
+      "key": "portrait",
+      "title": "灰调叙事：古建门前的英伦绅士",
+      "tags": [
+        "人物肖像",
+        "复古美学",
+        "时尚人像"
+      ],
+      "url": "https://cos.lingkeai.vip/uploads/2026.01/22/20260122192819_188d0a11980973344334.jpg?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-portrait.webp",
+      "mime": "image/webp",
+      "bytes": 30394,
+      "sha256": "ed2b691703e1cca2bfad22dca0525ab12a4a5760a9fa40de14eef225451e3de9",
+      "provenance": "Published gallery work image URL observed by operator; no author profile/avatar/account fields copied."
+    },
+    {
+      "id": "source-public-01",
+      "url": "https://cos.lingkeai.vip/uploads/2026.06/11/20260611164208_18b7fa3f719a659d3c2d.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-01.webp",
+      "bytes": 34040,
+      "mime": "image/webp",
+      "sha256": "d99832d3be5ab926aa890fac36361d22c01ba67bfafe6c85cdff7a0392303fda",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        694
+      ]
+    },
+    {
+      "id": "source-public-02",
+      "url": "https://tos.lingkeai.vip/uploads/2026.10/05/20261005221246_18dba79c4e3cc4ffb4aa.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-02.webp",
+      "bytes": 69326,
+      "mime": "image/webp",
+      "sha256": "00097e5beef2bf24d71e4c8824ccc37e43a2fb58b2d4279a8bbfad4b128087a6",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        1067
+      ]
+    },
+    {
+      "id": "source-public-03",
+      "url": "https://tos-hk.lingkeai.vip/uploads/2026.10/27/20261027162705_18e25583acbceca4b6ef.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-03.webp",
+      "bytes": 17518,
+      "mime": "image/webp",
+      "sha256": "df09e5ce31dcaf4f7f7a6f7249f8cf66a4f479cc54b93d0af38e4fdaf50cee4e",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        341
+      ]
+    },
+    {
+      "id": "source-public-04",
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/12/20260712105805_18c16b76d8e4317cdc45.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-04.webp",
+      "bytes": 18778,
+      "mime": "image/webp",
+      "sha256": "7076fd3eaa24f5d55120540afa7548a9032e176ed99654e6084da98d6bf39b16",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        338
+      ]
+    },
+    {
+      "id": "source-public-05",
+      "url": "https://cos.lingkeai.vip/uploads/2026.06/17/20260617180141_18b9d6122f6d01929e95.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-05.webp",
+      "bytes": 58406,
+      "mime": "image/webp",
+      "sha256": "133a5a935b424924ca074b7820edcde52dd8376980d2032b32e2be28bb217e63",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        600
+      ]
+    },
+    {
+      "id": "source-public-06",
+      "url": "https://cos.lingkeai.vip/yonghu/2026.06/30/20260630093448_18bdb7f472b6ac71fc11.jpg?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-06.webp",
+      "bytes": 34024,
+      "mime": "image/webp",
+      "sha256": "338c5521f7665d2bfba490702d0cabadb4c7c3c092913bdda6fb51a08cd1b06a",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        1067
+      ]
+    },
+    {
+      "id": "source-public-07",
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/01/20260701084743_18be03f754ac5952c3b4.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-07.webp",
+      "bytes": 111204,
+      "mime": "image/webp",
+      "sha256": "294f5c3d9c675b2dc917465a7e97e90ddd37bbbef394d6abe35d16c0594513af",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        900
+      ]
+    },
+    {
+      "id": "source-public-08",
+      "url": "https://tos.lingkeai.vip/uploads/2026.10/17/20261017212805_18df5422d8bafb6eae25.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-08.webp",
+      "bytes": 30818,
+      "mime": "image/webp",
+      "sha256": "20f1ca287d63d801a1c32298cc04b6da8c49216f0f05a207cf6729a1949326d7",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        341
+      ]
+    },
+    {
+      "id": "source-public-09",
+      "url": "https://cos.lingkeai.vip/uploads/2026.06/20/20260620105551_18baaa930ba04d5724a3.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-09.webp",
+      "bytes": 52426,
+      "mime": "image/webp",
+      "sha256": "96fdf8cee63e77e209b330f26914930f489ed9c6d7ca80b1849d3a57d023e91c",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        1350
+      ]
+    },
+    {
+      "id": "source-public-10",
+      "url": "https://cos.lingkeai.vip/uploads/2026.06/27/20260627115740_18bcd402c25f5f367367.jpg?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-10.webp",
+      "bytes": 28394,
+      "mime": "image/webp",
+      "sha256": "db159bf78baa3589cee2503666aeaa46b99839902bdc4d95099cab989acd1ef2",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        1068
+      ]
+    },
+    {
+      "id": "source-public-11",
+      "url": "https://cos.lingkeai.vip/uploads/2026.06/26/20260626172809_18bc9776e0f925eacd0d.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-11.webp",
+      "bytes": 35490,
+      "mime": "image/webp",
+      "sha256": "b7349403bfb6d385d0ba685ea01e4ac763225f5a813e7f0b524e960144b16f8f",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        800
+      ]
+    },
+    {
+      "id": "source-public-12",
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/18/20260718015402_18c32541e37377bd1349.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-12.webp",
+      "bytes": 25338,
+      "mime": "image/webp",
+      "sha256": "b73477cd01fa56f0dd7c723cd58d23dfc34e9840da3c2b575bf424f496f780c4",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        340
+      ]
+    },
+    {
+      "id": "source-public-13",
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/10/20260710145805_18c0db6679f85a016131.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-13.webp",
+      "bytes": 27404,
+      "mime": "image/webp",
+      "sha256": "1150ea3ad2eb4aee10de9b5ce105d85958899bb7b4100d60dfb773b91a6a0766",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        340
+      ]
+    },
+    {
+      "id": "source-public-14",
+      "url": "https://tos-hk.lingkeai.vip/uploads/2026.11/12/20261112011313_18e70cee105990dee5a5.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-14.webp",
+      "bytes": 42880,
+      "mime": "image/webp",
+      "sha256": "82df3e616ad20e3c486c82443735485c1626ef679340a69ccd13ad1bad857649",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        338
+      ]
+    },
+    {
+      "id": "source-public-15",
+      "url": "https://tos.lingkeai.vip/uploads/2026.09/07/20260907085641_18d2e3eb26d29ee01121.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-15.webp",
+      "bytes": 44644,
+      "mime": "image/webp",
+      "sha256": "ada412c47cd2e6014150920d2f5f684199593d36d1881d2a1ebb2efb15bf60d0",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        539
+      ]
+    },
+    {
+      "id": "source-public-16",
+      "url": "https://cos.lingkeai.vip/uploads/2026.08/26/20260826095534_18cf382b022ef36c46c5.png?imageMogr2/thumbnail/600x/quality/80/format/webp",
+      "file": "/llm-demo/source/gallery-public-16.webp",
+      "bytes": 21326,
+      "mime": "image/webp",
+      "sha256": "66b1385483af36c345e450b5b8ff4fd6c47a435d9f238570ee329d22d0bbe68d",
+      "status": "downloaded",
+      "provenance": "Public gallery cover/title/tags observed in Source DOM; prompt is a local sample. No author/avatar/account data.",
+      "natural": [
+        600,
+        340
+      ]
+    },
+    {
+      "id": "skill-icon-writing-master",
+      "file": "/llm-demo/source/skill-writing-master.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        40,
+        336,
+        89,
+        385
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 3713,
+      "sha256": "823dfe4a4b6f320aae21c703d6b73d977964b0dfec0bdf0a42fdf892ef690e29",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-story-novel",
+      "file": "/llm-demo/source/skill-story-novel.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        412,
+        336,
+        461,
+        385
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4438,
+      "sha256": "fa7c84b61ba7fdd78b2b944ca86d8ca4e6b5df83c1988851e316c80359d0a40b",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-copy-planning",
+      "file": "/llm-demo/source/skill-copy-planning.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        784,
+        336,
+        833,
+        385
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4119,
+      "sha256": "764d5ad47afcb78938e4a63b370d27d819340816322c34c62712e66e7293c8f1",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-video-storyboard",
+      "file": "/llm-demo/source/skill-video-storyboard.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        40,
+        521,
+        89,
+        570
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4442,
+      "sha256": "b32981de6c0f908eec8121a8245f8e8a23546610358284d66b1ffb2194415dc3",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-image-prompt",
+      "file": "/llm-demo/source/skill-image-prompt.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        412,
+        521,
+        461,
+        570
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4810,
+      "sha256": "dd51ef5f63a00fc07e753a8d91aa28c874ec09247e39be495d6735f0c2da2ce2",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-data-analyst",
+      "file": "/llm-demo/source/skill-data-analyst.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        784,
+        521,
+        833,
+        570
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 3965,
+      "sha256": "3942070b034a48fa9b344fef9ef1d7b02e64ffd4a7e7649595d1d383bc3225c3",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-de-ai-rewrite",
+      "file": "/llm-demo/source/skill-de-ai-rewrite.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        40,
+        706,
+        89,
+        755
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 3877,
+      "sha256": "cd157e680d684d3b4dc6d8c7beda85751dacf10c9683f84e87be4a7a0a72bf2e",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-product-image-planning",
+      "file": "/llm-demo/source/skill-product-image-planning.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        412,
+        706,
+        461,
+        755
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4446,
+      "sha256": "57530776df0b8573c57bbee82a7085551f5d4de872649102c2eb1af25385d91a",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "skill-icon-code-review",
+      "file": "/llm-demo/source/skill-code-review.png",
+      "url": null,
+      "kind": "user-screenshot-crop",
+      "sourceSha256": "ea03a547fb050455fb195921a8c0f125cb8758cca1cb49541bd54d4752edc580",
+      "rectLTRB": [
+        784,
+        706,
+        833,
+        755
+      ],
+      "width": 49,
+      "height": 49,
+      "bytes": 4089,
+      "sha256": "4e3230316ad4c435a675b6de3029b06c61f99b6f71d899dc377ba334b95d311c",
+      "mime": "image/png",
+      "status": "copied",
+      "provenance": "Only product skill icon cropped without redraw or resize; no creator/avatar/account data."
+    },
+    {
+      "id": "avatar-hero_bg.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/hero_bg.webp",
+      "file": "/llm-demo/source/avatar/hero_bg.webp",
+      "bytes": 76236,
+      "mime": "image/webp",
+      "sha256": "88225976162a568b7e452efa0e27292215cd38d5a199f955aa85ddd229eafc39",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-hero_ren.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/hero_ren.webp",
+      "file": "/llm-demo/source/avatar/hero_ren.webp",
+      "bytes": 127944,
+      "mime": "image/webp",
+      "sha256": "9e4f40efac4d8d5991d5da4d3219e963ae8b1fda8744ccc2a171798ddd7f8132",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-ka_1.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/ka_1.webp",
+      "file": "/llm-demo/source/avatar/ka_1.webp",
+      "bytes": 61088,
+      "mime": "image/webp",
+      "sha256": "b4bb3bb3aa2dc38dbabdcc2cd8df993cee0d239c90a143ceda72b26e403288f2",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-ka_2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/ka_2.webp",
+      "file": "/llm-demo/source/avatar/ka_2.webp",
+      "bytes": 51264,
+      "mime": "image/webp",
+      "sha256": "ae80fe4c611b3ec1397111a051f6e6c7673c03b3f13d657c0e39b3615716c7b2",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-ka_3.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/ka_3.webp",
+      "file": "/llm-demo/source/avatar/ka_3.webp",
+      "bytes": 59884,
+      "mime": "image/webp",
+      "sha256": "b73ab0a9ae97b208c4a8c3c3d93134402f14569c5e28d08b944d2cffd77299fb",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-jixiangwu.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jixiangwu.webp",
+      "file": "/llm-demo/source/avatar/jixiangwu.webp",
+      "bytes": 40538,
+      "mime": "image/webp",
+      "sha256": "62254e10752fd14ac6d8db27ebd25ab6844979815ffcd110aeb53faa1ea976ae",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-kong_shuziren.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/kong_shuziren.webp",
+      "file": "/llm-demo/source/avatar/kong_shuziren.webp",
+      "bytes": 40522,
+      "mime": "image/webp",
+      "sha256": "167dfd3fc622b104db9e60fe9f1f196e999d602829086be541540445e659a19c",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:120-129 Ee"
+    },
+    {
+      "id": "avatar-fudong_xingxing.webp",
+      "url": "https://ai.lk888.ai/gushizhuanshipin/fudong/fudong_xingxing.webp",
+      "file": "/llm-demo/source/avatar/fudong_xingxing.webp",
+      "bytes": 92112,
+      "mime": "image/webp",
+      "sha256": "7c1e2ca4a243c421951ae4a04c7cdb4263ce573b3ea7d44e52bac86b9be6b4ac",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:129 Ee.fuDong; ShuZiRen-CfHpXhAL.js.source.txt:266-310 HeroZhuTu.f"
+    },
+    {
+      "id": "avatar-fudong_yinfu.webp",
+      "url": "https://ai.lk888.ai/gushizhuanshipin/fudong/fudong_yinfu.webp",
+      "file": "/llm-demo/source/avatar/fudong_yinfu.webp",
+      "bytes": 65204,
+      "mime": "image/webp",
+      "sha256": "6c81f3f69e3bc0d49c1d582656dc95d2a415ba1be7f04ea10039f78baefcdeff",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:129 Ee.fuDong; ShuZiRen-CfHpXhAL.js.source.txt:266-310 HeroZhuTu.f"
+    },
+    {
+      "id": "avatar-fudong_guangchen.webp",
+      "url": "https://ai.lk888.ai/gushizhuanshipin/fudong/fudong_guangchen.webp",
+      "file": "/llm-demo/source/avatar/fudong_guangchen.webp",
+      "bytes": 179498,
+      "mime": "image/webp",
+      "sha256": "86f947ae8f2a45586d16728de491ce26288a1d364280d2df7642142beeaa8281",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:129 Ee.fuDong; ShuZiRen-CfHpXhAL.js.source.txt:266-310 HeroZhuTu.f"
+    },
+    {
+      "id": "avatar-fudong_changjiban.webp",
+      "url": "https://ai.lk888.ai/gushizhuanshipin/fudong/fudong_changjiban.webp",
+      "file": "/llm-demo/source/avatar/fudong_changjiban.webp",
+      "bytes": 65672,
+      "mime": "image/webp",
+      "sha256": "f81e62759a51b988d0a5ca76d7080ddd63bcaccdca0b8d5a721359fbd4c23573",
+      "status": "downloaded",
+      "provenance": "changLiang-CqNIYkSW.js.source.txt:129 Ee.fuDong; ShouYe.exact.js.txt empty works image"
+    },
+    {
+      "id": "avatar-chengpian.mp4",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/chengpian.mp4",
+      "file": "/llm-demo/source/avatar/chengpian.mp4",
+      "bytes": 3826849,
+      "mime": "video/mp4",
+      "sha256": "286fc5a50a77271da6fb527cc30049c23c06344818504032b82091fd9be12c93",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "avatar-poster.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/poster.webp",
+      "file": "/llm-demo/source/avatar/poster.webp",
+      "bytes": 34116,
+      "mime": "image/webp",
+      "sha256": "07807ac406da2f8e024203007abe1b2e900326d32551f1fd5fadfab822442441",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "avatar-xingxiang.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/xingxiang.webp",
+      "file": "/llm-demo/source/avatar/xingxiang.webp",
+      "bytes": 13136,
+      "mime": "image/webp",
+      "sha256": "74654e49f73d6acfa00e67392720460d0705f058462ec8c370d86fd9c7ec3f39",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "avatar-sz1.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/sz1.webp",
+      "file": "/llm-demo/source/avatar/sz1.webp",
+      "bytes": 23196,
+      "mime": "image/webp",
+      "sha256": "aace35e9ffcc3d1f7237f678201fb80f16996b2c9974e716dfb34ef37e92c229",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "avatar-sz2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/sz2.webp",
+      "file": "/llm-demo/source/avatar/sz2.webp",
+      "bytes": 19486,
+      "mime": "image/webp",
+      "sha256": "f7985afb6603eae804ba83cfb554b7cba45c00a9647d558574fbaf530b484c20",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "avatar-sz3.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shuziren/jiaocheng/sz3.webp",
+      "file": "/llm-demo/source/avatar/sz3.webp",
+      "bytes": 19970,
+      "mime": "image/webp",
+      "sha256": "d354be8f382007479e635be22f61468d2362a0959931aa4718e427985079f20c",
+      "status": "downloaded",
+      "provenance": "ShuZiRen-CfHpXhAL.js.source.txt:155-193 G public tutorial constants"
+    },
+    {
+      "id": "report-hero_bg.webp",
+      "file": "/llm-demo/source/report/hero_bg.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/hero_bg.webp",
+      "bytes": 175434,
+      "sha256": "10318550a48a6b4c75f9d4952ed200967bb9de357face20b9eab032c6fe06156",
+      "mime": "image/webp",
+      "provenance": "nt.heroBeiJing",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-hero_zhuti.webp",
+      "file": "/llm-demo/source/report/hero_zhuti.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/hero_zhuti.webp",
+      "bytes": 235756,
+      "sha256": "1e40a2738f253826bccbc71a2a5cb8849becbb06ac841b86b9db6d50121edddf",
+      "mime": "image/webp",
+      "provenance": "nt.heroZhuTi",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-kong_xiangmu.webp",
+      "file": "/llm-demo/source/report/kong_xiangmu.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/kong_xiangmu.webp",
+      "bytes": 96136,
+      "sha256": "4f245f253ba632fcf0251d96bb30d50f7064c43af1541b14ba105fcadcc54ba2",
+      "mime": "image/webp",
+      "provenance": "nt.kongXiangMu",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-shangchuan.webp",
+      "file": "/llm-demo/source/report/shangchuan.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/shangchuan.webp",
+      "bytes": 62534,
+      "sha256": "9644a4ae862143833cf64f527a58830f342030254a79118cdcc49db74a11a3ee",
+      "mime": "image/webp",
+      "provenance": "nt.shangChuan",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_caibao.webp",
+      "file": "/llm-demo/source/report/fanben_caibao.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_caibao.webp",
+      "bytes": 72840,
+      "sha256": "21f73cac54d9232ba563d618bbc02e2beeb63570959d45d141d19c607dad928c",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(caibao)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_hangye.webp",
+      "file": "/llm-demo/source/report/fanben_hangye.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_hangye.webp",
+      "bytes": 95590,
+      "sha256": "88cd37104af0749b028e0c984deb4833a25a8f6737d604230883a8960f0df023",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(hangye)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_jingpin.webp",
+      "file": "/llm-demo/source/report/fanben_jingpin.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_jingpin.webp",
+      "bytes": 73518,
+      "sha256": "ee1e66ef9412385dfc7a9f694c45fa362ca9086d73b7b3b264f8cec62bfdf29f",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(jingpin)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_zhaobiao.webp",
+      "file": "/llm-demo/source/report/fanben_zhaobiao.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_zhaobiao.webp",
+      "bytes": 87334,
+      "sha256": "f88317c285770ce86e58e105823d267a88f2a8a101248ace08062825a710f3a5",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(zhaobiao)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_zhengce.webp",
+      "file": "/llm-demo/source/report/fanben_zhengce.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_zhengce.webp",
+      "bytes": 79260,
+      "sha256": "41e296f72a4657d474093126ff96da51a1548defd7409e05bbb6e35a6607e905",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(zhengce)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-fanben_tongyong.webp",
+      "file": "/llm-demo/source/report/fanben_tongyong.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/fanben_tongyong.webp",
+      "bytes": 77888,
+      "sha256": "61b668ae847cbcc6bc6a921b56674eaa6f9d520755b8a50fce16aed91b32eefb",
+      "mime": "image/webp",
+      "provenance": "nt.fanBen(tongyong)",
+      "status": "downloaded"
+    },
+    {
+      "id": "report-scene-changJing-BfXQcYer.js",
+      "url": "https://ai.lk888.ai/assets/changJing-BfXQcYer.js",
+      "file": "/llm-demo/source/report/scene/changJing-BfXQcYer.js",
+      "bytes": 20071,
+      "sha256": "9185ee7e37f9429b565290b88eb5352be33e6641d2ce929d138f84cf6266e9ce",
+      "mime": "application/javascript",
+      "provenance": "Approved public static ESM, copied byte-identically; pure original Three renderer/vendor only. No Vue or business API."
+    },
+    {
+      "id": "report-scene-three.module-DQbTERlR.js",
+      "url": "https://ai.lk888.ai/assets/three.module-DQbTERlR.js",
+      "file": "/llm-demo/source/report/scene/three.module-DQbTERlR.js",
+      "bytes": 718544,
+      "sha256": "e5e17ad46b479b9cb404c9c0698ba2c86368e26c3943783a89b01c8572eaa29d",
+      "mime": "application/javascript",
+      "provenance": "Approved public static ESM, copied byte-identically; pure original Three renderer/vendor only. No Vue or business API."
+    },
+    {
+      "id": "report-runtime-zt_daiqueren",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/zt_daiqueren.webp",
+      "file": "/llm-demo/source/report/zt_daiqueren.webp",
+      "bytes": 82804,
+      "mime": "image/webp",
+      "sha256": "4bb81d2b701879e7ce493f7a06adcc763730328b2034fa695b6e7d598bb8e0b2",
+      "status": "downloaded",
+      "provenance": "Literal public nt asset in cached BaoGaoYanDu runtime. No account data or business API."
+    },
+    {
+      "id": "report-runtime-zt_shibai",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/zt_shibai.webp",
+      "file": "/llm-demo/source/report/zt_shibai.webp",
+      "bytes": 80710,
+      "mime": "image/webp",
+      "sha256": "a76724745925131236dd8e26008abe6c0b67b4a8105cf983f20b3e8450a37579",
+      "status": "downloaded",
+      "provenance": "Literal public nt asset in cached BaoGaoYanDu runtime. No account data or business API."
+    },
+    {
+      "id": "report-runtime-zt_wancheng",
+      "url": "https://cos.lingkeai.vip/static/ui/baogaoyandu/zt_wancheng.webp",
+      "file": "/llm-demo/source/report/zt_wancheng.webp",
+      "bytes": 89706,
+      "mime": "image/webp",
+      "sha256": "c195b3b429f82be6dc6f740d660265016c18e0daaeb4ce2266c645186d083175",
+      "status": "downloaded",
+      "provenance": "Literal public nt asset in cached BaoGaoYanDu runtime. No account data or business API."
+    },
+    {
+      "id": "music-hero_bg",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/hero_bg.webp",
+      "file": "/llm-demo/source/music/hero_bg.webp",
+      "bytes": 79628,
+      "mime": "image/webp",
+      "sha256": "efe9b20c71c10624f9e290d560fb818664aefcee5d7c725aba9d8d07237d0fbc",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-hero_ren",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/hero_ren.webp",
+      "file": "/llm-demo/source/music/hero_ren.webp",
+      "bytes": 311812,
+      "mime": "image/webp",
+      "sha256": "08cac6887bc30d85aa5803b0621e49034855f17fcd2ed422f1a6fc722e3971e2",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-changpian",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/changpian.webp",
+      "file": "/llm-demo/source/music/changpian.webp",
+      "bytes": 97066,
+      "mime": "image/webp",
+      "sha256": "48a78fa5f3d497f4d200f8405a88e856049f1e24d31122801374eba25776a692",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-ka_1",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/ka_1.webp",
+      "file": "/llm-demo/source/music/ka_1.webp",
+      "bytes": 63444,
+      "mime": "image/webp",
+      "sha256": "55eb0c323306cf06abf72ea56bae5825531103782c3bc5b08721ad67e2e38595",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-ka_2",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/ka_2.webp",
+      "file": "/llm-demo/source/music/ka_2.webp",
+      "bytes": 51966,
+      "mime": "image/webp",
+      "sha256": "9da33c40fc9d7ddc1606703d7e7d6978ae3db6f920c2f901b4a6a6ac941831d5",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-ka_3",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/ka_3.webp",
+      "file": "/llm-demo/source/music/ka_3.webp",
+      "bytes": 45694,
+      "mime": "image/webp",
+      "sha256": "45665d9cfef8e7dcfe6370c40eebe6b55b8f0a139edff960af0badeff5e36f4a",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-bg_jiexi",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/bg_jiexi.webp",
+      "file": "/llm-demo/source/music/bg_jiexi.webp",
+      "bytes": 66524,
+      "mime": "image/webp",
+      "sha256": "7a2c45b6aefc294bf4f8cf52efbbda63b43af2e0ffa79f8cba067f48c1deaab6",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-bg_fenjing",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/bg_fenjing.webp",
+      "file": "/llm-demo/source/music/bg_fenjing.webp",
+      "bytes": 56866,
+      "mime": "image/webp",
+      "sha256": "0f7996278783dab7a79ac7702cbf95b205debc722cbac1136ce82d142a30728e",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-bg_chengpian",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/bg_chengpian.webp",
+      "file": "/llm-demo/source/music/bg_chengpian.webp",
+      "bytes": 60298,
+      "mime": "image/webp",
+      "sha256": "804b250b426f6b328f42e20f0cd0d03ffcf7fd740fa92644477d9d8489926643",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "music-kong_zuopin",
+      "url": "https://cos.lingkeai.vip/static/ui/yinyuemv/kong_zuopin.webp",
+      "file": "/llm-demo/source/music/kong_zuopin.webp",
+      "bytes": 69960,
+      "mime": "image/webp",
+      "sha256": "3b718d7b3abcd91cc5a9a5151d85eda4037b982bc2d7db9b4e1fc55ba9014b3a",
+      "status": "downloaded",
+      "provenance": "Literal public Music product artwork; confirmed current hero/capability/empty-state use. No user/account assets."
+    },
+    {
+      "id": "product-studio-logo.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/logo.webp",
+      "file": "/llm-demo/source/product-studio/logo.webp",
+      "bytes": 15828,
+      "mime": "image/webp",
+      "sha256": "78d2134ea05d5a12c7b3832d6c9faf1e6fd1e17631bee6340f44459f30791436",
+      "width": 256,
+      "height": 256,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-kong.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/kong.webp",
+      "file": "/llm-demo/source/product-studio/kong.webp",
+      "bytes": 43682,
+      "mime": "image/webp",
+      "sha256": "770fc67bd239bedc03adb1ea830d8b85299b571290d0c1c02f5fd35af2c045b6",
+      "width": 480,
+      "height": 480,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-yuan_perfume.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/yuan_perfume.webp",
+      "file": "/llm-demo/source/product-studio/yuan_perfume.webp",
+      "bytes": 12640,
+      "mime": "image/webp",
+      "sha256": "b523fc7acc10235f28bdabd2443f32a2fcd94a47b52fae30633155585caf9d5b",
+      "width": 494,
+      "height": 494,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-changjing_1.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/changjing_1.webp",
+      "file": "/llm-demo/source/product-studio/changjing_1.webp",
+      "bytes": 51738,
+      "mime": "image/webp",
+      "sha256": "c9c7f9734572379ba6313f7c39321b8108d949a284de2cb5acb59844d3f807d0",
+      "width": 864,
+      "height": 1080,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-baidi.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/baidi.webp",
+      "file": "/llm-demo/source/product-studio/baidi.webp",
+      "bytes": 35186,
+      "mime": "image/webp",
+      "sha256": "fb29822d93526ab286bbc17f46823d9f269e73bf1f947fbac0b1f0dfa40741eb",
+      "width": 1080,
+      "height": 1080,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-piliang_serum.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/piliang_serum.webp",
+      "file": "/llm-demo/source/product-studio/piliang_serum.webp",
+      "bytes": 46606,
+      "mime": "image/webp",
+      "sha256": "b8f3ae4812672af8141bb403da2fa51f9b25c43386a40c8963b16a1d719cce0b",
+      "width": 1080,
+      "height": 1080,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-piliang_sneaker.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/piliang_sneaker.webp",
+      "file": "/llm-demo/source/product-studio/piliang_sneaker.webp",
+      "bytes": 136038,
+      "mime": "image/webp",
+      "sha256": "4868980e40c000c3d06a80c2016b32170d75c126f6d911148ca35856ba27ff04",
+      "width": 1080,
+      "height": 1080,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_01_xinjian_shangpin.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_01_xinjian_shangpin.webp",
+      "file": "/llm-demo/source/product-studio/jt_01_xinjian_shangpin.webp",
+      "bytes": 18140,
+      "mime": "image/webp",
+      "sha256": "d0ccaded5e2569a7657f3fad63fca23d6e773ba80d95ddef85d350b6834fca96",
+      "width": 1600,
+      "height": 940,
+      "provenance": "Public Source product artwork/tutorial; not private account assets",
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-changjing_2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/changjing_2.webp",
+      "file": "/llm-demo/source/product-studio/changjing_2.webp",
+      "bytes": 64622,
+      "mime": "image/webp",
+      "sha256": "9d969d509d61280b3805be7359137c16de05da49cffa4c3be227f5d2c736ea20",
+      "width": 864,
+      "height": 1080,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_02_shangpinku.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_02_shangpinku.webp",
+      "file": "/llm-demo/source/product-studio/jt_02_shangpinku.webp",
+      "bytes": 25502,
+      "mime": "image/webp",
+      "sha256": "29145d006b070c61222dddd76674e6d85387373dbfe65ebb28ce132aa88bdb44",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_05_changjing_jieguo_v2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_05_changjing_jieguo_v2.webp",
+      "file": "/llm-demo/source/product-studio/jt_05_changjing_jieguo_v2.webp",
+      "bytes": 92764,
+      "mime": "image/webp",
+      "sha256": "82675bcd369f4f5636d50dc5e880973874c0b5c29960dd6061f2b5c7bbe43b41",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_06_baidi_jieguo_v2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_06_baidi_jieguo_v2.webp",
+      "file": "/llm-demo/source/product-studio/jt_06_baidi_jieguo_v2.webp",
+      "bytes": 55800,
+      "mime": "image/webp",
+      "sha256": "62fc9a3099f91e14aa5a5e7a40764f4c15bba141053f40d317da63b66bf225d0",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_07_hegui_jiance.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_07_hegui_jiance.webp",
+      "file": "/llm-demo/source/product-studio/jt_07_hegui_jiance.webp",
+      "bytes": 56406,
+      "mime": "image/webp",
+      "sha256": "5c4c6205f70a11113ea65003e72cd0b84822556d5c103ed7b34ba91edc444704",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_08_hegui_xiufu.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_08_hegui_xiufu.webp",
+      "file": "/llm-demo/source/product-studio/jt_08_hegui_xiufu.webp",
+      "bytes": 52318,
+      "mime": "image/webp",
+      "sha256": "d60bbd50fa210e88ced01bc169286f47dc6a505f764a8a2467875217f9815086",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_09_piliang_shezhi_v2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_09_piliang_shezhi_v2.webp",
+      "file": "/llm-demo/source/product-studio/jt_09_piliang_shezhi_v2.webp",
+      "bytes": 52960,
+      "mime": "image/webp",
+      "sha256": "46cf2d0cb75e26cf9d6c68f15ad91b0d5cc50d16c2297a57535394d8410025cb",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-jt_11_pici_xiangqing_v2.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/jt_11_pici_xiangqing_v2.webp",
+      "file": "/llm-demo/source/product-studio/jt_11_pici_xiangqing_v2.webp",
+      "bytes": 45908,
+      "mime": "image/webp",
+      "sha256": "87dda3651c7454066f6d1b0ed3dd1e718843e5c78555f80e11107a9eb9fdda12",
+      "width": 1600,
+      "height": 940,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-xiufu.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/xiufu.webp",
+      "file": "/llm-demo/source/product-studio/xiufu.webp",
+      "bytes": 33286,
+      "mime": "image/webp",
+      "sha256": "f5728153794fa76d88c71933145ff75da333bb543e8fea3960d5b3bcf8d26424",
+      "width": 1080,
+      "height": 1080,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-piliang_candle.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/piliang_candle.webp",
+      "file": "/llm-demo/source/product-studio/piliang_candle.webp",
+      "bytes": 104874,
+      "mime": "image/webp",
+      "sha256": "18fac354a415b44b56c7f0b9268568574ed324d04787a9fe81802e1703abc7b4",
+      "width": 1080,
+      "height": 1080,
+      "status": "downloaded"
+    },
+    {
+      "id": "product-studio-piliang_perfume.webp",
+      "url": "https://cos.lingkeai.vip/static/ui/shangpintugongfang/jiaocheng/piliang_perfume.webp",
+      "file": "/llm-demo/source/product-studio/piliang_perfume.webp",
+      "bytes": 91486,
+      "mime": "image/webp",
+      "sha256": "33d748a9d7691c08bfd4d794895c97bb2f14f417d327f0fd23107cb2363ef2cf",
+      "width": 1080,
+      "height": 1080,
+      "status": "downloaded"
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/hero_bg.webp",
+      "file": "/llm-demo/source/remix/hero_bg.webp",
+      "bytes": 96030,
+      "sha256": "5b8ba784ab56177987379ab51237fc9fefb10e1fd96f9d15d0074be5f89780db",
+      "mime": "image/webp",
+      "dimensions": [
+        1536,
+        1024
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/ka_yuan.webp",
+      "file": "/llm-demo/source/remix/ka_yuan.webp",
+      "bytes": 49928,
+      "sha256": "ee4734b79c0947471be767acdc08a12207f8cc46ec1f6c530541ceb20fe686d7",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        853
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/ka_xin.webp",
+      "file": "/llm-demo/source/remix/ka_xin.webp",
+      "bytes": 41896,
+      "sha256": "38f4880fdda5daad3172d835116b1f0b777ba384c5a79efecd97b37883f7678a",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        853
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/bg_qiepian.webp",
+      "file": "/llm-demo/source/remix/bg_qiepian.webp",
+      "bytes": 49296,
+      "sha256": "2fdf84b4e33721a3453f1665688f036dde56dee30c906d43f116af3807773239",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/bg_tihuan.webp",
+      "file": "/llm-demo/source/remix/bg_tihuan.webp",
+      "bytes": 59844,
+      "sha256": "14b09d1023ab15f7f462add08fd094082398abaa30acd6d567eef2f4dc598a81",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/bg_chengpian.webp",
+      "file": "/llm-demo/source/remix/bg_chengpian.webp",
+      "bytes": 58868,
+      "sha256": "9fd09ac2a2ad23e9927465dde6928bfa2dd1ba16ca547a13a08e3ec91f66b3bd",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/kong_zuopin.webp",
+      "file": "/llm-demo/source/remix/kong_zuopin.webp",
+      "bytes": 53130,
+      "sha256": "744f777ec6c254a61e292a986c4cd20f259560b48e7192af7218c55372543347",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        480
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/chuli.webp",
+      "file": "/llm-demo/source/remix/chuli.webp",
+      "bytes": 69274,
+      "sha256": "017e6573c3b111ec069441336727190397ff442f2a0712da9ac756b5a0b4caa6",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        480
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_duibi_10s.mp4",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_duibi_10s.mp4",
+      "bytes": 1415597,
+      "sha256": "e90513463232b1f9f4a7da3fa3a0fd97cd664d825bfb88a6037c8768684c1f22",
+      "mime": "video/mp4",
+      "dimensions": null,
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_chengpian_10s.mp4",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_chengpian_10s.mp4",
+      "bytes": 1693804,
+      "sha256": "926c09064f960ddbaddb271f2346bfad6ef397d7059cab1632f4d3d8fdb17d5d",
+      "mime": "video/mp4",
+      "dimensions": null,
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_poster.webp",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_poster.webp",
+      "bytes": 52158,
+      "sha256": "b164518cb39ff301aada5b5b42465c46db382c3cae321ceb1a685e8c096ecc06",
+      "mime": "image/webp",
+      "dimensions": [
+        640,
+        720
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_yuan1.webp",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_yuan1.webp",
+      "bytes": 28092,
+      "sha256": "1113abbcfeb5474efcc6054442c8c2d816053be4e953f7ddb1829c4c1fee46ef",
+      "mime": "image/webp",
+      "dimensions": [
+        640,
+        362
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_xin1.webp",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_xin1.webp",
+      "bytes": 27596,
+      "sha256": "08a5e8fb1702a76897126e3fb395ed937129a28875ee664b7d3ccfadf073983b",
+      "mime": "image/webp",
+      "dimensions": [
+        640,
+        360
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_yuan2.webp",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_yuan2.webp",
+      "bytes": 25776,
+      "sha256": "b2c185c1ddb2551c8740727168b48b84ad81a8c6bb05277cb3c771f26877a12a",
+      "mime": "image/webp",
+      "dimensions": [
+        640,
+        362
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/baokuanfuke/jiaocheng/mg_xin2.webp",
+      "file": "/llm-demo/source/remix/jiaocheng/mg_xin2.webp",
+      "bytes": 26096,
+      "sha256": "bc553c436651a360a23d29a5428c5429dfc91849fbc065730662e2fc43d047c7",
+      "mime": "image/webp",
+      "dimensions": [
+        640,
+        360
+      ],
+      "provenance": "Public Source baokuanfuke marketing/tutorial asset; not local generation or user account data."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054434_ec342b.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054434_ec342b.mp4",
+      "bytes": 96204812,
+      "sha256": "9c8fb76233e537ea00ffe08c1da46bf8aef96ecc1ac9bb48c1c960e09d985eae",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.aiComicsS20CompleteTutorial",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054442_632049.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054442_632049.mp4",
+      "bytes": 5901080,
+      "sha256": "1d741e20b477c9864cb3f3de253f75f9e2a97d82f5e64fc95c08ef69be269e71",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.globalSettings",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054443_e2eeaf.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054443_e2eeaf.mp4",
+      "bytes": 9001034,
+      "sha256": "e7a331310d1b0bd0040753b9754a604f079890a70c44dc2ef702b7337b6cae58",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.newProject",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054444_0cb961.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054444_0cb961.mp4",
+      "bytes": 2531758,
+      "sha256": "3db3875df4436fd9fe791b97a05735a2e0f7495b1e377521e1a1963cdb3a4560",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.s20AssetImportAndSharing",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054444_805032.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054444_805032.mp4",
+      "bytes": 7325331,
+      "sha256": "b19f95f6c6fc77292deeb34438d667246873db94b208e88693e901aef756fab2",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.intentRecognitionPractice",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054445_ca5baa.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054445_ca5baa.mp4",
+      "bytes": 3699131,
+      "sha256": "603648de1c3cb896b9427efc1b452767bccee28ec23c7d119d3e1570a2477e67",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.scriptConfirmation",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054446_2087c2.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054446_2087c2.mp4",
+      "bytes": 8737400,
+      "sha256": "485a28b3b298d9b5e4c00cbc9d809cf7f6cd4c6408a855d14bbd716c73b4c9dc",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.assetIdentification",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054449_fb05c6.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054449_fb05c6.mp4",
+      "bytes": 4280456,
+      "sha256": "847e652fcc2959f01431f16a93ff9c927aff2b2b15b5086a7a512c0ffb2dd05d",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.automaticReplacementOfViolationPromptWords",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054447_763937.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054447_763937.mp4",
+      "bytes": 12225383,
+      "sha256": "50f742ee5d7a14b620d32e9c7f2c6a042ab5183002c6cc5588ba4791ce7b6756",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.scriptOutlineStoryboardMergingStoryboardConfirma",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054449_b88713.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054449_b88713.mp4",
+      "bytes": 14272342,
+      "sha256": "ad4952847e6c6ad9e46695f470792701936018843acba0cd8ba34a4c82815604",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.theWholeProcessOfVideoProduction",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/uploads/2026.07/07/20260707054450_87d036.mp4",
+      "file": "/llm-demo/source/manju-s2/tutorial/20260707054450_87d036.mp4",
+      "bytes": 4391111,
+      "sha256": "b555b7d8f886d083610e2f98614a26f7d13c7ff9192e016b8e7c94b25852b1cb",
+      "mime": "video/mp4",
+      "titleKey": "agent.manjuS2.guide.guide.reselectVideoModel",
+      "provenance": "Exact public Source marketing/tutorial MP4; Root verified H264/AAC and duration, browser playback not verified."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/hero_bg.webp",
+      "file": "/llm-demo/source/video-s2/hero_bg.webp",
+      "bytes": 75950,
+      "sha256": "7d9849cb6d6769d291afeefc0ce4e6d388e93b561e1767ce349c6e41c283ed0f",
+      "mime": "image/webp",
+      "dimensions": [
+        1536,
+        1024
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/hero_ren.webp",
+      "file": "/llm-demo/source/video-s2/hero_ren.webp",
+      "bytes": 202174,
+      "sha256": "da57d572c0490a9ab3769620ee81ca744807152f5154d35b2193d4c4d9524add",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        1350
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/ka_1.webp",
+      "file": "/llm-demo/source/video-s2/ka_1.webp",
+      "bytes": 79484,
+      "sha256": "ee9842789c825323cd8d9a0c1f4051b6717cbc2a2c88083e0a6f2f248000a388",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        640
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/ka_2.webp",
+      "file": "/llm-demo/source/video-s2/ka_2.webp",
+      "bytes": 70526,
+      "sha256": "67be1d52ed7ccb87a68d721fcd969943872da2c196b9a6c69185a3b8db63416f",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        640
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/ka_3.webp",
+      "file": "/llm-demo/source/video-s2/ka_3.webp",
+      "bytes": 45450,
+      "sha256": "6365b3ac57bb77a3a4b710797e981b5723c6589cb8efe0d6947fca49e4901a28",
+      "mime": "image/webp",
+      "dimensions": [
+        480,
+        640
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/mianban.webp",
+      "file": "/llm-demo/source/video-s2/mianban.webp",
+      "bytes": 33576,
+      "sha256": "ec5cc110cd5d17eb3f0e38ca4bb3260c4ca42118998f88b43b71a669ecdba229",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/bg_cankao.webp",
+      "file": "/llm-demo/source/video-s2/bg_cankao.webp",
+      "bytes": 59992,
+      "sha256": "746a82590343b775c7fa774edfaf79471f76d45802e88dd6a1f0c70a415bf445",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/bg_jingtou.webp",
+      "file": "/llm-demo/source/video-s2/bg_jingtou.webp",
+      "bytes": 44388,
+      "sha256": "9d84d7fffc4dc5be76aee3bb9e5f6c1f4d290daccf099ad1f28e4bf6bdd3a2b7",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    },
+    {
+      "url": "https://cos.lingkeai.vip/static/ui/shipins2_dianshang/bg_bingfa.webp",
+      "file": "/llm-demo/source/video-s2/bg_bingfa.webp",
+      "bytes": 75046,
+      "sha256": "98dc18d2521e014836b6b6b42958013833361ed06c3f72d0e58bc699278c9967",
+      "mime": "image/webp",
+      "dimensions": [
+        900,
+        600
+      ],
+      "provenance": "Public Source Video S2 marketing art; no account content."
+    }
+  ]
+}

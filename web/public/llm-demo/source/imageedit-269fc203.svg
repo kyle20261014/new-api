@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="200" height="200">
+  <defs>
+    <linearGradient id="ie-card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6FB1FF"/>
+      <stop offset="0.5" stop-color="#5B6CFF"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="ie-hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="ie-edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B7CFF"/>
+      <stop offset="1" stop-color="#9B5CF6"/>
+    </linearGradient>
+    <linearGradient id="ie-spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD66B"/>
+      <stop offset="1" stop-color="#FF9F2E"/>
+    </linearGradient>
+    <clipPath id="ie-clip">
+      <rect x="88" y="152" width="660" height="600" rx="128"/>
+    </clipPath>
+  </defs>
+
+  <!-- 照片 -->
+  <rect x="88" y="152" width="660" height="600" rx="128" fill="url(#ie-card)"/>
+  <g clip-path="url(#ie-clip)">
+    <circle cx="288" cy="336" r="64" fill="#FFE7A3"/>
+    <path d="M88 668 L300 456 Q318 438 336 456 L470 590 L556 504 Q574 486 592 504 L748 660 V752 H88 Z" fill="url(#ie-hill)"/>
+  </g>
+
+  <!-- 选区：磨砂白块 + 渐变虚线框，框里是 AI 改动 -->
+  <rect x="512" y="488" width="424" height="424" rx="92" fill="#FFFFFF" fill-opacity="0.94"/>
+  <rect x="512" y="488" width="424" height="424" rx="92" fill="none" stroke="url(#ie-edge)" stroke-width="30" stroke-linecap="round" stroke-dasharray="80 50"/>
+  <path d="M724 572 C738 652 764 678 844 692 C764 706 738 732 724 812 C710 732 684 706 604 692 C684 678 710 652 724 572 Z" fill="url(#ie-spark)"/>
+  <path d="M838 560 C843 586 852 595 878 600 C852 605 843 614 838 640 C833 614 824 605 798 600 C824 595 833 586 838 560 Z" fill="#8B7BFF"/>
+</svg>

@@ -1,0 +1,166 @@
+/* Native portal/header wrappers retain the Source component's flex children. */
+
+.source-skills-portal .tag-official {
+  color: #06b6d4eb;
+  background: #06b6d41a;
+  border: 1px solid rgba(6, 182, 212, 0.3);
+}
+
+.source-skills-portal .tag-mine {
+  color: #4ade80f2;
+  background: #22c55e1f;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.source-skills-portal .tag-community {
+  color: #a78bfaf2;
+  background: #8b5cf61f;
+  border: 1px solid rgba(139, 92, 246, 0.32);
+}
+
+.source-skills-portal .tag-resident {
+  color: #fdba74;
+  background: #f973161f;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+}
+
+.source-skills-portal .tag-cat {
+  color: #ffffff6b;
+  background: #ffffff0a;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.source-skills-portal .tag-tool {
+  color: #fdba74;
+  background: #f973161a;
+  border: 1px solid rgba(249, 115, 22, 0.3);
+}
+
+html[data-theme='light'] .source-skills-portal .tag-official {
+  color: #0891b2;
+  background: #06b6d414;
+  border-color: #06b6d44d;
+}
+
+html[data-theme='light'] .source-skills-portal .tag-mine {
+  color: #168241;
+  background: #22c55e1a;
+  border-color: #22c55e4d;
+}
+
+html[data-theme='light'] .source-skills-portal .tag-community {
+  color: #6d28d9;
+  background: #8b5cf614;
+  border-color: #8b5cf652;
+}
+
+html[data-theme='light'] .source-skills-portal .tag-resident {
+  color: #be5a0a;
+  background: #f9731614;
+  border-color: #f9731659;
+}
+
+html[data-theme='light'] .source-skills-portal .tag-cat {
+  color: #6e788c;
+  background: #00000008;
+  border-color: #00000014;
+}
+
+html[data-theme='light'] .source-skills-portal .tag-tool,
+html[data-theme='light'] .source-skills-portal .tag-fee {
+  color: #be5a0a;
+  background: #f9731614;
+  border-color: #f9731652;
+}
+
+.source-skills-portal.jngc-panel {
+  position: fixed;
+  max-width: none;
+  gap: 0;
+}
+.source-skills-portal > .demo-dialog-body-viewport,
+.source-skills-portal .skills-body {
+  display: contents;
+}
+.source-skills-portal .demo-dialog-heading {
+  padding-inline-end: 0;
+}
+.source-skills-portal .jngc-close svg {
+  width: 15px;
+  height: 15px;
+}
+.source-skills-portal .jngc-card-select {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.source-skills-portal .jngc-card-top,
+.source-skills-portal .jngc-card-desc {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.source-skills-portal .jngc-card-name {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  pointer-events: auto;
+}
+.source-skills-portal .jngc-card-foot {
+  position: relative;
+  z-index: 2;
+}
+.source-skills-portal .jngc-card:has(.jngc-card-select:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.source-skills-portal .jngc-sort-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  padding: 0.24rem 0.58rem;
+  border: 0;
+  background: none;
+  color: #ffffff73;
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+.source-skills-portal .jngc-load-more {
+  width: 100%;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.skill-editor-panel {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  transform: none;
+  translate: none;
+  gap: 0;
+  padding: 0;
+}
+.skill-editor-panel > .demo-dialog-body-viewport {
+  flex: 1;
+  min-height: 0;
+}
+.skill-editor-panel .skill-editor-body {
+  padding: 1rem;
+}
+body:has(.source-skills-portal) [data-slot='dialog-overlay'] {
+  background: #000000b8;
+  backdrop-filter: blur(8px);
+}

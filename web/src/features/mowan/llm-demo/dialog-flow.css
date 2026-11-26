@@ -1,0 +1,72 @@
+/* Keep demo dialogs above .celan-root (55), floating collapse (180), and mobile sheet (260). */
+body:has(.demo-shell) [data-slot='dialog-overlay'],
+body:has(.demo-shell) [data-slot='alert-dialog-overlay'] {
+  z-index: 300;
+}
+body:has(.demo-shell) [data-slot='dialog-content'],
+body:has(.demo-shell) [data-slot='alert-dialog-content'] {
+  z-index: 310;
+}
+
+/* Header controls are siblings of the accessible heading, never its contents. */
+.demo-dialog-flow-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.demo-dialog-header-icon {
+  flex: none;
+}
+.demo-dialog-heading {
+  flex: 1;
+  min-width: 0;
+}
+.demo-dialog-header-actions {
+  flex: none;
+  max-width: 35%;
+  margin-inline-end: 1.75rem;
+}
+.demo-dialog-header-actions > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gjsz-panel .demo-dialog-flow-header.gjsz-header-slot {
+  height: auto;
+  flex-basis: auto;
+  gap: 0.75rem;
+}
+.gjsz-panel .demo-dialog-heading.gjsz-title-group,
+.memory-dialog .demo-dialog-heading.memory-head-copy,
+.skills-dialog .demo-dialog-heading.skills-head-copy {
+  width: auto;
+  margin: 0;
+  overflow: visible;
+}
+.gjsz-panel .demo-dialog-header-icon .gjsz-header-icon {
+  position: static;
+  inset: auto;
+}
+.gjsz-panel .demo-dialog-header-actions .gjsz-reset,
+.memory-dialog .demo-dialog-header-actions .memory-add,
+.skills-dialog .demo-dialog-header-actions .skills-create {
+  position: static;
+  inset: auto;
+  transform: none;
+  height: auto;
+  min-height: 1.875rem;
+  padding-block: 0.375rem;
+}
+.gjsz-description-slot > span {
+  display: block;
+}
+.memory-dialog .demo-dialog-flow-header .memory-head-copy p,
+.skills-dialog .demo-dialog-flow-header .skills-head-copy p {
+  width: auto;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}

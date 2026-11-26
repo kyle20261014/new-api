@@ -1,0 +1,162 @@
+[
+  {
+    "id": "source-public-01",
+    "title": "跨越次元：室内光影下的银发魅影",
+    "prompt": "跨越次元：室内光影下的银发魅影",
+    "tags": ["Cos风", "写实摄影", "动漫真人化"],
+    "category": 0,
+    "cover": "/llm-demo/source/gallery-public-01.webp",
+    "imageRatio": 1.1604938271604939,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-02",
+    "title": ".",
+    "prompt": ".",
+    "tags": ["人像摄影", "写真", "街拍"],
+    "category": 0,
+    "cover": "/llm-demo/source/gallery-public-02.webp",
+    "imageRatio": 1.7777777777777777,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-03",
+    "title": "",
+    "prompt": "五视图，人物设定，真实感",
+    "tags": ["五视图", "人物设定", "真实感"],
+    "category": 1,
+    "cover": "/llm-demo/source/gallery-public-03.webp",
+    "imageRatio": 0.5679012345679012,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-04",
+    "title": "",
+    "prompt": "A local sample based on the composition of the public cover.",
+    "tags": [],
+    "category": 13,
+    "cover": "/llm-demo/source/gallery-public-04.webp",
+    "imageRatio": 0.5617283950617284,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-05",
+    "title": "天山雪水灌溉的天山驼奶",
+    "prompt": "天山雪水灌溉的天山驼奶",
+    "tags": [],
+    "category": 6,
+    "cover": "/llm-demo/source/gallery-public-05.webp",
+    "imageRatio": 1,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-06",
+    "title": "古风美女",
+    "prompt": "古风美女",
+    "tags": [],
+    "category": 3,
+    "cover": "/llm-demo/source/gallery-public-06.webp",
+    "imageRatio": 1.7777777777777777,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-07",
+    "title": "",
+    "prompt": "产品摄影，商业广告，电商海报",
+    "tags": ["产品摄影", "商业广告", "电商海报"],
+    "category": 6,
+    "cover": "/llm-demo/source/gallery-public-07.webp",
+    "imageRatio": 1.5,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-08",
+    "title": "3D漫剧现代都市，外卖员",
+    "prompt": "3D漫剧现代都市，外卖员",
+    "tags": ["3D国漫", "CG渲染", "三视图"],
+    "category": 1,
+    "cover": "/llm-demo/source/gallery-public-08.webp",
+    "imageRatio": 0.5679012345679012,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-09",
+    "title": "晨雾浴室：浴袍少女的纯欲随拍",
+    "prompt": "晨雾浴室：浴袍少女的纯欲随拍",
+    "tags": ["人像摄影", "浴室写真", "生活随拍"],
+    "category": 0,
+    "cover": "/llm-demo/source/gallery-public-09.webp",
+    "imageRatio": 2.253086419753086,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-10",
+    "title": "少女轻欲风",
+    "prompt": "少女轻欲风",
+    "tags": ["人像摄影", "氛围感", "浴室写真"],
+    "category": 0,
+    "cover": "/llm-demo/source/gallery-public-10.webp",
+    "imageRatio": 1.7777777777777777,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-11",
+    "title": "",
+    "prompt": "3D艺术，字体设计，手机壁纸",
+    "tags": ["3D艺术", "字体设计", "手机壁纸"],
+    "category": 7,
+    "cover": "/llm-demo/source/gallery-public-11.webp",
+    "imageRatio": 1.3333333333333333,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-12",
+    "title": "",
+    "prompt": "A local sample based on the composition of the public cover.",
+    "tags": [],
+    "category": 3,
+    "cover": "/llm-demo/source/gallery-public-12.webp",
+    "imageRatio": 0.5679012345679012,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-13",
+    "title": "AI 漫剧",
+    "prompt": "AI 漫剧",
+    "tags": [],
+    "category": 4,
+    "cover": "/llm-demo/source/gallery-public-13.webp",
+    "imageRatio": 0.5679012345679012,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-14",
+    "title": "",
+    "prompt": "CG质感，东方玄幻，多视图",
+    "tags": ["CG质感", "东方玄幻", "多视图"],
+    "category": 5,
+    "cover": "/llm-demo/source/gallery-public-14.webp",
+    "imageRatio": 0.5617283950617284,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-15",
+    "title": "",
+    "prompt": "性感美学，时尚穿搭，穿搭指南",
+    "tags": ["性感美学", "时尚穿搭", "穿搭指南"],
+    "category": 0,
+    "cover": "/llm-demo/source/gallery-public-15.webp",
+    "imageRatio": 0.8950617283950617,
+    "localPrompt": true
+  },
+  {
+    "id": "source-public-16",
+    "title": "",
+    "prompt": "人物设定，四视图，国漫风格",
+    "tags": ["人物设定", "四视图", "国漫风格"],
+    "category": 1,
+    "cover": "/llm-demo/source/gallery-public-16.webp",
+    "imageRatio": 0.5679012345679012,
+    "localPrompt": true
+  }
+]

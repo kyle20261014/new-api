@@ -1,0 +1,32 @@
+@import './source-story-original.css';
+/* Local DOM adapters: Source dimensions remain in the original scoped sheet. */
+.source-story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.source-story-modal .source-story-asset-option {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+.source-story-modal img,
+.source-story-modal video {
+  max-width: 100%;
+  object-fit: contain;
+}
+.source-story-modal fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.source-story-modal label {
+  display: block;
+}
+.independent-story-player > img,
+.independent-story-player > video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}

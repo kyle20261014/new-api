@@ -1,0 +1,29 @@
+/* Host scroll boundary; the scoped Source starter styles remain intact. */
+.source-report-page {
+  min-height: 0;
+  overflow: hidden;
+}
+.source-report-page > .agent-scroll-content {
+  padding: 0;
+}
+.source-report-page > .agent-composer-dock[hidden] {
+  display: none;
+}
+.source-report-page > .agent-task-tools[hidden] {
+  display: none;
+}
+.report-project-menu[data-slot='dropdown-menu-content'] {
+  position: relative;
+  inset: auto;
+  width: 168px;
+  min-width: 168px;
+}
+/* Keep the Source portal level on Base UI's positioning ancestor. */
+div:has(> .report-project-menu[data-slot='dropdown-menu-content']) {
+  z-index: 3001;
+}
+.source-report-page :is(button, textarea, input, [tabindex='0']):focus-visible,
+.report-project-menu button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

@@ -1,0 +1,285 @@
+/* Host, native React graph geometry and keyboard access only. Source media/container rules remain unchanged. */
+.canvas-source-host {
+  position: relative;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.canvas-source-host > .canvas-container {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.canvas-source-host .canvas-workspace {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.canvas-source-host .global-config-btn {
+  bottom: 1.5rem;
+  left: 1rem;
+}
+.canvas-source-host .capabilities-inner {
+  width: 100%;
+  max-width: 100%;
+  gap: clamp(1.25rem, 2.5vw, 3.5rem);
+  box-sizing: border-box;
+}
+.canvas-source-host .ability-grid {
+  min-width: 0;
+  width: min(20rem, 34%);
+}
+.canvas-source-host .showcase-area {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 44rem;
+  min-width: 0;
+}
+.canvas-source-host .showcase-card {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.canvas-source-button {
+  height: auto;
+  min-height: 0;
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+.canvas-source-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.canvas-source-host button:focus-visible,
+.canvas-source-host [tabindex]:focus-visible {
+  outline: 2px solid #06b6d4;
+  outline-offset: 3px;
+}
+.canvas-source-host .canvas-directory-open {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-align: start;
+  flex: 1;
+  min-width: 0;
+}
+.canvas-source-host .canvas-directory-open .item-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.canvas-source-host .item-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.canvas-source-host .canvas-local-boundary {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.4rem;
+  z-index: 4;
+  max-width: 36rem;
+  pointer-events: none;
+  font-size: 0.625rem;
+  opacity: 0.6;
+}
+.canvas-source-host .canvas-view-actions {
+  position: absolute;
+  right: 0.5rem;
+  top: 0.5rem;
+  z-index: 6;
+  display: flex;
+  gap: 0.5rem;
+}
+.canvas-source-host .canvas-small-control {
+  padding: 0.25rem;
+  font-size: 0.65rem;
+}
+.canvas-dialog-local {
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+.canvas-model-field {
+  display: grid;
+  gap: 0.4rem;
+  margin-block: 0.75rem;
+}
+.canvas-model-field select,
+.canvas-native-node select {
+  max-width: 100%;
+  color: inherit;
+  background: var(--bg-card-2, #17202b);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.3rem;
+}
+.canvas-native-stage {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background-image: radial-gradient(#ffffff18 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.canvas-native-viewport {
+  position: relative;
+  transform-origin: 0 0;
+  width: 8000px;
+  height: 6000px;
+}
+.canvas-native-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: #06b6d4;
+}
+.canvas-native-graph .vue-flow__node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 300px;
+}
+.canvas-native-node {
+  display: flex;
+  flex-direction: column;
+}
+.canvas-native-graph .vue-flow__node.selected > .node-shell {
+  outline: 2px solid #06b6d4;
+}
+.canvas-native-graph .node-header {
+  touch-action: none;
+  user-select: none;
+}
+.canvas-native-graph .node-body img,
+.canvas-native-graph .node-body video,
+.canvas-native-graph .node-body audio {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+.canvas-native-graph .vue-flow__handle {
+  position: absolute;
+  top: 75px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  background: #06b6d4;
+  border: 2px solid #111827;
+  z-index: 2;
+}
+.canvas-native-graph .handle-in {
+  left: -7px;
+}
+.canvas-native-graph .handle-out {
+  right: -7px;
+}
+.canvas-native-graph .vue-flow__handle.connecting,
+.canvas-native-graph .vue-flow__handle.selected {
+  background: #facc15;
+}
+.canvas-native-graph .canvas-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+}
+.canvas-native-graph .canvas-node-actions {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 0.4rem;
+}
+.canvas-native-graph .canvas-node-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem;
+  font-size: 0.75rem;
+}
+.canvas-native-graph .canvas-node-result pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.canvas-native-graph .canvas-node-menu {
+  padding: 0.5rem;
+  display: grid;
+  gap: 0.4rem;
+  border-radius: 0.5rem;
+  background: #12161eeb;
+  border: 1px solid #ffffff14;
+}
+.canvas-native-graph .canvas-node-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+.canvas-native-graph .canvas-graph-help {
+  position: absolute;
+  top: 3rem;
+  left: 1rem;
+  z-index: 2;
+  font-size: 0.65rem;
+  opacity: 0.6;
+  pointer-events: none;
+}
+.canvas-native-graph .canvas-notice {
+  position: absolute;
+  top: 5rem;
+  left: 1rem;
+  z-index: 3;
+  font-size: 0.8rem;
+  color: #facc15;
+}
+.canvas-graph-root {
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.canvas-folder-filter {
+  width: 100%;
+  margin-block: 0.4rem;
+  color: inherit;
+  background: var(--bg-card-2, #17202b);
+}
+.canvas-version-list {
+  display: grid;
+  gap: 0.5rem;
+}
+.canvas-version-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  white-space: normal;
+  height: auto;
+}
+.canvas-version-row[aria-pressed='true'] {
+  outline: 1px solid #06b6d4;
+}
+.canvas-reduce-effects *,
+.canvas-reduce-effects *::before,
+.canvas-reduce-effects *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-source-host *,
+  .canvas-source-host *::before,
+  .canvas-source-host *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

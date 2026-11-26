@@ -1,0 +1,98 @@
+/* Public Home sidebar category/search rules, original scope retained. */
+.linggan-fenlei-panel[data-v-a000cfeb] {
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  gap: 1rem;
+}
+.fenlei-section[data-v-a000cfeb] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.fenlei-section-header[data-v-a000cfeb] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.25rem;
+}
+.fenlei-section-title[data-v-a000cfeb] {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--w-50);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.fenlei-search[data-v-a000cfeb] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  margin-bottom: 0.5rem;
+}
+.fenlei-search-input[data-v-a000cfeb] {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(251, 191, 36, 0.2);
+  background: var(--w-3);
+  color: var(--w-90);
+  font-size: 0.75rem;
+  border-radius: 0.5rem;
+  outline: none;
+  transition: all 0.2s ease;
+}
+.fenlei-search-input[data-v-a000cfeb]::placeholder {
+  color: var(--w-35);
+}
+.fenlei-search-input[data-v-a000cfeb]:focus {
+  border-color: #fbbf2480;
+  background: var(--w-5);
+  box-shadow: 0 0 0.5rem #fbbf241a;
+}
+.fenlei-search-btn[data-v-a000cfeb] {
+  height: 2rem;
+  min-width: 3rem;
+  padding: 0 0.75rem;
+  border: none;
+  background: linear-gradient(135deg, #fbbf2433, #f59e0b26);
+  color: #fbbf24;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.fenlei-search-btn[data-v-a000cfeb]:hover {
+  background: linear-gradient(135deg, #fbbf244d, #f59e0b33);
+  box-shadow: 0 0 0.5rem #fbbf2433;
+}
+.fenlei-search-clear[data-v-a000cfeb] {
+  height: 2rem;
+  min-width: 3rem;
+  padding: 0 0.75rem;
+  border: none;
+  background: #ef44441a;
+  color: #ef4444cc;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.fenlei-search-clear[data-v-a000cfeb]:hover {
+  background: #ef444433;
+  color: #ef4444;
+}

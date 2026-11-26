@@ -1,0 +1,72 @@
+/* Base UI controls keep their behavior; Source component selectors supply geometry. */
+.source-report-runtime :is(button[data-slot='button'], .gj) {
+  min-width: 0;
+  height: auto;
+  box-shadow: none;
+  font-family: inherit;
+}
+.source-report-runtime
+  :is(input[data-slot='input'], textarea[data-slot='textarea']) {
+  height: auto;
+  min-height: 0;
+  font-family: inherit;
+  box-shadow: none;
+}
+.source-report-runtime .report-nav-step {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.source-report-runtime .jdk-ti-nei[hidden] {
+  display: none;
+}
+.source-report-runtime .report-local-advance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.source-report-runtime .report-local-advance small {
+  color: var(--color-5);
+}
+.source-report-runtime .report-static-scene {
+  min-height: 12rem;
+}
+.source-report-runtime .report-static-scene :is(.report-scene-stage, small) {
+  position: relative;
+  z-index: 1;
+}
+.source-report-runtime .report-static-scene small {
+  display: block;
+}
+.source-report-runtime :is(button, input, textarea):focus-visible,
+.source-report-modal :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--color-primary, #00cae0);
+  outline-offset: 2px;
+}
+.source-report-modal .report-document-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media print {
+  body:has(.source-report-runtime) * {
+    visibility: hidden;
+  }
+  .source-report-results,
+  .source-report-results * {
+    visibility: visible !important;
+  }
+  .source-report-results {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    overflow: visible;
+  }
+  .source-report-results :is(.ydq-gj, .ml, button) {
+    display: none !important;
+  }
+}

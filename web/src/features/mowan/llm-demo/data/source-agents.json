@@ -1,0 +1,2144 @@
+[
+  {
+    "id": "baogaoyandu",
+    "name": "报告研读",
+    "description": "上传年报、研报、表格等文档，AI 逐页取证、交叉核验，写出每个数字都能回查原文的研究报告",
+    "icon": "/llm-demo/source/baogaoyandu.svg",
+    "tags": ["document"],
+    "componentPath": "baogaoyandu/BaoGaoYanDu.vue",
+    "sortWeight": "330",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/baogaoyandu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "报告研读",
+        "description": "上传年报、研报、表格等文档，AI 逐页取证、交叉核验，写出每个数字都能回查原文的研究报告"
+      },
+      "en-US": {
+        "name": "Report Research",
+        "description": "Upload annual reports, research notes or spreadsheets. AI reads every page, cross-checks the numbers and writes a report where every figure traces back to the source."
+      },
+      "fr-FR": {
+        "name": "Report Research",
+        "description": "Upload annual reports, research notes or spreadsheets. AI reads every page, cross-checks the numbers and writes a report where every figure traces back to the source."
+      },
+      "ru-RU": {
+        "name": "Report Research",
+        "description": "Upload annual reports, research notes or spreadsheets. AI reads every page, cross-checks the numbers and writes a report where every figure traces back to the source."
+      },
+      "ja-JP": {
+        "name": "Report Research",
+        "description": "Upload annual reports, research notes or spreadsheets. AI reads every page, cross-checks the numbers and writes a report where every figure traces back to the source."
+      },
+      "vi-VN": {
+        "name": "Report Research",
+        "description": "Upload annual reports, research notes or spreadsheets. AI reads every page, cross-checks the numbers and writes a report where every figure traces back to the source."
+      },
+      "zh-TW": {
+        "id": "baogaoyandu",
+        "name": "報告研讀",
+        "description": "上傳年報、研究報告、試算表等文件，AI 逐頁查證、交叉核對，撰寫每個數字都能追溯原文的研究報告"
+      }
+    }
+  },
+  {
+    "id": "shipincehuas2",
+    "name": "AI视频策划",
+    "description": "宣传片、TVC、纪录片、微短剧、账号代运营方案——创意讲得通、执行落得地、数据不吹牛",
+    "icon": "/llm-demo/source/shipincehua.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/ShiPinCeHua/ShiPinCeHuaS2.vue",
+    "sortWeight": "320",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/shipincehua.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI视频策划",
+        "description": "宣传片、TVC、纪录片、微短剧、账号代运营方案——创意讲得通、执行落得地、数据不吹牛"
+      },
+      "en-US": {
+        "name": "AI Video Proposals",
+        "description": "Promo videos, TVCs, documentaries, micro-dramas, account management — sound creative logic, executable plans, no inflated numbers"
+      },
+      "fr-FR": {
+        "name": "Propositions vidéo IA",
+        "description": "Films promo, TVC, documentaires, micro-drames, gestion de comptes — logique créative solide, plans exécutables, chiffres sans gonflage"
+      },
+      "ru-RU": {
+        "name": "AI-видеоконцепции",
+        "description": "Имиджевые ролики, TVC, документальные фильмы, микросериалы, ведение аккаунтов — логичный креатив, выполнимый план, без завышенных цифр."
+      },
+      "ja-JP": {
+        "name": "AI動画企画",
+        "description": "プロモーション動画、TVC、ドキュメンタリー、微短劇、アカウント代運営方案。創意が通り、実行が地に着き、データは盛らない"
+      },
+      "vi-VN": {
+        "name": "Lên kế hoạch video AI",
+        "description": "Phim quảng bá, TVC, phim tài liệu, phim ngắn, kế hoạch vận hành tài khoản — ý tưởng rõ ràng, triển khai khả thi, không phóng đại số liệu"
+      },
+      "zh-TW": {
+        "id": "shipincehuas2",
+        "name": "AI 影片企劃",
+        "description": "宣傳片、TVC、紀錄片、微短劇、帳號代營運方案——創意有道理、執行能落實、數據不誇大"
+      }
+    }
+  },
+  {
+    "id": "gushis2",
+    "name": "AI股市研报",
+    "description": "个股研报、行业分析、财报解读、持仓复盘——真实行情财报取数、只讲逻辑不荐股",
+    "icon": "/llm-demo/source/gushi.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/GuShi/GuShiS2.vue",
+    "sortWeight": "310",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/gushi.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI股市研报",
+        "description": "个股研报、行业分析、财报解读、持仓复盘——真实行情财报取数、只讲逻辑不荐股"
+      },
+      "en-US": {
+        "name": "AI Stock Research",
+        "description": "Stock reports, industry analysis, earnings breakdowns, portfolio reviews — real market & financial data, logic only, no stock tips"
+      },
+      "fr-FR": {
+        "name": "Rapport boursier IA",
+        "description": "Rapports sur actions, analyses sectorielles, décryptage des résultats, revue de portefeuille — données de marché et financières réelles, logique seule, sans recommandation d'achat"
+      },
+      "ru-RU": {
+        "name": "AI-отчёты по акциям",
+        "description": "Отчёты по отдельным акциям, анализ отраслей, разбор финансовой отчётности, обзор портфеля — реальные котировки и отчётность, только логика, без рекомендаций по акциям"
+      },
+      "ja-JP": {
+        "name": "AI株式研報",
+        "description": "個別株研報、業界分析、決算解読、保有振り返り。実相場・決算から取数、ロジックだけ話し推奨はしない"
+      },
+      "vi-VN": {
+        "name": "Nghiên cứu cổ phiếu AI",
+        "description": "Báo cáo nghiên cứu cổ phiếu, phân tích ngành, phân tích báo cáo tài chính, đánh giá lại danh mục — lấy dữ liệu thị trường và báo cáo tài chính thực, chỉ phân tích logic, không khuyến nghị cổ phiếu"
+      },
+      "zh-TW": {
+        "id": "gushis2",
+        "name": "AI 股市研究報告",
+        "description": "個股研究、產業分析、財報解讀、持股檢討——採用真實行情與財報數據，只談邏輯、不推薦股票"
+      }
+    }
+  },
+  {
+    "id": "duomoxing",
+    "name": "多模型协作",
+    "description": "多个模型并行回答问题，最终由一个模型统一总结，给你更全面、更可靠的答案。",
+    "icon": "/llm-demo/source/Chat_Duo.svg",
+    "tags": ["multimodal"],
+    "componentPath": "../Chat_Duo/Chat_Duo.vue",
+    "sortWeight": "102",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/Chat_Duo.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "多模型协作",
+        "description": "多个模型并行回答问题，最终由一个模型统一总结，给你更全面、更可靠的答案。"
+      },
+      "en-US": {
+        "name": "Multi-model Collaboration",
+        "description": "Multiple models answer in parallel, then one model summarizes everything into a more complete and reliable response."
+      },
+      "fr-FR": {
+        "name": "Collaboration multi-modèles",
+        "description": "Plusieurs modèles répondent en parallèle, puis un modèle résume le tout en une réponse plus complète et fiable."
+      },
+      "ru-RU": {
+        "name": "Совместная работа моделей",
+        "description": "Несколько моделей отвечают параллельно, затем одна обобщает всё в более полный и надёжный ответ."
+      },
+      "ja-JP": {
+        "name": "マルチモデル連携",
+        "description": "複数モデルが並行して回答し、最後に1つのモデルがまとめて、より広く確実な答えを出します。"
+      },
+      "vi-VN": {
+        "name": "Hợp tác đa mô hình",
+        "description": "Nhiều mô hình trả lời song song, rồi một mô hình tóm tắt thành câu trả lời đầy đủ và đáng tin hơn."
+      },
+      "zh-TW": {
+        "id": "duomoxing",
+        "name": "多模型協作",
+        "description": "多個模型同時回答問題，最後由一個模型統整，提供更全面、更可靠的答案。"
+      }
+    }
+  },
+  {
+    "id": "dianshangshipin",
+    "name": "电商一键生视频",
+    "description": "上传商品图片，AI 规划分镜脚本，参考生/首帧双模式批量生成短视频",
+    "icon": "/llm-demo/source/dianshang.svg",
+    "tags": ["video"],
+    "componentPath": "dianshangshipin/dianshangshipin.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/dianshang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "电商一键生视频",
+        "description": "上传商品图片，AI 规划分镜脚本，参考生/首帧双模式批量生成短视频"
+      },
+      "en-US": {
+        "name": "E-commerce one-click video",
+        "description": "Upload product images, AI plans the storyboard, batch-generate short videos via reference or first-frame modes"
+      },
+      "fr-FR": {
+        "name": "Vidéo e-commerce en un clic",
+        "description": "Importez des images produit, l'IA planifie le storyboard, génère en lot des courtes vidéos via les modes référence ou première image"
+      },
+      "ru-RU": {
+        "name": "Видео для e-commerce в один клик",
+        "description": "Загрузите фото товара: AI составит раскадровку и пакетом создаст короткие видео в двух режимах — по референсу и по первому кадру."
+      },
+      "ja-JP": {
+        "name": "ECワンクリック動画生成",
+        "description": "商品画像をアップロードすると、AIが絵コンテを企画。参考生成／先頭フレームの2モードでショート動画を一括生成"
+      },
+      "vi-VN": {
+        "name": "Tạo video thương mại điện tử một cú nhấp",
+        "description": "Tải ảnh sản phẩm, AI lên storyboard, tạo hàng loạt video ngắn qua chế độ tham chiếu hoặc khung đầu"
+      },
+      "zh-TW": {
+        "id": "dianshangshipin",
+        "name": "電商一鍵產生影片",
+        "description": "上傳商品圖片，AI 規劃分鏡腳本，以參考素材或首幀兩種模式批次產生短影片"
+      }
+    }
+  },
+  {
+    "id": "ppt",
+    "name": "一键生 PPT",
+    "description": "输入主题、资料和目标场景，AI 自动规划大纲、页结构、讲稿与视觉方向",
+    "icon": "/llm-demo/source/ppt.svg",
+    "tags": ["document"],
+    "componentPath": "ppt/ppt.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/ppt.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "一键生 PPT",
+        "description": "输入主题、资料和目标场景，AI 自动规划大纲、页结构、讲稿与视觉方向"
+      },
+      "en-US": {
+        "name": "One-click PPT",
+        "description": "Enter a topic, materials, and target scenario. AI plans the outline, slide structure, speaker notes, and visual direction."
+      },
+      "fr-FR": {
+        "name": "PPT en un clic",
+        "description": "Saisissez un thème, des documents et le scénario cible. L'IA planifie le plan, la structure des diapositives, le script et la direction visuelle."
+      },
+      "ru-RU": {
+        "name": "PPT в один клик",
+        "description": "Укажите тему, материалы и целевой сценарий — AI сам составит план, структуру слайдов, текст выступления и визуальное направление."
+      },
+      "ja-JP": {
+        "name": "ワンクリックPPT生成",
+        "description": "テーマ、資料、利用シーンを入力すると、AIがアウトライン、ページ構成、原稿、ビジュアル方針を自動で計画します"
+      },
+      "vi-VN": {
+        "name": "PPT một cú nhấp",
+        "description": "Nhập chủ đề, tài liệu và kịch bản mục tiêu. AI lên dàn ý, cấu trúc slide, ghi chú thuyết trình và hướng hình ảnh."
+      },
+      "zh-TW": {
+        "id": "ppt",
+        "name": "一鍵製作 PPT",
+        "description": "輸入主題、資料與使用情境，AI 自動規劃大綱、頁面結構、講稿與視覺方向"
+      }
+    }
+  },
+  {
+    "id": "wuxianhuabu1",
+    "name": "无限画布",
+    "description": "无限延展的 AI 创意空间，自由排布图文视频，所想即所得",
+    "icon": "/llm-demo/source/wuxianhuabu.svg",
+    "tags": ["multimodal"],
+    "componentPath": "wuxianhuabu1/wuxianhuabu.vue",
+    "sortWeight": "106",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/wuxianhuabu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "无限画布",
+        "description": "无限延展的 AI 创意空间，自由排布图文视频，所想即所得"
+      },
+      "en-US": {
+        "name": "Infinite Canvas",
+        "description": "Infinitely extendable AI creative space, freely arrange graphics, texts and videos, whatever you think is what you get"
+      },
+      "fr-FR": {
+        "name": "Canevas infini",
+        "description": "Espace créatif IA extensible à l'infini : disposez librement images, textes et vidéos, ce que vous imaginez devient réalité"
+      },
+      "ru-RU": {
+        "name": "Бесконечный холст",
+        "description": "Бесконечно расширяемое творческое пространство AI: свободно раскладывайте изображения, текст и видео — что задумали, то и получите."
+      },
+      "ja-JP": {
+        "name": "無限キャンバス",
+        "description": "無限に広がるAIクリエイティブ空間。画像・テキスト・動画を自由に配置し、思いどおりに形に"
+      },
+      "vi-VN": {
+        "name": "Canvas vô hạn",
+        "description": "Không gian sáng tạo AI mở rộng vô hạn, tự do sắp xếp đồ họa, chữ và video — nghĩ gì được nấy"
+      },
+      "zh-TW": {
+        "id": "wuxianhuabu1",
+        "name": "無限畫布",
+        "description": "無限延伸的 AI 創意空間，自由編排圖文與影片，讓構想直接呈現"
+      }
+    }
+  },
+  {
+    "id": "wuxianhuabu",
+    "name": "无限画布S2",
+    "description": "无限延展的 AI 创意空间，自由排布图文视频，所想即所得",
+    "icon": "/llm-demo/source/wuxianhuabu.svg",
+    "tags": ["multimodal"],
+    "componentPath": "wuxianhuabu/wuxianhuabu.vue",
+    "sortWeight": "107",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/wuxianhuabu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "无限画布S2",
+        "description": "无限延展的 AI 创意空间，自由排布图文视频，所想即所得"
+      },
+      "en-US": {
+        "name": "Infinite Canvas S2",
+        "description": "Infinitely extendable AI creative space, freely arrange graphics, texts and videos, whatever you think is what you get"
+      },
+      "fr-FR": {
+        "name": "Canevas infini S2",
+        "description": "Espace créatif IA extensible à l'infini : disposez librement images, textes et vidéos, ce que vous imaginez devient réalité"
+      },
+      "ru-RU": {
+        "name": "Бесконечный холст S2",
+        "description": "Бесконечно расширяемое творческое пространство AI: свободно раскладывайте изображения, текст и видео — что задумали, то и получите."
+      },
+      "ja-JP": {
+        "name": "無限キャンバス S2(Beta)",
+        "description": "無限に広がるAIクリエイティブ空間。画像・テキスト・動画を自由に配置し、思いどおりに形に"
+      },
+      "vi-VN": {
+        "name": "Canvas vô hạn S2",
+        "description": "Không gian sáng tạo AI mở rộng vô hạn, tự do sắp xếp đồ họa, chữ và video — nghĩ gì được nấy"
+      },
+      "zh-TW": {
+        "id": "wuxianhuabu",
+        "name": "無限畫布 S2",
+        "description": "無限延伸的 AI 創意空間，自由編排圖文與影片，讓構想直接呈現"
+      }
+    }
+  },
+  {
+    "id": "xiaoshuos2",
+    "name": "AI小说工坊",
+    "description": "一句话创意起步，AI 编辑部帮你写整本小说——大纲、正文、审校、设定档案一条龙",
+    "icon": "/llm-demo/source/xiaoshuo.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/XiaoShuo/XiaoShuoS2.vue",
+    "sortWeight": "300",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/xiaoshuo.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI小说工坊",
+        "description": "一句话创意起步，AI 编辑部帮你写整本小说——大纲、正文、审校、设定档案一条龙"
+      },
+      "en-US": {
+        "name": "AI Novel Studio",
+        "description": "Start with one line of inspiration — an AI editorial team writes your whole novel: outline, chapters, review and lore archive all in one"
+      },
+      "fr-FR": {
+        "name": "Atelier de roman IA",
+        "description": "Partez d'une seule phrase d'inspiration — une rédaction IA écrit tout votre roman : plan, chapitres, relecture et archives de lore, le tout en un"
+      },
+      "ru-RU": {
+        "name": "Мастерская AI-романов",
+        "description": "Одна фраза идеи — и редакция AI напишет Вам целый роман: план, текст, вычитка и архив сеттинга под ключ"
+      },
+      "ja-JP": {
+        "name": "AI小説工房",
+        "description": "一言のアイデアから、AI編集部が長編小説を書きます。アウトライン、本文、校正、設定档案まで一気通貫"
+      },
+      "vi-VN": {
+        "name": "Xưởng tiểu thuyết AI",
+        "description": "Một câu ý tưởng là khởi đầu — ban biên tập AI viết cả cuốn: dàn ý, nội dung, hiệu đính và hồ sơ thiết lập một mạch"
+      },
+      "zh-TW": {
+        "id": "xiaoshuos2",
+        "name": "AI 小說工坊",
+        "description": "從一句創意開始，AI 編輯部協助完成整本小說——大綱、正文、校訂與設定檔案一次到位"
+      }
+    }
+  },
+  {
+    "id": "jubens2",
+    "name": "AI剧本工坊",
+    "description": "小说一键改编、创意直出剧本——短剧、剧集、电影、广播剧，分集大纲到台词一条龙",
+    "icon": "/llm-demo/source/juben.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/JuBen/JuBenS2.vue",
+    "sortWeight": "250",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/juben.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI剧本工坊",
+        "description": "小说一键改编、创意直出剧本——短剧、剧集、电影、广播剧，分集大纲到台词一条龙"
+      },
+      "en-US": {
+        "name": "AI Script Studio",
+        "description": "Adapt a novel in one click or create from scratch — vertical dramas, series, films and audio dramas, from episode outline to dialogue"
+      },
+      "fr-FR": {
+        "name": "Atelier de scripts IA",
+        "description": "Adaptez un roman en un clic ou créez de zéro — dramas verticaux, séries, films et radio-dramas, du synopsis par épisode aux dialogues"
+      },
+      "ru-RU": {
+        "name": "Мастерская сценариев ИИ",
+        "description": "Адаптация романа в один клик, сценарий прямо из идеи — короткие драмы, сериалы, фильмы и радиоспектакли: от плана по сериям до реплик"
+      },
+      "ja-JP": {
+        "name": "AI脚本工房",
+        "description": "小説をワンクリック脚色、アイデアから脚本へ。短劇、連続ドラマ、映画、ラジオドラマ。話ごとのアウトラインから台詞まで一気通貫"
+      },
+      "vi-VN": {
+        "name": "Xưởng kịch bản AI",
+        "description": "Chuyển thể tiểu thuyết chỉ với một cú nhấp hoặc sáng tác kịch bản từ ý tưởng — phim ngắn dọc, phim bộ, phim điện ảnh, kịch truyền thanh, trọn gói từ dàn ý từng tập đến lời thoại"
+      },
+      "zh-TW": {
+        "id": "jubens2",
+        "name": "AI 劇本工坊",
+        "description": "小說一鍵改編，或由創意直接產生劇本——短劇、影集、電影、廣播劇，從分集大綱到台詞一次完成"
+      }
+    }
+  },
+  {
+    "id": "gongwens2",
+    "name": "AI公文写作",
+    "description": "讲话稿、总结、述职、调研报告、汇报材料一条龙——机关文风、结构规范、数据不编造",
+    "icon": "/llm-demo/source/gongwen.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/GongWen/GongWenS2.vue",
+    "sortWeight": "240",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/gongwen.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI公文写作",
+        "description": "讲话稿、总结、述职、调研报告、汇报材料一条龙——机关文风、结构规范、数据不编造"
+      },
+      "en-US": {
+        "name": "AI Official Docs",
+        "description": "Speeches, work summaries, research and briefing reports in one stop — formal style, standard structure, no fabricated data"
+      },
+      "fr-FR": {
+        "name": "Rédaction officielle AI",
+        "description": "Discours, bilans, rapports d'activité, enquêtes et notes de briefing en un seul flux — style institutionnel, structure normée, données non inventées"
+      },
+      "ru-RU": {
+        "name": "AI-написание служебных документов",
+        "description": "Речи, итоги, отчёты о работе, аналитические доклады и материалы для руководства — всё в одном месте: официальный стиль, чёткая структура, данные не выдумываются"
+      },
+      "ja-JP": {
+        "name": "AI公文書作成",
+        "description": "講話稿、総括、述職、調査報告、報告資料まで一気通貫。機関文体、構成規範、データは捏造しない"
+      },
+      "vi-VN": {
+        "name": "AI viết văn bản hành chính",
+        "description": "Bài phát biểu, tổng kết công việc, báo cáo khảo sát và tài liệu báo cáo trọn gói — văn phong hành chính, cấu trúc chuẩn, không bịa số liệu"
+      },
+      "zh-TW": {
+        "id": "gongwens2",
+        "name": "AI 公文寫作",
+        "description": "演講稿、工作總結、述職報告、調查研究報告與簡報資料一次完成——符合機關文體、結構規範，不編造數據"
+      }
+    }
+  },
+  {
+    "id": "shangwus2",
+    "name": "AI商务文书",
+    "description": "投标书、商业计划书、项目申报书、可研报告——框架规范、逐条响应、事实不编造",
+    "icon": "/llm-demo/source/shangwu.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/ShangWu/ShangWuS2.vue",
+    "sortWeight": "230",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/shangwu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI商务文书",
+        "description": "投标书、商业计划书、项目申报书、可研报告——框架规范、逐条响应、事实不编造"
+      },
+      "en-US": {
+        "name": "AI Business Docs",
+        "description": "Bids, business plans, project applications, feasibility studies — standard frameworks, point-by-point compliance, no fabricated facts"
+      },
+      "fr-FR": {
+        "name": "Docs business IA",
+        "description": "Appels d'offres, business plans, dossiers de projet, études de faisabilité — cadres normés, réponse point par point, aucun fait inventé"
+      },
+      "ru-RU": {
+        "name": "AI-деловые документы",
+        "description": "Тендерные заявки, бизнес-планы, проектные заявки, технико-экономические обоснования — чёткая структура, ответ по каждому пункту, без выдуманных фактов"
+      },
+      "ja-JP": {
+        "name": "AI商務文書",
+        "description": "入札書、事業計画書、プロジェクト申請書、可行性研究報告。枠組み規範、条ごとに応答、事実は捏造しない"
+      },
+      "vi-VN": {
+        "name": "Văn bản kinh doanh AI",
+        "description": "Hồ sơ dự thầu, kế hoạch kinh doanh, hồ sơ đề xuất dự án, báo cáo nghiên cứu khả thi — khung chuẩn mực, phản hồi từng điểm, không bịa đặt sự thật"
+      },
+      "zh-TW": {
+        "id": "shangwus2",
+        "name": "AI 商務文書",
+        "description": "投標文件、商業計畫書、專案申請書與可行性研究報告——架構規範、逐項回應，不編造事實"
+      }
+    }
+  },
+  {
+    "id": "beikes2",
+    "name": "AI教师备课",
+    "description": "教案、说课稿、单元设计、试卷命题——新课标口径、贴紧教材、拿来即用",
+    "icon": "/llm-demo/source/beike.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/BeiKe/BeiKeS2.vue",
+    "sortWeight": "220",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/beike.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI教师备课",
+        "description": "教案、说课稿、单元设计、试卷命题——新课标口径、贴紧教材、拿来即用"
+      },
+      "en-US": {
+        "name": "AI Lesson Prep",
+        "description": "Lesson plans, teaching scripts, unit designs, quizzes — new-curriculum aligned, textbook-faithful, ready to use"
+      },
+      "fr-FR": {
+        "name": "Préparation de cours IA",
+        "description": "Plans de cours, scripts d'enseignement, conceptions d'unité, quiz — alignés sur le nouveau curriculum, fidèles au manuel, prêts à l'emploi"
+      },
+      "ru-RU": {
+        "name": "AI-подготовка учителя",
+        "description": "Планы уроков, сценарии объяснения, проекты модулей, составление контрольных — по новым стандартам, точно по учебнику, готово к использованию"
+      },
+      "ja-JP": {
+        "name": "AI教師授業準備",
+        "description": "教案、説課稿、単元設計、試験命題。新課程標準口径、教材に密着、すぐ使える"
+      },
+      "vi-VN": {
+        "name": "AI soạn giáo án",
+        "description": "Giáo án, kịch bản giảng dạy, thiết kế bài học theo đơn vị, đề kiểm tra — bám chuẩn chương trình mới, sát sách giáo khoa, dùng được ngay"
+      },
+      "zh-TW": {
+        "id": "beikes2",
+        "name": "AI 教師備課",
+        "description": "教案、教學說明稿、單元設計與試題命製——依新課程標準、緊扣教材，可直接使用"
+      }
+    }
+  },
+  {
+    "id": "zhiyuancanmous2",
+    "name": "AI志愿参谋",
+    "description": "高考志愿咨询——规则讲明白、定位想清楚、风险说在前，数据有出处、绝不打包票",
+    "icon": "/llm-demo/source/zhiyuancanmou.svg",
+    "tags": ["document"],
+    "componentPath": "../AgentS2/WenBenS2/ZhiYuanCanMou/ZhiYuanCanMouS2.vue",
+    "sortWeight": "215",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/zhiyuancanmou.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI志愿参谋",
+        "description": "高考志愿咨询——规则讲明白、定位想清楚、风险说在前，数据有出处、绝不打包票"
+      },
+      "en-US": {
+        "name": "AI Admissions Strategist",
+        "description": "College application consulting — rules explained, positioning clarified, risks upfront; every number sourced, no admission promises"
+      },
+      "fr-FR": {
+        "name": "Stratège AI d'admission",
+        "description": "Conseil d'orientation post-bac — règles clarifiées, positionnement défini, risques d'abord ; chaque chiffre sourcé, aucune garantie d'admission"
+      },
+      "ru-RU": {
+        "name": "AI-советник по поступлению",
+        "description": "Консультация по выбору вузов на гаокао: правила объяснены, позиция продумана, риски — заранее; у данных есть источник, никаких гарантий поступления"
+      },
+      "ja-JP": {
+        "name": "AI志願参謀",
+        "description": "大学入試の志望校相談。ルールをはっきり、位置づけを考え抜き、リスクを先に言う。データに出所、絶対に請け負わない"
+      },
+      "vi-VN": {
+        "name": "AI tư vấn nguyện vọng tuyển sinh",
+        "description": "Tư vấn nguyện vọng thi đại học — giải thích rõ quy chế, xác định rõ vị trí, nói trước rủi ro; mọi số liệu đều có nguồn, tuyệt không cam kết đỗ"
+      },
+      "zh-TW": {
+        "id": "zhiyuancanmous2",
+        "name": "AI 志願參謀",
+        "description": "中國高考志願諮詢——說明規則、釐清定位、預先揭示風險，數據附來源，絕不保證錄取"
+      }
+    }
+  },
+  {
+    "id": "dianshangs2",
+    "name": "电商生图 S2",
+    "description": "AI 团队协作出图：上传商品图说清需求，自动完成分析、策划与批量生图",
+    "icon": "/llm-demo/source/dianshangs2.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/DianShang/DianShangS2.vue",
+    "sortWeight": "200",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/dianshangs2.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "电商生图 S2",
+        "description": "AI 团队协作出图：上传商品图说清需求，自动完成分析、策划与批量生图"
+      },
+      "en-US": {
+        "name": "E-commerce Images S2",
+        "description": "An AI team that works together: upload product photos, describe your needs, and get analysis, planning and batch image generation"
+      },
+      "fr-FR": {
+        "name": "Images e-commerce S2",
+        "description": "Une équipe IA collaborative : téléchargez des photos produit, décrivez vos besoins, et obtenez analyse, planification et génération d'images par lot"
+      },
+      "ru-RU": {
+        "name": "Изображения для e-commerce S2",
+        "description": "ИИ-команда создаёт изображения вместе: загрузите фото товара и опишите задачу — анализ, план и пакетная генерация выполнятся автоматически"
+      },
+      "ja-JP": {
+        "name": "EC商品画像 S2",
+        "description": "AIチームが一緒に作画：商品写真を上げて要望を伝えれば、分析・企画・一括生成まで自動で進みます"
+      },
+      "vi-VN": {
+        "name": "Ảnh thương mại điện tử S2",
+        "description": "Một đội AI cộng tác: tải ảnh sản phẩm lên, mô tả nhu cầu của bạn, rồi nhận phân tích, lập kế hoạch và tạo ảnh hàng loạt"
+      },
+      "zh-TW": {
+        "id": "dianshangs2",
+        "name": "電商生圖 S2",
+        "description": "AI 團隊協作製圖：上傳商品圖並說明需求，自動完成分析、企劃與批次生圖"
+      }
+    }
+  },
+  {
+    "id": "gushizhuanshipin",
+    "name": "故事转视频",
+    "description": "长文本一键生成带分镜、角色、配音的叙事视频，小说推文与 AI 短剧的主战场",
+    "icon": "/llm-demo/source/gushizhuanshipin.svg",
+    "tags": ["video"],
+    "componentPath": "gushizhuanshipin/GuShiZhuanShiPin.vue",
+    "sortWeight": "206",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/gushizhuanshipin.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "故事转视频",
+        "description": "长文本一键生成带分镜、角色、配音的叙事视频，小说推文与 AI 短剧的主战场"
+      },
+      "en-US": {
+        "name": "Story to Video",
+        "description": "Turn long text into narrated videos with storyboards, characters and voiceover, built for novel recaps and AI short dramas"
+      },
+      "fr-FR": {
+        "name": "Histoire en vidéo",
+        "description": "Transformez un long texte en vidéo narrée, avec storyboard, personnages et voix off : idéal pour les résumés de romans et les mini-séries IA"
+      },
+      "ru-RU": {
+        "name": "История в видео",
+        "description": "Превращайте длинные тексты в видео с раскадровкой, персонажами и озвучкой — идеально для пересказов романов и коротких ИИ-сериалов"
+      },
+      "ja-JP": {
+        "name": "ストーリー動画化",
+        "description": "長文から絵コンテ・キャラクター・ナレーション付きのストーリー動画をワンクリック生成。小説紹介動画や AI ショートドラマに最適"
+      },
+      "vi-VN": {
+        "name": "Truyện thành video",
+        "description": "Biến văn bản dài thành video kể chuyện có phân cảnh, nhân vật và lồng tiếng chỉ với một cú nhấp, lựa chọn hàng đầu cho video tóm tắt tiểu thuyết và phim ngắn AI"
+      },
+      "zh-TW": {
+        "id": "gushizhuanshipin",
+        "name": "故事轉影片",
+        "description": "將長篇文字一鍵轉為含分鏡、角色與配音的敘事影片，適合小說推廣與 AI 短劇"
+      }
+    }
+  },
+  {
+    "id": "yinyuemv",
+    "name": "音乐MV",
+    "description": "一首歌加歌词，AI 读懂主题与意象，自动分镜、出画面、剪成整支 MV",
+    "icon": "/llm-demo/source/yinyuemv.svg",
+    "tags": ["video"],
+    "componentPath": "yinyuemv/YinYueMV.vue",
+    "sortWeight": "205.8",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/yinyuemv.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "音乐MV",
+        "description": "一首歌加歌词，AI 读懂主题与意象，自动分镜、出画面、剪成整支 MV"
+      },
+      "en-US": {
+        "name": "Music Video",
+        "description": "Give it a song and its lyrics. AI reads the theme and imagery, storyboards it, generates the shots and cuts a full music video"
+      },
+      "fr-FR": {
+        "name": "Music Video",
+        "description": "Give it a song and its lyrics. AI reads the theme and imagery, storyboards it, generates the shots and cuts a full music video"
+      },
+      "ru-RU": {
+        "name": "Music Video",
+        "description": "Give it a song and its lyrics. AI reads the theme and imagery, storyboards it, generates the shots and cuts a full music video"
+      },
+      "ja-JP": {
+        "name": "Music Video",
+        "description": "Give it a song and its lyrics. AI reads the theme and imagery, storyboards it, generates the shots and cuts a full music video"
+      },
+      "vi-VN": {
+        "name": "Music Video",
+        "description": "Give it a song and its lyrics. AI reads the theme and imagery, storyboards it, generates the shots and cuts a full music video"
+      },
+      "zh-TW": {
+        "id": "yinyuemv",
+        "name": "音樂 MV",
+        "description": "提供歌曲與歌詞，AI 理解主題和意象，自動規劃分鏡、產生畫面，剪輯成完整 MV"
+      }
+    }
+  },
+  {
+    "id": "baokuanfuke",
+    "name": "爆款复刻",
+    "description": "上传一条爆款视频，自动切镜，一键换成你的人物和商品，照原节奏重新生成整条视频",
+    "icon": "/llm-demo/source/baokuanfuke.svg",
+    "tags": ["video"],
+    "componentPath": "baokuanfuke/BaoKuanFuKe.vue",
+    "sortWeight": "206.2",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/baokuanfuke.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "爆款复刻",
+        "description": "上传一条爆款视频，自动切镜，一键换成你的人物和商品，照原节奏重新生成整条视频"
+      },
+      "en-US": {
+        "name": "Viral Remake",
+        "description": "Upload a viral video. It is split into shots automatically, your people and products are swapped in, and the whole video is regenerated at the original pace"
+      },
+      "fr-FR": {
+        "name": "Viral Remake",
+        "description": "Upload a viral video. It is split into shots automatically, your people and products are swapped in, and the whole video is regenerated at the original pace"
+      },
+      "ru-RU": {
+        "name": "Viral Remake",
+        "description": "Upload a viral video. It is split into shots automatically, your people and products are swapped in, and the whole video is regenerated at the original pace"
+      },
+      "ja-JP": {
+        "name": "Viral Remake",
+        "description": "Upload a viral video. It is split into shots automatically, your people and products are swapped in, and the whole video is regenerated at the original pace"
+      },
+      "vi-VN": {
+        "name": "Viral Remake",
+        "description": "Upload a viral video. It is split into shots automatically, your people and products are swapped in, and the whole video is regenerated at the original pace"
+      },
+      "zh-TW": {
+        "id": "baokuanfuke",
+        "name": "熱門影片重製",
+        "description": "上傳一支熱門影片，自動拆分鏡頭，一鍵換成你的人物與商品，依原節奏重新產生整支影片"
+      }
+    }
+  },
+  {
+    "id": "shuziren",
+    "name": "数字人",
+    "description": "建一次专属形象和声音，反复制作口播、带货与创意视频",
+    "icon": "/llm-demo/source/shuziren.svg",
+    "tags": ["video"],
+    "componentPath": "shuziren/ShuZiRen.vue",
+    "sortWeight": "205.5",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/shuziren.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "数字人",
+        "description": "建一次专属形象和声音，反复制作口播、带货与创意视频"
+      },
+      "en-US": {
+        "name": "Digital Human",
+        "description": "Set up your own look and voice once, then make talking-head, product and creative videos again and again"
+      },
+      "fr-FR": {
+        "name": "Humain numérique",
+        "description": "Créez une fois votre apparence et votre voix, puis réalisez à volonté des vidéos face caméra, de vente et créatives"
+      },
+      "ru-RU": {
+        "name": "Цифровой человек",
+        "description": "Создайте свой образ и голос один раз и снова и снова делайте разговорные, продающие и креативные видео"
+      },
+      "ja-JP": {
+        "name": "デジタルヒューマン",
+        "description": "専用のルックと声を一度作れば、トーク動画・商品紹介・クリエイティブ動画を何度でも制作できます"
+      },
+      "vi-VN": {
+        "name": "Người số",
+        "description": "Tạo hình tượng và giọng nói riêng một lần, dùng lại nhiều lần để làm video thuyết minh, bán hàng và sáng tạo"
+      },
+      "zh-TW": {
+        "id": "shuziren",
+        "name": "數位人",
+        "description": "建立一次專屬形象與聲音，即可反覆製作口播、商品推廣與創意影片"
+      }
+    }
+  },
+  {
+    "id": "dianshangshipins2",
+    "name": "电商生视频 S2",
+    "description": "AI 团队协作出片：上传商品图选横竖屏，自动完成分析、分镜、参考图与批量出片",
+    "icon": "/llm-demo/source/dianshang.svg",
+    "tags": ["video"],
+    "componentPath": "../AgentS2/ShiPinS2/DianShang/DianShangS2.vue",
+    "sortWeight": "205",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/dianshang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "电商生视频 S2",
+        "description": "AI 团队协作出片：上传商品图选横竖屏，自动完成分析、分镜、参考图与批量出片"
+      },
+      "en-US": {
+        "name": "E-commerce Video S2",
+        "description": "AI team teamwork: upload product images, pick an orientation, and get analysis, storyboards, references and batch-rendered videos"
+      },
+      "fr-FR": {
+        "name": "Vidéo e-commerce S2",
+        "description": "Équipe IA collaborative : importez des images produit, choisissez l’orientation, et obtenez analyse, storyboards, références et vidéos en lot"
+      },
+      "ru-RU": {
+        "name": "Видео для e-commerce S2",
+        "description": "Команда AI создаёт видео вместе: загрузите фото товара и выберите горизонтальную или вертикальную ориентацию, анализ, раскадровка, референсы и пакетный вывод выполняются автоматически"
+      },
+      "ja-JP": {
+        "name": "EC動画生成 S2",
+        "description": "AI チームが協業して書き出します。商品画像を上げて縦横を選び、分析・絵コンテ・参考画像・一括書き出しまで自動完了"
+      },
+      "vi-VN": {
+        "name": "Video thương mại điện tử S2",
+        "description": "Đội AI phối hợp: tải ảnh sản phẩm, chọn hướng màn hình, nhận phân tích, storyboard, tham chiếu và video render hàng loạt"
+      },
+      "zh-TW": {
+        "id": "dianshangshipins2",
+        "name": "電商影片生成 S2",
+        "description": "AI 團隊協作製片：上傳商品圖並選擇橫式或直式，自動完成分析、分鏡、參考圖與批次製片"
+      }
+    }
+  },
+  {
+    "id": "shiyijians2",
+    "name": "AI试衣间",
+    "description": "上传服装照片，AI 模特团队为你产出整套上身试衣效果图",
+    "icon": "/llm-demo/source/shiyijian.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/ShiYiJian/ShiYiJianS2.vue",
+    "sortWeight": "120",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/shiyijian.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI试衣间",
+        "description": "上传服装照片，AI 模特团队为你产出整套上身试衣效果图"
+      },
+      "en-US": {
+        "name": "AI Fitting Room",
+        "description": "Upload garment photos and let an AI model team deliver a full set of on-body try-on shots"
+      },
+      "fr-FR": {
+        "name": "Cabine d'essayage IA",
+        "description": "Importez des photos de vêtements et laissez une équipe de mannequins IA livrer un jeu complet de shots d'essayage"
+      },
+      "ru-RU": {
+        "name": "AI-примерочная",
+        "description": "Загрузите фото одежды — команда AI-моделей подготовит для Вас полный комплект кадров примерки на фигуре"
+      },
+      "ja-JP": {
+        "name": "AI試着室",
+        "description": "衣服の写真を上げれば、AIモデルチームが着用試着の完成画像一式を出します"
+      },
+      "vi-VN": {
+        "name": "Phòng thử đồ AI",
+        "description": "Tải ảnh trang phục lên, đội người mẫu AI sẽ tạo cho bạn trọn bộ ảnh hiệu ứng mặc thử"
+      },
+      "zh-TW": {
+        "id": "shiyijians2",
+        "name": "AI 試衣間",
+        "description": "上傳服裝照片，AI 模特兒團隊為你製作整套穿搭試衣效果圖"
+      }
+    }
+  },
+  {
+    "id": "haibaos2",
+    "name": "AI海报工厂",
+    "description": "一句话描述活动，AI 广告团队产出全渠道营销海报套图",
+    "icon": "/llm-demo/source/haibao.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/HaiBao/HaiBaoS2.vue",
+    "sortWeight": "183",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/haibao.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI海报工厂",
+        "description": "一句话描述活动，AI 广告团队产出全渠道营销海报套图"
+      },
+      "en-US": {
+        "name": "AI Poster Factory",
+        "description": "Describe your campaign in one sentence and an AI ad team delivers a full multi-channel poster set"
+      },
+      "fr-FR": {
+        "name": "Usine d'affiches IA",
+        "description": "Décrivez votre campagne en une phrase, l'équipe pub IA livre un set d'affiches marketing multi-canaux"
+      },
+      "ru-RU": {
+        "name": "Фабрика постеров ИИ",
+        "description": "Опишите акцию одним предложением — рекламная команда ИИ выдаст набор маркетинговых постеров для всех каналов"
+      },
+      "ja-JP": {
+        "name": "AIポスター工房",
+        "description": "キャンペーンを一言で伝えれば、AI広告チームが全チャネルの販促ポスターセットを出します"
+      },
+      "vi-VN": {
+        "name": "Xưởng poster AI",
+        "description": "Một câu mô tả sự kiện, đội quảng cáo AI tạo trọn bộ poster marketing cho mọi kênh"
+      },
+      "zh-TW": {
+        "id": "haibaos2",
+        "name": "AI 海報工廠",
+        "description": "用一句話描述活動，AI 廣告團隊製作適用各通路的行銷海報套圖"
+      }
+    }
+  },
+  {
+    "id": "wannengs2",
+    "name": "通用生图S2",
+    "description": "各种创意图都能做，找不到对口分类就用它；传图或描述需求均可，AI 团队为你完成全套方案与生图",
+    "icon": "/llm-demo/source/wanneng.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/WanNeng/WanNengS2.vue",
+    "sortWeight": "187",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/wanneng.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "通用生图S2",
+        "description": "各种创意图都能做，找不到对口分类就用它；传图或描述需求均可，AI 团队为你完成全套方案与生图"
+      },
+      "en-US": {
+        "name": "Universal Studio S2",
+        "description": "Creates all kinds of creative imagery — use it when no specific category fits; upload images or describe your needs, and the AI team delivers the full plan and generates the images"
+      },
+      "fr-FR": {
+        "name": "Studio universel S2",
+        "description": "Crée toutes sortes d'images créatives ; utilisez-le pour toute demande générale, avec ou sans images de référence — l'équipe IA réalise plans complets et génération"
+      },
+      "ru-RU": {
+        "name": "Универсальная генерация S2",
+        "description": "Делает любые креативные изображения; если подходящей категории нет — используйте его. Можно загрузить изображение или описать задачу: AI-команда подготовит для Вас полный план и сгенерирует изображения"
+      },
+      "ja-JP": {
+        "name": "汎用画像生成 S2",
+        "description": "いろいろなクリエイティブ画像が作れます。合う分類がなければこれを使ってください。画像を上げても要望を書いても、AIチームがプラン一式と作画まで進めます"
+      },
+      "vi-VN": {
+        "name": "Phòng thu chung S2",
+        "description": "Tạo mọi loại hình ảnh sáng tạo — dùng khi không có danh mục phù hợp; tải ảnh lên hoặc mô tả nhu cầu, đội AI sẽ hoàn thành trọn bộ phương án và tạo ảnh cho bạn"
+      },
+      "zh-TW": {
+        "id": "wannengs2",
+        "name": "通用生圖 S2",
+        "description": "各種創意圖片都能製作，找不到合適分類時就用它；可上傳圖片或描述需求，由 AI 團隊完成整套企劃與生圖"
+      }
+    }
+  },
+  {
+    "id": "xiezhens2",
+    "name": "AI写真馆",
+    "description": "传几张人物照片（单人、双人、全家福都支持），AI 摄影团队产出真实质感的写真、职业照、证件照",
+    "icon": "/llm-demo/source/xiezhen.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/XieZhen/XieZhenS2.vue",
+    "sortWeight": "185",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/xiezhen.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI写真馆",
+        "description": "传几张人物照片（单人、双人、全家福都支持），AI 摄影团队产出真实质感的写真、职业照、证件照"
+      },
+      "en-US": {
+        "name": "AI Portrait Studio",
+        "description": "Upload a few photos (solo, couple or family shots all supported) and an AI photo team delivers lifelike portraits, headshots and ID photos"
+      },
+      "fr-FR": {
+        "name": "Studio photo IA",
+        "description": "Téléversez quelques photos (solo, couple ou famille : tous pris en charge), et une équipe de photographes IA produit des portraits, photos pro et photos d'identité au réalisme saisissant"
+      },
+      "ru-RU": {
+        "name": "AI-студия портретов",
+        "description": "Загрузите несколько фото людей (поддерживаются одиночные, парные и семейные снимки) — AI-команда фотографов создаст реалистичные портреты, деловые фото и фото на документы"
+      },
+      "ja-JP": {
+        "name": "AIフォトスタジオ",
+        "description": "人物写真を数枚上げれば（1人、2人、家族写真も可）、AI撮影チームがリアルな質感のポートレート、ビジネス写真、証明写真を出します"
+      },
+      "vi-VN": {
+        "name": "Studio chân dung AI",
+        "description": "Tải vài ảnh chân dung lên (hỗ trợ một người, hai người, ảnh gia đình), đội nhiếp ảnh AI tạo ảnh chân dung nghệ thuật, ảnh hồ sơ chuyên nghiệp, ảnh thẻ chân thực"
+      },
+      "zh-TW": {
+        "id": "xiezhens2",
+        "name": "AI 寫真館",
+        "description": "上傳幾張人物照片，支援單人、雙人與全家福，由 AI 攝影團隊製作質感自然的寫真、專業形象照與證件照"
+      }
+    }
+  },
+  {
+    "id": "xiaohongshus2",
+    "name": "小红书爆款笔记",
+    "description": "传几张图说下需求，AI 内容团队产出图组+文案的完整小红书笔记，天天可更",
+    "icon": "/llm-demo/source/xiaohongshu.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/XiaoHongShu/XiaoHongShuS2.vue",
+    "sortWeight": "190",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/xiaohongshu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "小红书爆款笔记",
+        "description": "传几张图说下需求，AI 内容团队产出图组+文案的完整小红书笔记，天天可更"
+      },
+      "en-US": {
+        "name": "Xiaohongshu Hit Notes",
+        "description": "Upload a few images, describe your idea, and an AI content team delivers a complete Xiaohongshu note — images plus copy, a new one every day"
+      },
+      "fr-FR": {
+        "name": "Notes à succès Xiaohongshu",
+        "description": "Uploadez quelques images, décrivez votre besoin : une équipe AI de contenu livre une note Xiaohongshu complète — images + texte, une nouvelle chaque jour"
+      },
+      "ru-RU": {
+        "name": "Хитовые заметки Xiaohongshu",
+        "description": "Загрузите несколько фото и опишите задачу — AI-команда контента выдаст полную заметку Xiaohongshu с набором изображений и текстом, можно публиковать каждый день"
+      },
+      "ja-JP": {
+        "name": "小紅書ヒットノート",
+        "description": "画像を数枚上げて要望を伝えれば、AIコンテンツチームが図組＋コピーの完成ノートを出します。毎日更新できます"
+      },
+      "vi-VN": {
+        "name": "Bài đăng Xiaohongshu viral",
+        "description": "Tải vài ảnh lên, nói nhu cầu, đội nội dung AI tạo bài đăng Xiaohongshu hoàn chỉnh gồm bộ ảnh + nội dung, ngày nào cũng có bài mới"
+      },
+      "zh-TW": {
+        "id": "xiaohongshus2",
+        "name": "小紅書熱門筆記",
+        "description": "上傳幾張圖片並說明需求，AI 內容團隊製作含組圖與文案的完整小紅書筆記，支援每日更新"
+      }
+    }
+  },
+  {
+    "id": "gongzhonghaos2",
+    "name": "公众号爆款图文",
+    "description": "一句话选题，AI 内容团队产出封面+配图+长文排版的完整公众号图文，一键复制进后台发布",
+    "icon": "/llm-demo/source/gongzhonghao.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/GongZhongHao/GongZhongHaoS2.vue",
+    "sortWeight": "188",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/gongzhonghao.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "公众号爆款图文",
+        "description": "一句话选题，AI 内容团队产出封面+配图+长文排版的完整公众号图文，一键复制进后台发布"
+      },
+      "en-US": {
+        "name": "WeChat Article Studio",
+        "description": "One sentence of topic, and an AI content team delivers a complete WeChat Official Account article — cover, section images and a formatted long-form body you can paste straight into the editor"
+      },
+      "fr-FR": {
+        "name": "Studio articles WeChat",
+        "description": "Une phrase de sujet, et une équipe de contenu IA livre un article WeChat Official Account complet — couverture, images de section et corps long formaté, à coller directement dans l'éditeur"
+      },
+      "ru-RU": {
+        "name": "Хиты-статьи для официального аккаунта WeChat",
+        "description": "Одна фраза задаёт тему, команда AI по контенту выдаёт полную статью для официального аккаунта WeChat с обложкой, иллюстрациями и вёрсткой длинного текста, одним нажатием копируете в панель и публикуете."
+      },
+      "ja-JP": {
+        "name": "WeChat公式アカウントのヒット図文",
+        "description": "一言で企画すれば、AIコンテンツチームがカバー＋挿絵＋長文組版の完成記事を出します。ワンクリックで管理画面にコピーして投稿できます"
+      },
+      "vi-VN": {
+        "name": "Bài viết hot cho tài khoản chính thức WeChat",
+        "description": "Một câu nêu chủ đề, đội nội dung AI tạo bài viết Tài khoản công chúng hoàn chỉnh gồm ảnh bìa + ảnh minh họa + bài dài đã dàn trang, sao chép vào trang quản lý để đăng chỉ với một cú nhấp"
+      },
+      "zh-TW": {
+        "id": "gongzhonghaos2",
+        "name": "公眾號熱門圖文",
+        "description": "用一句話提供主題，AI 內容團隊製作含封面、配圖與長文排版的完整公眾號圖文，可一鍵複製到後台發布"
+      }
+    }
+  },
+  {
+    "id": "canyins2",
+    "name": "AI餐饮视觉",
+    "description": "传几张菜品或门店照，AI 餐饮拍摄团队产出整套菜品图与门店视觉",
+    "icon": "/llm-demo/source/canyin.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/CanYin/CanYinS2.vue",
+    "sortWeight": "110",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/canyin.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI餐饮视觉",
+        "description": "传几张菜品或门店照，AI 餐饮拍摄团队产出整套菜品图与门店视觉"
+      },
+      "en-US": {
+        "name": "AI Restaurant Visuals",
+        "description": "Upload a few dish or storefront photos and an AI food photography team delivers a full set of dish shots and venue visuals"
+      },
+      "fr-FR": {
+        "name": "Visuels IA restauration",
+        "description": "Uploadez quelques photos de plats ou de devanture ; l'équipe photo culinaire IA livre une série complète de clichés de plats et de visuels du lieu"
+      },
+      "ru-RU": {
+        "name": "AI-визуал для общепита",
+        "description": "Загрузите несколько фото блюд или заведения — команда AI-съёмки для общепита выдаст полный комплект снимков блюд и визуала заведения"
+      },
+      "ja-JP": {
+        "name": "AI飲食ビジュアル",
+        "description": "料理や店舗の写真を数枚上げれば、AI飲食撮影チームが料理写真と店舗ビジュアル一式を出します"
+      },
+      "vi-VN": {
+        "name": "Studio ẩm thực AI",
+        "description": "Tải vài ảnh món ăn hoặc cửa hàng lên, đội chụp ảnh ẩm thực AI tạo trọn bộ ảnh món ăn và hình ảnh cửa hàng"
+      },
+      "zh-TW": {
+        "id": "canyins2",
+        "name": "AI 餐飲視覺",
+        "description": "上傳幾張餐點或店面照片，由 AI 餐飲攝影團隊製作整套餐點圖片與店面視覺素材"
+      }
+    }
+  },
+  {
+    "id": "jiazhuangs2",
+    "name": "AI家装设计",
+    "description": "传几张房屋照片（毛坯、老房、精装都支持），AI 设计团队按你家原本的墙体窗户出成套装修效果图",
+    "icon": "/llm-demo/source/jiazhuang.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/JiaZhuang/JiaZhuangS2.vue",
+    "sortWeight": "140",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/jiazhuang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI家装设计",
+        "description": "传几张房屋照片（毛坯、老房、精装都支持），AI 设计团队按你家原本的墙体窗户出成套装修效果图"
+      },
+      "en-US": {
+        "name": "AI Interior Design",
+        "description": "Upload photos of your home (bare shell, old apartment, or move-in ready). An AI design team delivers a full set of renderings built on your actual walls and windows"
+      },
+      "fr-FR": {
+        "name": "Design d'intérieur IA",
+        "description": "Téléversez quelques photos de votre logement (brut, ancien ou rénové : tous pris en charge), et une équipe de design IA produit une série de rendus d'aménagement fidèles à vos murs et fenêtres d'origine"
+      },
+      "ru-RU": {
+        "name": "AI-дизайн интерьера",
+        "description": "Загрузите несколько фото жилья (поддерживаются черновая отделка, старое жильё и готовый ремонт) — AI-команда дизайнеров выдаст набор визуализаций ремонта по Вашим реальным стенам и окнам"
+      },
+      "ja-JP": {
+        "name": "AIインテリアデザイン",
+        "description": "住宅写真を数枚上げれば（スケルトン、古家、完成済みいずれも可）、AIデザインチームが家の壁と窓のまま、リフォーム効果図一式を出します"
+      },
+      "vi-VN": {
+        "name": "Thiết kế nội thất AI",
+        "description": "Tải ảnh nhà của bạn (nhà thô, căn hộ cũ hoặc đã sẵn sàng dọn vào). Đội thiết kế AI sẽ cung cấp bộ phối cảnh đầy đủ dựa trên tường và cửa sổ thực tế của bạn"
+      },
+      "zh-TW": {
+        "id": "jiazhuangs2",
+        "name": "AI 居家裝潢設計",
+        "description": "上傳幾張房屋照片，支援毛胚屋、老屋與已裝潢房屋，由 AI 設計團隊依原有牆體與窗戶製作整套裝潢模擬圖"
+      }
+    }
+  },
+  {
+    "id": "pinpais2",
+    "name": "AI品牌VI工厂",
+    "description": "从一个品牌名开始，先定 LOGO，再裂变出名片、包装、门头整套 VI 应用",
+    "icon": "/llm-demo/source/pinpai.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/PinPai/PinPaiS2.vue",
+    "sortWeight": "184",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/pinpai.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI品牌VI工厂",
+        "description": "从一个品牌名开始，先定 LOGO，再裂变出名片、包装、门头整套 VI 应用"
+      },
+      "en-US": {
+        "name": "AI Brand & VI Studio",
+        "description": "Start from a brand name: lock in a logo first, then roll it out across cards, packaging, signage and more"
+      },
+      "fr-FR": {
+        "name": "Usine VI de marque AI",
+        "description": "À partir d'un nom de marque : fixez d'abord le LOGO, puis déclinez-le sur cartes de visite, packaging, enseignes et toute la gamme VI"
+      },
+      "ru-RU": {
+        "name": "AI-фабрика бренда и VI",
+        "description": "Начните с названия бренда: сначала утвердите LOGO, затем разверните визитки, упаковку, вывеску и весь набор применений VI"
+      },
+      "ja-JP": {
+        "name": "AIブランドVI工房",
+        "description": "ブランド名から始め、先にLOGOを決め、名刺、パッケージ、看板までVI一式に展開します"
+      },
+      "vi-VN": {
+        "name": "Studio thương hiệu & VI AI",
+        "description": "Bắt đầu từ tên thương hiệu: chốt logo trước, rồi mở rộng sang danh thiếp, bao bì, biển hiệu và trọn bộ ứng dụng VI"
+      },
+      "zh-TW": {
+        "id": "pinpais2",
+        "name": "AI 品牌 VI 工廠",
+        "description": "從品牌名稱開始，先確定 LOGO，再延伸製作名片、包裝與店面招牌等整套視覺識別應用"
+      }
+    }
+  },
+  {
+    "id": "baozhuangs2",
+    "name": "AI包装设计",
+    "description": "说清产品，AI 包装团队产出整套包装提案与产品效果图",
+    "icon": "/llm-demo/source/baozhuang.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/BaoZhuang/BaoZhuangS2.vue",
+    "sortWeight": "170",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/baozhuang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI包装设计",
+        "description": "说清产品，AI 包装团队产出整套包装提案与产品效果图"
+      },
+      "en-US": {
+        "name": "AI Packaging Design",
+        "description": "Describe your product and the AI packaging team delivers a full design proposal plus product renders"
+      },
+      "fr-FR": {
+        "name": "Design d'emballage IA",
+        "description": "Décrivez votre produit : l'équipe d'emballage IA livre une proposition complète et des rendus produit"
+      },
+      "ru-RU": {
+        "name": "AI-дизайн упаковки",
+        "description": "Опишите продукт — AI-команда по упаковке подготовит полный комплект предложений и визуализации продукта"
+      },
+      "ja-JP": {
+        "name": "AIパッケージデザイン",
+        "description": "製品を伝えれば、AIパッケージチームがパッケージ提案と製品効果図一式を出します"
+      },
+      "vi-VN": {
+        "name": "Thiết kế bao bì AI",
+        "description": "Mô tả sản phẩm, đội ngũ thiết kế bao bì AI sẽ đưa ra trọn bộ đề xuất bao bì cùng ảnh phối cảnh sản phẩm"
+      },
+      "zh-TW": {
+        "id": "baozhuangs2",
+        "name": "AI 包裝設計",
+        "description": "說明產品需求，AI 包裝團隊製作整套包裝提案與產品模擬圖"
+      }
+    }
+  },
+  {
+    "id": "huibens2",
+    "name": "AI绘本工坊",
+    "description": "说个故事想法，AI童书团队做出一本主角不走样、能直接念给孩子听的绘本",
+    "icon": "/llm-demo/source/huiben.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/HuiBen/HuiBenS2.vue",
+    "sortWeight": "180",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/huiben.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI绘本工坊",
+        "description": "说个故事想法，AI童书团队做出一本主角不走样、能直接念给孩子听的绘本"
+      },
+      "en-US": {
+        "name": "AI Picture Book Studio",
+        "description": "Share a story idea and an AI children's-book team makes a real picture book — same hero on every page, ready to read aloud"
+      },
+      "fr-FR": {
+        "name": "Atelier de livre illustré IA",
+        "description": "Donnez une idée d’histoire et une équipe IA jeunesse réalise un vrai livre illustré — même héros à chaque page, prêt à lire à voix haute"
+      },
+      "ru-RU": {
+        "name": "Студия книжек-картинок AI",
+        "description": "Расскажите идею истории — команда детских книг AI сделает книжку-картинку, где герой не меняется и которую можно сразу читать ребёнку вслух"
+      },
+      "ja-JP": {
+        "name": "AI絵本工房",
+        "description": "物語のアイデアを伝えれば、AI児童書チームが主人公の見た目がブレず、子どもにそのまま読んであげられる絵本を作ります"
+      },
+      "vi-VN": {
+        "name": "Xưởng sách tranh AI",
+        "description": "Nói một ý tưởng câu chuyện, đội sách thiếu nhi AI làm ra một cuốn sách tranh có nhân vật chính không bị biến dạng, đọc ngay cho bé nghe được"
+      },
+      "zh-TW": {
+        "id": "huibens2",
+        "name": "AI 繪本工坊",
+        "description": "提供故事構想，AI 童書團隊製作角色形象一致、能直接讀給孩子聽的繪本"
+      }
+    }
+  },
+  {
+    "id": "chongwus2",
+    "name": "AI萌宠工作室",
+    "description": "上传自家猫狗照片，AI宠物摄影团队为你产出整套不走样的萌宠写真与创意场景图",
+    "icon": "/llm-demo/source/chongwu.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/ChongWu/ChongWuS2.vue",
+    "sortWeight": "130",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/chongwu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI萌宠工作室",
+        "description": "上传自家猫狗照片，AI宠物摄影团队为你产出整套不走样的萌宠写真与创意场景图"
+      },
+      "en-US": {
+        "name": "AI Pet Studio",
+        "description": "Upload photos of your pets, AI pet photography team creates a full set of pet portraits and creative scene photos that stay faithful"
+      },
+      "fr-FR": {
+        "name": "Studio AI Animaux",
+        "description": "Uploadez les photos de vos chats ou chiens : l'équipe photo AI produit une série complète de portraits et scènes créatives fidèles à votre animal"
+      },
+      "ru-RU": {
+        "name": "AI-студия милых питомцев",
+        "description": "Загрузите фото своих кошек и собак — команда AI-фотографов питомцев подготовит для Вас полный набор портретов и креативных сцен без искажения облика"
+      },
+      "ja-JP": {
+        "name": "AIペットスタジオ",
+        "description": "うちの猫や犬の写真を上げれば、AIペット撮影チームがブレない萌えポートレートとクリエイティブシーン図一式を出します"
+      },
+      "vi-VN": {
+        "name": "Studio thú cưng AI",
+        "description": "Tải lên hình thú cưng của bạn, đội nhiếp ảnh thú nuôi của AI tạo ra một tập hợp đầy đủ chân dung thú nuôi và hình ảnh sáng tạo mà vẫn trung thành"
+      },
+      "zh-TW": {
+        "id": "chongwus2",
+        "name": "AI 萌寵工作室",
+        "description": "上傳自家貓狗的照片，AI 寵物攝影團隊為你製作整套保留寵物特徵的寫真與創意情境圖"
+      }
+    }
+  },
+  {
+    "id": "hunshas2",
+    "name": "AI婚纱全家桶",
+    "description": "传新人照片拍影楼级婚纱大片，没照片也能生成 AI 模特样片；迎宾牌、请柬、婚礼海报等物料按需成套出",
+    "icon": "/llm-demo/source/hunsha.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/HunSha/HunShaS2.vue",
+    "sortWeight": "160",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/hunsha.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI婚纱全家桶",
+        "description": "传新人照片拍影楼级婚纱大片，没照片也能生成 AI 模特样片；迎宾牌、请柬、婚礼海报等物料按需成套出"
+      },
+      "en-US": {
+        "name": "AI Wedding Studio",
+        "description": "Upload couple photos for studio-grade wedding portraits, or generate AI models without photos; welcome signs, invitations and wedding posters delivered as a set on demand"
+      },
+      "fr-FR": {
+        "name": "Studio AI Mariage",
+        "description": "Uploadez les photos des mariés pour des portraits studio, ou générez des mannequins AI sans photos ; panneaux d'accueil, invitations et affiches de mariage livrés en série à la demande"
+      },
+      "ru-RU": {
+        "name": "AI-свадебный комплект",
+        "description": "Загрузите фото пары для студийных свадебных портретов; без фото можно сгенерировать пробные кадры с AI-моделями. Приветственные таблички, приглашения, свадебные постеры и другие материалы выдаются комплектом по запросу"
+      },
+      "ja-JP": {
+        "name": "AIウェディングセット",
+        "description": "新郎新婦の写真を上げてスタジオ級のウェディング大判を。写真がなくてもAIモデルのサンプルを生成。ウェルカムボード、招待状、婚礼ポスターなども必要に応じてセットで出します"
+      },
+      "vi-VN": {
+        "name": "Studio áo cưới AI",
+        "description": "Tải ảnh cặp đôi lên để chụp bộ ảnh cưới chuẩn studio, không có ảnh vẫn có thể tạo ảnh mẫu với người mẫu AI; bảng chào mừng, thiệp mời, áp phích đám cưới và các ấn phẩm khác được tạo trọn bộ theo nhu cầu"
+      },
+      "zh-TW": {
+        "id": "hunshas2",
+        "name": "AI 婚紗全套組",
+        "description": "上傳新人照片即可製作攝影棚等級的婚紗照，沒有照片也能產生 AI 模特兒樣片；迎賓牌、喜帖與婚禮海報等素材可依需求整套製作"
+      }
+    }
+  },
+  {
+    "id": "jiaopeis2",
+    "name": "AI教培视觉",
+    "description": "把课程信息交给 AI 教研视觉团队，产出课程封面、知识卡片、招生海报整套教培物料，图上信息逐字保真",
+    "icon": "/llm-demo/source/jiaopei.svg",
+    "tags": ["image"],
+    "componentPath": "../AgentS2/ShengTuS2/JiaoPei/JiaoPeiS2.vue",
+    "sortWeight": "150",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/jiaopei.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI教培视觉",
+        "description": "把课程信息交给 AI 教研视觉团队，产出课程封面、知识卡片、招生海报整套教培物料，图上信息逐字保真"
+      },
+      "en-US": {
+        "name": "AI EduCourse Visuals",
+        "description": "Hand your course info to an AI visual team and get a full set of edu materials: course covers, knowledge cards, enrollment posters — every word on the image kept accurate"
+      },
+      "fr-FR": {
+        "name": "Visuels IA formation",
+        "description": "Confiez les infos de votre cours à une équipe visuelle IA et obtenez un lot complet de supports pédagogiques : couvertures de cours, cartes de connaissances, affiches d'inscription — chaque mot sur l'image restant exact"
+      },
+      "ru-RU": {
+        "name": "AI-визуал для обучения",
+        "description": "Передайте информацию о курсе AI-команде учебного визуала и получите полный комплект учебных материалов: обложки курсов, карточки знаний, афиши набора — текст на изображениях сохранится дословно"
+      },
+      "ja-JP": {
+        "name": "AI教育ビジュアル",
+        "description": "講座情報をAI教育ビジュアルチームに渡せば、講座カバー、知識カード、募集ポスター一式を出します。図上の情報は一字ずつ忠実です"
+      },
+      "vi-VN": {
+        "name": "Hình ảnh giáo dục AI",
+        "description": "Giao thông tin khóa học cho đội ngũ thị giác AI và nhận trọn bộ tài liệu giáo dục: bìa khóa học, thẻ kiến thức, áp phích tuyển sinh — từng chữ trên ảnh đều được giữ chính xác"
+      },
+      "zh-TW": {
+        "id": "jiaopeis2",
+        "name": "AI 教育培訓視覺",
+        "description": "將課程資訊交給 AI 教研視覺團隊，製作課程封面、知識卡與招生海報等整套素材，圖片上的資訊逐字保留"
+      }
+    }
+  },
+  {
+    "id": "shangpintugongfang",
+    "name": "商品图工坊",
+    "description": "选商品、选工具、选场景，免对话一屏出图：场景图、白底主图、模特图、智能扩图、精修，支持批量生成与主图合规检测",
+    "icon": "/llm-demo/source/shangpintugongfang.svg",
+    "tags": ["image"],
+    "componentPath": "shangpintugongfang/shangpintugongfang.vue",
+    "sortWeight": "199",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/shangpintugongfang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "商品图工坊",
+        "description": "选商品、选工具、选场景，免对话一屏出图：场景图、白底主图、模特图、智能扩图、精修，支持批量生成与主图合规检测"
+      },
+      "en-US": {
+        "name": "Product Image Studio",
+        "description": "Pick a product, a tool and a scene, then generate on one screen with no chat: scene shots, white-background hero images, model shots, outpainting and retouching, plus batch runs and hero image compliance checks"
+      },
+      "fr-FR": {
+        "name": "Product Image Studio",
+        "description": "Pick a product, a tool and a scene, then generate on one screen with no chat: scene shots, white-background hero images, model shots, outpainting and retouching, plus batch runs and hero image compliance checks"
+      },
+      "ru-RU": {
+        "name": "Product Image Studio",
+        "description": "Pick a product, a tool and a scene, then generate on one screen with no chat: scene shots, white-background hero images, model shots, outpainting and retouching, plus batch runs and hero image compliance checks"
+      },
+      "ja-JP": {
+        "name": "Product Image Studio",
+        "description": "Pick a product, a tool and a scene, then generate on one screen with no chat: scene shots, white-background hero images, model shots, outpainting and retouching, plus batch runs and hero image compliance checks"
+      },
+      "vi-VN": {
+        "name": "Product Image Studio",
+        "description": "Pick a product, a tool and a scene, then generate on one screen with no chat: scene shots, white-background hero images, model shots, outpainting and retouching, plus batch runs and hero image compliance checks"
+      },
+      "zh-TW": {
+        "id": "shangpintugongfang",
+        "name": "商品圖工坊",
+        "description": "選擇商品、工具與情境，不需對話即可在同一畫面製圖：情境圖、白底主圖、模特兒圖、智慧擴圖與精修，支援批次生成及主圖規範檢查"
+      }
+    }
+  },
+  {
+    "id": "imageedit",
+    "name": "AI 图片编辑",
+    "description": "框选任意区域写一句话，只改选区、其余像素不变：局部修改、移除物体、扩图、加文字、抠图修复背景、AI 高清放大",
+    "icon": "/llm-demo/source/imageedit.svg?v=2",
+    "tags": ["image"],
+    "componentPath": "imageedit/ImageEdit.vue",
+    "sortWeight": "198",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/imageedit.svg?v=2",
+    "translations": {
+      "zh-CN": {
+        "name": "AI 图片编辑",
+        "description": "框选任意区域写一句话，只改选区、其余像素不变：局部修改、移除物体、扩图、加文字、抠图修复背景、AI 高清放大"
+      },
+      "en-US": {
+        "name": "AI Image Editor",
+        "description": "Select any area and describe the change. Only the selection changes, every other pixel stays the same: edit, remove objects, expand, add text, cut out with background repair, AI upscale"
+      },
+      "fr-FR": {
+        "name": "AI Image Editor",
+        "description": "Select any area and describe the change. Only the selection changes, every other pixel stays the same: edit, remove objects, expand, add text, cut out with background repair, AI upscale"
+      },
+      "ru-RU": {
+        "name": "AI Image Editor",
+        "description": "Select any area and describe the change. Only the selection changes, every other pixel stays the same: edit, remove objects, expand, add text, cut out with background repair, AI upscale"
+      },
+      "ja-JP": {
+        "name": "AI Image Editor",
+        "description": "Select any area and describe the change. Only the selection changes, every other pixel stays the same: edit, remove objects, expand, add text, cut out with background repair, AI upscale"
+      },
+      "vi-VN": {
+        "name": "AI Image Editor",
+        "description": "Select any area and describe the change. Only the selection changes, every other pixel stays the same: edit, remove objects, expand, add text, cut out with background repair, AI upscale"
+      },
+      "zh-TW": {
+        "id": "imageedit",
+        "name": "AI 圖片編輯",
+        "description": "框選區域並輸入一句話，只修改選取範圍，其餘像素保持不變：局部修改、移除物件、擴圖、加文字、去背與背景修復，以及 AI 高畫質放大"
+      }
+    }
+  },
+  {
+    "id": "videoerase",
+    "name": "视频去水印",
+    "description": "在画面上框出台标、平台 Logo、账号水印或字幕，AI 逐帧无痕擦除，其余画面保持原样；支持按时间段擦除、前后对比",
+    "icon": "/llm-demo/source/videoerase.svg",
+    "tags": ["video"],
+    "componentPath": "videoerase/VideoErase.vue",
+    "sortWeight": "197",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/videoerase.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "视频去水印",
+        "description": "在画面上框出台标、平台 Logo、账号水印或字幕，AI 逐帧无痕擦除，其余画面保持原样；支持按时间段擦除、前后对比"
+      },
+      "en-US": {
+        "name": "Video Watermark Remover",
+        "description": "Box station logos, platform logos, account watermarks or subtitles and AI removes them frame by frame while the rest of the picture stays untouched. Supports time ranges and before/after comparison."
+      },
+      "fr-FR": {
+        "name": "Video Watermark Remover",
+        "description": "Box station logos, platform logos, account watermarks or subtitles and AI removes them frame by frame while the rest of the picture stays untouched. Supports time ranges and before/after comparison."
+      },
+      "ru-RU": {
+        "name": "Video Watermark Remover",
+        "description": "Box station logos, platform logos, account watermarks or subtitles and AI removes them frame by frame while the rest of the picture stays untouched. Supports time ranges and before/after comparison."
+      },
+      "ja-JP": {
+        "name": "Video Watermark Remover",
+        "description": "Box station logos, platform logos, account watermarks or subtitles and AI removes them frame by frame while the rest of the picture stays untouched. Supports time ranges and before/after comparison."
+      },
+      "vi-VN": {
+        "name": "Video Watermark Remover",
+        "description": "Box station logos, platform logos, account watermarks or subtitles and AI removes them frame by frame while the rest of the picture stays untouched. Supports time ranges and before/after comparison."
+      },
+      "zh-TW": {
+        "id": "videoerase",
+        "name": "影片去浮水印",
+        "description": "框選畫面上的台標、平台 Logo、帳號浮水印或字幕，AI 逐幀自然移除，其餘畫面保持原樣；支援指定時段移除及前後對照"
+      }
+    }
+  },
+  {
+    "id": "dianshang",
+    "name": "电商一键生图",
+    "description": "上传商品图片和信息，AI 多轮对话补全需求，智能推荐出图方案，每步可控一键搞定",
+    "icon": "/llm-demo/source/dianshang.svg",
+    "tags": ["jiJiangXiaXian"],
+    "componentPath": "dianshang/dianshang.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/dianshang.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "电商一键生图",
+        "description": "上传商品图片和信息，AI 多轮对话补全需求，智能推荐出图方案，每步可控一键搞定"
+      },
+      "en-US": {
+        "name": "E-commerce one-click image generation",
+        "description": "Upload product images and info; AI fills in requirements through multi-round chat, recommends image plans, and you control each step—done in one click"
+      },
+      "fr-FR": {
+        "name": "Génération d'images e-commerce en un clic",
+        "description": "Importez des images et infos produit, l'IA complète les besoins via plusieurs tours de dialogue, recommande intelligemment des plans d'images, chaque étape contrôlable en un clic."
+      },
+      "ru-RU": {
+        "name": "Изображения для e-commerce в один клик",
+        "description": "Загрузите фото и данные товара: AI в нескольких раундах диалога уточнит задачу и предложит схемы изображений; каждый шаг под контролем, всё в один клик."
+      },
+      "ja-JP": {
+        "name": "ECワンクリック画像生成",
+        "description": "商品画像と情報をアップロード。AIが複数回の対話で要件を補完し、出図方案をスマート提案。各ステップを制御してワンクリック完了"
+      },
+      "vi-VN": {
+        "name": "Tạo ảnh thương mại điện tử một cú nhấp",
+        "description": "Tải lên ảnh và thông tin sản phẩm, AI hội thoại nhiều vòng để hoàn thiện yêu cầu, đề xuất phương án ảnh thông minh, từng bước đều kiểm soát được, một cú nhấp là xong"
+      },
+      "zh-TW": {
+        "id": "dianshang",
+        "name": "電商一鍵生圖",
+        "description": "上傳商品圖片與資訊，AI 透過多輪對話補齊需求，智慧推薦製圖方案，每一步皆可掌握，一鍵完成"
+      }
+    }
+  },
+  {
+    "id": "tongyongyijianshengtu",
+    "name": "通用一键生图",
+    "description": "上传任意图片和描述，AI 智能分析需求，多轮对话规划方案，一键批量生成高质量图片",
+    "icon": "/llm-demo/source/tongyongyijianshengtu.svg?v=2",
+    "tags": ["jiJiangXiaXian"],
+    "componentPath": "tongyongyijianshengtu/tongyongyijianshengtu.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/tongyongyijianshengtu.svg?v=2",
+    "translations": {
+      "zh-CN": {
+        "name": "通用一键生图",
+        "description": "上传任意图片和描述，AI 智能分析需求，多轮对话规划方案，一键批量生成高质量图片"
+      },
+      "en-US": {
+        "name": "Universal one-click image generation",
+        "description": "Upload any images and descriptions; AI analyzes requirements, plans through multi-turn dialogue, and batch-generates high-quality images in one click"
+      },
+      "fr-FR": {
+        "name": "Génération d'images générale en un clic",
+        "description": "Importez n'importe quelles images et descriptions, l'IA analyse les besoins, planifie via plusieurs tours de dialogue, et génère en lot des images de haute qualité en un clic"
+      },
+      "ru-RU": {
+        "name": "Универсальная генерация изображений в один клик",
+        "description": "Загрузите любые изображения и описание: AI разберёт задачу, в диалоге из нескольких раундов составит план и в один клик пакетом создаст качественные изображения."
+      },
+      "ja-JP": {
+        "name": "汎用ワンクリック画像生成",
+        "description": "任意の画像と説明をアップロード。AIが要件を分析し、複数回の対話で方案を企画、ワンクリックで高品質画像を一括生成"
+      },
+      "vi-VN": {
+        "name": "Tạo ảnh đa năng một chạm",
+        "description": "Tải lên bất kỳ ảnh và mô tả nào, AI phân tích nhu cầu thông minh, hội thoại nhiều vòng để lên phương án, một cú nhấp tạo hàng loạt ảnh chất lượng cao"
+      },
+      "zh-TW": {
+        "id": "tongyongyijianshengtu",
+        "name": "通用一鍵生圖",
+        "description": "上傳任意圖片與描述，AI 分析需求、透過多輪對話規劃方案，一鍵批次產生高品質圖片"
+      }
+    }
+  },
+  {
+    "id": "aichat",
+    "name": "AIChat",
+    "description": "填入本站 sk 密钥即可使用的桌面 AI 助手，模型自动开通、多窗口长会话、支持技能与 MCP 工具",
+    "icon": "/llm-demo/source/aichat.svg",
+    "tags": ["multimodal"],
+    "componentPath": "aichat/AIChat.vue",
+    "sortWeight": "100",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/aichat.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AIChat",
+        "description": "填入本站 sk 密钥即可使用的桌面 AI 助手，模型自动开通、多窗口长会话、支持技能与 MCP 工具"
+      },
+      "en-US": {
+        "name": "AIChat",
+        "description": "A desktop AI assistant you unlock with an sk key from this site — models enabled automatically, multi-window long sessions, skills and MCP tools"
+      },
+      "fr-FR": {
+        "name": "AIChat",
+        "description": "Un assistant IA de bureau débloqué avec une clé sk de ce site — modèles activés automatiquement, sessions longues multi-fenêtres, skills et outils MCP"
+      },
+      "ru-RU": {
+        "name": "AIChat",
+        "description": "Настольный AI-помощник: вставьте ключ sk с этого сайта — модели включатся сами, длинные сессии в нескольких окнах, навыки и инструменты MCP."
+      },
+      "ja-JP": {
+        "name": "AIChat",
+        "description": "本サイトの sk キーを入れるだけのデスクトップAIアシスタント。モデルは自動開通、マルチウィンドウの長時間会話、スキルと MCP ツールに対応"
+      },
+      "vi-VN": {
+        "name": "AIChat",
+        "description": "Trợ lý AI desktop mở bằng sk key từ trang này — mô hình bật tự động, phiên dài đa cửa sổ, skill và công cụ MCP"
+      },
+      "zh-TW": {
+        "id": "aichat",
+        "name": "AIChat",
+        "description": "填入本站 sk 金鑰即可使用的桌面 AI 助理，自動啟用模型，支援多視窗長對話、技能與 MCP 工具"
+      }
+    }
+  },
+  {
+    "id": "codex",
+    "name": "Codex 助手",
+    "description": "一键从官方渠道装好 Codex 桌面版，填入本站 sk 密钥即直连本站，在 Codex 里照常选内置型号低价畅用",
+    "icon": "/llm-demo/source/codex.svg",
+    "tags": ["multimodal"],
+    "componentPath": "codex/Codex.vue",
+    "sortWeight": "90",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/codex.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "Codex 助手",
+        "description": "一键从官方渠道装好 Codex 桌面版，填入本站 sk 密钥即直连本站，在 Codex 里照常选内置型号低价畅用"
+      },
+      "en-US": {
+        "name": "Codex Assistant",
+        "description": "Installs the Codex desktop app from official channels in one click, then points it at this site with your sk key — keep picking Codex's built-in models at a lower cost"
+      },
+      "fr-FR": {
+        "name": "Assistant Codex",
+        "description": "Installe l'app desktop Codex depuis les canaux officiels en un clic, puis la connecte à ce site avec votre clé sk — continuez à choisir les modèles intégrés de Codex à moindre coût"
+      },
+      "ru-RU": {
+        "name": "Помощник Codex",
+        "description": "В один клик ставит настольный Codex с официальных каналов; ключ sk с этого сайта сразу подключает его сюда — встроенные модели Codex выбираются как обычно и работают дешевле."
+      },
+      "ja-JP": {
+        "name": "Codex アシスタント",
+        "description": "公式チャネルから Codex デスクトップ版をワンクリック導入。本サイトの sk キーを入れれば直結し、Codex 内の内蔵モデルをいつもどおり低価格で使えます"
+      },
+      "vi-VN": {
+        "name": "Trợ lý Codex",
+        "description": "Cài Codex bản desktop từ kênh chính thức chỉ với một cú nhấp, rồi trỏ về trang này bằng khóa sk — vẫn chọn mô hình có sẵn của Codex với chi phí thấp hơn"
+      },
+      "zh-TW": {
+        "id": "codex",
+        "name": "Codex 助理",
+        "description": "一鍵從官方管道安裝 Codex 桌面版，填入本站 sk 金鑰即可直連本站，在 Codex 中照常選擇內建模型，以優惠價格使用"
+      }
+    }
+  },
+  {
+    "id": "claude",
+    "name": "Claude 助手",
+    "description": "装上官方 Claude 桌面版，安装包从本站下，不用登录 claude.ai，填入本站密钥就能对话写代码",
+    "icon": "/llm-demo/source/claude.png",
+    "tags": ["multimodal"],
+    "componentPath": "claude/Claude.vue",
+    "sortWeight": "88",
+    "conditionalHidden": true,
+    "iconUrl": "https://ai.lk888.ai/icons/claude.png",
+    "translations": {
+      "zh-CN": {
+        "name": "Claude 助手",
+        "description": "装上官方 Claude 桌面版，安装包从本站下，不用登录 claude.ai，填入本站密钥就能对话写代码"
+      },
+      "en-US": {
+        "name": "Claude Assistant",
+        "description": "Installs the official Claude desktop app from this site. No claude.ai login — paste your site key and chat or code on the same account"
+      },
+      "fr-FR": {
+        "name": "Assistant Claude",
+        "description": "Installe l'app de bureau officielle Claude depuis ce site, sans connexion à claude.ai : collez la clé de ce site pour discuter et coder"
+      },
+      "ru-RU": {
+        "name": "Claude Ассистент",
+        "description": "Устанавливает официальное приложение Claude для компьютера с этого сайта. Вход в claude.ai не нужен — вставьте ключ этого сайта и общайтесь или пишите код"
+      },
+      "ja-JP": {
+        "name": "Claude アシスタント",
+        "description": "公式 Claude デスクトップ版を導入。パッケージは本サイトからダウンロードし、claude.ai へのログイン不要。本サイトのキーを入れればすぐに対話やコーディングができます"
+      },
+      "vi-VN": {
+        "name": "Trợ lý Claude",
+        "description": "Cài bản Claude desktop chính thức, gói cài đặt tải từ trang này, không cần đăng nhập claude.ai, dán khóa của trang này là trò chuyện và viết code được ngay"
+      },
+      "zh-TW": {
+        "id": "claude",
+        "name": "Claude 助理",
+        "description": "安裝官方 Claude 桌面版，安裝程式可從本站下載，不需登入 claude.ai，填入本站金鑰即可對話與撰寫程式"
+      }
+    }
+  },
+  {
+    "id": "workbuddy",
+    "name": "WorkBuddy 助手",
+    "description": "一键从官网装好 WorkBuddy，填入本站 sk 密钥把 DeepSeek、豆包等顶级模型多选写进配置，取消勾选即删",
+    "icon": "/llm-demo/source/workbuddy.svg",
+    "tags": ["multimodal"],
+    "componentPath": "workbuddy/WorkBuddy.vue",
+    "sortWeight": "80",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/workbuddy.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "WorkBuddy 助手",
+        "description": "一键从官网装好 WorkBuddy，填入本站 sk 密钥把 DeepSeek、豆包等顶级模型多选写进配置，取消勾选即删"
+      },
+      "en-US": {
+        "name": "WorkBuddy Assistant",
+        "description": "Installs WorkBuddy from its official site in one click, then writes DeepSeek, Doubao and other top models into its config with your sk key — tick to add, untick to remove"
+      },
+      "fr-FR": {
+        "name": "Assistant WorkBuddy",
+        "description": "Installe WorkBuddy depuis son site officiel en un clic, puis écrit DeepSeek, Doubao et d'autres modèles top dans sa config avec votre clé sk — cochez pour ajouter, décochez pour retirer"
+      },
+      "ru-RU": {
+        "name": "Помощник WorkBuddy",
+        "description": "В один клик ставит WorkBuddy с официального сайта; ключ sk с этого сайта записывает в конфиг выбранные топовые модели — DeepSeek, Doubao и другие; снимите галочку — запись удалится."
+      },
+      "ja-JP": {
+        "name": "WorkBuddy アシスタント",
+        "description": "公式サイトから WorkBuddy をワンクリック導入。本サイトの sk キーで DeepSeek、豆包などトップモデルを複数選択して設定に書き込み、チェックを外せば削除"
+      },
+      "vi-VN": {
+        "name": "Trợ lý WorkBuddy",
+        "description": "Cài WorkBuddy từ trang chính thức chỉ với một cú nhấp, rồi ghi DeepSeek, Doubao và các mô hình hàng đầu khác vào cấu hình bằng sk key — đánh dấu để thêm, bỏ đánh dấu để xóa"
+      },
+      "zh-TW": {
+        "id": "workbuddy",
+        "name": "WorkBuddy 助理",
+        "description": "一鍵從官網安裝 WorkBuddy，填入本站 sk 金鑰，勾選 DeepSeek、豆包等頂級模型即可寫入設定，取消勾選即移除"
+      }
+    }
+  },
+  {
+    "id": "zcode",
+    "name": "ZCode 助手",
+    "description": "填入本站 sk 密钥，把 DeepSeek、GLM 等模型按各自的接口格式追加进 ZCode 的模型设置，内置供应商原样保留",
+    "icon": "/llm-demo/source/zcode.svg",
+    "tags": ["multimodal"],
+    "componentPath": "zcode/ZCode.vue",
+    "sortWeight": "75",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/zcode.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "ZCode 助手",
+        "description": "填入本站 sk 密钥，把 DeepSeek、GLM 等模型按各自的接口格式追加进 ZCode 的模型设置，内置供应商原样保留"
+      },
+      "en-US": {
+        "name": "ZCode Assistant",
+        "description": "Paste your sk key and DeepSeek, GLM and more are appended to ZCode's model settings under the wire format each one speaks, leaving its builtin providers untouched"
+      },
+      "fr-FR": {
+        "name": "Assistant ZCode",
+        "description": "Collez votre clé sk et DeepSeek, GLM et d'autres sont ajoutés aux paramètres de modèles de ZCode selon le format d'interface de chacun, en laissant ses fournisseurs intégrés intacts"
+      },
+      "ru-RU": {
+        "name": "Помощник ZCode",
+        "description": "Вставьте ключ sk с этого сайта — DeepSeek, GLM и другие модели добавятся в настройки моделей ZCode в своём формате интерфейса, встроенные поставщики останутся как есть."
+      },
+      "ja-JP": {
+        "name": "ZCode アシスタント",
+        "description": "本サイトの sk キーを入れ、DeepSeek、GLM などを各モデルのインターフェース形式で ZCode のモデル設定に追加。内蔵プロバイダーはそのまま残します"
+      },
+      "vi-VN": {
+        "name": "Trợ lý ZCode",
+        "description": "Dán sk key của trang này, DeepSeek, GLM cùng các mô hình khác sẽ được thêm vào cài đặt mô hình của ZCode theo định dạng giao thức riêng của từng mô hình, các nhà cung cấp tích hợp sẵn được giữ nguyên"
+      },
+      "zh-TW": {
+        "id": "zcode",
+        "name": "ZCode 助理",
+        "description": "填入本站 sk 金鑰，依各模型的介面格式，將 DeepSeek、GLM 等模型加入 ZCode 模型設定，原有內建供應商保持不變"
+      }
+    }
+  },
+  {
+    "id": "deepseek-harness",
+    "name": "DeepSeek Harness 助手",
+    "description": "填入本站 sk 密钥，把能调用的聊天模型一次写进配置，选择器里随手切换，用量与本站同一个账户结算",
+    "icon": "/llm-demo/source/dsh.svg",
+    "tags": ["multimodal"],
+    "componentPath": "dsh/DeepSeekHarness.vue",
+    "sortWeight": "70",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/dsh.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "DeepSeek Harness 助手",
+        "description": "填入本站 sk 密钥，把能调用的聊天模型一次写进配置，选择器里随手切换，用量与本站同一个账户结算"
+      },
+      "en-US": {
+        "name": "DeepSeek Harness Assistant",
+        "description": "Paste an sk key from this site and every chat model it can call is written into the setup. Switch models in the picker, and usage is billed to the same account"
+      },
+      "fr-FR": {
+        "name": "DeepSeek Harness Desktop",
+        "description": "Version desktop du banc de travail agent open-source de DeepSeek — saisissez votre clé sk à l'installation et tous les modèles de ce site sont prêts à l'ouverture ; runtime inclus, mises à jour silencieuses en un clic"
+      },
+      "ru-RU": {
+        "name": "Клиент DeepSeek Harness",
+        "description": "Настольная версия официальной open-source рабочей среды агентов DeepSeek: при установке введите ключ sk с этого сайта — при запуске доступны все модели; среда выполнения уже внутри, тихое обновление в один клик."
+      },
+      "ja-JP": {
+        "name": "DeepSeek Harness クライアント",
+        "description": "DeepSeek 公式オープンソースエージェント作業台のデスクトップ版。導入時に本サイトの sk キーを入れれば、起動して全モデルが使えます。実行環境同梱、ワンクリック無音更新"
+      },
+      "vi-VN": {
+        "name": "DeepSeek Harness Desktop",
+        "description": "Bản desktop của workbench agent mã nguồn mở chính thức của DeepSeek — nhập sk key của trang này khi cài đặt, mở ra là dùng được mọi mô hình; kèm sẵn môi trường chạy, cập nhật ngầm chỉ với một cú nhấp"
+      },
+      "zh-TW": {
+        "id": "deepseek-harness",
+        "name": "DeepSeek Harness 助理",
+        "description": "填入本站 sk 金鑰，一次將可用的聊天模型寫入設定，之後可隨時切換模型，用量與本站同一帳戶合併結算"
+      }
+    }
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode 助手",
+    "description": "一键装好官方最新版 OpenCode，填入本站 sk 密钥把模型多选写进 provider 配置；协议接不通的模型自动置灰，其它 provider 不动",
+    "icon": "/llm-demo/source/opencode.svg",
+    "tags": ["multimodal"],
+    "componentPath": "opencode/OpenCode.vue",
+    "sortWeight": "65",
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/opencode.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "OpenCode 助手",
+        "description": "一键装好官方最新版 OpenCode，填入本站 sk 密钥把模型多选写进 provider 配置；协议接不通的模型自动置灰，其它 provider 不动"
+      },
+      "en-US": {
+        "name": "OpenCode Assistant",
+        "description": "Installs the newest official OpenCode in one click, then writes the models you tick into its provider config with your sk key — models whose protocol it cannot reach are greyed out, other providers untouched"
+      },
+      "fr-FR": {
+        "name": "Assistant OpenCode",
+        "description": "Installe la dernière version officielle d'OpenCode en un clic, puis écrit les modèles cochés dans sa config provider avec votre clé sk — les modèles dont le protocole est inaccessible sont grisés, les autres providers inchangés"
+      },
+      "ru-RU": {
+        "name": "Помощник OpenCode",
+        "description": "В один клик ставит последнюю официальную версию OpenCode; ключ sk с этого сайта записывает выбранные модели в конфиг provider; модели, чей протокол недоступен, автоматически становятся серыми, остальные provider не затрагиваются."
+      },
+      "ja-JP": {
+        "name": "OpenCode アシスタント",
+        "description": "公式最新版 OpenCode をワンクリック導入。本サイトの sk キーで選んだモデルを provider 設定に書き込み。プロトコル非対応のモデルは自動でグレーアウト、他の provider は触りません"
+      },
+      "vi-VN": {
+        "name": "Trợ lý OpenCode",
+        "description": "Cài bản OpenCode chính thức mới nhất chỉ với một cú nhấp, dán sk key của trang này để ghi các mô hình bạn chọn vào cấu hình provider; mô hình không tương thích giao thức sẽ tự chuyển xám, các provider khác giữ nguyên"
+      },
+      "zh-TW": {
+        "id": "opencode",
+        "name": "OpenCode 助理",
+        "description": "一鍵安裝官方最新版 OpenCode，填入本站 sk 金鑰，勾選模型即可寫入 provider 設定；協定不相容的模型會自動停用，其他 provider 保持不變"
+      }
+    }
+  },
+  {
+    "id": "openclaw",
+    "name": "OpenClaw",
+    "description": "免费一键部署，全中文界面，主流大模型本地畅用",
+    "icon": "/llm-demo/source/longxia.svg",
+    "tags": ["multimodal"],
+    "componentPath": "longxia/OpenClaw.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/longxia.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "OpenClaw",
+        "description": "免费一键部署，全中文界面，主流大模型本地畅用"
+      },
+      "en-US": {
+        "name": "OpenClaw",
+        "description": "Free one-click deployment with a fully localized interface — run leading large models on your own machine"
+      },
+      "fr-FR": {
+        "name": "OpenClaw",
+        "description": "Déploiement gratuit en un clic, interface entièrement localisée — utilisez les grands modèles leaders sur votre machine"
+      },
+      "ru-RU": {
+        "name": "OpenClaw",
+        "description": "Бесплатная установка в один клик, полностью китайский интерфейс — ведущие большие модели свободно работают локально."
+      },
+      "ja-JP": {
+        "name": "OpenClaw",
+        "description": "無料ワンクリック導入。すべて中国語の画面で、主要大規模モデルをローカルですぐ使えます"
+      },
+      "vi-VN": {
+        "name": "OpenClaw",
+        "description": "Triển khai miễn phí một cú nhấp với giao diện bản địa hóa đầy đủ — chạy mô hình lớn hàng đầu trên máy bạn"
+      },
+      "zh-TW": {
+        "id": "openclaw",
+        "name": "OpenClaw",
+        "description": "免費一鍵部署，全中文介面，在本機輕鬆使用主流大模型"
+      }
+    }
+  },
+  {
+    "id": "manju-s2",
+    "name": "AI 漫剧 - S2.0",
+    "description": "专为参考图打造的超级智能体，多种玩法一键生成高质量视频",
+    "icon": "/llm-demo/source/manju_s2.0.svg",
+    "tags": ["video"],
+    "componentPath": "ManJuS2/ManJuS2.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/manju_s2.0.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI 漫剧 - S2.0",
+        "description": "专为参考图打造的超级智能体，多种玩法一键生成高质量视频"
+      },
+      "en-US": {
+        "name": "AI Comic-S2.0",
+        "description": "A super agent built for reference images, with multiple modes to generate high-quality videos in one click."
+      },
+      "fr-FR": {
+        "name": "AI Comic-S2.0",
+        "description": "Un agent super-intelligent conçu pour les images de référence, avec plusieurs modes pour générer des vidéos de haute qualité en un clic."
+      },
+      "ru-RU": {
+        "name": "AI-комикс — S2.0",
+        "description": "Суперинтеллектуальный агент специально для референсных изображений: несколько сценариев, качественное видео в один клик."
+      },
+      "ja-JP": {
+        "name": "AIマンガドラマ・S2.0",
+        "description": "参考画像向けのスーパーエージェント。多彩な遊び方で高品質動画をワンクリック生成"
+      },
+      "vi-VN": {
+        "name": "AI Comic - S2.0",
+        "description": "Agent siêu thông minh dành riêng cho ảnh tham chiếu, nhiều cách chơi, tạo video chất lượng cao chỉ với một cú nhấp"
+      },
+      "zh-TW": {
+        "id": "manju-s2",
+        "name": "AI 漫劇－S2.0",
+        "description": "專為參考圖打造的強大智慧代理，透過多種玩法一鍵產生高品質影片"
+      }
+    }
+  },
+  {
+    "id": "manju",
+    "name": "AI 漫剧 - 剧情版",
+    "description": "输入剧情文案，一键生成分镜、角色、台词、动作、视频等",
+    "icon": "/llm-demo/source/ManJu.svg",
+    "tags": ["video"],
+    "componentPath": "ManJu/ManJu.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/ManJu.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI 漫剧 - 剧情版",
+        "description": "输入剧情文案，一键生成分镜、角色、台词、动作、视频等"
+      },
+      "en-US": {
+        "name": "AI Comic Drama - Story Version",
+        "description": "Enter your story script and generate storyboards, characters, dialogue, actions, videos and more in one click"
+      },
+      "fr-FR": {
+        "name": "AI Comic-Drama – Version intrigue",
+        "description": "Saisissez le scénario et générez en un clic storyboards, personnages, répliques, actions, vidéos, etc."
+      },
+      "ru-RU": {
+        "name": "AI-комикс — сюжетная версия",
+        "description": "Введите текст сюжета и в один клик получите раскадровку, персонажей, реплики, действия, видео и другое."
+      },
+      "ja-JP": {
+        "name": "AIマンガドラマ・ストーリー版",
+        "description": "物語文を入力するだけで、絵コンテ、キャラ、セリフ、動作、動画などをワンクリック生成"
+      },
+      "vi-VN": {
+        "name": "Truyện tranh AI - Bản cốt truyện",
+        "description": "Nhập kịch bản cốt truyện, một cú nhấp tạo storyboard, nhân vật, lời thoại, hành động, video, v.v."
+      },
+      "zh-TW": {
+        "id": "manju",
+        "name": "AI 漫劇－劇情版",
+        "description": "輸入劇情文案，一鍵產生分鏡、角色、台詞、動作與影片等內容"
+      }
+    }
+  },
+  {
+    "id": "manju-jieshuo",
+    "name": "AI 漫剧 - 解说版",
+    "description": "类似抖音电影解说风格，画面配音自动匹配，智能语音合成",
+    "icon": "/llm-demo/source/jieshuo.svg",
+    "tags": ["video"],
+    "componentPath": "ManJu/ManJu.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/jieshuo.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "AI 漫剧 - 解说版",
+        "description": "类似抖音电影解说风格，画面配音自动匹配，智能语音合成"
+      },
+      "en-US": {
+        "name": "AI Comics – Commentary",
+        "description": "Douyin-style movie commentary, with voiceover auto-matched to the visuals and smart speech synthesis"
+      },
+      "fr-FR": {
+        "name": "AI Comics – Commentaire",
+        "description": "Style proche des commentaires de films Douyin, synchronisation automatique image/voix, synthèse vocale intelligente"
+      },
+      "ru-RU": {
+        "name": "AI-комикс — версия с комментарием",
+        "description": "В стиле кинокомментариев Douyin: озвучка автоматически подгоняется под картинку, интеллектуальный синтез речи."
+      },
+      "ja-JP": {
+        "name": "AIマンガドラマ・解説版",
+        "description": "抖音の映画解説スタイルに近く、映像と音声を自動マッチングし、スマート音声合成"
+      },
+      "vi-VN": {
+        "name": "Truyện tranh AI - Bản thuyết minh",
+        "description": "Phong cách thuyết minh phim kiểu Douyin, tự động khớp hình ảnh với lồng tiếng, tổng hợp giọng nói thông minh"
+      },
+      "zh-TW": {
+        "id": "manju-jieshuo",
+        "name": "AI 漫劇－解說版",
+        "description": "採用類似抖音電影解說的風格，自動搭配畫面與配音，並合成語音"
+      }
+    }
+  },
+  {
+    "id": "zhineng-duozhen",
+    "name": "智能多帧",
+    "description": "上传多个参考图和描述，选择时长，自动生成指定时长的长视频",
+    "icon": "/llm-demo/source/zhinengduozhen.svg",
+    "tags": ["video"],
+    "componentPath": "ZhiNengDuoZhen/ZhiNengDuoZhen.vue",
+    "sortWeight": null,
+    "conditionalHidden": false,
+    "iconUrl": "https://ai.lk888.ai/icons/zhinengduozhen.svg",
+    "translations": {
+      "zh-CN": {
+        "name": "智能多帧",
+        "description": "上传多个参考图和描述，选择时长，自动生成指定时长的长视频"
+      },
+      "en-US": {
+        "name": "Intelligent multi-frame",
+        "description": "Upload multiple reference images and descriptions, select the duration, and automatically generate a long video of the specified duration."
+      },
+      "fr-FR": {
+        "name": "Multiframes intelligent",
+        "description": "Importez plusieurs images de référence et descriptions, choisissez la durée, et générez automatiquement une longue vidéo de la durée spécifiée."
+      },
+      "ru-RU": {
+        "name": "Интеллектуальный мультикадр",
+        "description": "Загрузите несколько референсов и описание, выберите длительность — длинное видео заданной длины создастся само."
+      },
+      "ja-JP": {
+        "name": "スマート多フレーム",
+        "description": "複数の参考画像と説明をアップロードし、尺を選ぶと、指定尺の長尺動画を自動生成"
+      },
+      "vi-VN": {
+        "name": "Đa khung thông minh",
+        "description": "Tải lên nhiều ảnh tham chiếu và mô tả, chọn thời lượng, tự động tạo video dài đúng thời lượng chỉ định"
+      },
+      "zh-TW": {
+        "id": "zhineng-duozhen",
+        "name": "智慧多幀",
+        "description": "上傳多張參考圖與描述，選擇時長，即可自動產生指定長度的長影片"
+      }
+    }
+  }
+]

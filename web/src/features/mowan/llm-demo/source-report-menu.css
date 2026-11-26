@@ -1,0 +1,76 @@
+.xmcl-caidan-zhe {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+}
+
+.xmcl-caidan {
+  position: fixed;
+  z-index: 3001;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: #0a0f1af7;
+  box-shadow:
+    0 18px 40px -12px #0009,
+    0 0 0 1px #ffffff05 inset;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  animation: xmcl-cd-ru 0.14s ease-out;
+}
+
+@keyframes xmcl-cd-ru {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.xmcl-caidan button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.xmcl-caidan button:hover {
+  background: #38bdf81f;
+}
+
+.xmcl-caidan .cd-shan {
+  color: #fca5a5;
+}
+
+.xmcl-caidan .cd-shan:hover {
+  background: #f871711f;
+}
+
+.xmcl-caidan .cd-fen {
+  display: block;
+  height: 1px;
+  margin: 4px 6px;
+  background: #94a3b829;
+}
+
+.xmcl-caidan.is-liang {
+  background: #fffffffa;
+  border-color: #0f172a1f;
+  box-shadow: 0 18px 40px -16px #0f172a59;
+}
+
+.xmcl-caidan.is-liang button {
+  color: #0f172ae0;
+}
+
+.xmcl-caidan.is-liang .cd-shan {
+  color: #dc2626;
+}
