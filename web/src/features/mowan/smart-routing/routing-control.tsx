@@ -45,6 +45,7 @@ export function RoutingControl(props: {
   previewRequest?: Record<string, unknown>
   tokenId?: number
   keyConfiguration?: boolean
+  keyName?: string
 }) {
   const { t, i18n } = useTranslation()
   const [customOpen, setCustomOpen] = useState(false)
@@ -344,7 +345,10 @@ export function RoutingControl(props: {
               }
             </p>
             {props.value.strategy === 'custom' && (
-              <div className='space-y-2 border-t pt-3'>
+              <div className='space-y-2 border-t pt-2.5'>
+                <p className='text-xs font-medium'>
+                  {t('Add models you want')}
+                </p>
                 <p className='text-muted-foreground text-xs break-words'>
                   {t('{{models}} models · {{groups}} selected groups', {
                     models: formatCount(customModels.length),
@@ -356,7 +360,7 @@ export function RoutingControl(props: {
                 <Button
                   type='button'
                   variant='outline'
-                  className='h-auto min-h-10 w-full justify-between gap-2 rounded-xl px-3 py-2 text-start text-xs font-normal whitespace-normal'
+                  className='h-auto min-h-9 w-full justify-between gap-2 rounded-xl px-3 py-2 text-start text-xs font-normal whitespace-normal'
                   onClick={() => setCustomOpen(true)}
                 >
                   <span className='flex min-w-0 items-center gap-2'>
@@ -380,13 +384,15 @@ export function RoutingControl(props: {
           </>
         )}
         {dynamic && (
-          <div className='space-y-2 border-t pt-3'>
-            <p className='text-xs font-medium'>{t('Routing exclusions')}</p>
+          <div className='space-y-2 border-t pt-2.5'>
+            <p className='text-xs font-medium'>
+              {t('Exclude unwanted models')}
+            </p>
             <Button
               type='button'
               variant='outline'
               aria-label={t('Exclusion settings')}
-              className='h-auto min-h-10 w-full justify-between gap-2 rounded-xl px-3 py-2.5 text-start text-xs font-normal whitespace-normal'
+              className='h-auto min-h-9 w-full justify-between gap-2 rounded-xl px-3 py-2 text-start text-xs font-normal whitespace-normal'
               onClick={() => setExclusionsOpen(true)}
             >
               <span className='flex min-w-0 items-center gap-2'>
@@ -415,7 +421,7 @@ export function RoutingControl(props: {
                   type='button'
                   variant='ghost'
                   size='sm'
-                  className='text-muted-foreground hover:text-foreground h-8 w-full justify-between rounded-lg px-2 text-xs font-normal'
+                  className='text-muted-foreground hover:text-foreground h-7 w-full justify-between rounded-lg px-2 text-xs font-normal'
                 />
               }
             >
@@ -439,6 +445,7 @@ export function RoutingControl(props: {
         <CustomRoutingDialog
           keyConfiguration={props.keyConfiguration}
           tokenId={props.tokenId}
+          keyName={props.keyName}
           value={
             props.value?.mode === 'smart' && props.value.strategy === 'custom'
               ? props.value
@@ -457,6 +464,7 @@ export function RoutingControl(props: {
           value={dynamic}
           groups={props.groups}
           tokenId={props.tokenId}
+          keyName={props.keyName}
           onClose={() => setExclusionsOpen(false)}
           onSave={(policy) => {
             setDynamicDraft(policy)

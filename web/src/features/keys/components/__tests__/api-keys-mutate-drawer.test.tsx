@@ -219,6 +219,14 @@ describe('API keys mutate drawer Auto group integration', () => {
     const trigger = screen.getByRole('button', { name: 'How to choose?' })
     trigger.focus()
     await user.keyboard('{Enter}')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      screen.getByText('Four smart strategies + one custom mode')
+    ).toBeVisible()
+    const detailTrigger = screen.getByRole('button', {
+      name: 'View detailed guide',
+    })
+    await user.click(detailTrigger)
     const help = await screen.findByRole('dialog', {
       name: 'How should I choose a routing strategy?',
     })
@@ -226,19 +234,19 @@ describe('API keys mutate drawer Auto group integration', () => {
     expect(help.contains(document.activeElement)).toBe(true)
     await user.keyboard('{Escape}')
     await waitFor(() => expect(help).not.toBeInTheDocument())
-    await waitFor(() => expect(trigger).toHaveFocus())
+    await waitFor(() => expect(detailTrigger).toHaveFocus())
     expect(screen.getByRole('dialog', { name: 'Create API Key' })).toBeVisible()
     expect(getControlByLabel('Name')).toHaveValue('keep this draft')
     expect(
       screen.getByRole('combobox', { name: 'Routing strategy' })
     ).toHaveTextContent('Speed first')
-    await user.click(trigger)
+    await user.click(detailTrigger)
     const reopened = await screen.findByRole('dialog', {
       name: 'How should I choose a routing strategy?',
     })
     await user.click(within(reopened).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(reopened).not.toBeInTheDocument())
-    await waitFor(() => expect(trigger).toHaveFocus())
+    await waitFor(() => expect(detailTrigger).toHaveFocus())
     expect(onOpenChange).not.toHaveBeenCalled()
     expect(getControlByLabel('Name')).toHaveValue('keep this draft')
     expect(
@@ -360,6 +368,12 @@ describe('API keys mutate drawer Auto group integration', () => {
     expect(
       screen.getByRole('switch', { name: 'Allow key to edit its routing' })
     ).not.toBeChecked()
+    await userEvent.click(
+      screen.getByText('Which endpoints does this control?')
+    )
+    expect(
+      screen.getByText(/GET \/api\/mowan\/smart-routing\/self/)
+    ).toBeVisible()
 
     changeInput(getControlByLabel('Name'), 'batch')
     changeInput(getControlByLabel('Quantity'), '2')

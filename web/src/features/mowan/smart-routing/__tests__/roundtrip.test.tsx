@@ -91,14 +91,21 @@ test('a saved custom policy survives switching to a dynamic strategy and reopeni
   expect(
     await screen.findByRole('button', { name: 'Remove chat / standard' })
   ).toBeInTheDocument()
-  await user.click(
-    screen.getByRole('button', { name: 'Next: Scheduling configuration' })
-  )
   expect(
     screen.getByRole('switch', {
       name: 'Try chat / standard while temporarily offline',
     })
   ).toBeChecked()
+  await user.click(
+    screen.getByRole('button', { name: 'Next: Scheduling configuration' })
+  )
+  expect(screen.getByRole('button', { name: 'Manual order' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  expect(
+    screen.getByRole('img', { name: 'Try while temporarily offline' })
+  ).toBeVisible()
   await user.click(
     screen.getByRole('button', { name: 'Use this configuration' })
   )

@@ -121,21 +121,35 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
           routing.strategy)
     const exclusionCount = getExclusionCount(routing)
 
+    const activeOption = strategies.find(
+      (item) => item.value === routing.strategy
+    )
+
     if (props.onQuickSelectStrategy) {
       return (
-        <div className={cn('min-w-0', isMobile ? 'w-full' : 'max-w-52')}>
+        <div
+          className={cn(
+            'min-w-0 overflow-hidden',
+            isMobile ? 'w-full' : 'max-w-44'
+          )}
+        >
           <span className='sr-only'>{mode}</span>
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={props.updating}
               aria-label={t('Change routing strategy')}
               className={cn(
-                'hover:bg-muted/60 focus-visible:ring-ring inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full pr-1.5 transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60'
+                'focus-visible:ring-ring inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-all outline-none hover:brightness-95 focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60',
+                activeOption?.color ?? 'bg-muted text-foreground'
               )}
             >
-              <StrategyBadge strategy={routing.strategy} size='sm' />
+              <StrategyBadge
+                strategy={routing.strategy}
+                size='sm'
+                className='bg-transparent px-0 py-0 text-inherit dark:text-inherit'
+              />
               <ChevronDown
-                className='text-muted-foreground size-3.5 shrink-0'
+                className='size-3.5 shrink-0 opacity-75'
                 aria-hidden='true'
               />
             </DropdownMenuTrigger>
@@ -151,45 +165,54 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
                   )
                 }}
               >
-                {strategies.map((item, index) => (
-                  <Fragment key={item.value}>
-                    {index > 0 && <DropdownMenuSeparator className='my-1' />}
-                    <DropdownMenuRadioItem
-                      value={item.value}
-                      className='items-start rounded-lg py-2 pr-8 pl-2.5'
-                    >
-                      <span className='flex min-w-0 flex-col items-start gap-1'>
-                        <StrategyBadge strategy={item.value} size='sm' />
-                        <span className='text-muted-foreground text-xs leading-relaxed whitespace-normal'>
-                          {item.description}
-                        </span>
-                      </span>
-                    </DropdownMenuRadioItem>
-                  </Fragment>
-                ))}
+                {strategies.map((item, index) => {
+                  const isActiveDynamic =
+                    item.value === routing.strategy &&
+                    routing.strategy !== 'custom' &&
+                    Boolean(props.onQuickOpenExclusions)
+                  return (
+                    <Fragment key={item.value}>
+                      {index > 0 && <DropdownMenuSeparator className='my-1' />}
+                      <div
+                        className={cn(
+                          'flex items-center gap-1 rounded-lg',
+                          item.value === routing.strategy && 'bg-sky-500/[0.08]'
+                        )}
+                      >
+                        <DropdownMenuRadioItem
+                          value={item.value}
+                          className='min-w-0 flex-1 items-start rounded-lg bg-transparent py-2 pr-3 pl-2.5'
+                        >
+                          <span className='flex min-w-0 flex-col items-start gap-1'>
+                            <StrategyBadge strategy={item.value} size='sm' />
+                            <span className='text-muted-foreground text-xs leading-relaxed whitespace-normal'>
+                              {item.description}
+                            </span>
+                          </span>
+                        </DropdownMenuRadioItem>
+                        {isActiveDynamic && (
+                          <DropdownMenuItem
+                            aria-label={t('Exclusion settings')}
+                            title={t('Exclusion settings')}
+                            className='text-muted-foreground hover:text-foreground hover:bg-background mr-1.5 flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium'
+                            onSelect={() => props.onQuickOpenExclusions?.()}
+                          >
+                            <SlidersHorizontal
+                              className='size-3.5'
+                              aria-hidden='true'
+                            />
+                            {exclusionCount > 0 && (
+                              <span className='rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-sky-700 dark:text-sky-300'>
+                                {formatNumber(exclusionCount, locale)}
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        )}
+                      </div>
+                    </Fragment>
+                  )
+                })}
               </DropdownMenuRadioGroup>
-              {routing.strategy !== 'custom' && props.onQuickOpenExclusions && (
-                <>
-                  <DropdownMenuSeparator className='my-1' />
-                  <DropdownMenuItem
-                    className='gap-2 rounded-lg px-2.5 py-2 text-xs font-medium'
-                    onSelect={() => props.onQuickOpenExclusions?.()}
-                  >
-                    <SlidersHorizontal
-                      className='size-3.5'
-                      aria-hidden='true'
-                    />
-                    <span className='flex-1 truncate'>
-                      {t('Exclusion settings')}
-                    </span>
-                    {exclusionCount > 0 && (
-                      <span className='bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[10px]'>
-                        {formatNumber(exclusionCount, locale)}
-                      </span>
-                    )}
-                  </DropdownMenuItem>
-                </>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
           {routing.strategy === 'custom' && customModelNames.length > 0 && (

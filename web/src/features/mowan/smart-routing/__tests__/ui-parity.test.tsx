@@ -98,7 +98,16 @@ test('strategy choices keep their order and help opens a named dialog without ch
   ])
   await user.keyboard('{Escape}')
   const trigger = screen.getByRole('button', { name: 'How to choose?' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
   await user.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    screen.getByText('Four smart strategies + one custom mode')
+  ).toBeVisible()
+  const detailTrigger = screen.getByRole('button', {
+    name: 'View detailed guide',
+  })
+  await user.click(detailTrigger)
   const help = await screen.findByRole('dialog', {
     name: 'How should I choose a routing strategy?',
   })
@@ -123,7 +132,7 @@ test('strategy choices keep their order and help opens a named dialog without ch
   ).toHaveTextContent('Submitting a task does not mean it is complete.')
   await user.click(within(help).getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(help).not.toBeInTheDocument())
-  await waitFor(() => expect(trigger).toHaveFocus())
+  await waitFor(() => expect(detailTrigger).toHaveFocus())
   expect(changed).not.toHaveBeenCalled()
 })
 
@@ -136,6 +145,7 @@ test('speed guidance uses one hour and preserves the 24-hour reliability window'
   ).toBeVisible()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'How to choose?' }))
+  await user.click(screen.getByRole('button', { name: 'View detailed guide' }))
   const help = await screen.findByRole('dialog', {
     name: 'How should I choose a routing strategy?',
   })
@@ -381,6 +391,11 @@ test('custom cancel does not change the selected strategy; both steps keep sched
   await user.click(
     await screen.findByRole('checkbox', { name: 'Select chat / standard' })
   )
+  await user.click(
+    screen.getByRole('switch', {
+      name: 'Try chat / standard while temporarily offline',
+    })
+  )
   await waitFor(() =>
     expect(
       screen.getByRole('button', { name: 'Next: Scheduling configuration' })
@@ -390,27 +405,28 @@ test('custom cancel does not change the selected strategy; both steps keep sched
     screen.getByRole('button', { name: 'Next: Scheduling configuration' })
   )
   await user.click(screen.getByRole('button', { name: 'Manual order' }))
-  await user.click(
-    screen.getByRole('switch', {
+  expect(
+    screen.queryByRole('switch', {
       name: 'Try chat / standard while temporarily offline',
     })
-  )
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Remove standard' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('img', { name: 'Try while temporarily offline' })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Previous step' }))
-  await user.click(
-    screen.getByRole('button', { name: 'Next: Scheduling configuration' })
-  )
-  expect(screen.getByRole('button', { name: 'Manual order' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  )
   expect(
     screen.getByRole('switch', {
       name: 'Try chat / standard while temporarily offline',
     })
   ).toBeChecked()
-  await user.click(screen.getByRole('button', { name: 'Remove standard' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Remove chat / standard' })
+  )
   expect(
-    screen.getByRole('button', { name: 'Use this configuration' })
+    screen.getByRole('button', { name: 'Next: Scheduling configuration' })
   ).toBeDisabled()
   expect(changed).not.toHaveBeenCalled()
 })

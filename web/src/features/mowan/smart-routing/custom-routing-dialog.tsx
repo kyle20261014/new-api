@@ -79,6 +79,7 @@ export function CustomRoutingDialog(props: {
   onClose: () => void
   tokenId?: number
   keyConfiguration?: boolean
+  keyName?: string
 }) {
   const { t, i18n } = useTranslation()
   const [draft, setDraft] = useState(props.value)
@@ -257,6 +258,9 @@ export function CustomRoutingDialog(props: {
     )
   const displayName = (name: string) =>
     modelQuery.data?.find((item) => item.model === name)?.display_name || name
+  const stepOneTitle = props.keyName
+    ? t('Custom model groups · {{name}}', { name: props.keyName })
+    : t('Custom model groups')
 
   return (
     <TooltipProvider>
@@ -277,9 +281,7 @@ export function CustomRoutingDialog(props: {
                 <SlidersHorizontalIcon className='size-4' />
               )}
             </span>
-            {step === 1
-              ? t('Custom model groups')
-              : t('Scheduling configuration')}
+            {step === 1 ? stepOneTitle : t('Scheduling configuration')}
           </span>
         }
         description={
@@ -301,10 +303,10 @@ export function CustomRoutingDialog(props: {
             ? 'h-[min(780px,calc(100dvh-2rem))] sm:max-w-[min(1280px,calc(100vw-2rem))]'
             : 'h-[min(620px,calc(100dvh-2rem))] sm:max-w-[660px]'
         )}
-        headerClassName='border-b px-5 py-3.5 pr-14'
+        headerClassName='border-b px-5 py-3 pr-14'
         contentHeight='100%'
         bodyClassName='h-full px-0 py-0'
-        footerClassName='mx-0 mb-0 flex-row flex-wrap items-center gap-2 border-t px-5 py-3 sm:mx-0 sm:mb-0 sm:px-5 sm:py-3'
+        footerClassName='mx-0 mb-0 flex-row flex-wrap items-center gap-2 border-t px-5 py-2.5 sm:mx-0 sm:mb-0 sm:px-5 sm:py-2.5'
         footer={
           <>
             {step === 1 && (
@@ -323,7 +325,7 @@ export function CustomRoutingDialog(props: {
                 <Button
                   type='button'
                   variant='outline'
-                  className='rounded-full px-4'
+                  className='h-8 rounded-full px-4 text-xs'
                   onClick={props.onClose}
                 >
                   {t('Cancel')}
@@ -334,7 +336,7 @@ export function CustomRoutingDialog(props: {
               <Button
                 type='button'
                 variant='outline'
-                className='rounded-full px-4'
+                className='h-8 rounded-full px-4 text-xs'
                 onClick={() => setStep(1)}
               >
                 {t('Previous step')}
@@ -342,7 +344,7 @@ export function CustomRoutingDialog(props: {
             )}
             <Button
               type='button'
-              className='rounded-full px-5'
+              className='h-8 rounded-full bg-sky-500 px-5 text-xs text-white hover:bg-sky-600 dark:bg-sky-500 dark:hover:bg-sky-400'
               disabled={!valid}
               onClick={() => {
                 if (!valid) return
@@ -359,7 +361,7 @@ export function CustomRoutingDialog(props: {
       >
         <div className='flex h-full min-h-0 flex-col'>
           {(step === 1 || props.keyConfiguration || invalidSelected) && (
-            <div className='bg-muted/35 text-muted-foreground shrink-0 space-y-1 border-b px-5 py-2.5 text-xs leading-relaxed'>
+            <div className='shrink-0 space-y-1 border-b border-amber-500/20 bg-amber-500/[0.06] px-5 py-2 text-xs leading-relaxed text-amber-950/85 dark:text-amber-200/90'>
               {step === 1 && (
                 <p>{t('Only models and groups selected here will be used.')}</p>
               )}
@@ -389,10 +391,10 @@ export function CustomRoutingDialog(props: {
             </div>
           )}
           {step === 1 ? (
-            <div className='flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[276px_minmax(0,1fr)_276px] lg:overflow-hidden [&>*]:shrink-0'>
+            <div className='flex min-h-0 flex-1 flex-col overflow-y-auto md:grid md:grid-cols-[216px_minmax(0,1fr)_224px] md:overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)_268px] max-md:[&>*]:shrink-0'>
               <nav
                 aria-label={t('Models')}
-                className='flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0'
+                className='flex min-h-0 min-w-0 flex-col border-b md:border-r md:border-b-0'
               >
                 <div className='space-y-2 border-b p-3'>
                   <div className='relative'>
@@ -440,7 +442,7 @@ export function CustomRoutingDialog(props: {
                     ))}
                   </div>
                 </div>
-                <div className='max-h-56 space-y-1 overflow-y-auto p-2 lg:max-h-none lg:flex-1'>
+                <div className='max-h-56 space-y-1 overflow-y-auto p-2 md:max-h-none md:flex-1'>
                   {modelQuery.isPending && <LoadingState />}
                   {modelQuery.isError && (
                     <ErrorState
@@ -490,9 +492,9 @@ export function CustomRoutingDialog(props: {
                         aria-label={item.model}
                         aria-pressed={isActive}
                         className={cn(
-                          'h-auto w-full justify-start gap-2.5 rounded-xl border border-transparent px-2.5 py-2 text-start whitespace-normal',
+                          'h-auto w-full justify-start gap-2 rounded-xl border border-transparent px-2.5 py-1.5 text-start whitespace-normal',
                           isActive
-                            ? 'border-sky-500/50 bg-sky-500/[0.08] hover:bg-sky-500/[0.12]'
+                            ? 'border-sky-500/70 bg-sky-500/[0.08] ring-1 ring-sky-500/20 hover:bg-sky-500/[0.12]'
                             : 'hover:bg-muted/60'
                         )}
                         onClick={() => {
@@ -501,7 +503,7 @@ export function CustomRoutingDialog(props: {
                         }}
                       >
                         <span aria-hidden='true' className='shrink-0'>
-                          {getLobeIcon(item.icon ?? '', 24)}
+                          {getLobeIcon(item.icon ?? '', 22)}
                         </span>
                         <span className='min-w-0 flex-1 space-y-0.5'>
                           <span
@@ -539,7 +541,7 @@ export function CustomRoutingDialog(props: {
                 aria-label={t('Routing candidates')}
                 className='flex min-h-0 min-w-0 flex-col'
               >
-                <div className='flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3'>
+                <div className='flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5'>
                   <div className='min-w-0 flex-1'>
                     <h3 className='truncate text-sm font-semibold'>
                       {active?.display_name ||
@@ -554,7 +556,7 @@ export function CustomRoutingDialog(props: {
                     )}
                   </div>
                   <div className='flex flex-wrap items-center gap-1.5'>
-                    <div className='w-28'>
+                    <div className='w-24'>
                       <RoutingSelect
                         label={t('Health filter')}
                         hideLabel
@@ -580,7 +582,7 @@ export function CustomRoutingDialog(props: {
                       type='button'
                       size='sm'
                       variant='outline'
-                      className='h-8 rounded-full px-3 text-xs'
+                      className='h-7 rounded-full px-2.5 text-xs'
                       disabled={!selected.length}
                       onClick={() => changeGroups(activeModel, [])}
                     >
@@ -590,7 +592,7 @@ export function CustomRoutingDialog(props: {
                       type='button'
                       size='sm'
                       variant='outline'
-                      className='h-8 rounded-full px-3 text-xs'
+                      className='h-7 rounded-full px-2.5 text-xs'
                       disabled={
                         query.isFetching ||
                         !items.some(
@@ -615,7 +617,7 @@ export function CustomRoutingDialog(props: {
                     </Button>
                   </div>
                 </div>
-                <div className='min-h-0 space-y-2.5 p-4 lg:flex-1 lg:overflow-y-auto'>
+                <div className='min-h-0 space-y-2.5 p-4 md:flex-1 md:overflow-y-auto'>
                   {!!activeModel && query.isPending && <LoadingState />}
                   {!!activeModel && query.isError && (
                     <ErrorState
@@ -669,19 +671,27 @@ export function CustomRoutingDialog(props: {
               </section>
               <aside
                 aria-label={t('Selected models and groups')}
-                className='flex min-h-0 min-w-0 flex-col border-t lg:border-t-0 lg:border-l'
+                className='flex min-h-0 min-w-0 flex-col border-t md:border-t-0 md:border-l'
               >
-                <div className='flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3'>
+                <div className='flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5'>
                   <h3 className='text-sm font-semibold'>
                     {t('Selected models and groups')}
                   </h3>
-                  <div className='flex items-center gap-1'>
+                  <div className='flex items-center gap-1.5'>
+                    {selectedCount > 0 && (
+                      <span className='text-muted-foreground text-[11px]'>
+                        {t('{{models}} models · {{groups}} selected groups', {
+                          models: number(selectedModels.length),
+                          groups: number(selectedCount),
+                        })}
+                      </span>
+                    )}
                     {selectedModels.length > 0 && (
                       <Button
                         type='button'
                         size='sm'
                         variant='ghost'
-                        className='h-7 rounded-full px-2 text-xs'
+                        className='h-6 rounded-full px-2 text-xs'
                         onClick={() => setDraft({ ...draft, models: {} })}
                       >
                         {t('Clear all')}
@@ -689,7 +699,7 @@ export function CustomRoutingDialog(props: {
                     )}
                   </div>
                 </div>
-                <div className='min-h-0 space-y-3 p-3.5 lg:flex-1 lg:overflow-y-auto'>
+                <div className='min-h-0 space-y-3 p-3.5 md:flex-1 md:overflow-y-auto'>
                   {!selectedModels.length && (
                     <p className='text-muted-foreground py-8 text-center text-xs'>
                       {t('Choose at least one model and its groups.')}
@@ -776,37 +786,35 @@ export function CustomRoutingDialog(props: {
                               </Button>
                             </div>
                             <div>{renderHealthBadge(name, group)}</div>
-                            <div className='text-muted-foreground flex items-center justify-between gap-1.5 border-t pt-1.5 text-[11px]'>
-                              <span className='inline-flex min-w-0 items-center gap-1'>
-                                <Zap
-                                  className='size-3 shrink-0 text-amber-500'
-                                  aria-hidden='true'
-                                />
-                                <span className='truncate'>
-                                  {t('Try while temporarily offline')}
-                                </span>
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <span
-                                        className='inline-flex cursor-help items-center'
-                                        tabIndex={0}
-                                      />
-                                    }
-                                  >
-                                    <Info
-                                      className='text-muted-foreground/80 size-3 shrink-0'
-                                      aria-hidden='true'
-                                    />
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    {t(
-                                      'Also tries selected groups that are temporarily offline. Disabled channels and channels you cannot access are still excluded.'
-                                    )}
-                                  </TooltipContent>
-                                </Tooltip>
+                            <div className='text-muted-foreground flex items-center gap-1.5 pt-0.5 text-[11px]'>
+                              {preference(name, group, config, true)}
+                              <Zap
+                                className='size-3 shrink-0 text-amber-500'
+                                aria-hidden='true'
+                              />
+                              <span className='min-w-0 truncate'>
+                                {t('Try while temporarily offline')}
                               </span>
-                              {preference(name, group, config)}
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span
+                                      className='inline-flex cursor-help items-center'
+                                      tabIndex={0}
+                                    />
+                                  }
+                                >
+                                  <Info
+                                    className='text-muted-foreground/80 size-3 shrink-0'
+                                    aria-hidden='true'
+                                  />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {t(
+                                    'Also tries selected groups that are temporarily offline. Disabled channels and channels you cannot access are still excluded.'
+                                  )}
+                                </TooltipContent>
+                              </Tooltip>
                             </div>
                           </div>
                         ))}
@@ -827,7 +835,7 @@ export function CustomRoutingDialog(props: {
               <div
                 role='group'
                 aria-label={t('Apply scheduling to all models')}
-                className='bg-muted/25 flex flex-wrap gap-1 rounded-2xl border p-1 sm:rounded-full'
+                className='bg-background flex flex-wrap gap-1 rounded-2xl border p-1 shadow-2xs sm:rounded-full'
               >
                 {strategies.map((option) => (
                   <Button
@@ -836,7 +844,9 @@ export function CustomRoutingDialog(props: {
                     size='sm'
                     className={cn(
                       'h-8 min-w-0 flex-auto gap-1.5 rounded-full px-3 text-xs whitespace-normal',
-                      strategy === option.value && 'shadow-xs'
+                      strategy === option.value
+                        ? 'bg-sky-500 text-white shadow-xs hover:bg-sky-600 dark:bg-sky-500 dark:hover:bg-sky-400'
+                        : 'text-muted-foreground hover:text-foreground'
                     )}
                     variant={strategy === option.value ? 'default' : 'ghost'}
                     aria-label={option.label}
@@ -859,7 +869,7 @@ export function CustomRoutingDialog(props: {
                         className={cn(
                           'rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
                           strategy === 'balanced'
-                            ? 'bg-primary-foreground/20 text-primary-foreground'
+                            ? 'bg-white/22 text-white'
                             : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         )}
                       >
@@ -874,7 +884,7 @@ export function CustomRoutingDialog(props: {
                 className={cn(
                   'rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed',
                   strategy === 'manual'
-                    ? 'border-amber-500/30 bg-amber-500/[0.07] text-foreground'
+                    ? 'border-amber-500/30 bg-amber-500/[0.06] text-foreground'
                     : 'border-sky-500/25 bg-sky-500/[0.06] text-foreground'
                 )}
               >
@@ -923,19 +933,18 @@ export function CustomRoutingDialog(props: {
                           onMove={(idx, direction) =>
                             updateModel(name, moveGroup(config, idx, direction))
                           }
-                          onRemove={(targetGroup) =>
-                            changeGroups(
-                              name,
-                              config.groups.filter(
-                                (value) => value !== targetGroup
-                              )
-                            )
-                          }
                         >
                           {renderHealthBadge(name, group)}
-                          <span className='ml-auto inline-flex items-center'>
-                            {preference(name, group, config, true)}
-                          </span>
+                          {config.try_soft_offline_groups.includes(group) && (
+                            <span
+                              role='img'
+                              aria-label={t('Try while temporarily offline')}
+                              className='inline-flex items-center gap-0.5 text-[11px] text-amber-600 dark:text-amber-400'
+                              title={t('Try while temporarily offline')}
+                            >
+                              <Zap className='size-3' aria-hidden='true' />
+                            </span>
+                          )}
                         </AutoGroupOrderItem>
                       ))}
                     </Reorder.Group>
@@ -945,7 +954,7 @@ export function CustomRoutingDialog(props: {
                         <span
                           key={group}
                           className={cn(
-                            'bg-muted/30 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs',
+                            'bg-muted/25 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs',
                             unavailable(name, group) && 'line-through'
                           )}
                         >
@@ -955,9 +964,12 @@ export function CustomRoutingDialog(props: {
                           >
                             {group}
                           </span>
-                          <span className='inline-flex items-center'>
-                            {preference(name, group, config, true)}
-                          </span>
+                          {config.try_soft_offline_groups.includes(group) && (
+                            <Zap
+                              className='size-3 text-amber-500'
+                              aria-label={t('Try while temporarily offline')}
+                            />
+                          )}
                         </span>
                       ))}
                     </div>

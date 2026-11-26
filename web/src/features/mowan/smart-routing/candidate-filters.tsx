@@ -31,8 +31,8 @@ export function CandidateFilters(props: {
     { value: 'audio' as const, label: t('Audio') },
   ]
   return (
-    <div className='shrink-0 space-y-2.5 border-b px-5 py-3'>
-      <div className='flex flex-wrap items-center justify-between gap-2.5'>
+    <div className='shrink-0 space-y-2 border-b px-5 py-2.5'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         <div
           role='group'
           aria-label={t('Model category')}
@@ -46,7 +46,7 @@ export function CandidateFilters(props: {
               variant='ghost'
               aria-pressed={props.category === item.value}
               className={cn(
-                'h-8 rounded-full px-3 text-xs font-medium',
+                'h-7 rounded-full px-2.5 text-xs font-medium',
                 props.category === item.value
                   ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/18 dark:text-sky-300'
                   : 'text-muted-foreground hover:text-foreground'
@@ -57,7 +57,7 @@ export function CandidateFilters(props: {
             </Button>
           ))}
         </div>
-        <div className='relative w-full sm:w-64'>
+        <div className='relative w-full sm:w-56'>
           <Search
             className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2'
             aria-hidden='true'
@@ -67,13 +67,13 @@ export function CandidateFilters(props: {
             placeholder={t('Search model name')}
             value={props.search}
             maxLength={128}
-            className='h-9 w-full rounded-full pl-8 text-xs'
+            className='h-8 w-full rounded-full pl-8 text-xs'
             onChange={(event) => props.onSearch(event.target.value)}
           />
         </div>
       </div>
       <div
-        className='flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5'
+        className='flex max-h-22 flex-wrap gap-1.5 overflow-y-auto py-0.5'
         role='group'
         aria-label={t('Models')}
       >
@@ -82,9 +82,9 @@ export function CandidateFilters(props: {
           size='sm'
           variant='outline'
           className={cn(
-            'h-8 rounded-full px-3 text-xs font-medium',
+            'h-7 rounded-full px-2.5 text-xs font-medium',
             !props.model &&
-              'border-sky-500/60 bg-sky-500/10 text-sky-700 hover:bg-sky-500/15 dark:text-sky-300'
+              'border-sky-500/70 bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20 hover:bg-sky-500/15 dark:text-sky-300'
           )}
           aria-pressed={!props.model}
           onClick={() => props.onModel('')}
@@ -110,15 +110,15 @@ export function CandidateFilters(props: {
               size='sm'
               variant='outline'
               className={cn(
-                'h-8 max-w-full gap-1.5 rounded-full px-2.5 text-xs font-normal',
+                'h-7 max-w-full gap-1.5 rounded-full px-2.5 text-xs font-normal',
                 isSelected &&
-                  'border-sky-500/60 bg-sky-500/10 font-medium text-sky-700 hover:bg-sky-500/15 dark:text-sky-300'
+                  'border-sky-500/70 bg-sky-500/10 font-medium text-sky-700 ring-1 ring-sky-500/20 hover:bg-sky-500/15 dark:text-sky-300'
               )}
               aria-pressed={isSelected}
               onClick={() => props.onModel(item.model)}
             >
               <span aria-hidden='true' className='shrink-0'>
-                {getLobeIcon(item.icon ?? '', 16)}
+                {getLobeIcon(item.icon ?? '', 14)}
               </span>
               <span className='min-w-0 truncate' title={item.model}>
                 {item.display_name || item.model}
