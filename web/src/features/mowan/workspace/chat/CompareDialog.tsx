@@ -41,6 +41,7 @@ import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { dispatchOpenAdvancedSettings } from '../agent/api'
 import type { WorkspaceModelItem } from '../types'
 import { stopWorkspaceCompareRun, streamCompareColumn } from './api'
 import type { CompareColumnState } from './types'
@@ -329,13 +330,24 @@ export function CompareDialog(props: CompareDialogProps) {
       contentClassName='sm:max-w-6xl'
     >
       <div className='space-y-4 text-xs'>
-        {/* Explicit Deep Research Disabled Notice (A8) */}
+        {/* Explicit Deep Research Disabled Notice (A8/A16) */}
         <div
           data-testid='compare-deep-research-notice'
-          className='flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
+          className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
         >
-          <Info className='size-4 shrink-0' aria-hidden='true' />
-          <span>{t('workspace.compare.deepResearchDisabledNotice')}</span>
+          <span className='flex items-center gap-2'>
+            <Info className='size-4 shrink-0' aria-hidden='true' />
+            <span>{t('workspace.compare.deepResearchDisabledNotice')}</span>
+          </span>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => dispatchOpenAdvancedSettings({ multiModel: true })}
+            className='h-6 rounded-full px-2.5 text-[11px]'
+          >
+            {t('workspace.advancedSettings.pillLabel')}
+          </Button>
         </div>
 
         {/* Model Selection (2-4 permitted chat models) */}

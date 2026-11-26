@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/internal/mowan/agentkit"
 	"github.com/QuantumNous/new-api/internal/mowan/docproc"
 	"github.com/QuantumNous/new-api/internal/mowan/idatariver"
 	"github.com/QuantumNous/new-api/internal/mowan/mediaworker"
@@ -76,6 +77,8 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 
 	docproc.RegisterRoutes(api)
 	mediaworker.RegisterRoutes(api)
+	controller.RegisterWorkspaceAgentKitExecutors()
+	agentkit.RegisterRoutes(api)
 
 	wsAdmin := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/models", authz.WorkspaceAdminRead, workspace.AdminListModels)

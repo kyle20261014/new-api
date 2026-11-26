@@ -103,6 +103,8 @@ var accessTokenHelperRoutes = map[string]authz.Permission{
 	"PUT /api/mowan/admin/workspace/feedbacks/:id/reply":                 authz.WorkspaceAdminWrite,
 	"GET /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminRead,
 	"PUT /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/skills/reports":                      authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/skills/reports/:id":                  authz.WorkspaceAdminWrite,
 }
 
 func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {
