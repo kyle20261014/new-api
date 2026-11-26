@@ -1,0 +1,85 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+.mowan-workspace-root {
+  background-color: var(--ws-bg, #0f1219);
+  background-image: var(--ws-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  color: var(--ws-fg, #f1f5f9);
+}
+
+.mowan-workspace-sidebar {
+  background: var(--ws-sidebar-bg, #141822);
+  border-color: var(--ws-border, rgba(148, 163, 184, 0.18));
+}
+
+.mowan-workspace-card {
+  background: var(--ws-card-bg, #181d29);
+  border-color: var(--ws-border, rgba(148, 163, 184, 0.18));
+  color: var(--ws-fg, #f1f5f9);
+}
+
+.mowan-workspace-muted {
+  color: var(--ws-muted, #94a3b8);
+}
+
+.ws-model-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--ws-border, rgba(148, 163, 184, 0.16));
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+
+.ws-model-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  background:
+    radial-gradient(
+      140px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      rgba(14, 165, 233, 0.22),
+      transparent 72%
+    ),
+    repeating-linear-gradient(
+      60deg,
+      rgba(14, 165, 233, 0.05) 0 1px,
+      transparent 1px 10px
+    ),
+    repeating-linear-gradient(
+      -60deg,
+      rgba(168, 85, 247, 0.05) 0 1px,
+      transparent 1px 10px
+    );
+}
+
+.ws-model-card:hover::before,
+.ws-model-card[data-active='true']::before {
+  opacity: 1;
+}
+
+.ws-model-card[data-active='true'] {
+  border-color: rgba(14, 165, 233, 0.55);
+  box-shadow: 0 0 0 1px rgba(14, 165, 233, 0.2);
+}

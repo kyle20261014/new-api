@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -335,6 +336,9 @@ func InitResources() error {
 		}
 		if err = model.InitializeRoutingFundingMode(model.DB); err != nil {
 			return fmt.Errorf("initialize funding mode: %w", err)
+		}
+		if err = workspace.Migrate(model.DB); err != nil {
+			return fmt.Errorf("initialize workspace schema: %w", err)
 		}
 	}
 	if err = model.ValidateRoutingFundingMode(model.DB); err != nil {
