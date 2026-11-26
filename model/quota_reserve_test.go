@@ -60,6 +60,7 @@ func resetBatchUpdateTestState(t *testing.T) {
 	t.Helper()
 	oldBatchEnabled := common.BatchUpdateEnabled
 	common.BatchUpdateEnabled = false
+	resetUnlimitedTokenStatsForTest()
 	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
 		batchUpdateStores[i] = make(map[int]int)
@@ -67,6 +68,7 @@ func resetBatchUpdateTestState(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		common.BatchUpdateEnabled = oldBatchEnabled
+		resetUnlimitedTokenStatsForTest()
 		for i := range BatchUpdateTypeCount {
 			batchUpdateLocks[i].Lock()
 			batchUpdateStores[i] = make(map[int]int)
@@ -309,4 +311,55 @@ func TestTokenCacheInitPreservesLiveQuotaAndFenceBlocksStaleSnapshot(t *testing.
 	cached, err = cacheGetTokenByKey(token.Key)
 	require.NoError(t, err)
 	assert.Equal(t, 100, cached.RemainQuota)
+}
+
+func TestUnlimitedTokenStatsBatchFlushAndNonBalanceBatchingOnly(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+
+	user := createReserveTestUser(t, 500)
+	token := Token{
+		UserId:         user.Id,
+		Key:            "unlimited-stats-" + common.GetRandomString(8),
+		Name:           "unlimited-stats",
+		Status:         common.TokenStatusEnabled,
+		ExpiredTime:    -1,
+		RemainQuota:    0,
+		UnlimitedQuota: true,
+	}
+	require.NoError(t, token.Insert())
+
+	// Unlimited token reservation skips DB writes completely.
+	reserved, err := TryReserveTokenQuota(token.Id, token.Key, 80, true)
+	require.NoError(t, err)
+	require.True(t, reserved)
+	stored := getTokenFromDB(t, token.Id)
+	assert.Zero(t, stored.UsedQuota)
+	assert.Zero(t, stored.RemainQuota)
+
+	// Accumulate usage in memory; DB remains untouched until flush.
+	RecordUnlimitedTokenUsage(token.Id, 30)
+	RecordUnlimitedTokenUsage(token.Id, 45)
+	assert.Zero(t, getTokenFromDB(t, token.Id).UsedQuota)
+
+	StartUnlimitedTokenStatsFlusher()
+	StopUnlimitedTokenStatsFlusher()
+	flushed := getTokenFromDB(t, token.Id)
+	assert.Equal(t, 75, flushed.UsedQuota)
+	assert.Positive(t, flushed.AccessedTime)
+	assert.Zero(t, flushed.RemainQuota)
+
+	// Balance batch sentinels are never applied to DB balances, while non-balance stats still flush.
+	common.BatchUpdateEnabled = true
+	UpdateUserUsedQuotaAndRequestCount(user.Id, 120)
+	addNewRecord(BatchUpdateTypeUserQuota, user.Id, -300)
+	addNewRecord(BatchUpdateTypeTokenQuota, token.Id, -200)
+	batchUpdate()
+
+	var reloadedUser User
+	require.NoError(t, DB.First(&reloadedUser, user.Id).Error)
+	assert.Equal(t, 500, reloadedUser.Quota, "balance batching is permanently disabled")
+	assert.Equal(t, 120, reloadedUser.UsedQuota)
+	assert.Equal(t, 1, reloadedUser.RequestCount)
+	assert.Zero(t, getTokenFromDB(t, token.Id).RemainQuota)
 }

@@ -478,11 +478,6 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 		preConsumedQuota: 50_000,
 		fundingID:        "test-tiered-debt",
 	}
-	require.NoError(t, model.DB.Create(&model.RoutingFundingSession{FundingID: session.fundingID, UserID: userID, Source: "wallet", Quota: 50_000, Status: "reserved"}).Error)
-	t.Cleanup(func() {
-		model.DB.Where("funding_id = ?", session.fundingID).Delete(&model.RoutingFundingSession{})
-		model.DB.Where("funding_id = ?", session.fundingID).Delete(&model.RoutingFundingOperation{})
-	})
 	relayInfo.Billing = session
 
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
@@ -519,11 +514,6 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 		preConsumedQuota: 50_000,
 		fundingID:        "test-tiered-topup",
 	}
-	require.NoError(t, model.DB.Create(&model.RoutingFundingSession{FundingID: session.fundingID, UserID: userID, Source: "wallet", Quota: 50_000, Status: "reserved"}).Error)
-	t.Cleanup(func() {
-		model.DB.Where("funding_id = ?", session.fundingID).Delete(&model.RoutingFundingSession{})
-		model.DB.Where("funding_id = ?", session.fundingID).Delete(&model.RoutingFundingOperation{})
-	})
 
 	require.NoError(t, session.Reserve(100_000))
 
@@ -532,6 +522,119 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 450_000, userQuota)
+}
+
+func TestBillingSessionFastPathIdempotentRefundAndSubscriptionLifecycle(t *testing.T) {
+	truncate(t)
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, model.MigrateRoutingFunding(model.DB))
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}))
+	t.Cleanup(func() {
+		model.DB.Exec("DELETE FROM subscription_pre_consume_records")
+		model.DB.Exec("DELETE FROM user_subscriptions")
+		model.DB.Exec("DELETE FROM subscription_plans")
+	})
+
+	// 1. Wallet + finite token: reserve, top-up, and idempotent Refund.
+	const walletUserID = 703
+	seedUser(t, walletUserID, 300_000)
+	tok := model.Token{UserId: walletUserID, Key: "fastpath-tok-703", Name: "fastpath", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 250_000}
+	require.NoError(t, tok.Insert())
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		UserId:          walletUserID,
+		TokenId:         tok.Id,
+		TokenKey:        tok.Key,
+		ForcePreConsume: true,
+		OriginModelName: "gpt-test",
+		UserSetting:     dto.UserSetting{BillingPreference: "wallet_only"},
+	}
+	session, apiErr := NewBillingSession(ctx, info, 50_000)
+	require.Nil(t, apiErr)
+	require.NoError(t, session.ReserveBeforeSubmit(120_000))
+	q, err := model.GetUserQuota(walletUserID, false)
+	require.NoError(t, err)
+	assert.Equal(t, 180_000, q)
+
+	// Duplicate Refund calls restore exact balances once.
+	for range 3 {
+		session.Refund(ctx)
+	}
+	assert.False(t, session.NeedsRefund())
+	q, err = model.GetUserQuota(walletUserID, false)
+	require.NoError(t, err)
+	assert.Equal(t, 300_000, q)
+	var storedTok model.Token
+	require.NoError(t, model.DB.First(&storedTok, tok.Id).Error)
+	assert.Equal(t, 250_000, storedTok.RemainQuota)
+	assert.Zero(t, storedTok.UsedQuota)
+
+	// 2. Subscription + finite token: zero hold -> ReserveBeforeSubmit -> Settle.
+	const subUserID = 704
+	require.NoError(t, model.DB.Create(&model.User{Id: subUserID, Username: "sub_user_704", AffCode: "aff_sub_704", Status: common.UserStatusEnabled, Role: common.RoleCommonUser, Group: "default", AuthVersion: 1, Quota: 10_000}).Error)
+	subTok := model.Token{UserId: subUserID, Key: "fastpath-sub-704", Name: "fastpath-sub", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 200_000}
+	require.NoError(t, subTok.Insert())
+	plan := model.SubscriptionPlan{Title: "Pro", TotalAmount: 100_000, QuotaResetPeriod: model.SubscriptionResetNever}
+	require.NoError(t, model.DB.Create(&plan).Error)
+	sub := model.UserSubscription{UserId: subUserID, PlanId: plan.Id, AmountTotal: 100_000, Status: "active", EndTime: common.GetTimestamp() + 3600}
+	require.NoError(t, model.DB.Create(&sub).Error)
+
+	subInfo := &relaycommon.RelayInfo{
+		UserId:          subUserID,
+		TokenId:         subTok.Id,
+		TokenKey:        subTok.Key,
+		ForcePreConsume: true,
+		OriginModelName: "gpt-test",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_only"},
+	}
+	subSession, subAPIErr := NewBillingSession(ctx, subInfo, 0)
+	require.Nil(t, subAPIErr)
+	require.NoError(t, subSession.ReserveBeforeSubmit(60_000))
+	require.NoError(t, subSession.Settle(40_000))
+
+	var reloadedSub model.UserSubscription
+	require.NoError(t, model.DB.First(&reloadedSub, sub.Id).Error)
+	assert.EqualValues(t, 40_000, reloadedSub.AmountUsed)
+	var subStoredTok model.Token
+	require.NoError(t, model.DB.First(&subStoredTok, subTok.Id).Error)
+	assert.Equal(t, 160_000, subStoredTok.RemainQuota)
+	assert.Equal(t, 40_000, subStoredTok.UsedQuota)
+
+	// 3. Subscription zero-hold directly entering Settle(actualQuota > 0): verify no double-counting in relayInfo/logs.
+	zeroHoldInfo := &relaycommon.RelayInfo{
+		UserId:          subUserID,
+		TokenId:         subTok.Id,
+		TokenKey:        subTok.Key,
+		ForcePreConsume: true,
+		OriginModelName: "gpt-test",
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_only"},
+	}
+	zeroHoldSession, zeroHoldErr := NewBillingSession(ctx, zeroHoldInfo, 0)
+	require.Nil(t, zeroHoldErr)
+	require.Zero(t, zeroHoldInfo.SubscriptionId)
+	require.NoError(t, zeroHoldSession.Settle(35_000))
+
+	require.NoError(t, model.DB.First(&reloadedSub, sub.Id).Error)
+	assert.EqualValues(t, 75_000, reloadedSub.AmountUsed)
+	assert.Equal(t, sub.Id, zeroHoldInfo.SubscriptionId)
+	assert.EqualValues(t, 0, zeroHoldInfo.SubscriptionPreConsumed)
+	assert.EqualValues(t, 40_000, zeroHoldInfo.SubscriptionAmountUsedAfterPreConsume, "AmountUsedAfterPreConsume must reflect usage before settle delta")
+	assert.EqualValues(t, 35_000, zeroHoldInfo.SubscriptionPostDelta)
+
+	other := model.NewLogOther()
+	appendBillingInfo(zeroHoldInfo, other)
+	otherMap := other.Snapshot()
+	assert.EqualValues(t, 35_000, otherMap["subscription_consumed"])
+	assert.EqualValues(t, 75_000, otherMap["subscription_used"])
+	assert.EqualValues(t, 25_000, otherMap["subscription_remain"])
+
+	var sessions, ops int64
+	require.NoError(t, model.DB.Model(&model.RoutingFundingSession{}).Count(&sessions).Error)
+	require.NoError(t, model.DB.Model(&model.RoutingFundingOperation{}).Count(&ops).Error)
+	assert.Zero(t, sessions)
+	assert.Zero(t, ops)
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {

@@ -212,22 +212,22 @@ Given 新智能stream已输出、上游WS已连接或异步已受理/受理不�
 
 所有数量沿既有上下界；Quota*Checked饱和与审计保留，不能裸int转换导致负charge。预留保证发送前估算被覆盖，不承诺实际usage超估算时绝不欠费；实际差额仍按原政策结算并审计。分组独立限流每次新组发前执行，保账户级总门禁一次、候选组门禁逐次，不因切组重置用户全局预算，也不重复扣成功请求槽。
 
-跨崩溃幂等不能只凭BillingSession mutex或“退款后清Task.Quota”。新智能资金使用请求/任务关联的稳定operation_id和mowan_routing_funding_operations唯一凭据，把该次钱包或订阅delta、有限Key delta、任务额度标记/提交凭据状态放同一主DB事务；失败整体回滚，重复operation读取已提交结果。通过现有model原子额度接点增加最小tx参数复用，不另造价格/资金算法。内存中调用Refund、终态CAS、恢复任务与人工对账必须落同一操作身份；LOG_DB记账日志可用operation_id去重/补写，日志失败不能重扣资金。
+普通同步连接生命周期请求与跨连接异步任务采用**快慢路径解耦**，在保持主数据库唯一资金账本的前提下消除同步请求多表写放大与热点行锁：
 
-同一账户的新旧Key不能保留两个余额权威源。本版本智能路由启用前统一使用DB作为钱包/Token/订阅权威，所有Key的余额预留/扣退（含旧固定/Auto、任务、充值/退款/管理员改额）通过既有model共享接点同步落库，Redis只作展示缓存，不能Lua先扣余额再异步batch，余额batch禁用，其他非余额统计可沿原batch。旧Key调度/计价产品语义不变，共享资金底层必要调整不等于迁移旧路由。禁止仅新smart绕过Redis而旧请求仍缓存预扣；钱包和Token资金行按固定顺序锁/CAS，缓存延迟或丢失不得改变可支付判断。
+1. **普通同步请求（快路径）**：普通同步 HTTP/SSE、Responses WebSocket 与 Realtime WebSocket 请求不再每笔写入 `mowan_routing_funding_sessions` 与 `mowan_routing_funding_operations` 两张流水表；由进程内存 `BillingSession` 维护当次连接生命周期内的预扣额度状态，底层通过主库条件原子 SQL（钱包 `UPDATE users SET quota = quota - ? WHERE id = ? AND status = ? AND quota >= ?`、有上限 Token 条件原子预扣、订阅 `PreConsumeUserSubscriptionTx` / `PostConsumeUserSubscriptionDeltaTx` / `RefundSubscriptionPreConsume`、跨分组提价 `ReserveBeforeSubmit` 差额补扣、结算正负差额退补与失败幂等 `Refund`）保障资金不超扣、不丢账、不重扣。普通请求命中 `TrustQuotaUSD` 免预扣（`quota = 0, trusted = true` 且无异步 `RoutingSubmission` 凭据）或初始零预扣时跳过 `reserve(0)` 空写库事务，仅在中途 `ReserveBeforeSubmit` 提价补扣或最终 `Settle` 时落库。
+2. **异步长任务及耐久凭据链路（慢路径）**：跨连接异步长任务（Task / Midjourney）保留 `mowan_routing_submissions`（智能异步任务与 Midjourney）与持久化资金会话/幂等操作凭据（`mowan_routing_funding_sessions` / `mowan_routing_funding_operations`），把该次钱包或订阅 delta、有限 Key delta、任务额度标记/提交凭据状态放同一主 DB 事务，失败整体回滚、重复 operation 读取已提交结果，使内存 `Refund`、终态 CAS、恢复任务与人工对账落同一操作身份；模型诊断（`IsDiagnosticRelay`）与显式携带幂等 `OperationID` 的增量扣费（如 `ViolationFee`、带 `eventID` 的 `PreWssConsumeQuotaEvent`）继续保留耐久会话/操作凭据与可查询性。`LOG_DB` 记账日志失败不能重扣资金。
+3. **热点锁消除**：`MarkRoutingSubmissionSending` 仅基于 `submission_id + version`（及 `state = 'prepared'`、`send_owner_id`、`send_lease_until > now`）对 `mowan_routing_submissions` 执行乐观 CAS 更新并只读核验资金会话与兄弟未决提交，移除对 `users` 和 `tokens` 表的无谓 `SELECT ... FOR UPDATE`。`UnlimitedQuota = true` 无限额度令牌在快慢路径预扣与退款中均跳过 `tokens` 表排他锁与写操作，仅在结算后将纯统计字段（`used_quota`、`accessed_time`）聚合至内存定时批量落库并在优雅停机时刷盘。
 
-### 7.1 启用迁移与不能自动证明的旧进程状态
+同一账户的新旧Key不能保留两个余额权威源。本版本智能路由统一使用主DB作为钱包/Token/订阅唯一权威，所有Key的余额预留/扣退（含旧固定/Auto、任务、充值/退款/管理员改额）通过既有model共享接点同步落库，Redis只作展示缓存，不能Lua先扣余额再异步batch；`UserQuota` 与 `TokenQuota` 余额内存攒批永久禁用（即使配置 `BATCH_UPDATE_ENABLED=true` 也强制关闭余额攒批并打印启动告警继续启动，其他非余额纯统计可沿用batch）。旧Key调度/计价产品语义不变，共享资金底层必要调整不等于迁移旧路由。禁止仅新smart绕过Redis而旧请求仍缓存预扣；同事务内同时涉及钱包与有限Token时按固定顺序执行原子条件更新/行锁，缓存延迟或丢失不得改变可支付判断。
 
-当前基线model/utils.go:83–99在写DB之前交换并清空map，失败仅日志，:121–124仍可能打印finished；因此map变空、等几个batch周期、单条finished、DB暂时等于Redis均不证明历史delta已可靠落库。原二进制没有可证明的drain回执，不能先重启/升级/kill再指望新进程恢复旧内存。自动启用对这类旧部署默认blocked。
+### 7.1 启用迁移与启动期资金模式不变量
 
-迁移按以下检查点执行，发布另行授权：
+历史旧版若曾开启余额异步batch，在写DB前交换清空内存map且无可靠drain回执，因此从该类旧部署首次切换前仍须由运维停写排空、核账备份并隔离旧写节点凭据，禁止新旧余额模式混部。
 
-1. 枚举全部HTTP/WS/任务轮询/回调/充值退款/管理员改额/定时器/外部写DB参与者；在LB及任务/回调消费层设置维护屏障，外部回调可靠暂存或返回可重试响应，不丢弃资金事件。暂停后台写入、等待在途收尾及异步额度工作完成。旧进程和Redis保持原状、保留日志及可取得的内存/pending快照；读取快照本身不算排空，也不允许调试器盲改map。
-2. 每个旧节点只有具备可核验的pending快照/持久资金流水/逐项DB结果，才能在停写下逐项对账：将已提交delta与未提交delta区分，补偿操作用稳定ID且经核对批准，保留节点/批次/用户与Token差异、DB提交证明和最终余额。当前基线日志无逐项成功凭据，失败delta还可能已从内存丢失，缺材料就blocked，保留进程/快照交人工核账；不能根据Redis总额直接覆盖DB或把DB读等于缓存当作充分证据。已具可靠drain能力的兼容版本才可凭“durable pending已提交+全部inflight=0”的逐节点回执排空；此能力不能追溯证明原版先前丢失的delta。
-3. 只有全部参与者均完成对账并经组长/运维确认，备份DB和对账材料，才有序停旧实例。部署层移除旧实例启动配置/自动拉起/旧worker，隔离旧部署凭据并轮换为新实例独占DB/Redis写凭据（含所有后台进程），按部署清单及进程/连接核验旧实例不再写；不能仅摘LB，因为其后台仍能扣款。拿不到全参与者清单或不能隔离旧节点仍blocked。
-4. 全部新实例用相同同步DB余额模式启动，读主DB模式标记和配置自检；完成后再清理旧余额展示缓存、恢复回调/worker和流量。DB标记只约束认识它的新版，绝不声称能阻止旧二进制；禁止新旧余额模式混部，部署隔离才是旧节点屏障。冲突或对账未完成不启smart、不回退缓存扣款。回滚也需停写排空并核对新凭据/旧schema能力，不进行余额模式热切换。
+进程启动剥离文书式运维门禁，仅保留真正的技术不变量：
 
-迁移验收包含真实注入batch写失败仍finished、map已换出、并发回调、缓存丢失和旧worker继续写等反例，必须证明它们阻塞启用。不是每个旧环境都能自动迁移成功；缺证据的历史余额需人工核账，该限制必须显著告知用户。
+1. **移除运维文书门禁**：不再要求 `MOWAN_FUNDING_*` 系列环境变量（`MOWAN_FUNDING_MODE`、`MOWAN_FUNDING_NODE_COUNT`、`MOWAN_FUNDING_DEPLOYMENT_ID`、`MOWAN_FUNDING_CANDIDATE_COMMIT`、`MOWAN_FUNDING_RECONCILIATION_RECEIPT`、`MOWAN_FUNDING_CAPACITY_RECEIPT`、`MOWAN_FUNDING_BUILD_COMMIT`）、压测与对账回执 JSON 文件校验、`SELECT version()` 数据库版本字符串逐字匹配、`MaxOpenConnections` 精确匹配、Git Commit 精确匹配，以及 `/run/mowan-pilot/writer.lock`（Linux root `0444` inode `flock`）和单机 PostgreSQL advisory writer lock 启动阻塞逻辑。
+2. **保留启动期技术不变量**：强制永久禁用余额内存攒批（`CheckRoutingFundingPendingBalances()` 检测到未决内存余额增量时拒绝初始化；`BATCH_UPDATE_ENABLED=true` 时打印告警并仅保留非余额统计攒批）；主节点启动时自动幂等初始化 `mowan_routing_funding_mode`（`id = 1, mode = 'sync_db_v1'`，自动兼容升级历史 `'sync_db_pilot_v1'` 记录），全部节点启动核验 `mode = 'sync_db_v1'`，若库内记录为 `'redis'` 等不兼容资金模式则拒绝启动。本地开发（Windows / VS Code / SQLite）、CI、容器扩缩容及数据库小版本升级均可开箱直启。
 
 ### 7.2 同步DB容量边界
 

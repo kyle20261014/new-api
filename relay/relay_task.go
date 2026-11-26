@@ -348,7 +348,8 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 
 	// 7. 预扣费：首次尝试创建计费会话；重试时会话已存在，换到更贵的渠道要在
-	//    发起上游请求前补足预扣，余额不足就不发请求。
+	//    发起上游请求前补足预扣，余额不足就不发请求。异步任务始终使用耐久资金会话。
+	c.Set("mowan_durable_funding", true)
 	if info.Billing != nil || !info.PriceData.FreeModel || service.IsSmartRouting(c) {
 		info.ForcePreConsume = true
 		if err := service.PrepareRoutingSubmission(c, info); err != nil {

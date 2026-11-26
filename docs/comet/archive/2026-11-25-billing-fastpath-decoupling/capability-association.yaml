@@ -1,0 +1,39 @@
+schema: comet.capability-association.v1
+status: explicit
+workflow: native
+capability: smart-routing
+current_spec: docs/comet/specs/smart-routing/spec.md
+current_hash: 79d942eb6662fbb998683dd19633485f754301e3da132ef4978c1a46e74f2fc6
+confidence: high
+query: 基于最新 origin/dev（使用独立新 worktree，不要改动主工作区未提交文件），执行余额计费同步直写主库的「阶段 1 + 阶段
+  2.1」架构优化（动工前请先完整阅读
+  .agents/rules/billing.md、AGENTS.md、docs/comet/specs/smart-routing/spec.md
+  §7、PILOT-RELEASE.md、main.go、mowan_pilot_startup.go、model/mowan_routing_funding.go、model/quota_reserve.go、service/billing.go、service/billing_session.go）：
+  背景与架构原则：保留「主数据库作为单一可信资金账本（禁止 BATCH_UPDATE_ENABLED
+  内存异步攒批丢账、防止双账本并发透支）」的核心账务原则，但消除当前实现中的过度运维门禁、热点悲观行锁串行化与同步请求的多表写放大。 1. 阶段
+  1.1：剥离启动期的“文书式运维门禁” - 移除 MOWAN_FUNDING_*
+  系列环境变量（MOWAN_FUNDING_NODE_COUNT、MOWAN_FUNDING_RECONCILIATION_RECEIPT、MOWAN_FUNDING_CAPACITY_RECEIPT
+  等）、压测与对账回执 JSON 文件强校验、SELECT version() 数据库版本字符串逐字匹配、MaxOpenConnections
+  精确匹配、Git Commit 精确匹配，以及 /run/mowan-pilot/writer.lock（Linux root 0444 inode
+  flock）启动阻塞逻辑。 - 进程启动仅保留真正的技术不变量：强制禁止余额内存攒批（BATCH_UPDATE_ENABLED=true
+  时拒绝或强制关闭余额攒批），并在主节点启动时自动幂等初始化资金模式元数据，确保本地开发（Windows / VS Code /
+  SQLite）、CI、容器扩缩容及数据库小版本升级均可开箱直启。 2. 阶段 1.2：消除三处热点无谓锁与空事务 -
+  MarkRoutingSubmissionSending 去重锁：仅基于 submission_id + version（及
+  owner/lease/state 条件）对 mowan_routing_submissions 做乐观 CAS 更新，移除对 users 和 tokens
+  表的无谓 SELECT ... FOR UPDATE。 - 无限额度令牌（UnlimitedQuota = true）去热点锁：将无限额度 Key
+  的纯统计字段（used_quota / accessed_time）移出强一致排他锁关键路径（或采用不阻塞扣费主事务的轻量更新），避免共享无限 Key
+  在高并发下退化为单行锁瓶颈。 - TrustQuotaUSD 免预扣跳过空事务：普通请求命中 TrustQuotaUSD（quota = 0,
+  trusted = true 且无异步 RoutingSubmission 凭据）时跳过 reserve(0) 空写库事务，仅在最终 Settle（或中途
+  ReserveBeforeSubmit 提价补扣）时落库。 3. 阶段 2.1：快慢路径解耦——普通同步请求轻量化 - 将占绝大多数流量的普通同步
+  HTTP/SSE 请求与跨连接生命周期的异步长任务（Task / Midjourney）解耦： - 普通同步请求（快路径）：不再每笔请求写入
+  mowan_routing_funding_sessions 与 mowan_routing_funding_operations 两张流水表；由进程内存
+  BillingSession 维护当次连接生命周期内的预扣额度状态，底层通过主库条件原子 SQL（如 UPDATE users SET quota =
+  quota - ? WHERE id = ? AND quota >= ? 及对应有上限 Token / Subscription 原子预扣、中途跨分组提价
+  ReserveBeforeSubmit 差额补扣、结算退补与失败幂等 Refund）保障资金不超扣、不丢账、不重扣。 - 异步长任务请求（慢路径）：保留
+  mowan_routing_submissions 与持久化资金会话/幂等操作凭据（mowan_routing_funding_sessions /
+  mowan_routing_funding_operations），继续保护异步提交未知态（unknown）、任务恢复与终态唯一次结算/退款。
+reason: 用户显式指定能力，已直接核对当前总 Spec 路径。
+historical_sources: []
+evidence:
+  - source: docs/comet/specs/smart-routing/spec.md
+    kind: native-spec

@@ -1,7 +1,6 @@
 package model
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -181,159 +179,301 @@ func TestRoutingAcceptedSurvivesTaskInsertFailureAndTerminalReplay(t *testing.T)
 	require.Equal(t, 20, persisted.Quota)
 }
 
-// Synthetic gate inputs only: these values are not production migration/capacity evidence.
-func syntheticRoutingMigrationReceipt(t *testing.T, db *gorm.DB) RoutingFundingMigrationReceipt {
-	t.Helper()
-	query := "SELECT version()"
-	if db.Dialector.Name() == "sqlite" {
-		query = "SELECT sqlite_version()"
-	}
-	var version string
-	require.NoError(t, db.Raw(query).Scan(&version).Error)
-	pool, err := db.DB()
-	require.NoError(t, err)
-	return RoutingFundingMigrationReceipt{SchemaVersion: 1, ReviewedBy: "synthetic-test-only", ReviewedAt: common.GetTimestamp(), ParticipantInventoryRef: "test/inventory", PendingSnapshotsRef: "test/snapshots", BalanceReconciliationRef: "test/reconciliation", DBCommitEvidenceRef: "test/commits", BackupRef: "test/backup", PendingDrainProven: true, OldNodesIsolated: true, CapacityEvidenceRef: "test/capacity-not-a-benchmark", CapacityPassed: true, DeploymentID: "synthetic-test-only", HardwareRef: "test/hardware", DatabaseVersion: version, PoolMaxOpenConns: pool.Stats().MaxOpenConnections, NodeCount: 1, CandidateCommit: "0000000000000000000000000000000000000000", WorkloadRef: "test/workload", StableDurationSeconds: 1800, StableThroughputRPS: 100, ExpectedPeakRPS: 70}
-}
-
-func TestRoutingMigrationMarkerCannotBypassEvidence(t *testing.T) {
-	for _, existingMarker := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing_marker=%t", existingMarker), func(t *testing.T) {
-			setupRoutingFunds(t)
-			if existingMarker {
-				require.NoError(t, DB.Create(&RoutingFundingMode{ID: 1, Mode: "sync_db_v1"}).Error)
-			} else {
-				require.NoError(t, DB.Exec("DELETE FROM tokens").Error)
-				require.NoError(t, DB.Exec("DELETE FROM users").Error)
-			}
-			require.ErrorIs(t, InitializeRoutingFundingMode(DB, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked, "neither an empty database nor a mode marker proves deployment capacity or old-node isolation")
-			require.ErrorIs(t, ValidateRoutingFundingMode(DB, "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-		})
-	}
-}
-
-func TestRoutingMigrationSQLiteRejectsMatchingMultipleNodes(t *testing.T) {
+func TestRoutingFundingModeAutoInitializeAndGuard(t *testing.T) {
 	setupRoutingFunds(t)
-	receipt := syntheticRoutingMigrationReceipt(t, DB)
-	receipt.NodeCount = 2
-	data, err := common.Marshal(receipt)
-	require.NoError(t, err)
-	require.ErrorIs(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 2), ErrRoutingFundingMigrationBlocked)
-	require.NoError(t, DB.Create(&RoutingFundingMode{ID: 1, Mode: "sync_db_v1", Evidence: string(data)}).Error)
-	require.ErrorIs(t, ValidateRoutingFundingMode(DB, "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 2), ErrRoutingFundingMigrationBlocked, "SQLite cannot authorize multiple writer nodes even when receipt and config agree")
-}
 
-func TestRoutingMigrationWrongReplacementPreservesReviewedEvidence(t *testing.T) {
-	setupRoutingFunds(t)
-	receipt := syntheticRoutingMigrationReceipt(t, DB)
-	original, err := common.Marshal(receipt)
-	require.NoError(t, err)
-	require.NoError(t, InitializeRoutingFundingMode(DB, string(original), "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 1))
-	receipt.DeploymentID = "wrong-deployment"
-	replacement, err := common.Marshal(receipt)
-	require.NoError(t, err)
-	err = InitializeRoutingFundingMode(DB, string(replacement), "sync_db_v1", "synthetic-test-only", receipt.CandidateCommit, 1)
-	assert.ErrorIs(t, err, ErrRoutingFundingMigrationBlocked)
-	var stored RoutingFundingMode
-	require.NoError(t, DB.First(&stored, 1).Error)
-	require.Equal(t, string(original), stored.Evidence, "rejected replacement may not poison other nodes' restart evidence")
-}
+	// Peer validation fails before master initializes the mode marker.
+	require.ErrorIs(t, ValidateRoutingFundingMode(DB), ErrRoutingFundingMigrationBlocked)
 
-func TestRoutingMigrationReceiptAndModeGuard(t *testing.T) {
-	setupRoutingFunds(t)
-	for _, invalid := range []string{"", "approved", `{}`, `{"schema_version":1,"old_nodes_isolated":true}`} {
-		require.ErrorIs(t, InitializeRoutingFundingMode(DB, invalid, "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-	}
-	receipt := syntheticRoutingMigrationReceipt(t, DB)
-	for _, mutate := range []func(*RoutingFundingMigrationReceipt){
-		func(r *RoutingFundingMigrationReceipt) { r.PendingDrainProven = false },
-		func(r *RoutingFundingMigrationReceipt) { r.OldNodesIsolated = false },
-		func(r *RoutingFundingMigrationReceipt) { r.CapacityPassed = false },
-		func(r *RoutingFundingMigrationReceipt) { r.CapacityEvidenceRef = "" },
-		func(r *RoutingFundingMigrationReceipt) { r.StableDurationSeconds = 1799 },
-		func(r *RoutingFundingMigrationReceipt) { r.StableThroughputRPS = 0 },
-		func(r *RoutingFundingMigrationReceipt) { r.ExpectedPeakRPS = 70.01 },
-		func(r *RoutingFundingMigrationReceipt) { r.DeploymentID = "" },
-	} {
-		invalid := receipt
-		mutate(&invalid)
-		data, err := common.Marshal(invalid)
-		require.NoError(t, err)
-		require.ErrorIs(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-	}
-	data, err := common.Marshal(receipt)
-	require.NoError(t, err)
+	// Pending balance batch sentinels block initialization without writing a marker.
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
 	batchUpdateStores[BatchUpdateTypeUserQuota][1] = 1
 	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
-	require.ErrorIs(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
-	delete(batchUpdateStores[BatchUpdateTypeUserQuota], 1)
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
-	require.NoError(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1))
-	require.NoError(t, InitializeRoutingFundingMode(DB, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1))
-	require.NoError(t, ValidateRoutingFundingMode(DB, "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, receipt.NodeCount))
-	for _, binding := range []struct {
-		mode, deployment, commit string
-		nodes                    int
-	}{
-		{"redis", receipt.DeploymentID, receipt.CandidateCommit, 1},
-		{"sync_db_v1", "", receipt.CandidateCommit, 1},
-		{"sync_db_v1", "other-environment", receipt.CandidateCommit, 1},
-		{"sync_db_v1", receipt.DeploymentID, "other-commit", 1},
-		{"sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 2},
-	} {
-		require.ErrorIs(t, ValidateRoutingFundingMode(DB, binding.mode, binding.deployment, binding.commit, binding.nodes), ErrRoutingFundingMigrationBlocked)
-	}
-	for _, mutate := range []func(*RoutingFundingMigrationReceipt){
-		func(r *RoutingFundingMigrationReceipt) { r.OldNodesIsolated = false },
-		func(r *RoutingFundingMigrationReceipt) { r.CapacityEvidenceRef = "" },
-		func(r *RoutingFundingMigrationReceipt) { r.DatabaseVersion = "different" },
-		func(r *RoutingFundingMigrationReceipt) { r.PoolMaxOpenConns++ },
-	} {
-		invalid := receipt
-		mutate(&invalid)
-		data, err := common.Marshal(invalid)
-		require.NoError(t, err)
-		require.NoError(t, DB.Model(&RoutingFundingMode{}).Where("id = ?", 1).Update("evidence", string(data)).Error)
-		require.ErrorIs(t, ValidateRoutingFundingMode(DB, "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 1), ErrRoutingFundingMigrationBlocked)
-	}
-	// An explicitly supplied, reviewed replacement can repair outdated evidence.
-	require.NoError(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1))
-	require.NoError(t, ValidateRoutingFundingMode(DB, "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, 1))
-	require.NoError(t, DB.Model(&RoutingFundingMode{}).Where("id = ?", 1).Update("mode", "redis").Error)
-	require.ErrorIs(t, InitializeRoutingFundingMode(DB, string(data), "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-}
-
-func TestRoutingMigrationFailedBatchFinishedAndEmptyMapDoNotProveDrain(t *testing.T) {
-	_, token, _ := setupRoutingFunds(t)
-	var output bytes.Buffer
-	common.LogWriterMu.Lock()
-	previous := gin.DefaultWriter
-	gin.DefaultWriter = &output
-	common.LogWriterMu.Unlock()
-	t.Cleanup(func() {
-		common.LogWriterMu.Lock()
-		gin.DefaultWriter = previous
-		common.LogWriterMu.Unlock()
-	})
-	const failure = "a21_legacy_batch_failure"
-	require.NoError(t, DB.Callback().Update().Before("gorm:update").Register(failure, func(tx *gorm.DB) {
-		if tx.Statement.Table == "tokens" {
-			tx.AddError(errors.New("injected legacy batch write failure"))
-		}
-	}))
-	t.Cleanup(func() { DB.Callback().Update().Remove(failure) })
-	addNewRecord(BatchUpdateTypeTokenQuota, token.Id, -10)
-	batchUpdate()
-	require.Contains(t, output.String(), "injected legacy batch write failure")
-	require.Contains(t, output.String(), "batch update finished")
-	require.Empty(t, batchUpdateStores[BatchUpdateTypeTokenQuota])
-	require.Equal(t, 100, getTokenFromDB(t, token.Id).RemainQuota)
-	require.ErrorIs(t, InitializeRoutingFundingMode(DB, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
+	require.ErrorIs(t, InitializeRoutingFundingMode(DB), ErrRoutingFundingMigrationBlocked)
 	var markers int64
 	require.NoError(t, DB.Model(&RoutingFundingMode{}).Count(&markers).Error)
 	require.Zero(t, markers)
-	t.Log(output.String())
+	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
+	delete(batchUpdateStores[BatchUpdateTypeUserQuota], 1)
+	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
+
+	// Out-of-the-box idempotent initialization without receipts or env vars.
+	require.NoError(t, InitializeRoutingFundingMode(DB))
+	require.NoError(t, InitializeRoutingFundingMode(DB))
+	require.NoError(t, ValidateRoutingFundingMode(DB))
+
+	var stored RoutingFundingMode
+	require.NoError(t, DB.First(&stored, 1).Error)
+	require.Equal(t, RoutingFundingSyncDBMode, stored.Mode)
+
+	// Legacy pilot marker upgrades seamlessly on master startup.
+	require.NoError(t, DB.Model(&RoutingFundingMode{}).Where("id = ?", 1).Update("mode", "sync_db_pilot_v1").Error)
+	require.ErrorIs(t, ValidateRoutingFundingMode(DB), ErrRoutingFundingMigrationBlocked)
+	require.NoError(t, InitializeRoutingFundingMode(DB))
+	require.NoError(t, ValidateRoutingFundingMode(DB))
+
+	// Incompatible mode (e.g. redis) is rejected by both master and peer checks.
+	require.NoError(t, DB.Model(&RoutingFundingMode{}).Where("id = ?", 1).Update("mode", "redis").Error)
+	require.ErrorIs(t, InitializeRoutingFundingMode(DB), ErrRoutingFundingMigrationBlocked)
+	require.ErrorIs(t, ValidateRoutingFundingMode(DB), ErrRoutingFundingMigrationBlocked)
+}
+
+func TestMarkRoutingSubmissionSendingSkipsUserAndTokenForUpdateLocks(t *testing.T) {
+	u, token, req := setupRoutingFunds(t)
+	s := routingTestSubmission(req)
+	_, err := PrepareRoutingFunding(req, s)
+	require.NoError(t, err)
+
+	const lockProbe = "submission_sending_no_for_update_probe"
+	var lockedTables []string
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(lockProbe, func(tx *gorm.DB) {
+		if _, hasLock := tx.Statement.Clauses["FOR"]; hasLock {
+			lockedTables = append(lockedTables, tx.Statement.Table)
+		}
+	}))
+	t.Cleanup(func() { _ = DB.Callback().Query().Remove(lockProbe) })
+
+	sending, err := MarkRoutingSubmissionSending(s.SubmissionID, s.Version, s.SendOwnerID)
+	require.NoError(t, err)
+	assert.Equal(t, "sending", sending.State)
+	assert.EqualValues(t, 2, sending.Version)
+	assert.NotContains(t, lockedTables, "users", "MarkRoutingSubmissionSending must not SELECT ... FOR UPDATE on users")
+	assert.NotContains(t, lockedTables, "tokens", "MarkRoutingSubmissionSending must not SELECT ... FOR UPDATE on tokens")
+
+	// Optimistic CAS prevents duplicate send claims.
+	_, err = MarkRoutingSubmissionSending(s.SubmissionID, 1, s.SendOwnerID)
+	require.ErrorIs(t, err, ErrRoutingSubmissionConflict)
+
+	// Disabled token still blocks sending via read-only check.
+	s2 := routingTestSubmission(req)
+	s2.RequestID = "fund-disabled-" + common.GetRandomString(6)
+	req2 := req
+	req2.FundingID = s2.RequestID
+	req2.OperationID = "op-disabled-" + common.GetRandomString(6)
+	_, err = PrepareRoutingFunding(req2, s2)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Update("status", common.TokenStatusDisabled).Error)
+	_, err = MarkRoutingSubmissionSending(s2.SubmissionID, s2.Version, s2.SendOwnerID)
+	require.ErrorContains(t, err, "identity unavailable")
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Update("status", common.TokenStatusEnabled).Error)
+	_ = u
+}
+
+func TestUnlimitedTokenSkipsRowLocksOnSlowAndDeltaPaths(t *testing.T) {
+	u, token, req := setupRoutingFunds(t)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Updates(map[string]any{
+		"unlimited_quota": true,
+		"remain_quota":    0,
+		"used_quota":      0,
+	}).Error)
+
+	const forbidTokenTxWrite = "forbid_unlimited_token_in_tx_write"
+	require.NoError(t, DB.Callback().Update().Before("gorm:update").Register(forbidTokenTxWrite, func(tx *gorm.DB) {
+		if tx.Statement.Table == "tokens" {
+			tx.AddError(errors.New("unexpected synchronous tokens table write for unlimited token"))
+		}
+	}))
+
+	// Slow path reserve + refund touches users/sessions/operations, never tokens.
+	refundReq := req
+	refundReq.FundingID = "fund-unlim-refund"
+	refundReq.OperationID = "op-unlim-reserve"
+	_, err := PrepareRoutingFunding(refundReq, nil)
+	require.NoError(t, err)
+	refundReq.Kind, refundReq.Quota, refundReq.OperationID = "refund", 0, "op-unlim-refund"
+	_, err = PrepareRoutingFunding(refundReq, nil)
+	require.NoError(t, err)
+	require.Equal(t, 100, getUserQuotaFromDB(t, u.Id))
+
+	// Slow path reserve + settle + explicit delta queues stats in memory without touching tokens inside tx.
+	_, err = PrepareRoutingFunding(req, nil)
+	require.NoError(t, err)
+	settleReq := req
+	settleReq.Kind, settleReq.Quota, settleReq.OperationID = "settle", 45, req.OperationID+":settle"
+	_, err = PrepareRoutingFunding(settleReq, nil)
+	require.NoError(t, err)
+	_, err = ApplyRoutingFundingDeltaContext(context.Background(), RoutingFundingDeltaRequest{
+		OperationID:      "delta-unlim-1",
+		UserID:           u.Id,
+		TokenID:          token.Id,
+		Source:           "wallet",
+		Delta:            15,
+		RequireAvailable: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 40, getUserQuotaFromDB(t, u.Id))
+	assert.Zero(t, getTokenFromDB(t, token.Id).UsedQuota)
+
+	require.NoError(t, DB.Callback().Update().Remove(forbidTokenTxWrite))
+	FlushUnlimitedTokenStats()
+	reloaded := getTokenFromDB(t, token.Id)
+	assert.Equal(t, 60, reloaded.UsedQuota)
+	assert.Zero(t, reloaded.RemainQuota)
+}
+
+func TestUnlimitedTokenLegacyAndSmartAsyncTaskTerminalAccounting(t *testing.T) {
+	u, token, _ := setupRoutingFunds(t)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", u.Id).Update("quota", 1000).Error)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Updates(map[string]any{
+		"unlimited_quota": true,
+		"remain_quota":    0,
+		"used_quota":      0,
+	}).Error)
+
+	// 1. Legacy Task equal terminal settle (50 -> 50): must NOT double-count to 100.
+	legacySameFund := RoutingFundingRequest{FundingID: "billing:legacy-same", OperationID: "billing:legacy-same:reserve:50", UserID: u.Id, TokenID: token.Id, Source: "wallet", Kind: "reserve", Quota: 50}
+	_, err := PrepareRoutingFunding(legacySameFund, nil)
+	require.NoError(t, err)
+	legacySameFund.Kind, legacySameFund.OperationID = "settle", "billing:legacy-same:settle:50"
+	_, err = PrepareRoutingFunding(legacySameFund, nil)
+	require.NoError(t, err)
+	taskSame := Task{TaskID: "legacy-unlim-same", UserId: u.Id, ChannelId: 1, Quota: 50, Status: TaskStatusSuccess, PrivateData: TaskPrivateData{TokenId: token.Id, UpstreamTaskID: "up-same"}}
+	require.NoError(t, DB.Create(&taskSame).Error)
+	for range 2 {
+		_, err = FinalizeTaskFunding(&taskSame, 50, false)
+		require.NoError(t, err)
+	}
+	FlushUnlimitedTokenStats()
+	assert.Equal(t, 50, getTokenFromDB(t, token.Id).UsedQuota, "legacy task equal terminal settle must not double-count unlimited token used_quota")
+
+	// 2. Legacy Task upward terminal settle (50 -> 80): adds +30 delta -> 50 + 80 = 130.
+	legacyUpFund := RoutingFundingRequest{FundingID: "billing:legacy-up", OperationID: "billing:legacy-up:reserve:50", UserID: u.Id, TokenID: token.Id, Source: "wallet", Kind: "reserve", Quota: 50}
+	_, err = PrepareRoutingFunding(legacyUpFund, nil)
+	require.NoError(t, err)
+	legacyUpFund.Kind, legacyUpFund.OperationID = "settle", "billing:legacy-up:settle:50"
+	_, err = PrepareRoutingFunding(legacyUpFund, nil)
+	require.NoError(t, err)
+	taskUp := Task{TaskID: "legacy-unlim-up", UserId: u.Id, ChannelId: 1, Quota: 50, Status: TaskStatusSuccess, PrivateData: TaskPrivateData{TokenId: token.Id, UpstreamTaskID: "up-adjust"}}
+	require.NoError(t, DB.Create(&taskUp).Error)
+	_, err = FinalizeTaskFunding(&taskUp, 80, false)
+	require.NoError(t, err)
+	FlushUnlimitedTokenStats()
+	assert.Equal(t, 130, getTokenFromDB(t, token.Id).UsedQuota, "legacy task upward terminal settle must apply +30 delta")
+
+	// 3. Legacy Task terminal failure refund (50 -> 0): subtracts -50 delta -> stays 130.
+	legacyFailFund := RoutingFundingRequest{FundingID: "billing:legacy-fail", OperationID: "billing:legacy-fail:reserve:50", UserID: u.Id, TokenID: token.Id, Source: "wallet", Kind: "reserve", Quota: 50}
+	_, err = PrepareRoutingFunding(legacyFailFund, nil)
+	require.NoError(t, err)
+	legacyFailFund.Kind, legacyFailFund.OperationID = "settle", "billing:legacy-fail:settle:50"
+	_, err = PrepareRoutingFunding(legacyFailFund, nil)
+	require.NoError(t, err)
+	taskFail := Task{TaskID: "legacy-unlim-fail", UserId: u.Id, ChannelId: 1, Quota: 50, Status: TaskStatusInProgress, PrivateData: TaskPrivateData{TokenId: token.Id, UpstreamTaskID: "up-fail"}}
+	require.NoError(t, DB.Create(&taskFail).Error)
+	taskFail.Status = TaskStatusFailure
+	won, err := taskFail.UpdateWithStatus(TaskStatusInProgress)
+	require.NoError(t, err)
+	require.True(t, won)
+	for range 2 {
+		_, err = FinalizeTaskFunding(&taskFail, 0, true)
+		require.NoError(t, err)
+	}
+	FlushUnlimitedTokenStats()
+	assert.Equal(t, 130, getTokenFromDB(t, token.Id).UsedQuota, "legacy task failure refund must reverse submit-time unlimited token used_quota")
+
+	// 4. Historical imported Midjourney failure refund (30 -> 0): reverses +30 -> stays 130.
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", u.Id).UpdateColumn("quota", gorm.Expr("quota - ?", 30)).Error)
+	RecordUnlimitedTokenUsage(token.Id, 30)
+	mjFail := Midjourney{MjId: "legacy-mj-unlim-fail", UserId: u.Id, TokenId: token.Id, ChannelId: 1, Quota: 30, Status: TaskStatusInProgress}
+	require.NoError(t, DB.Create(&mjFail).Error)
+	mjFail.Status = TaskStatusFailure
+	won, err = mjFail.UpdateWithStatus(TaskStatusInProgress)
+	require.NoError(t, err)
+	require.True(t, won)
+	_, err = FinalizeMidjourneyFunding(&mjFail, true)
+	require.NoError(t, err)
+	FlushUnlimitedTokenStats()
+	assert.Equal(t, 130, getTokenFromDB(t, token.Id).UsedQuota, "imported Midjourney failure refund must reverse unlimited token used_quota")
+
+	// 5. Smart submission Task (reserve 40 -> accepted 40 -> terminal settle 40): adds +40 once -> 170.
+	smartReq := RoutingFundingRequest{FundingID: "billing:smart-unlim", OperationID: "billing:smart-unlim:prepare", UserID: u.Id, TokenID: token.Id, Source: "wallet", Kind: "reserve", Quota: 40}
+	sub := routingTestSubmission(smartReq)
+	_, err = PrepareRoutingFunding(smartReq, sub)
+	require.NoError(t, err)
+	sub, err = MarkRoutingSubmissionSending(sub.SubmissionID, sub.Version, sub.SendOwnerID)
+	require.NoError(t, err)
+	recovery := &RoutingTaskRecovery{Task: Task{TaskID: "smart-unlim-task", UserId: u.Id, ChannelId: 1, Group: "paid", Quota: 40, Status: TaskStatusSubmitted}}
+	sub, err = RecordRoutingSubmissionOutcome(sub.SubmissionID, sub.Version, "accepted", "up-smart-unlim", recovery, sub.SendOwnerID)
+	require.NoError(t, err)
+	smartTask, err := PersistAcceptedRoutingTask(sub.SubmissionID)
+	require.NoError(t, err)
+	require.NoError(t, CommitAcceptedRoutingTaskFunding(sub.SubmissionID, 40))
+	smartTask.Status = TaskStatusSuccess
+	won, err = smartTask.UpdateWithUpstreamStatus(context.Background(), TaskStatusSubmitted)
+	require.NoError(t, err)
+	require.True(t, won)
+	handled, err := FinalizeRoutingTaskFunding(smartTask, 40, false)
+	require.NoError(t, err)
+	require.True(t, handled)
+	FlushUnlimitedTokenStats()
+	assert.Equal(t, 170, getTokenFromDB(t, token.Id).UsedQuota)
+	assert.Equal(t, 1000-50-80-40, getUserQuotaFromDB(t, u.Id))
+}
+
+func TestFastFundingConcurrencyRepricingSettleAndDeletedKeyRefund(t *testing.T) {
+	u, token, _ := setupRoutingFunds(t)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Update("remain_quota", 90).Error)
+
+	// 10 goroutines compete for 30 quota each against wallet=100, finite token=90 -> at most 3 can win.
+	var wg sync.WaitGroup
+	var wins int
+	var mu sync.Mutex
+	for range 10 {
+		wg.Go(func() {
+			_, err := FastReserveFunding(context.Background(), FastFundingRequest{
+				RequestID:   "fast-" + common.GetRandomString(8),
+				UserID:      u.Id,
+				TokenID:     token.Id,
+				Source:      "wallet",
+				TargetQuota: 30,
+			})
+			if err == nil {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, 3, wins)
+	assert.Equal(t, 10, getUserQuotaFromDB(t, u.Id))
+	assert.Zero(t, getTokenFromDB(t, token.Id).RemainQuota)
+	assert.Equal(t, 90, getTokenFromDB(t, token.Id).UsedQuota)
+
+	// Reset balances and verify free -> paid -> dear repricing, settle, and deleted-key refund without ledger rows.
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", u.Id).Update("quota", 200).Error)
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).Updates(map[string]any{"remain_quota": 200, "used_quota": 0}).Error)
+
+	res, err := FastReserveFunding(context.Background(), FastFundingRequest{UserID: u.Id, TokenID: token.Id, Source: "wallet", PreConsumed: 0, TargetQuota: 40})
+	require.NoError(t, err)
+	assert.Equal(t, 40, res.Delta)
+	res, err = FastReserveFunding(context.Background(), FastFundingRequest{UserID: u.Id, TokenID: token.Id, Source: "wallet", PreConsumed: 40, TargetQuota: 90})
+	require.NoError(t, err)
+	assert.Equal(t, 50, res.Delta)
+	assert.Equal(t, 110, getUserQuotaFromDB(t, u.Id))
+	assert.Equal(t, 110, getTokenFromDB(t, token.Id).RemainQuota)
+
+	_, err = FastSettleFunding(context.Background(), FastFundingRequest{UserID: u.Id, TokenID: token.Id, Source: "wallet", PreConsumed: 90, TargetQuota: 65})
+	require.NoError(t, err)
+	assert.Equal(t, 135, getUserQuotaFromDB(t, u.Id))
+	assert.Equal(t, 135, getTokenFromDB(t, token.Id).RemainQuota)
+	assert.Equal(t, 65, getTokenFromDB(t, token.Id).UsedQuota)
+
+	// Reserve 35, soft-delete finite key, then refund -> restores deleted key accounting cleanly.
+	_, err = FastReserveFunding(context.Background(), FastFundingRequest{UserID: u.Id, TokenID: token.Id, Source: "wallet", PreConsumed: 0, TargetQuota: 35})
+	require.NoError(t, err)
+	require.NoError(t, DB.Delete(&Token{}, token.Id).Error)
+	require.NoError(t, FastRefundFunding(context.Background(), FastFundingRequest{UserID: u.Id, TokenID: token.Id, Source: "wallet", PreConsumed: 35}))
+	assert.Equal(t, 135, getUserQuotaFromDB(t, u.Id))
+	var deletedTok Token
+	require.NoError(t, DB.Unscoped().First(&deletedTok, token.Id).Error)
+	assert.Equal(t, 135, deletedTok.RemainQuota)
+	assert.Equal(t, 65, deletedTok.UsedQuota)
+
+	var sessions, ops int64
+	require.NoError(t, DB.Model(&RoutingFundingSession{}).Count(&sessions).Error)
+	require.NoError(t, DB.Model(&RoutingFundingOperation{}).Count(&ops).Error)
+	assert.Zero(t, sessions, "fast path must not write mowan_routing_funding_sessions")
+	assert.Zero(t, ops, "fast path must not write mowan_routing_funding_operations")
 }
 
 func TestRoutingReconciliationRefundAtomicAndIdempotent(t *testing.T) {

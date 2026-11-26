@@ -171,17 +171,14 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 	return reserveUserQuotaDB(id, quota)
 }
 
-// TryReserveTokenQuota atomically checks and deducts a token quota. Unlimited
-// tokens skip the balance check but still update remain/used accounting.
+// TryReserveTokenQuota atomically checks and deducts a finite token quota.
+// Unlimited tokens skip row locks and balance writes during reservation.
 func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, error) {
 	if quota < 0 {
 		return false, errors.New("quota cannot be negative")
 	}
-	if quota == 0 {
+	if quota == 0 || unlimited {
 		return true, nil
-	}
-	if unlimited {
-		return true, DecreaseTokenQuota(id, key, quota)
 	}
 	return reserveTokenQuotaDB(id, quota)
 }

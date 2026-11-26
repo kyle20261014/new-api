@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -53,6 +52,7 @@ type RoutingFundingOperation struct {
 	AllowDebt      bool
 	CreatedAt      int64 `gorm:"autoCreateTime"`
 	Replay         bool  `gorm:"-"`
+	unlimitedToken bool  `gorm:"-"`
 }
 
 func (RoutingFundingOperation) TableName() string { return "mowan_routing_funding_operations" }
@@ -82,6 +82,7 @@ func ApplyRoutingFundingDeltaContext(ctx context.Context, req RoutingFundingDelt
 		return nil, errors.New("invalid funding delta")
 	}
 	result := RoutingFundingOperation{OperationID: req.OperationID, FundingID: req.OperationID, UserID: req.UserID, TokenID: req.TokenID, Source: req.Source, SubscriptionID: req.SubscriptionID, Kind: "delta", Quota: req.Delta, Delta: req.Delta, AllowDebt: !req.RequireAvailable}
+	var unlimitedTokenID int
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).First(&user, req.UserID).Error; err != nil {
@@ -89,8 +90,13 @@ func ApplyRoutingFundingDeltaContext(ctx context.Context, req RoutingFundingDelt
 		}
 		var token Token
 		if req.TokenID > 0 {
-			if err := lockForUpdate(tx.Unscoped()).Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error; err != nil {
+			if err := tx.Unscoped().Select("id, user_id, unlimited_quota").Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error; err != nil {
 				return err
+			}
+			if !token.UnlimitedQuota {
+				if err := lockForUpdate(tx.Unscoped()).Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if req.OperationID != "" {
@@ -134,7 +140,9 @@ func ApplyRoutingFundingDeltaContext(ctx context.Context, req RoutingFundingDelt
 			}
 		}
 		if token.Id > 0 && req.Delta != 0 {
-			if req.Delta > 0 && req.RequireAvailable && !token.UnlimitedQuota {
+			if token.UnlimitedQuota {
+				unlimitedTokenID = token.Id
+			} else if req.Delta > 0 && req.RequireAvailable {
 				ok, err := reserveTokenQuotaTx(tx.Unscoped(), token.Id, req.Delta)
 				if err != nil {
 					return err
@@ -153,6 +161,9 @@ func ApplyRoutingFundingDeltaContext(ctx context.Context, req RoutingFundingDelt
 	})
 	if err != nil {
 		return nil, fmt.Errorf("funding delta operation %s: %w", req.OperationID, err)
+	}
+	if unlimitedTokenID > 0 && !result.Replay && req.Delta != 0 {
+		RecordUnlimitedTokenUsage(unlimitedTokenID, req.Delta)
 	}
 	return &result, nil
 }
@@ -221,75 +232,33 @@ type RoutingFundingMode struct {
 
 func (RoutingFundingMode) TableName() string { return "mowan_routing_funding_mode" }
 
-// RoutingFundingMigrationReceipt is a deployment operator's reviewed evidence
-// index. These references do not let this binary fence an old deployment.
-type RoutingFundingMigrationReceipt struct {
-	SchemaVersion            int     `json:"schema_version"`
-	ReviewedBy               string  `json:"reviewed_by"`
-	ReviewedAt               int64   `json:"reviewed_at"`
-	ParticipantInventoryRef  string  `json:"participant_inventory_ref"`
-	PendingSnapshotsRef      string  `json:"pending_snapshots_ref"`
-	BalanceReconciliationRef string  `json:"balance_reconciliation_ref"`
-	DBCommitEvidenceRef      string  `json:"db_commit_evidence_ref"`
-	BackupRef                string  `json:"backup_ref"`
-	PendingDrainProven       bool    `json:"pending_drain_proven"`
-	OldNodesIsolated         bool    `json:"old_nodes_isolated"`
-	CapacityEvidenceRef      string  `json:"capacity_evidence_ref"`
-	CapacityPassed           bool    `json:"capacity_passed"`
-	DeploymentID             string  `json:"deployment_id"`
-	HardwareRef              string  `json:"hardware_ref"`
-	DatabaseVersion          string  `json:"database_version"`
-	PoolMaxOpenConns         int     `json:"pool_max_open_conns"`
-	NodeCount                int     `json:"node_count"`
-	CandidateCommit          string  `json:"candidate_commit"`
-	WorkloadRef              string  `json:"workload_ref"`
-	StableDurationSeconds    int     `json:"stable_duration_seconds"`
-	StableThroughputRPS      float64 `json:"stable_throughput_rps"`
-	ExpectedPeakRPS          float64 `json:"expected_peak_rps"`
-}
-
-func validateRoutingFundingReceipt(raw string) error {
-	var receipt RoutingFundingMigrationReceipt
-	if len(raw) > 65536 || common.UnmarshalJsonStr(raw, &receipt) != nil || receipt.SchemaVersion != 1 || receipt.ReviewedAt <= 0 || receipt.ReviewedAt > common.GetTimestamp()+60 || !receipt.PendingDrainProven || !receipt.OldNodesIsolated || !receipt.CapacityPassed {
-		return ErrRoutingFundingMigrationBlocked
-	}
-	for _, ref := range []string{receipt.ReviewedBy, receipt.ParticipantInventoryRef, receipt.PendingSnapshotsRef, receipt.BalanceReconciliationRef, receipt.DBCommitEvidenceRef, receipt.BackupRef, receipt.CapacityEvidenceRef, receipt.DeploymentID, receipt.HardwareRef, receipt.DatabaseVersion, receipt.CandidateCommit, receipt.WorkloadRef} {
-		if strings.TrimSpace(ref) == "" || len(ref) > 4096 {
-			return ErrRoutingFundingMigrationBlocked
-		}
-	}
-	if receipt.PoolMaxOpenConns <= 0 || receipt.NodeCount <= 0 || receipt.StableDurationSeconds < 1800 || receipt.StableThroughputRPS <= 0 || math.IsNaN(receipt.StableThroughputRPS) || math.IsInf(receipt.StableThroughputRPS, 0) || receipt.ExpectedPeakRPS <= 0 || math.IsNaN(receipt.ExpectedPeakRPS) || math.IsInf(receipt.ExpectedPeakRPS, 0) || receipt.ExpectedPeakRPS > receipt.StableThroughputRPS*0.70 {
-		return fmt.Errorf("%w: capacity requires a 30-minute stable measurement and expected peak within 70%%", ErrRoutingFundingMigrationBlocked)
-	}
-	return nil
-}
+const RoutingFundingSyncDBMode = "sync_db_v1"
 
 func MigrateRoutingFunding(db *gorm.DB) error {
 	return db.AutoMigrate(&RoutingFundingMode{}, &RoutingFundingSession{}, &RoutingFundingOperation{}, &RoutingSubmission{}, &SubscriptionPreConsumeRecord{})
 }
 
-// Every deployment requires reviewed reconciliation/isolation/capacity evidence,
-// including empty databases. A marker cannot fence old binaries; isolation is external.
-func InitializeRoutingFundingMode(db *gorm.DB, reviewedEvidence, configuredMode, deploymentID, candidateCommit string, nodeCount int) error {
+// InitializeRoutingFundingMode idempotently records primary-DB balance authority on master nodes.
+func InitializeRoutingFundingMode(db *gorm.DB) error {
+	if err := CheckRoutingFundingPendingBalances(); err != nil {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var mode RoutingFundingMode
 		err := lockForUpdate(tx).First(&mode, 1).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if err == nil && mode.Mode != configuredMode {
-			return ErrRoutingFundingMigrationBlocked
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return tx.Create(&RoutingFundingMode{ID: 1, Mode: RoutingFundingSyncDBMode}).Error
 		}
-		if reviewedEvidence == "" {
-			reviewedEvidence = mode.Evidence
+		if mode.Mode == RoutingFundingSyncDBMode {
+			return nil
 		}
-		if err := validateRoutingFundingDeployment(tx, reviewedEvidence, configuredMode, deploymentID, candidateCommit, nodeCount); err != nil {
-			return err
+		if mode.Mode == "sync_db_pilot_v1" {
+			return tx.Model(&mode).Update("mode", RoutingFundingSyncDBMode).Error
 		}
-		if mode.ID != 0 {
-			return tx.Model(&mode).Update("evidence", reviewedEvidence).Error
-		}
-		return tx.Create(&RoutingFundingMode{ID: 1, Mode: configuredMode, Evidence: reviewedEvidence}).Error
+		return fmt.Errorf("%w: incompatible funding mode %q", ErrRoutingFundingMigrationBlocked, mode.Mode)
 	})
 }
 
@@ -305,52 +274,16 @@ func CheckRoutingFundingPendingBalances() error {
 	return nil
 }
 
-func ValidateRoutingFundingMode(db *gorm.DB, configuredMode, deploymentID, candidateCommit string, nodeCount int) error {
+func ValidateRoutingFundingMode(db *gorm.DB) error {
+	if err := CheckRoutingFundingPendingBalances(); err != nil {
+		return err
+	}
 	var mode RoutingFundingMode
 	if err := db.First(&mode, 1).Error; err != nil {
 		return fmt.Errorf("%w: %v", ErrRoutingFundingMigrationBlocked, err)
 	}
-	if mode.Mode != configuredMode {
-		return ErrRoutingFundingMigrationBlocked
-	}
-	return validateRoutingFundingDeployment(db, mode.Evidence, configuredMode, deploymentID, candidateCommit, nodeCount)
-}
-
-func validateRoutingFundingDeployment(db *gorm.DB, evidence, configuredMode, deploymentID, candidateCommit string, nodeCount int) error {
-	if err := CheckRoutingFundingPendingBalances(); err != nil {
-		return err
-	}
-	if configuredMode == RoutingFundingPilotMode {
-		pilot, err := ParseRoutingFundingPilotReceipt(evidence, deploymentID, candidateCommit, nodeCount)
-		if err != nil {
-			return err
-		}
-		return validatePilotDatabase(db, pilot)
-	}
-	if configuredMode != "sync_db_v1" || (db.Dialector.Name() == "sqlite" && nodeCount != 1) {
-		return ErrRoutingFundingMigrationBlocked
-	}
-	if err := validateRoutingFundingReceipt(evidence); err != nil {
-		return err
-	}
-	var receipt RoutingFundingMigrationReceipt
-	if err := common.UnmarshalJsonStr(evidence, &receipt); err != nil {
-		return fmt.Errorf("%w: decode deployment evidence: %v", ErrRoutingFundingMigrationBlocked, err)
-	}
-	pool, err := db.DB()
-	if err != nil {
-		return fmt.Errorf("%w: read deployment pool: %v", ErrRoutingFundingMigrationBlocked, err)
-	}
-	versionQuery := "SELECT version()"
-	if db.Dialector.Name() == "sqlite" {
-		versionQuery = "SELECT sqlite_version()"
-	}
-	var version string
-	if err := db.Raw(versionQuery).Scan(&version).Error; err != nil {
-		return fmt.Errorf("%w: read deployment database version: %v", ErrRoutingFundingMigrationBlocked, err)
-	}
-	if receipt.DeploymentID != deploymentID || receipt.CandidateCommit != candidateCommit || receipt.NodeCount != nodeCount || receipt.PoolMaxOpenConns != pool.Stats().MaxOpenConnections || receipt.DatabaseVersion != version {
-		return fmt.Errorf("%w: deployment identity, candidate, node count, database version or pool differs from capacity evidence", ErrRoutingFundingMigrationBlocked)
+	if mode.Mode != RoutingFundingSyncDBMode {
+		return fmt.Errorf("%w: incompatible funding mode %q", ErrRoutingFundingMigrationBlocked, mode.Mode)
 	}
 	return nil
 }
@@ -385,6 +318,9 @@ func PrepareRoutingFundingContext(ctx context.Context, req RoutingFundingRequest
 	if err != nil {
 		return nil, fmt.Errorf("funding operation %s (%s): %w", req.OperationID, req.Kind, err)
 	}
+	if result.unlimitedToken && !result.Replay && result.Kind == "settle" && result.TokenID > 0 && result.Quota != 0 {
+		RecordUnlimitedTokenUsage(result.TokenID, result.Quota)
+	}
 	return &result, nil
 }
 
@@ -399,9 +335,14 @@ func prepareRoutingFundingTx(tx *gorm.DB, req RoutingFundingRequest, submission 
 		if req.Kind != "reserve" {
 			tokenTx = tx.Unscoped()
 		}
-		err := lockForUpdate(tokenTx).Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error
+		err := tokenTx.Select("id, user_id, status, unlimited_quota").Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error
 		if err != nil && !(req.Kind != "reserve" && errors.Is(err, gorm.ErrRecordNotFound)) {
 			return err
+		}
+		if token.Id > 0 && !token.UnlimitedQuota {
+			if err := lockForUpdate(tokenTx).Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error; err != nil {
+				return err
+			}
 		}
 	}
 	var prior RoutingFundingOperation
@@ -469,6 +410,7 @@ func prepareRoutingFundingTx(tx *gorm.DB, req RoutingFundingRequest, submission 
 		target = max(target, fund.Quota)
 	}
 	delta := target - fund.Quota
+	hasUnlimitedToken := token.Id > 0 && token.UnlimitedQuota
 	if req.Kind == "reserve" && (user.Status != common.UserStatusEnabled || (req.TokenID > 0 && token.Status != common.TokenStatusEnabled)) {
 		return errors.New("routing funding identity unavailable")
 	}
@@ -491,8 +433,8 @@ func prepareRoutingFundingTx(tx *gorm.DB, req RoutingFundingRequest, submission 
 			}
 		}
 	}
-	if token.Id > 0 && delta != 0 {
-		if delta > 0 && req.Kind == "reserve" && !token.UnlimitedQuota {
+	if token.Id > 0 && !token.UnlimitedQuota && delta != 0 {
+		if delta > 0 && req.Kind == "reserve" && !req.AllowDebt {
 			ok, err := reserveTokenQuotaTx(tx, token.Id, delta)
 			if err != nil {
 				return err
@@ -545,7 +487,7 @@ func prepareRoutingFundingTx(tx *gorm.DB, req RoutingFundingRequest, submission 
 	} else if err := tx.Save(&fund).Error; err != nil {
 		return err
 	}
-	*result = RoutingFundingOperation{OperationID: req.OperationID, FundingID: req.FundingID, UserID: req.UserID, TokenID: req.TokenID, Source: req.Source, SubscriptionID: fund.SubscriptionID, Kind: req.Kind, Quota: req.Quota, Delta: delta, TaskID: req.TaskID, TaskKind: req.TaskKind, ModelName: req.ModelName, AllowDebt: req.AllowDebt}
+	*result = RoutingFundingOperation{OperationID: req.OperationID, FundingID: req.FundingID, UserID: req.UserID, TokenID: req.TokenID, Source: req.Source, SubscriptionID: fund.SubscriptionID, Kind: req.Kind, Quota: req.Quota, Delta: delta, TaskID: req.TaskID, TaskKind: req.TaskKind, ModelName: req.ModelName, AllowDebt: req.AllowDebt, unlimitedToken: hasUnlimitedToken}
 	if err := tx.Create(result).Error; err != nil {
 		return err
 	}
@@ -713,7 +655,7 @@ func MarkRoutingSubmissionSending(id string, version int64, ownerID ...string) (
 	owner := ownerID[0]
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var user User
-		if err := lockForUpdate(tx).First(&user, s.UserID).Error; err != nil {
+		if err := tx.Select("id, status").First(&user, s.UserID).Error; err != nil {
 			return err
 		}
 		if user.Status != common.UserStatusEnabled {
@@ -721,7 +663,7 @@ func MarkRoutingSubmissionSending(id string, version int64, ownerID ...string) (
 		}
 		if s.TokenID > 0 {
 			var token Token
-			if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", s.TokenID, s.UserID).First(&token).Error; err != nil {
+			if err := tx.Select("id, user_id, status").Where("id = ? AND user_id = ?", s.TokenID, s.UserID).First(&token).Error; err != nil {
 				return err
 			}
 			if token.Status != common.TokenStatusEnabled {
@@ -745,9 +687,6 @@ func MarkRoutingSubmissionSending(id string, version int64, ownerID ...string) (
 		now, err := routingDBTime(tx)
 		if err != nil {
 			return err
-		}
-		if owner == "" {
-			return ErrRoutingSubmissionConflict
 		}
 		update := tx.Model(&RoutingSubmission{}).Where("submission_id = ? AND version = ? AND state = ? AND send_owner_id = ? AND send_lease_until > ?", id, version, "prepared", owner, now).Updates(map[string]any{"state": "sending", "version": version + 1, "updated_at": now, "send_lease_until": now + 30})
 		if update.Error != nil {
@@ -1190,11 +1129,27 @@ func FinalizeMidjourneyFunding(task *Midjourney, refund bool) (*RoutingFundingOp
 	return FinalizeMidjourneyFundingContext(context.Background(), task, refund)
 }
 
+func recordTerminalUnlimitedTokenUsage(op RoutingFundingOperation, imported bool) {
+	if !op.unlimitedToken || op.Replay || op.TokenID <= 0 {
+		return
+	}
+	usageDelta := 0
+	if imported {
+		usageDelta = op.Delta
+	} else if op.Kind == "settle" {
+		usageDelta = op.Quota
+	}
+	if usageDelta != 0 {
+		RecordUnlimitedTokenUsage(op.TokenID, usageDelta)
+	}
+}
+
 func FinalizeMidjourneyFundingContext(ctx context.Context, task *Midjourney, refund bool) (*RoutingFundingOperation, error) {
 	if task == nil || task.Id <= 0 {
 		return nil, errors.New("invalid Midjourney finalization")
 	}
 	var result RoutingFundingOperation
+	imported := false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).First(&user, task.UserId).Error; err != nil {
@@ -1219,6 +1174,7 @@ func FinalizeMidjourneyFundingContext(ctx context.Context, task *Midjourney, ref
 			return lookup.Error
 		}
 		if lookup.RowsAffected == 0 {
+			imported = true
 			fund = RoutingFundingSession{FundingID: fundID, UserID: stored.UserId, TokenID: stored.TokenId, Source: "wallet", Quota: stored.Quota, Status: "reserved"}
 			if err := tx.Create(&fund).Error; err != nil {
 				return err
@@ -1230,8 +1186,11 @@ func FinalizeMidjourneyFundingContext(ctx context.Context, task *Midjourney, ref
 		}
 		return prepareRoutingFundingTx(tx, RoutingFundingRequest{FundingID: fundID, OperationID: fundID + ":terminal:" + kind, UserID: fund.UserID, TokenID: fund.TokenID, Source: "wallet", Kind: kind, Quota: target, TaskID: int64(task.Id), TaskKind: "midjourney"}, nil, &result)
 	})
-	if err == nil && refund {
-		task.Quota = 0
+	if err == nil {
+		if refund {
+			task.Quota = 0
+		}
+		recordTerminalUnlimitedTokenUsage(result, imported)
 	}
 	return &result, err
 }
@@ -1312,6 +1271,7 @@ func FinalizeTaskFundingContext(ctx context.Context, task *Task, actualQuota int
 		kind, actualQuota = "refund", 0
 	}
 	var result RoutingFundingOperation
+	imported := false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).First(&user, task.UserId).Error; err != nil {
@@ -1336,6 +1296,7 @@ func FinalizeTaskFundingContext(ctx context.Context, task *Task, actualQuota int
 			return lookup.Error
 		}
 		if lookup.RowsAffected == 0 {
+			imported = true
 			source := "wallet"
 			if persisted.PrivateData.BillingSource == "subscription" && persisted.PrivateData.SubscriptionId > 0 {
 				source = "subscription"
@@ -1349,6 +1310,344 @@ func FinalizeTaskFundingContext(ctx context.Context, task *Task, actualQuota int
 	})
 	if err == nil {
 		task.Quota = actualQuota
+		recordTerminalUnlimitedTokenUsage(result, imported)
 	}
 	return &result, err
+}
+
+// FastFundingRequest describes an in-memory synchronous BillingSession funding step
+// that updates authoritative primary-DB balances without writing funding ledger tables.
+type FastFundingRequest struct {
+	RequestID      string
+	UserID         int
+	TokenID        int
+	Source         string
+	ModelName      string
+	SubscriptionID int
+	PreConsumed    int
+	TargetQuota    int
+	AllowDebt      bool
+}
+
+type FastFundingResult struct {
+	SubscriptionID int
+	Delta          int
+}
+
+func classifyFastUserDebitFailure(db *gorm.DB, userID int) error {
+	var user User
+	if err := db.Select("id, status").First(&user, userID).Error; err != nil {
+		return err
+	}
+	if user.Status != common.UserStatusEnabled {
+		return errors.New("routing funding identity unavailable")
+	}
+	return ErrRoutingFundingInsufficient
+}
+
+func classifyFastTokenDebitFailure(db *gorm.DB, tokenID, userID int) error {
+	var token Token
+	if err := db.Select("id, user_id, status").Where("id = ? AND user_id = ?", tokenID, userID).First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("routing funding identity unavailable")
+		}
+		return err
+	}
+	if token.Status != common.TokenStatusEnabled {
+		return errors.New("routing funding identity unavailable")
+	}
+	return ErrRoutingTokenInsufficient
+}
+
+func fastDebitWalletUser(db *gorm.DB, userID, delta int, allowDebt bool) error {
+	if !allowDebt {
+		res := db.Model(&User{}).
+			Where("id = ? AND status = ? AND quota >= ?", userID, common.UserStatusEnabled, delta).
+			Update("quota", gorm.Expr("quota - ?", delta))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return classifyFastUserDebitFailure(db, userID)
+		}
+		return nil
+	}
+	res := db.Model(&User{}).
+		Where("id = ? AND status = ?", userID, common.UserStatusEnabled).
+		Update("quota", gorm.Expr("quota - ?", delta))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return classifyFastUserDebitFailure(db, userID)
+	}
+	return nil
+}
+
+func fastDebitFiniteToken(db *gorm.DB, tokenID, userID, delta int, allowDebt bool) error {
+	now := common.GetTimestamp()
+	if !allowDebt {
+		res := db.Model(&Token{}).
+			Where("id = ? AND user_id = ? AND status = ? AND remain_quota >= ?", tokenID, userID, common.TokenStatusEnabled, delta).
+			Updates(map[string]any{
+				"remain_quota":  gorm.Expr("remain_quota - ?", delta),
+				"used_quota":    gorm.Expr("used_quota + ?", delta),
+				"accessed_time": now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return classifyFastTokenDebitFailure(db, tokenID, userID)
+		}
+		return nil
+	}
+	res := db.Unscoped().Model(&Token{}).
+		Where("id = ? AND user_id = ?", tokenID, userID).
+		Updates(map[string]any{
+			"remain_quota":  gorm.Expr("remain_quota - ?", delta),
+			"used_quota":    gorm.Expr("used_quota + ?", delta),
+			"accessed_time": now,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func FastReserveFunding(ctx context.Context, req FastFundingRequest) (*FastFundingResult, error) {
+	if req.UserID <= 0 || req.TokenID < 0 || req.PreConsumed < 0 || req.PreConsumed > common.MaxQuota || req.TargetQuota < 0 || req.TargetQuota > common.MaxQuota || (req.Source != "wallet" && req.Source != "subscription") {
+		return nil, errors.New("invalid fast funding reserve request")
+	}
+	target := max(req.TargetQuota, req.PreConsumed)
+	delta := target - req.PreConsumed
+	if delta <= 0 {
+		return &FastFundingResult{SubscriptionID: req.SubscriptionID, Delta: 0}, nil
+	}
+
+	db := DB.WithContext(ctx)
+	var token Token
+	if req.TokenID > 0 {
+		if err := db.Select("id, user_id, status, unlimited_quota").Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, errors.New("routing funding identity unavailable")
+			}
+			return nil, err
+		}
+		if token.Status != common.TokenStatusEnabled {
+			return nil, errors.New("routing funding identity unavailable")
+		}
+	}
+
+	// Single-row conditional atomic SQL when wallet-funded without a finite token limit.
+	if req.Source == "wallet" && (req.TokenID == 0 || token.UnlimitedQuota) {
+		if err := fastDebitWalletUser(db, req.UserID, delta, req.AllowDebt); err != nil {
+			return nil, err
+		}
+		return &FastFundingResult{Delta: delta}, nil
+	}
+
+	subID := req.SubscriptionID
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if req.Source == "wallet" {
+			if err := fastDebitWalletUser(tx, req.UserID, delta, req.AllowDebt); err != nil {
+				return err
+			}
+			return fastDebitFiniteToken(tx, token.Id, req.UserID, delta, req.AllowDebt)
+		}
+		var user User
+		if err := tx.Select("id, status").First(&user, req.UserID).Error; err != nil {
+			return err
+		}
+		if user.Status != common.UserStatusEnabled {
+			return errors.New("routing funding identity unavailable")
+		}
+		if token.Id > 0 && !token.UnlimitedQuota {
+			if err := fastDebitFiniteToken(tx, token.Id, req.UserID, delta, req.AllowDebt); err != nil {
+				return err
+			}
+		}
+		if subID == 0 {
+			sub, err := PreConsumeUserSubscriptionTx(tx, req.RequestID, req.UserID, req.ModelName, 0, int64(target))
+			if err != nil {
+				return err
+			}
+			subID = sub.UserSubscriptionId
+		} else {
+			if err := PostConsumeUserSubscriptionDeltaTx(tx, subID, int64(delta)); err != nil {
+				return err
+			}
+		}
+		if subID > 0 {
+			if err := tx.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", req.RequestID).Updates(map[string]any{"pre_consumed": target, "status": "consumed"}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &FastFundingResult{SubscriptionID: subID, Delta: delta}, nil
+}
+
+func FastSettleFunding(ctx context.Context, req FastFundingRequest) (*FastFundingResult, error) {
+	if req.UserID <= 0 || req.TokenID < 0 || req.PreConsumed < 0 || req.PreConsumed > common.MaxQuota || req.TargetQuota < 0 || req.TargetQuota > common.MaxQuota || (req.Source != "wallet" && req.Source != "subscription") {
+		return nil, errors.New("invalid fast funding settle request")
+	}
+	delta := req.TargetQuota - req.PreConsumed
+	db := DB.WithContext(ctx)
+
+	var token Token
+	if req.TokenID > 0 {
+		err := db.Unscoped().Select("id, user_id, unlimited_quota").Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+	}
+
+	if req.Source == "wallet" && delta == 0 {
+		if token.Id > 0 && token.UnlimitedQuota && req.TargetQuota != 0 {
+			RecordUnlimitedTokenUsage(token.Id, req.TargetQuota)
+		}
+		return &FastFundingResult{Delta: 0}, nil
+	}
+
+	if req.Source == "wallet" && (token.Id == 0 || token.UnlimitedQuota) {
+		if delta > 0 {
+			res := db.Model(&User{}).Where("id = ?", req.UserID).Update("quota", gorm.Expr("quota - ?", delta))
+			if res.Error != nil {
+				return nil, res.Error
+			}
+			if res.RowsAffected != 1 {
+				return nil, gorm.ErrRecordNotFound
+			}
+		} else if delta < 0 {
+			if err := increaseUserQuotaTx(db, req.UserID, -delta); err != nil {
+				return nil, err
+			}
+		}
+		if token.Id > 0 && token.UnlimitedQuota && req.TargetQuota != 0 {
+			RecordUnlimitedTokenUsage(token.Id, req.TargetQuota)
+		}
+		return &FastFundingResult{Delta: delta}, nil
+	}
+
+	subID := req.SubscriptionID
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if req.Source == "wallet" {
+			if delta > 0 {
+				res := tx.Model(&User{}).Where("id = ?", req.UserID).Update("quota", gorm.Expr("quota - ?", delta))
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					return gorm.ErrRecordNotFound
+				}
+			} else if delta < 0 {
+				if err := increaseUserQuotaTx(tx, req.UserID, -delta); err != nil {
+					return err
+				}
+			}
+		} else {
+			if subID == 0 && req.TargetQuota > 0 {
+				sub, err := PreConsumeUserSubscriptionTx(tx, req.RequestID, req.UserID, req.ModelName, 0, int64(req.TargetQuota))
+				if err != nil {
+					return err
+				}
+				subID = sub.UserSubscriptionId
+			} else if subID > 0 && delta != 0 {
+				if err := PostConsumeUserSubscriptionDeltaTx(tx, subID, int64(delta)); err != nil {
+					return err
+				}
+			}
+			if subID > 0 {
+				if err := tx.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", req.RequestID).Updates(map[string]any{"pre_consumed": req.TargetQuota, "status": "settled"}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if token.Id > 0 && !token.UnlimitedQuota && delta != 0 {
+			if err := tx.Unscoped().Model(&Token{}).Where("id = ?", token.Id).Updates(map[string]any{
+				"remain_quota":  gorm.Expr("remain_quota - ?", delta),
+				"used_quota":    gorm.Expr("used_quota + ?", delta),
+				"accessed_time": common.GetTimestamp(),
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if token.Id > 0 && token.UnlimitedQuota && req.TargetQuota != 0 {
+		RecordUnlimitedTokenUsage(token.Id, req.TargetQuota)
+	}
+	return &FastFundingResult{SubscriptionID: subID, Delta: delta}, nil
+}
+
+func FastRefundFunding(ctx context.Context, req FastFundingRequest) error {
+	if req.UserID <= 0 || req.TokenID < 0 || req.PreConsumed < 0 || req.PreConsumed > common.MaxQuota || (req.Source != "wallet" && req.Source != "subscription") {
+		return errors.New("invalid fast funding refund request")
+	}
+	if req.PreConsumed == 0 {
+		if req.Source == "subscription" && req.SubscriptionID > 0 && req.RequestID != "" {
+			return RefundSubscriptionPreConsume(req.RequestID)
+		}
+		return nil
+	}
+
+	db := DB.WithContext(ctx)
+	var token Token
+	if req.TokenID > 0 {
+		err := db.Unscoped().Select("id, user_id, unlimited_quota").Where("id = ? AND user_id = ?", req.TokenID, req.UserID).First(&token).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+
+	if req.Source == "wallet" && (token.Id == 0 || token.UnlimitedQuota) {
+		return increaseUserQuotaTx(db, req.UserID, req.PreConsumed)
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		if req.Source == "wallet" {
+			if err := increaseUserQuotaTx(tx, req.UserID, req.PreConsumed); err != nil {
+				return err
+			}
+		} else {
+			var record SubscriptionPreConsumeRecord
+			if err := lockForUpdate(tx).Where("request_id = ?", req.RequestID).First(&record).Error; err != nil {
+				return err
+			}
+			if record.Status == "settled" {
+				return errors.New("subscription pre-consume already settled")
+			}
+			if record.Status != "refunded" {
+				if record.PreConsumed > 0 {
+					if err := PostConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
+						return err
+					}
+				}
+				record.Status = "refunded"
+				if err := tx.Save(&record).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if token.Id > 0 && !token.UnlimitedQuota {
+			if err := tx.Unscoped().Model(&Token{}).Where("id = ?", token.Id).Updates(map[string]any{
+				"remain_quota":  gorm.Expr("remain_quota + ?", req.PreConsumed),
+				"used_quota":    gorm.Expr("used_quota - ?", req.PreConsumed),
+				"accessed_time": common.GetTimestamp(),
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

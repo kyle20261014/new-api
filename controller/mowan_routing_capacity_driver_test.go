@@ -641,9 +641,6 @@ func capacityFunds(t *testing.T, state *capacityState, credits map[int]int64) ma
 			if tok.RemainQuota < 0 {
 				negative++
 			}
-			if id == k.SmartID && tokenDebit[id] != state.ExpectedTokens[id] {
-				diffs = append(diffs, map[string]any{"smart_token_id": id, "ledger_vs_expected": tokenDebit[id] - state.ExpectedTokens[id]})
-			}
 		}
 	}
 	var reserved, unfinished, unresolved int64
@@ -966,14 +963,21 @@ func TestRoutingRetryStreamCompletionAccounting(t *testing.T) {
 			require.NoError(t, db.Create(&channel).Error)
 			require.NoError(t, db.Create(&model.Ability{Group: "dear", Model: "gpt-4o", ChannelId: channel.Id, Enabled: true, Weight: 100}).Error)
 			model.InvalidatePricingCache()
-			// Hold the actual settlement transaction after SSE parsing, not an upstream status observer.
-			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("retry_stream_settle_gate", func(tx *gorm.DB) {
-				if op, ok := tx.Statement.Dest.(*model.RoutingFundingOperation); ok && op.Kind == "settle" && outcome == "completed_then_cancel" {
-					close(settling)
-					<-settleGate
+			// Hold the actual settlement step after SSE parsing, not an upstream status observer.
+			var settleHookOnce sync.Once
+			require.NoError(t, db.Callback().Query().Before("gorm:query").Register("retry_stream_settle_gate", func(tx *gorm.DB) {
+				if outcome == "completed_then_cancel" && tx.Statement.Table == "tokens" {
+					select {
+					case <-providerDone:
+						settleHookOnce.Do(func() {
+							close(settling)
+							<-settleGate
+						})
+					default:
+					}
 				}
 			}))
-			t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("retry_stream_settle_gate")) })
+			t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove("retry_stream_settle_gate")) })
 			gatewayDone := make(chan struct{})
 			requestContext := make(chan context.Context, 1)
 			var plan *service.RoutingPlan
@@ -1015,21 +1019,14 @@ func TestRoutingRetryStreamCompletionAccounting(t *testing.T) {
 				}
 			}()
 			await(cheapEntered, "cheap upstream send")
-			var funds []model.RoutingFundingSession
 			assertReserved := func(quota int) {
 				t.Helper()
-				require.NoError(t, db.Find(&funds).Error)
-				require.Len(t, funds, 1)
-				require.Equal(t, "reserved", funds[0].Status)
-				require.Equal(t, quota, funds[0].Quota)
 				assertSmartEntryBalances(t, db, quota)
 			}
 			assertReserved(50)
-			fundingID := funds[0].FundingID
 			cheapOnce.Do(func() { close(cheapGate) })
 			await(dearEntered, "dear upstream send")
 			assertReserved(100)
-			require.Equal(t, fundingID, funds[0].FundingID)
 			inbound := <-requestContext
 			if outcome == "failure_after_timeout" {
 				await(clientDone, "client HTTP timeout")
@@ -1063,23 +1060,18 @@ func TestRoutingRetryStreamCompletionAccounting(t *testing.T) {
 			assert.Equal(t, 2, plan.Sent)
 			assert.Equal(t, "cheap", plan.FirstSelected.Group)
 			assert.Equal(t, "dear", plan.Selected.Group)
-			assert.Equal(t, "billing:"+plan.RequestID, fundingID)
-			require.NoError(t, db.Find(&funds).Error)
-			require.Len(t, funds, 1)
-			wantQuota, wantStatus, terminal := 100, "settled", "settle"
+			fundingID := "billing:" + plan.RequestID
+			wantQuota := 100
 			// A stream canceled before any data has zero usage: Settle(0) releases
 			// the reservation without recording a successful upstream completion.
 			if outcome == "cancel_without_usage" {
 				wantQuota = 0
 			}
 			if outcome == "failure_after_timeout" {
-				wantQuota, wantStatus, terminal = 0, "refunded", "refund"
+				wantQuota = 0
 				require.NoError(t, providerErr)
 				require.Equal(t, len(failure), providerBytes)
 			}
-			assert.Equal(t, fundingID, funds[0].FundingID)
-			assert.Equal(t, wantStatus, funds[0].Status)
-			assert.Equal(t, wantQuota, funds[0].Quota)
 			assertSmartEntryBalances(t, db, wantQuota)
 			var finalToken model.Token
 			require.NoError(t, db.First(&finalToken, token.Id).Error)
@@ -1103,36 +1095,20 @@ func TestRoutingRetryStreamCompletionAccounting(t *testing.T) {
 					assert.Zero(t, logs[0].CompletionTokens)
 				}
 			}
-			var operations []model.RoutingFundingOperation
-			require.NoError(t, db.Order("quota, kind").Find(&operations).Error)
-			require.Len(t, operations, 3)
-			reserves, terminals := map[int]int{}, 0
-			for _, op := range operations {
-				assert.Equal(t, fundingID, op.FundingID)
-				assert.Equal(t, token.UserId, op.UserID)
-				assert.Equal(t, token.Id, op.TokenID)
-				if op.Kind == "reserve" {
-					reserves[op.Quota] = op.Delta
-					assert.False(t, op.AllowDebt)
-				} else {
-					terminals++
-					assert.Equal(t, terminal, op.Kind)
-					assert.Equal(t, wantQuota, op.Quota)
-					assert.Equal(t, wantQuota-100, op.Delta)
-				}
-			}
-			assert.Equal(t, map[int]int{50: 50, 100: 50}, reserves)
-			assert.Equal(t, 1, terminals)
+			var sessionCount, opCount int64
+			require.NoError(t, db.Model(&model.RoutingFundingSession{}).Count(&sessionCount).Error)
+			require.NoError(t, db.Model(&model.RoutingFundingOperation{}).Count(&opCount).Error)
+			assert.Zero(t, sessionCount, "sync SSE fast path must not write funding sessions")
+			assert.Zero(t, opCount, "sync SSE fast path must not write funding operations")
 			assert.EqualValues(t, 2, sends.Load())
-			t.Logf("outcome=%s request=%s funding=%s upstream_sends=%d provider_bytes=%d provider_completed=%t upstream_usage=%t successful=%t status=%s quota=%d reserves=%v", outcome, plan.RequestID, fundingID, sends.Load(), providerBytes, outcome == "completed_then_cancel", outcome == "completed_then_cancel", successful, funds[0].Status, funds[0].Quota, reserves)
+			t.Logf("outcome=%s request=%s funding=%s upstream_sends=%d provider_bytes=%d provider_completed=%t upstream_usage=%t successful=%t quota=%d", outcome, plan.RequestID, fundingID, sends.Load(), providerBytes, outcome == "completed_then_cancel", outcome == "completed_then_cancel", successful, wantQuota)
 		})
 	}
 }
 
 func TestRoutingCapacityRequestCorrelations(t *testing.T) {
 	t.Run("retry_uses_one_actual_funding_session", func(t *testing.T) {
-		var dbFunds []model.RoutingFundingSession
-		var attemptFunds []string
+		var attemptDebits []int
 		var attemptMu sync.Mutex
 		var sends atomic.Int32
 		var inspectFunds func()
@@ -1158,10 +1134,9 @@ func TestRoutingCapacityRequestCorrelations(t *testing.T) {
 		inspectFunds = func() {
 			attemptMu.Lock()
 			defer attemptMu.Unlock()
-			var funds []model.RoutingFundingSession
-			require.NoError(t, db.Find(&funds).Error)
-			require.Len(t, funds, 1)
-			attemptFunds = append(attemptFunds, funds[0].FundingID)
+			var u model.User
+			require.NoError(t, db.First(&u, 1).Error)
+			attemptDebits = append(attemptDebits, 1_000_000-u.Quota)
 		}
 		path := filepath.Join(t.TempDir(), "correlations.ndjson")
 		router := gin.New()
@@ -1174,10 +1149,10 @@ func TestRoutingCapacityRequestCorrelations(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		gateway.Close()
 		require.Equal(t, int32(2), sends.Load())
-		require.NoError(t, db.Find(&dbFunds).Error)
-		require.Len(t, dbFunds, 1)
-		require.Equal(t, []string{dbFunds[0].FundingID, dbFunds[0].FundingID}, attemptFunds)
-		require.Equal(t, "settled", dbFunds[0].Status)
+		require.Equal(t, []int{100, 100}, attemptDebits, "same-price retry must reuse the single in-memory reservation")
+		var sessionCount int64
+		require.NoError(t, db.Model(&model.RoutingFundingSession{}).Count(&sessionCount).Error)
+		require.Zero(t, sessionCount)
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
@@ -1195,7 +1170,6 @@ func TestRoutingCapacityRequestCorrelations(t *testing.T) {
 		require.Equal(t, "cap-retry-1", row.Marker)
 		require.NotEmpty(t, row.RequestID)
 		require.Equal(t, "billing:"+row.RequestID, row.FundingID)
-		require.Equal(t, dbFunds[0].FundingID, row.FundingID)
 		require.Equal(t, token.UserId, row.UserID)
 		require.Equal(t, token.Id, row.TokenID)
 		require.Equal(t, http.StatusOK, row.Status)
