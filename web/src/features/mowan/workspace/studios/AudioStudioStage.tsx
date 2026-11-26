@@ -317,8 +317,9 @@ function AudioStudioStageInner(
       const clonedVoiceId = String(p.cloned_voice_id || '')
       const fmt = String(p.output_format || 'mp3')
       const pv = presetVoices.find((v) => v.id === voiceId)
-      const gender =
-        normalizeStudioGender(p.voice_gender) || pv?.gender || undefined
+      const gender = clonedVoiceId
+        ? undefined
+        : normalizeStudioGender(p.voice_gender) || pv?.gender || undefined
       ttsMutation.mutate({
         model_name: task.model_name || model.model_name,
         text: String(p.text || task.prompt || '').trim(),

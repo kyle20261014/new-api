@@ -22,6 +22,7 @@ import (
 const (
 	DefaultMaxConcurrency = 4
 	DefaultJobTimeout     = 120 * time.Second
+	ManagedResolvedSubdir = "_resolved"
 )
 
 type InputRef struct {
@@ -472,6 +473,13 @@ func (w *Worker) stageInputRef(
 
 	// Copy owned source file safely inside this job's managed input directory so ffmpeg
 	// only ever reads within StorageRoot!
+	// If srcPath is a managed temporary staging file under StorageRoot/_resolved,
+	// register deferred removal BEFORE defer f.Close() so LIFO closes the handle first
+	// (preventing Windows file-lock errors) and deletes the temp file cleanly.
+	resolvedDir := filepath.Join(w.StorageRoot, ManagedResolvedSubdir)
+	if rel, relErr := filepath.Rel(resolvedDir, srcPath); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		defer func(p string) { _ = os.Remove(p) }(srcPath)
+	}
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return "", InputRef{}, common.NewMessage("Unable to read referenced media file")
@@ -543,6 +551,9 @@ func (w *Worker) SaveJobToAssets(ctx context.Context, db *gorm.DB, userID int, j
 		return "", "", common.NewMessage("Only completed media jobs can be saved to the asset library")
 	}
 	if job.SavedAssetID != "" {
+		if strings.HasPrefix(job.SavedAssetID, "ast_") {
+			return job.SavedAssetID, workspace.AssetContentURL(job.SavedAssetID), nil
+		}
 		return job.SavedAssetID, "/api/mowan/workspace/media/jobs/" + job.ID + "/output", nil
 	}
 

@@ -78,6 +78,7 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 
 	docproc.RegisterRoutes(api)
 	mediaworker.RegisterRoutes(api)
+	controller.RegisterWorkspaceIntegrations()
 	controller.RegisterWorkspaceAgentKitExecutors()
 	agentkit.RegisterRoutes(api)
 	controller.RegisterWorkspaceStudiosExecutors()

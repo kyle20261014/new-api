@@ -59,6 +59,7 @@ import type {
   WorkspaceMainView,
   WorkspaceStoredLocale,
 } from './types'
+import './agent/register'
 import './chat/register'
 import './studios/register'
 

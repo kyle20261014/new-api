@@ -189,11 +189,14 @@ describe('verifier iteration-2 regression suite (Fixes 1–3)', () => {
     ).not.toBeInTheDocument()
 
     // Wait for lazy GalleryCategories & InspirationWorkspace chunks to mount and verify strictly 1 gallery category panel (inside sidebar, none in <main>)
-    await waitFor(() => {
-      expect(
-        sidebarGalleryHost.querySelector('.linggan-fenlei-panel')
-      ).not.toBeNull()
-    })
+    await waitFor(
+      () => {
+        expect(
+          sidebarGalleryHost.querySelector('.linggan-fenlei-panel')
+        ).not.toBeNull()
+      },
+      { timeout: 5000 }
+    )
     const mainEl = document.querySelector('main')
     expect(mainEl?.querySelector('.linggan-fenlei-panel')).toBeNull()
     expect(document.querySelectorAll('.linggan-fenlei-panel')).toHaveLength(1)

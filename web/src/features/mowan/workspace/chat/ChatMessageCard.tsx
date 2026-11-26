@@ -291,6 +291,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                           name: att.name,
                           conversationId: msg.conversation_id,
                           messageId: msg.id,
+                          sourceOrigin: 'chat_attachment',
                         })
                       }
                       className='hover:text-sky-500'

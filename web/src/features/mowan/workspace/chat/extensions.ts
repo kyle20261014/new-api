@@ -54,6 +54,7 @@ export interface MediaToolsOpenPayload {
   name: string
   conversationId?: string
   messageId?: string
+  sourceOrigin?: 'asset' | 'chat_attachment' | 'chat_generated' | 'generation'
 }
 
 export type OpenMediaToolsHandler = (payload: MediaToolsOpenPayload) => void

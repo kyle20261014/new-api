@@ -219,6 +219,7 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
                               name: item.filename || art.title,
                               conversationId: props.message.conversation_id,
                               messageId: props.message.id,
+                              sourceOrigin: 'chat_generated',
                             })
                           }
                         >

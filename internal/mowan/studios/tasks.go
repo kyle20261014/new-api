@@ -362,7 +362,7 @@ func needsGatewayTaskSync(row *StudioTask) bool {
 	if row.Status == TaskStatusQueued || row.Status == TaskStatusRunning {
 		return true
 	}
-	if row.Status == TaskStatusFailed && row.RefundStatus == RefundStatusPending {
+	if (row.Status == TaskStatusFailed || row.Status == TaskStatusCancelled) && row.RefundStatus == RefundStatusPending {
 		return true
 	}
 	if row.Status == TaskStatusSucceeded && row.SmartDuration && row.ActualDurationSec == 0 {
@@ -393,9 +393,13 @@ func SyncStudioTask(ctx context.Context, db *gorm.DB, row *StudioTask) error {
 	changed := false
 	updates := map[string]any{}
 	if synced.Status != "" && synced.Status != row.Status {
-		row.Status = synced.Status
-		updates["status"] = synced.Status
-		changed = true
+		// Preserve user-cancelled status when gateway reports failure for that cancelled task
+		// so pending cancel refunds still reconcile cleanly without flipping cancelled -> failed.
+		if !(row.Status == TaskStatusCancelled && synced.Status == TaskStatusFailed) {
+			row.Status = synced.Status
+			updates["status"] = synced.Status
+			changed = true
+		}
 	}
 	if synced.Progress > row.Progress {
 		row.Progress = min(100, synced.Progress)
@@ -522,6 +526,11 @@ func SyncStudioTask(ctx context.Context, db *gorm.DB, row *StudioTask) error {
 				updates["refunded_quota"] = row.RefundedQuota
 				updates["refund_status"] = row.RefundStatus
 			}
+			changed = true
+		}
+		if row.RefundStatus == RefundStatusPending {
+			row.RefundStatus = RefundStatusNone
+			updates["refund_status"] = RefundStatusNone
 			changed = true
 		}
 	}

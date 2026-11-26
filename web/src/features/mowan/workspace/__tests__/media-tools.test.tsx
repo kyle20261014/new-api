@@ -29,6 +29,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n, { resources } from '@/i18n/config'
 
 import {
+  hasMediaToolsHandler,
+  openMediaTools,
+  registerMediaToolsHandler,
+} from '../chat/extensions'
+import {
   ChatMediaResultCard,
   closeMediaProcessor,
   getOperationsByCategory,
@@ -371,5 +376,78 @@ describe('Media Tools 18-Operation Catalog, Multi-Entry Prefill, Bidirectional C
     expect(
       await screen.findByTestId('media-tools-prefill-banner')
     ).toHaveTextContent('ai_movie_speed.mp4')
+  })
+
+  it('wires registerMediaToolsHandler in MediaProcessorHost so openMediaTools opens useMediaToolsStore cleanly across chat attachments, AI-generated media, and assets', async () => {
+    vi.spyOn(mediaApi, 'listMediaJobs').mockResolvedValue([])
+    // Reset handler first to verify MediaProcessorHost mounts & re-registers cleanly.
+    registerMediaToolsHandler(null)
+    expect(hasMediaToolsHandler()).toBe(false)
+
+    const Wrapper = createQueryWrapper()
+    render(
+      <Wrapper>
+        <MediaProcessorHost />
+      </Wrapper>
+    )
+
+    expect(hasMediaToolsHandler()).toBe(true)
+
+    // 1. Chat attachment image -> opens compress in image category with chat_attachment origin
+    const handledChatAtt = openMediaTools({
+      assetId: 'ast_chat_img_1',
+      kind: 'image',
+      url: '/api/mowan/workspace/assets/ast_chat_img_1/content',
+      name: 'chat-photo.png',
+      conversationId: 'conv_01',
+      messageId: 'msg_user_1',
+      sourceOrigin: 'chat_attachment',
+    })
+    expect(handledChatAtt).toBe(true)
+    await waitFor(() => {
+      const st = useMediaToolsStore.getState()
+      expect(st.open).toBe(true)
+      expect(st.activeCategory).toBe('image')
+      expect(st.prefill?.sourceOrigin).toBe('chat_attachment')
+      expect(st.prefill?.assetId).toBe('ast_chat_img_1')
+      expect(st.prefill?.fileName).toBe('chat-photo.png')
+    })
+
+    // 2. AI-generated chat video -> opens trim in video category with chat_generated origin
+    const handledChatGen = openMediaTools({
+      assetId: 'ast_chat_vid_2',
+      kind: 'video',
+      url: '/api/mowan/workspace/assets/ast_chat_vid_2/content',
+      name: 'ai-clip.mp4',
+      conversationId: 'conv_01',
+      messageId: 'msg_asst_2',
+      sourceOrigin: 'chat_generated',
+    })
+    expect(handledChatGen).toBe(true)
+    await waitFor(() => {
+      const st = useMediaToolsStore.getState()
+      expect(st.open).toBe(true)
+      expect(st.activeCategory).toBe('video')
+      expect(st.selectedOperation).toBe('trim')
+      expect(st.prefill?.sourceOrigin).toBe('chat_generated')
+      expect(st.prefill?.assetId).toBe('ast_chat_vid_2')
+    })
+
+    // 3. Asset Library audio item -> defaults to asset origin & volume operation
+    const handledAsset = openMediaTools({
+      assetId: 'ast_lib_aud_3',
+      kind: 'audio',
+      url: '/api/mowan/workspace/assets/ast_lib_aud_3/content',
+      name: 'podcast.mp3',
+    })
+    expect(handledAsset).toBe(true)
+    await waitFor(() => {
+      const st = useMediaToolsStore.getState()
+      expect(st.open).toBe(true)
+      expect(st.activeCategory).toBe('audio')
+      expect(st.selectedOperation).toBe('volume')
+      expect(st.prefill?.sourceOrigin).toBe('asset')
+      expect(st.prefill?.assetId).toBe('ast_lib_aud_3')
+    })
   })
 })

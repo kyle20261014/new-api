@@ -296,22 +296,19 @@ export function SkillsDialog(props: SkillsDialogProps) {
         ),
       ])
     }
-    setFormContent((prev) => {
-      const combined =
-        mode === 'append' && prev.trim()
-          ? `${prev.trim()}\n\n${parsed.content}`
-          : parsed.content
-      if (combined.length > 50_000) {
-        toast.warning(
-          t('workspace.skills.importTruncatedToast', {
-            max: formatNumber(50_000, locale),
-          })
-        )
-        return combined.slice(0, 50_000)
-      }
-      return combined
-    })
-    if (parsed.truncated) {
+    const combined =
+      mode === 'append' && formContent.trim()
+        ? `${formContent.trim()}\n\n${parsed.content}`
+        : parsed.content
+    const exceededAppendLimit = combined.length > 50_000
+    setFormContent(exceededAppendLimit ? combined.slice(0, 50_000) : combined)
+    if (exceededAppendLimit) {
+      toast.warning(
+        t('workspace.skills.importTruncatedToast', {
+          max: formatNumber(50_000, locale),
+        })
+      )
+    } else if (parsed.truncated) {
       toast.warning(
         t('workspace.skills.importTruncatedToast', {
           max: formatNumber(parsed.max_runes, locale),
