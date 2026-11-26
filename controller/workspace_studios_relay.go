@@ -6,7 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +25,7 @@ import (
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -138,6 +142,173 @@ func isMidjourneyModel(modelName string) bool {
 	return strings.HasPrefix(lower, "mj") || strings.Contains(lower, "midjourney")
 }
 
+type resolvedStudioImageRef struct {
+	Filename    string
+	MimeType    string
+	Bytes       []byte
+	DataURI     string
+	ExternalURL string
+}
+
+func extractWorkspaceAssetID(ref studios.StudioRefAsset) string {
+	if id := strings.TrimSpace(ref.AssetID); id != "" {
+		return id
+	}
+	u := strings.TrimSpace(ref.URL)
+	const prefix = "/api/mowan/workspace/assets/"
+	const suffix = "/content"
+	if strings.HasPrefix(u, prefix) && strings.HasSuffix(u, suffix) {
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(u, prefix), suffix)
+		if trimmed != "" && !strings.Contains(trimmed, "/") {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func extForImageMime(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".png"
+	}
+}
+
+func resolveStudioImageRefs(ctx context.Context, userID int, refs []studios.StudioRefAsset) ([]resolvedStudioImageRef, error) {
+	out := make([]resolvedStudioImageRef, 0, len(refs))
+	for i, ref := range refs {
+		if assetID := extractWorkspaceAssetID(ref); assetID != "" {
+			asset, data, err := workspace.ReadAssetBytes(ctx, model.DB, workspace.DefaultBlobStore(), userID, assetID, workspace.MaxAssetImageBytes)
+			if err != nil {
+				return nil, fmt.Errorf("load reference asset %s: %w", assetID, err)
+			}
+			mimeType := firstNonEmptyStr(asset.MimeType, ref.MimeType)
+			if mimeType == "" || !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+				detected := http.DetectContentType(data)
+				if strings.HasPrefix(strings.ToLower(detected), "image/") {
+					mimeType = detected
+				} else {
+					mimeType = "image/png"
+				}
+			}
+			ext := strings.TrimSpace(asset.FileExt)
+			if ext == "" {
+				ext = extForImageMime(mimeType)
+			}
+			filename := strings.TrimSpace(asset.Name)
+			if filename == "" {
+				filename = fmt.Sprintf("reference-%d", i+1)
+			}
+			if !strings.HasSuffix(strings.ToLower(filename), strings.ToLower(ext)) {
+				filename += ext
+			}
+			out = append(out, resolvedStudioImageRef{
+				Filename: filename,
+				MimeType: mimeType,
+				Bytes:    data,
+				DataURI:  fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(data)),
+			})
+			continue
+		}
+		u := strings.TrimSpace(ref.URL)
+		if u == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(u), "data:") {
+			if header, b64Payload, ok := strings.Cut(u, ","); ok && strings.Contains(strings.ToLower(header), ";base64") {
+				mimePart := strings.TrimPrefix(strings.TrimSuffix(header, ";base64"), "data:")
+				if raw, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(b64Payload)); decErr == nil && len(raw) > 0 {
+					mimeType := firstNonEmptyStr(mimePart, "image/png")
+					out = append(out, resolvedStudioImageRef{
+						Filename: fmt.Sprintf("reference-%d%s", i+1, extForImageMime(mimeType)),
+						MimeType: mimeType,
+						Bytes:    raw,
+						DataURI:  u,
+					})
+					continue
+				}
+			}
+			out = append(out, resolvedStudioImageRef{DataURI: u})
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(u), "http://") || strings.HasPrefix(strings.ToLower(u), "https://") {
+			out = append(out, resolvedStudioImageRef{ExternalURL: u})
+			continue
+		}
+		return nil, fmt.Errorf("reference asset URL %q is not an accessible asset or public URL", u)
+	}
+	return out, nil
+}
+
+func resolveStudioMediaRefURL(ctx context.Context, userID int, ref studios.StudioRefAsset) (string, error) {
+	if assetID := extractWorkspaceAssetID(ref); assetID != "" {
+		asset, data, err := workspace.ReadAssetBytes(ctx, model.DB, workspace.DefaultBlobStore(), userID, assetID, workspace.MaxAssetImageBytes)
+		if err != nil {
+			return "", fmt.Errorf("load reference asset %s: %w", assetID, err)
+		}
+		mimeType := firstNonEmptyStr(asset.MimeType, ref.MimeType, http.DetectContentType(data))
+		return fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(data)), nil
+	}
+	u := strings.TrimSpace(ref.URL)
+	if u == "" {
+		return "", nil
+	}
+	lower := strings.ToLower(u)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:") {
+		return u, nil
+	}
+	return "", fmt.Errorf("reference asset URL %q is not an accessible asset or public URL", u)
+}
+
+func videoPluginAcceptsNativeSmartDuration(modelName string) bool {
+	gen := pluginruntime.DefaultRegistry.Generation()
+	if gen == nil {
+		return false
+	}
+	lookupModel := strings.TrimSpace(modelName)
+	if declared, ok := gen.CanonicalModel(lookupModel); ok {
+		lookupModel = declared
+	} else if target, ok := model.ResolveTaskModelAlias(gen, lookupModel); ok && target.Declared != "" {
+		lookupModel = target.Declared
+	}
+	candidates := gen.LookupEndpointCandidates(http.MethodPost, "/v1/videos", lookupModel)
+	for _, cand := range candidates {
+		if cand.Plugin != nil && cand.Plugin.Meta.Key == "doubao" {
+			return true
+		}
+	}
+	return false
+}
+
+func hydrateGatewayTaskQuota(userID int, protocol string, res *studios.StudioExecutionResult) {
+	if res == nil || strings.TrimSpace(res.GatewayTaskID) == "" {
+		return
+	}
+	if protocol == "midjourney" {
+		if mj := model.GetByMJId(userID, res.GatewayTaskID); mj != nil {
+			res.PreDeductedQuota = int64(mj.Quota)
+			res.GatewayBilled = true
+		}
+		return
+	}
+	if task, exists, err := model.GetByTaskId(userID, res.GatewayTaskID); err == nil && exists && task != nil {
+		res.PreDeductedQuota = int64(task.Quota)
+		res.GatewayBilled = true
+		if task.Status == model.TaskStatusSuccess {
+			res.Status = studios.TaskStatusSucceeded
+			res.Progress = 100
+			res.SettledQuota = int64(task.Quota)
+		}
+	}
+}
+
 func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*studios.StudioExecutionResult, error) {
 	user, err := loadEnabledStudioUser(req.UserID)
 	if err != nil {
@@ -148,63 +319,129 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 		return executeStudioMidjourney(ctx, user, req)
 	}
 
-	payload := map[string]any{
-		"model":  req.ModelName,
-		"prompt": req.Prompt,
-		"n":      req.Count,
+	resolvedRefs, err := resolveStudioImageRefs(ctx, req.UserID, req.ReferenceAssets)
+	if err != nil {
+		return nil, err
 	}
-	if req.Size != "" {
-		payload["size"] = req.Size
-	}
-	if req.Quality != "" {
-		payload["quality"] = req.Quality
-	}
-	if req.Ratio != "" && req.Ratio != "adaptive" {
-		payload["aspect_ratio"] = req.Ratio
-	}
-	if req.Resolution != "" && req.Resolution != "adaptive" {
-		payload["resolution"] = req.Resolution
-	}
-	if req.OutputFormat != "" {
-		payload["output_format"] = strings.ToLower(req.OutputFormat)
-	}
-	if req.Transparent {
-		payload["background"] = "transparent"
-	}
-	if req.WebSearch {
-		payload["web_search"] = true
-	}
-	if req.Thinking != "" {
-		payload["thinking"] = req.Thinking
-	}
-	if len(req.ReferenceAssets) > 0 {
-		imgRefs := make([]string, 0, len(req.ReferenceAssets))
-		for _, ref := range req.ReferenceAssets {
-			if strings.TrimSpace(ref.URL) != "" {
-				imgRefs = append(imgRefs, ref.URL)
-			}
+	fileRefs := make([]resolvedStudioImageRef, 0, len(resolvedRefs))
+	urlRefs := make([]string, 0, len(resolvedRefs))
+	for _, ref := range resolvedRefs {
+		if len(ref.Bytes) > 0 {
+			fileRefs = append(fileRefs, ref)
 		}
-		if len(imgRefs) > 0 {
-			payload["image_urls"] = imgRefs
-		}
-	}
-	for k, v := range req.ExtraParams {
-		if _, exists := payload[k]; !exists {
-			payload[k] = v
+		if ref.DataURI != "" {
+			urlRefs = append(urlRefs, ref.DataURI)
+		} else if ref.ExternalURL != "" {
+			urlRefs = append(urlRefs, ref.ExternalURL)
 		}
 	}
 
-	rawBody, err := common.Marshal(payload)
-	if err != nil {
-		return nil, err
+	var (
+		path        string
+		httpReq     *http.Request
+		contentType string
+	)
+	if len(fileRefs) > 0 {
+		// Use OpenAI-standard multipart /v1/images/edits so BOTH standard OpenAI image channels
+		// (relay/channel/openai ConvertImageRequest) AND task plugins claiming openai_image.edit
+		// receive real reference image bytes instead of unreachable relative workspace URLs.
+		path = "/v1/images/edits"
+		var bodyBuf bytes.Buffer
+		writer := multipart.NewWriter(&bodyBuf)
+		_ = writer.WriteField("model", req.ModelName)
+		_ = writer.WriteField("prompt", req.Prompt)
+		if req.Count > 0 {
+			_ = writer.WriteField("n", strconv.Itoa(req.Count))
+		}
+		if req.Size != "" {
+			_ = writer.WriteField("size", req.Size)
+		}
+		if req.Quality != "" {
+			_ = writer.WriteField("quality", req.Quality)
+		}
+		if req.OutputFormat != "" {
+			_ = writer.WriteField("output_format", strings.ToLower(req.OutputFormat))
+		}
+		if req.Transparent {
+			_ = writer.WriteField("background", "transparent")
+		}
+		fieldName := "image"
+		if len(fileRefs) > 1 {
+			fieldName = "image[]"
+		}
+		for _, ref := range fileRefs {
+			h := make(textproto.MIMEHeader)
+			h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, ref.Filename))
+			h.Set("Content-Type", firstNonEmptyStr(ref.MimeType, "image/png"))
+			part, pErr := writer.CreatePart(h)
+			if pErr != nil {
+				return nil, pErr
+			}
+			if _, wErr := part.Write(ref.Bytes); wErr != nil {
+				return nil, wErr
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
+		contentType = writer.FormDataContentType()
+		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(bodyBuf.Bytes()))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		path = "/v1/images/generations"
+		payload := map[string]any{
+			"model":  req.ModelName,
+			"prompt": req.Prompt,
+			"n":      req.Count,
+		}
+		if req.Size != "" {
+			payload["size"] = req.Size
+		}
+		if req.Quality != "" {
+			payload["quality"] = req.Quality
+		}
+		if req.Ratio != "" && req.Ratio != "adaptive" {
+			payload["aspect_ratio"] = req.Ratio
+		}
+		if req.Resolution != "" && req.Resolution != "adaptive" {
+			payload["resolution"] = req.Resolution
+		}
+		if req.OutputFormat != "" {
+			payload["output_format"] = strings.ToLower(req.OutputFormat)
+		}
+		if req.Transparent {
+			payload["background"] = "transparent"
+		}
+		if req.WebSearch {
+			payload["web_search"] = true
+		}
+		if req.Thinking != "" {
+			payload["thinking"] = req.Thinking
+		}
+		if len(urlRefs) > 0 {
+			payload["image"] = urlRefs
+			payload["image_urls"] = urlRefs
+		}
+		for k, v := range req.ExtraParams {
+			if _, exists := payload[k]; !exists {
+				payload[k] = v
+			}
+		}
+		rawBody, mErr := common.Marshal(payload)
+		if mErr != nil {
+			return nil, mErr
+		}
+		contentType = "application/json"
+		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(rawBody))
+		if err != nil {
+			return nil, err
+		}
 	}
-	path := "/v1/images/generations"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(rawBody))
-	if err != nil {
-		return nil, err
-	}
+
 	httpReq.RequestURI = path
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.RemoteAddr = "127.0.0.1:0"
 
 	res := &studios.StudioExecutionResult{
@@ -222,7 +459,10 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			c.Next()
 			res.ChannelID = c.GetInt("channel_id")
 			res.ChannelName = c.GetString("channel_name")
-			res.SettledQuota = int64(c.GetInt("mowan_settled_quota"))
+			if settled := c.GetInt("mowan_settled_quota"); settled > 0 {
+				res.SettledQuota = int64(settled)
+				res.GatewayBilled = true
+			}
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.RoutingModelRequestRateLimit(),
@@ -277,6 +517,9 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 						case "WEBP":
 							ext = ".webp"
 							mimeStr = "image/webp"
+						case "SVG":
+							ext = ".svg"
+							mimeStr = "image/svg+xml"
 						case "GIF":
 							ext = ".gif"
 							mimeStr = "image/gif"
@@ -312,6 +555,7 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			res.GatewayTaskID = tid
 			res.Status = studios.TaskStatusQueued
 			res.Progress = 5
+			hydrateGatewayTaskQuota(req.UserID, res.Protocol, res)
 		}
 	}
 	return res, nil
@@ -370,7 +614,6 @@ func executeStudioMidjourney(ctx context.Context, user *model.User, req studios.
 			c.Next()
 			res.ChannelID = c.GetInt("channel_id")
 			res.ChannelName = c.GetString("channel_name")
-			res.PreDeductedQuota = int64(c.GetInt("mowan_settled_quota"))
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.RoutingModelRequestRateLimit(),
@@ -394,6 +637,7 @@ func executeStudioMidjourney(ctx context.Context, user *model.User, req studios.
 	if err := common.Unmarshal(rawResp, &parsed); err == nil {
 		if parsed.Result != "" {
 			res.GatewayTaskID = parsed.Result
+			hydrateGatewayTaskQuota(req.UserID, "midjourney", res)
 		} else if parsed.Code != 0 && parsed.Code != 1 && parsed.Code != 22 {
 			res.Status = studios.TaskStatusFailed
 			res.UpstreamError = firstNonEmptyStr(parsed.Desc, "Midjourney submission rejected")
@@ -419,8 +663,25 @@ func executeStudioVideo(ctx context.Context, req studios.VideoSubmitRequest) (*s
 		"prompt": prompt,
 	}
 	if req.SmartDuration {
-		payload["duration"] = -1
+		capSec := req.SmartDurationMaxSec
+		if capSec <= 0 || capSec > studios.MaxSmartDurationCapSec {
+			capSec = studios.DefaultSmartDurationCap
+		}
+		if videoPluginAcceptsNativeSmartDuration(req.ModelName) {
+			payload["seconds"] = -1
+			payload["duration"] = -1
+		} else {
+			// Non-Doubao plugins and built-in ValidateBasicTaskRequest require positive seconds;
+			// send the server-resolved cap duration while preserving smart_duration intent in metadata.
+			payload["seconds"] = capSec
+			payload["duration"] = capSec
+			payload["metadata"] = map[string]any{
+				"smart_duration":         true,
+				"smart_duration_max_sec": capSec,
+			}
+		}
 	} else if req.DurationSec > 0 {
+		payload["seconds"] = req.DurationSec
 		payload["duration"] = req.DurationSec
 	}
 	if req.AspectRatio != "" && req.AspectRatio != "adaptive" {
@@ -438,28 +699,35 @@ func executeStudioVideo(ctx context.Context, req studios.VideoSubmitRequest) (*s
 	}
 	images := make([]string, 0)
 	for _, ref := range req.ReferenceAssets {
-		if strings.TrimSpace(ref.URL) == "" {
+		resolvedURL, rErr := resolveStudioMediaRefURL(ctx, req.UserID, ref)
+		if rErr != nil {
+			return nil, rErr
+		}
+		if resolvedURL == "" {
 			continue
 		}
 		switch ref.Slot {
 		case "firstFrame":
-			payload["first_frame_image"] = ref.URL
-			images = append(images, ref.URL)
+			payload["first_frame_image"] = resolvedURL
+			images = append(images, resolvedURL)
 		case "lastFrame":
-			payload["last_frame_image"] = ref.URL
-			images = append(images, ref.URL)
+			payload["last_frame_image"] = resolvedURL
+			images = append(images, resolvedURL)
 		case "referenceVideo", "lipReference":
-			payload["video_url"] = ref.URL
+			payload["video_url"] = resolvedURL
 		case "referenceAudio":
-			payload["audio_url"] = ref.URL
+			payload["audio_url"] = resolvedURL
 		default:
-			images = append(images, ref.URL)
+			images = append(images, resolvedURL)
 		}
 	}
 	if len(images) > 0 {
 		payload["images"] = images
 		if _, ok := payload["image"]; !ok {
 			payload["image"] = images[0]
+		}
+		if _, ok := payload["input_reference"]; !ok {
+			payload["input_reference"] = images[0]
 		}
 	}
 	if req.ReferenceLink != "" {
@@ -475,7 +743,9 @@ func executeStudioVideo(ctx context.Context, req studios.VideoSubmitRequest) (*s
 	if err != nil {
 		return nil, err
 	}
-	path := "/v1/video/generations"
+	// Route to POST /v1/videos (the exact host protocol path bound to openai_video.create in
+	// pkg/jsplugin/routing.go) so ChannelTypeTaskPlugin (type 61) channels and plugin decoders match.
+	path := "/v1/videos"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(rawBody))
 	if err != nil {
 		return nil, err
@@ -499,10 +769,9 @@ func executeStudioVideo(ctx context.Context, req studios.VideoSubmitRequest) (*s
 			c.Next()
 			res.ChannelID = c.GetInt("channel_id")
 			res.ChannelName = c.GetString("channel_name")
-			res.PreDeductedQuota = int64(c.GetInt("mowan_settled_quota"))
 		},
 		middleware.SystemPerformanceCheck(),
-		middleware.PinTaskPluginEndpoint(),
+		middleware.RouteTaskPluginEndpoint(),
 		middleware.TaskPluginEndpointOnly(middleware.RoutingModelRequestRateLimit()),
 		middleware.PrepareTaskPluginEndpoint(),
 		middleware.Distribute(),
@@ -529,6 +798,7 @@ func executeStudioVideo(ctx context.Context, req studios.VideoSubmitRequest) (*s
 	}
 	if err := common.Unmarshal(rawResp, &parsed); err == nil {
 		res.GatewayTaskID = firstNonEmptyStr(parsed.TaskID, parsed.ID, parsed.Data.TaskID, parsed.Data.ID)
+		hydrateGatewayTaskQuota(req.UserID, res.Protocol, res)
 	}
 	return res, nil
 }
@@ -566,11 +836,11 @@ func executeStudioVideoRemix(ctx context.Context, req studios.VideoRemixRequest)
 	engine.POST("/v1/videos/:video_id/remix",
 		middleware.BodyStorageCleanup(),
 		func(c *gin.Context) {
-			attachStudioContext(c, user, "workspace-studio-video-remix", req.ModelName, req.Routing)
+			// Pass nil routing so manual channel pins/filters NEVER override ResolveOriginTask's origin-channel lock.
+			attachStudioContext(c, user, "workspace-studio-video-remix", req.ModelName, nil)
 			c.Next()
 			res.ChannelID = c.GetInt("channel_id")
 			res.ChannelName = c.GetString("channel_name")
-			res.PreDeductedQuota = int64(c.GetInt("mowan_settled_quota"))
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.Distribute(),
@@ -591,6 +861,7 @@ func executeStudioVideoRemix(ctx context.Context, req studios.VideoRemixRequest)
 	}
 	if err := common.Unmarshal(rawResp, &parsed); err == nil {
 		res.GatewayTaskID = firstNonEmptyStr(parsed.TaskID, parsed.ID)
+		hydrateGatewayTaskQuota(req.UserID, res.Protocol, res)
 	}
 	return res, nil
 }
@@ -604,6 +875,7 @@ func executeStudioAudioMusic(ctx context.Context, req studios.AudioMusicSubmitRe
 	isHailuo := strings.Contains(lowerModel, "music-2.5") || strings.Contains(lowerModel, "hailuo") || strings.Contains(lowerModel, "minimax")
 	pluginKey := "sunoapi"
 	protocol := "suno"
+	isInstrumental := strings.EqualFold(strings.TrimSpace(req.Mode), "instrumental")
 	payload := map[string]any{
 		"model": req.ModelName,
 		"title": req.Title,
@@ -612,28 +884,41 @@ func executeStudioAudioMusic(ctx context.Context, req studios.AudioMusicSubmitRe
 	if isHailuo {
 		pluginKey = "mowan-hailuo-music"
 		protocol = "hailuo_music"
+		modeStr := "vocal"
+		if isInstrumental {
+			modeStr = "instrumental"
+		}
 		payload = map[string]any{
-			"model":  req.ModelName,
-			"prompt": req.Style,
-			"lyrics": req.Lyrics,
+			"model":             req.ModelName,
+			"mode":              modeStr,
+			"instrumental":      isInstrumental,
+			"make_instrumental": isInstrumental,
+			"prompt":            req.Style,
 			"audio_setting": map[string]any{
 				"sample_rate": req.SampleRate,
 				"bitrate":     req.Bitrate,
 				"format":      "mp3",
 			},
-			"n": req.Count,
+			"count": req.Count,
+			"n":     req.Count,
 		}
-		if req.Mode == "instrumental" {
-			payload["lyrics"] = "[Instrumental]"
+		if req.Title != "" {
+			payload["title"] = req.Title
+		}
+		if !isInstrumental && strings.TrimSpace(req.Lyrics) != "" {
+			payload["lyrics"] = req.Lyrics
 		}
 	} else {
 		payload["prompt"] = req.Lyrics
-		payload["make_instrumental"] = req.Mode == "instrumental"
+		payload["make_instrumental"] = isInstrumental
 		if req.Version != "" {
 			payload["mv"] = req.Version
 		}
-		if req.VocalGender != "" {
-			payload["vocal_gender"] = req.VocalGender
+		switch strings.ToLower(strings.TrimSpace(req.VocalGender)) {
+		case "female", "f":
+			payload["vocal_gender"] = "f"
+		case "male", "m":
+			payload["vocal_gender"] = "m"
 		}
 	}
 	for k, v := range req.ExtraParams {
@@ -667,10 +952,13 @@ func executeStudioAudioMusic(ctx context.Context, req studios.AudioMusicSubmitRe
 		middleware.BodyStorageCleanup(),
 		func(c *gin.Context) {
 			attachStudioContext(c, user, "workspace-studio-music", req.ModelName, req.Routing)
+			// sunoapi/plugin.js requires ctx.action === "MUSIC" (or "LYRICS"); set explicitly on legacy submit.
+			if !isHailuo {
+				c.Set("task_action", "MUSIC")
+			}
 			c.Next()
 			res.ChannelID = c.GetInt("channel_id")
 			res.ChannelName = c.GetString("channel_name")
-			res.PreDeductedQuota = int64(c.GetInt("mowan_settled_quota"))
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.PrepareTaskPluginSubmit(),
@@ -698,6 +986,7 @@ func executeStudioAudioMusic(ctx context.Context, req studios.AudioMusicSubmitRe
 				res.GatewayTaskID = strings.TrimSpace(s)
 			}
 		}
+		hydrateGatewayTaskQuota(req.UserID, res.Protocol, res)
 	}
 	return res, nil
 }
@@ -1000,14 +1289,19 @@ func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTas
 			})
 		}
 		// Extract actual_duration / duration from task.Data when present for Smart Duration settlement.
+		// Strictly validate finite positive values, clamp to MaxVideoSlotDurationSec, and convert via checked rounding.
 		if len(task.Data) > 0 {
 			var meta map[string]any
 			if common.Unmarshal(task.Data, &meta) == nil {
 				for _, k := range []string{"actual_duration", "duration", "duration_sec"} {
 					if v, ok := meta[k]; ok {
-						if f, okF := v.(float64); okF && f > 0 {
-							res.ActualDurationSec = int(f + 0.5)
-							break
+						if f, okF := v.(float64); okF && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
+							clamped := math.Min(f, studios.MaxVideoSlotDurationSec)
+							rounded, _ := common.QuotaRoundChecked(clamped)
+							if rounded > 0 {
+								res.ActualDurationSec = rounded
+								break
+							}
 						}
 					}
 				}

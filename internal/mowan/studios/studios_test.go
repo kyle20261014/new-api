@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,6 +85,7 @@ func TestA12TaskCenterFiltersSyncCancelOwnerIsolationAndWorksLinkage(t *testing.
 		Video: func(_ context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error) {
 			return &StudioExecutionResult{
 				GatewayTaskID:    "gw_vid_999",
+				GatewayBilled:    true,
 				Protocol:         "task_plugin",
 				Status:           TaskStatusRunning,
 				Progress:         25,
@@ -133,7 +138,6 @@ func TestA12TaskCenterFiltersSyncCancelOwnerIsolationAndWorksLinkage(t *testing.
 		Prompt:              "Drone flyover snow peaks",
 		Duration:            -1,
 		SmartDurationMaxSec: 30,
-		SmartDurationUnitQ:  500, // 500 * 30 = 15,000 pre-deduct
 		AspectRatio:         "16:9",
 		Resolution:          "1080p",
 		Cameras:             []string{"drone", "push_in"},
@@ -490,4 +494,78 @@ func TestA15LyricsCatalogDualSlotVoiceCloneActivationAnd7DayExpiry(t *testing.T)
 	var stillPerm ClonedVoice
 	require.NoError(t, db.First(&stillPerm, "id = ?", cloned.ID).Error)
 	assert.Equal(t, VoiceStatusActivePermanent, stillPerm.Status)
+}
+
+func TestHandleCreateClonedVoicePromptAudioOversizeReturns400(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 209, 1_000_000)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("name", "OversizePromptVoice"))
+	require.NoError(t, writer.WriteField("prompt_warning_acked", "true"))
+
+	srcPart, err := writer.CreateFormFile("source_audio", "source.wav")
+	require.NoError(t, err)
+	_, err = srcPart.Write(makeTestWAV(15.0))
+	require.NoError(t, err)
+
+	// Upload a >20MB prompt_audio file — MUST return HTTP 400 (never silently swallowed!)
+	promptPart, err := writer.CreateFormFile("prompt_audio", "huge_prompt.wav")
+	require.NoError(t, err)
+	oversize := make([]byte, CloneMaxFileBytes+1024)
+	copy(oversize, makeTestWAV(2.0))
+	_, err = promptPart.Write(oversize)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("id", user.Id)
+	req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/studios/voices/clone", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	c.Request = req
+
+	HandleCreateClonedVoice(c)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "20 MB")
+}
+
+func TestImageModeAndTTSVoiceGenderPersistence(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 210, 500_000)
+
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		Image: func(_ context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{Protocol: "openai_images", Status: TaskStatusSucceeded, Progress: 100}, nil
+		},
+		AudioTTS: func(_ context.Context, req AudioTTSSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{Protocol: "tts", Status: TaskStatusSucceeded, Progress: 100}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	gifTask, err := SubmitImageGeneration(ctx, db, user.Id, ImageGenerateRequest{
+		ModelName: "gpt-image-1",
+		Prompt:    "Dancing neon cat",
+		Mode:      "gif",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "gif", gifTask.Params["mode"])
+	assert.Equal(t, "GIF", gifTask.Params["output_format"])
+
+	ttsTask, err := SubmitTTSSynthesis(ctx, db, user.Id, TTSGenerateRequest{
+		ModelName:   "tts-1-hd",
+		Text:        "Hello world",
+		VoiceID:     "voice-01",
+		VoiceGender: "f",
+		Pitch:       "bright",
+		SoundEffect: "robotic",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "female", ttsTask.Params["voice_gender"])
+	assert.Equal(t, "bright", ttsTask.Params["pitch"])
+	assert.Equal(t, "robotic", ttsTask.Params["sound_effect"])
 }

@@ -222,7 +222,11 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 	if _, exists := c.Get("task_request"); !exists {
-		if taskErr := relaycommon.ValidateBasicTaskRequest(c, info, "image_to_video"); taskErr != nil {
+		defaultAction := "image_to_video"
+		if strings.TrimSpace(info.Action) != "" {
+			defaultAction = info.Action
+		}
+		if taskErr := relaycommon.ValidateBasicTaskRequest(c, info, defaultAction); taskErr != nil {
 			return taskErr
 		}
 	}

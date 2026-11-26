@@ -53,24 +53,61 @@ import type { WorkspaceModelItem } from '../types'
 import { generateStudioMusic, generateStudioTTS, listStudioVoices } from './api'
 import { CloneVoiceDialog } from './CloneVoiceDialog'
 import { LyricsGeneratorDialog } from './LyricsGeneratorDialog'
-import { resolveAudioSubMode } from './studio-schemas'
+import {
+  AUDIO_MAX_COUNT,
+  HAILUO_VALID_BITRATES,
+  resolveAudioSubMode,
+  resolveMusicVersions,
+  TTS_PITCH_OPTIONS,
+  TTS_SFX_OPTIONS,
+} from './studio-schemas'
 import { TaskPanel } from './TaskPanel'
-import type { StudioTaskItem } from './types'
+import type {
+  AudioMusicGeneratePayload,
+  AudioTTSGeneratePayload,
+  StudioTaskItem,
+} from './types'
 import {
   estimateTTSBillableChars,
   FALLBACK_PRESET_VOICES,
 } from './voice-presets'
 import { VoicePickerDialog } from './VoicePickerDialog'
 
+function normalizeStudioGender(raw: unknown): '' | 'female' | 'male' {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if (s === 'f' || s === 'female') return 'female'
+  if (s === 'm' || s === 'male') return 'male'
+  return ''
+}
+
+function normalizeTTSPitch(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if (s === 'normal' || !s) return 'standard'
+  if ((TTS_PITCH_OPTIONS as readonly string[]).includes(s)) return s
+  return 'standard'
+}
+
+function normalizeTTSSfx(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if ((TTS_SFX_OPTIONS as readonly string[]).includes(s)) return s
+  return 'none'
+}
+
+function normalizeHailuoBitrate(raw: unknown): number {
+  const n = Number(raw)
+  if ((HAILUO_VALID_BITRATES as readonly number[]).includes(n)) return n
+  return 256000
+}
+
 export function AudioStudioStage(props: WorkspaceStageProps) {
   if (!props.activeModel) return null
-  return (
-    <AudioStudioStageInner
-      key={props.activeModel.model_name}
-      {...props}
-      model={props.activeModel}
-    />
-  )
+  return <AudioStudioStageInner {...props} model={props.activeModel} />
 }
 
 function AudioStudioStageInner(
@@ -85,6 +122,15 @@ function AudioStudioStageInner(
     () => (props.models ?? []).filter((m) => m.category === 'chat'),
     [props.models]
   )
+  const availableMusicVersions = useMemo(
+    () => resolveMusicVersions(model),
+    [model]
+  )
+
+  const [trackedModelName, setTrackedModelName] = useState(model.model_name)
+  const [pendingReEditModel, setPendingReEditModel] = useState<string | null>(
+    null
+  )
   const [subMode, setSubMode] = useState<'music' | 'tts'>(() =>
     resolveAudioSubMode(model)
   )
@@ -94,7 +140,11 @@ function AudioStudioStageInner(
   const [musicTitle, setMusicTitle] = useState('')
   const [lyrics, setLyrics] = useState('')
   const [style, setStyle] = useState('')
-  const [vocalGender, setVocalGender] = useState('')
+  const [musicVersion, setMusicVersion] = useState(
+    () => availableMusicVersions[0] ?? ''
+  )
+  const [musicCount, setMusicCount] = useState(1)
+  const [vocalGender, setVocalGender] = useState<'' | 'female' | 'male'>('')
   const [sampleRate, setSampleRate] = useState(44100)
   const [bitrate, setBitrate] = useState(256000)
   const [lyricsModalOpen, setLyricsModalOpen] = useState(false)
@@ -104,11 +154,22 @@ function AudioStudioStageInner(
   const [selectedVoiceId, setSelectedVoiceId] = useState('voice-01')
   const [selectedClonedVoiceId, setSelectedClonedVoiceId] = useState('')
   const [speed, setSpeed] = useState(1.0)
-  const [pitch, setPitch] = useState('normal')
+  const [pitch, setPitch] = useState('standard')
   const [emotion, setEmotion] = useState('neutral')
   const [soundEffect, setSoundEffect] = useState('none')
   const [qualityTier, setQualityTier] = useState<'turbo' | 'hd'>('hd')
   const [outputFormat, setOutputFormat] = useState<'mp3' | 'wav' | 'ogg'>('mp3')
+
+  // Preserve restored form state across cross-model Re-Edit while updating subMode on normal model switches.
+  if (model.model_name !== trackedModelName) {
+    setTrackedModelName(model.model_name)
+    if (pendingReEditModel === model.model_name) {
+      setPendingReEditModel(null)
+    } else {
+      setSubMode(resolveAudioSubMode(model))
+      setMusicVersion(resolveMusicVersions(model)[0] ?? '')
+    }
+  }
 
   const [voicePickerOpen, setVoicePickerOpen] = useState(false)
   const [cloneDialogOpen, setCloneDialogOpen] = useState(false)
@@ -151,18 +212,8 @@ function AudioStudioStageInner(
   )
 
   const musicMutation = useMutation({
-    mutationFn: () =>
-      generateStudioMusic({
-        model_name: model.model_name,
-        mode: musicMode,
-        title: musicTitle.trim() || undefined,
-        lyrics: musicMode === 'song' ? lyrics.trim() : undefined,
-        style: style.trim(),
-        vocal_gender: vocalGender || undefined,
-        sample_rate: sampleRate,
-        bitrate,
-        count: 1,
-      }),
+    mutationFn: (payload: AudioMusicGeneratePayload) =>
+      generateStudioMusic(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'tasks'],
@@ -173,22 +224,8 @@ function AudioStudioStageInner(
   })
 
   const ttsMutation = useMutation({
-    mutationFn: () => {
-      const pv = presetVoices.find((v) => v.id === selectedVoiceId)
-      return generateStudioTTS({
-        model_name: model.model_name,
-        text: ttsText.trim(),
-        voice_id: selectedClonedVoiceId ? undefined : selectedVoiceId,
-        cloned_voice_id: selectedClonedVoiceId || undefined,
-        voice_gender: pv?.gender,
-        speed,
-        pitch,
-        emotion,
-        sound_effect: soundEffect,
-        quality_tier: qualityTier,
-        output_format: outputFormat,
-      })
-    },
+    mutationFn: (payload: AudioTTSGeneratePayload) =>
+      generateStudioTTS(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'tasks'],
@@ -201,8 +238,44 @@ function AudioStudioStageInner(
     onError: (err) => handleServerError(err),
   })
 
+  const handleSubmitMusic = () => {
+    musicMutation.mutate({
+      model_name: model.model_name,
+      mode: musicMode,
+      title: musicTitle.trim() || undefined,
+      lyrics: musicMode === 'song' ? lyrics.trim() : undefined,
+      style: style.trim(),
+      version: musicVersion || undefined,
+      vocal_gender: vocalGender || undefined,
+      sample_rate: sampleRate,
+      bitrate,
+      count: Math.max(
+        1,
+        Math.min(AUDIO_MAX_COUNT, Math.trunc(musicCount) || 1)
+      ),
+    })
+  }
+
+  const handleSubmitTTS = () => {
+    const pv = presetVoices.find((v) => v.id === selectedVoiceId)
+    ttsMutation.mutate({
+      model_name: model.model_name,
+      text: ttsText.trim(),
+      voice_id: selectedClonedVoiceId ? undefined : selectedVoiceId,
+      cloned_voice_id: selectedClonedVoiceId || undefined,
+      voice_gender: pv?.gender,
+      speed,
+      pitch,
+      emotion,
+      sound_effect: soundEffect,
+      quality_tier: qualityTier,
+      output_format: outputFormat,
+    })
+  }
+
   const handleReEdit = (task: StudioTaskItem) => {
     if (task.model_name && task.model_name !== model.model_name) {
+      setPendingReEditModel(task.model_name)
       props.onSelectModel?.(task.model_name)
     }
     const p = task.params ?? {}
@@ -212,9 +285,9 @@ function AudioStudioStageInner(
       setSelectedVoiceId(String(p.voice_id || 'voice-01'))
       setSelectedClonedVoiceId(String(p.cloned_voice_id || ''))
       setSpeed(Number(p.speed) || 1.0)
-      setPitch(String(p.pitch || 'normal'))
+      setPitch(normalizeTTSPitch(p.pitch))
       setEmotion(String(p.emotion || 'neutral'))
-      setSoundEffect(String(p.sound_effect || 'none'))
+      setSoundEffect(normalizeTTSSfx(p.sound_effect))
       setQualityTier(p.quality_tier === 'turbo' ? 'turbo' : 'hd')
       const fmt = String(p.output_format || 'mp3')
       setOutputFormat(fmt === 'wav' || fmt === 'ogg' ? fmt : 'mp3')
@@ -224,22 +297,63 @@ function AudioStudioStageInner(
       setMusicTitle(String(p.title || ''))
       setLyrics(String(p.lyrics || ''))
       setStyle(String(p.style || task.prompt || ''))
-      setVocalGender(String(p.vocal_gender || ''))
+      setMusicVersion(String(p.version || availableMusicVersions[0] || ''))
+      setMusicCount(
+        Math.max(1, Math.min(AUDIO_MAX_COUNT, Math.trunc(Number(p.count)) || 1))
+      )
+      setVocalGender(normalizeStudioGender(p.voice_gender ?? p.vocal_gender))
       setSampleRate(Number(p.sample_rate) || 44100)
-      setBitrate(Number(p.bitrate) || 256000)
+      setBitrate(normalizeHailuoBitrate(p.bitrate))
     }
     toast.info(t('workspace.tasks.reEditAppliedToast'))
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const p = task.params ?? {}
+    const isTts = task.protocol === 'tts' || p.mode === 'tts'
     handleReEdit(task)
-    setTimeout(() => {
-      if (task.protocol === 'tts' || task.params?.mode === 'tts') {
-        ttsMutation.mutate()
-      } else {
-        musicMutation.mutate()
-      }
-    }, 0)
+    if (isTts) {
+      const voiceId = String(p.voice_id || 'voice-01')
+      const clonedVoiceId = String(p.cloned_voice_id || '')
+      const fmt = String(p.output_format || 'mp3')
+      const pv = presetVoices.find((v) => v.id === voiceId)
+      const gender =
+        normalizeStudioGender(p.voice_gender) || pv?.gender || undefined
+      ttsMutation.mutate({
+        model_name: task.model_name || model.model_name,
+        text: String(p.text || task.prompt || '').trim(),
+        voice_id: clonedVoiceId ? undefined : voiceId,
+        cloned_voice_id: clonedVoiceId || undefined,
+        voice_gender: gender,
+        speed: Number(p.speed) || 1.0,
+        pitch: normalizeTTSPitch(p.pitch),
+        emotion: String(p.emotion || 'neutral'),
+        sound_effect: normalizeTTSSfx(p.sound_effect),
+        quality_tier: p.quality_tier === 'turbo' ? 'turbo' : 'hd',
+        output_format: fmt === 'wav' || fmt === 'ogg' ? fmt : 'mp3',
+      })
+    } else {
+      const mMode = p.mode === 'instrumental' ? 'instrumental' : 'song'
+      const gender = normalizeStudioGender(p.voice_gender ?? p.vocal_gender)
+      musicMutation.mutate({
+        model_name: task.model_name || model.model_name,
+        mode: mMode,
+        title: String(p.title || '').trim() || undefined,
+        lyrics:
+          mMode === 'song'
+            ? String(p.lyrics || '').trim() || undefined
+            : undefined,
+        style: String(p.style || task.prompt || '').trim(),
+        version: p.version ? String(p.version) : undefined,
+        vocal_gender: gender || undefined,
+        sample_rate: Number(p.sample_rate) || 44100,
+        bitrate: normalizeHailuoBitrate(p.bitrate),
+        count: Math.max(
+          1,
+          Math.min(AUDIO_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
+        ),
+      })
+    }
   }
 
   return (
@@ -422,24 +536,67 @@ function AudioStudioStageInner(
               </div>
             </div>
 
-            {/* Audio Quality Capsules */}
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
+            {/* Audio Quality & Music Version/Count Capsules */}
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5'>
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <span className='font-medium'>
+                  {t('workspace.audioStudio.versionLabel')}
+                </span>
+                <select
+                  data-testid='audio-music-version-select'
+                  value={musicVersion}
+                  onChange={(e) => setMusicVersion(e.target.value)}
+                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+                >
+                  {availableMusicVersions.map((ver) => (
+                    <option key={ver} value={ver}>
+                      {ver}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <span className='font-medium'>
+                  {t('workspace.audioStudio.countLabel')}
+                </span>
+                <Input
+                  type='number'
+                  data-testid='audio-music-count-input'
+                  min={1}
+                  max={AUDIO_MAX_COUNT}
+                  value={musicCount}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    setMusicCount(
+                      Number.isFinite(n)
+                        ? Math.max(1, Math.min(AUDIO_MAX_COUNT, Math.trunc(n)))
+                        : 1
+                    )
+                  }}
+                  className='h-7 w-16 text-right text-xs'
+                />
+              </div>
+
               <div className='border-border/70 bg-muted/20 flex items-center justify-between rounded-xl border px-3 py-2'>
                 <span className='font-medium'>
                   {t('workspace.audioStudio.vocalGenderLabel')}
                 </span>
                 <select
+                  data-testid='audio-music-gender-select'
                   value={vocalGender}
-                  onChange={(e) => setVocalGender(e.target.value)}
+                  onChange={(e) =>
+                    setVocalGender(normalizeStudioGender(e.target.value))
+                  }
                   className='border-input bg-background h-7 rounded-md border px-2 text-xs'
                 >
                   <option value=''>
                     {t('workspace.audioStudio.gender.all')}
                   </option>
-                  <option value='f'>
+                  <option value='female'>
                     {t('workspace.audioStudio.gender.female')}
                   </option>
-                  <option value='m'>
+                  <option value='male'>
                     {t('workspace.audioStudio.gender.male')}
                   </option>
                 </select>
@@ -450,6 +607,7 @@ function AudioStudioStageInner(
                   {t('workspace.audioStudio.sampleRateLabel')}
                 </span>
                 <select
+                  data-testid='audio-music-samplerate-select'
                   value={sampleRate}
                   onChange={(e) => setSampleRate(Number(e.target.value))}
                   className='border-input bg-background h-7 rounded-md border px-2 text-xs'
@@ -465,13 +623,16 @@ function AudioStudioStageInner(
                   {t('workspace.audioStudio.bitrateLabel')}
                 </span>
                 <select
+                  data-testid='audio-music-bitrate-select'
                   value={bitrate}
                   onChange={(e) => setBitrate(Number(e.target.value))}
                   className='border-input bg-background h-7 rounded-md border px-2 text-xs'
                 >
-                  <option value={128000}>128 kbps</option>
-                  <option value={256000}>256 kbps</option>
-                  <option value={320000}>320 kbps</option>
+                  {HAILUO_VALID_BITRATES.map((br) => (
+                    <option key={br} value={br}>
+                      {Math.round(br / 1000)} kbps
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -489,7 +650,7 @@ function AudioStudioStageInner(
                 disabled={
                   (!lyrics.trim() && !style.trim()) || musicMutation.isPending
                 }
-                onClick={() => musicMutation.mutate()}
+                onClick={handleSubmitMusic}
                 className='h-9 gap-1.5 rounded-full px-5 text-xs'
               >
                 {musicMutation.isPending ? (
@@ -610,11 +771,12 @@ function AudioStudioStageInner(
                   {t('workspace.audioStudio.pitchLabel')}
                 </span>
                 <select
+                  data-testid='audio-tts-pitch-select'
                   value={pitch}
                   onChange={(e) => setPitch(e.target.value)}
                   className='border-input bg-background h-7 rounded-md border px-2 text-xs'
                 >
-                  {(['low', 'normal', 'high'] as const).map((p) => (
+                  {TTS_PITCH_OPTIONS.map((p) => (
                     <option key={p} value={p}>
                       {t(`workspace.audioStudio.pitches.${p}`)}
                     </option>
@@ -655,11 +817,12 @@ function AudioStudioStageInner(
                   {t('workspace.audioStudio.soundEffectLabel')}
                 </span>
                 <select
+                  data-testid='audio-tts-sfx-select'
                   value={soundEffect}
                   onChange={(e) => setSoundEffect(e.target.value)}
                   className='border-input bg-background h-7 rounded-md border px-2 text-xs'
                 >
-                  {(['none', 'studio', 'hall', 'radio'] as const).map((fx) => (
+                  {TTS_SFX_OPTIONS.map((fx) => (
                     <option key={fx} value={fx}>
                       {t(`workspace.audioStudio.effects.${fx}`)}
                     </option>
@@ -719,7 +882,7 @@ function AudioStudioStageInner(
                 size='sm'
                 data-testid='audio-tts-submit-btn'
                 disabled={!ttsText.trim() || ttsMutation.isPending}
-                onClick={() => ttsMutation.mutate()}
+                onClick={handleSubmitTTS}
                 className='h-9 gap-1.5 rounded-full px-5 text-xs'
               >
                 {ttsMutation.isPending ? (

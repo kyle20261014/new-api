@@ -158,9 +158,12 @@ export function TaskPanel(props: TaskPanelProps) {
 
   const [aspectFilter, setAspectFilter] = useState('all')
   const [resolutionFilter, setResolutionFilter] = useState('all')
+  const [refModeFilter, setRefModeFilter] = useState('all')
+  const [webSearchFilter, setWebSearchFilter] = useState('all')
   const [modeFilter, setModeFilter] = useState('all')
   const [durationFilter, setDurationFilter] = useState('all')
   const [sampleRateFilter, setSampleRateFilter] = useState('all')
+  const [bitrateFilter, setBitrateFilter] = useState('all')
   const [voiceGenderFilter, setVoiceGenderFilter] = useState('all')
 
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -179,9 +182,12 @@ export function TaskPanel(props: TaskPanelProps) {
       sort,
       aspect_ratio: aspectFilter !== 'all' ? aspectFilter : undefined,
       resolution: resolutionFilter !== 'all' ? resolutionFilter : undefined,
+      ref_mode: refModeFilter !== 'all' ? refModeFilter : undefined,
+      web_search: webSearchFilter !== 'all' ? webSearchFilter : undefined,
       mode: modeFilter !== 'all' ? modeFilter : undefined,
       duration: durationFilter !== 'all' ? durationFilter : undefined,
       sample_rate: sampleRateFilter !== 'all' ? sampleRateFilter : undefined,
+      bitrate: bitrateFilter !== 'all' ? bitrateFilter : undefined,
       voice_gender: voiceGenderFilter !== 'all' ? voiceGenderFilter : undefined,
     }),
     [
@@ -194,9 +200,12 @@ export function TaskPanel(props: TaskPanelProps) {
       sort,
       aspectFilter,
       resolutionFilter,
+      refModeFilter,
+      webSearchFilter,
       modeFilter,
       durationFilter,
       sampleRateFilter,
+      bitrateFilter,
       voiceGenderFilter,
     ]
   )
@@ -486,6 +495,7 @@ export function TaskPanel(props: TaskPanelProps) {
                           type='button'
                           size='sm'
                           variant='outline'
+                          data-testid={`task-regenerate-${task.id}`}
                           onClick={() => props.onRegenerate(task)}
                           className='h-7 gap-1 px-2 text-[11px]'
                         >
@@ -780,6 +790,30 @@ export function TaskPanel(props: TaskPanelProps) {
               <option value='2K'>2K</option>
               <option value='4K'>4K</option>
             </select>
+            <select
+              data-testid='task-filter-image-ref-mode'
+              aria-label={t('workspace.tasks.filterRefModeAria')}
+              value={refModeFilter}
+              onChange={(e) => setRefModeFilter(e.target.value)}
+              className='border-input bg-background h-8 rounded-lg border px-2 text-xs'
+            >
+              <option value='all'>{t('workspace.tasks.refModeAll')}</option>
+              <option value='reference'>
+                {t('workspace.tasks.refModeWithRef')}
+              </option>
+              <option value='none'>{t('workspace.tasks.refModeNone')}</option>
+            </select>
+            <select
+              data-testid='task-filter-image-web-search'
+              aria-label={t('workspace.tasks.filterWebSearchAria')}
+              value={webSearchFilter}
+              onChange={(e) => setWebSearchFilter(e.target.value)}
+              className='border-input bg-background h-8 rounded-lg border px-2 text-xs'
+            >
+              <option value='all'>{t('workspace.tasks.webSearchAll')}</option>
+              <option value='on'>{t('workspace.tasks.webSearchOn')}</option>
+              <option value='off'>{t('workspace.tasks.webSearchOff')}</option>
+            </select>
           </>
         ) : null}
 
@@ -824,6 +858,19 @@ export function TaskPanel(props: TaskPanelProps) {
               <option value='10'>10s</option>
               <option value='15'>15s</option>
             </select>
+            <select
+              data-testid='task-filter-video-ref-mode'
+              aria-label={t('workspace.tasks.filterRefModeAria')}
+              value={refModeFilter}
+              onChange={(e) => setRefModeFilter(e.target.value)}
+              className='border-input bg-background h-8 rounded-lg border px-2 text-xs'
+            >
+              <option value='all'>{t('workspace.tasks.refModeAll')}</option>
+              <option value='reference'>
+                {t('workspace.tasks.refModeWithRef')}
+              </option>
+              <option value='none'>{t('workspace.tasks.refModeNone')}</option>
+            </select>
           </>
         ) : null}
 
@@ -853,8 +900,22 @@ export function TaskPanel(props: TaskPanelProps) {
               className='border-input bg-background h-8 rounded-lg border px-2 text-xs'
             >
               <option value='all'>{t('workspace.tasks.sampleRateAll')}</option>
+              <option value='32000'>32 kHz</option>
               <option value='44100'>44.1 kHz</option>
               <option value='48000'>48 kHz</option>
+            </select>
+            <select
+              data-testid='task-filter-audio-bitrate'
+              aria-label={t('workspace.tasks.filterBitrateAria')}
+              value={bitrateFilter}
+              onChange={(e) => setBitrateFilter(e.target.value)}
+              className='border-input bg-background h-8 rounded-lg border px-2 text-xs'
+            >
+              <option value='all'>{t('workspace.tasks.bitrateAll')}</option>
+              <option value='64000'>64 kbps</option>
+              <option value='128000'>128 kbps</option>
+              <option value='192000'>192 kbps</option>
+              <option value='256000'>256 kbps</option>
             </select>
             <select
               data-testid='task-filter-audio-gender'

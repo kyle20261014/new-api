@@ -152,11 +152,11 @@ function normalizeRequest(ctx) {
 
   const outbound = {
     model: model,
-    prompt: prompt || undefined,
-    lyrics: mode === "instrumental" ? undefined : lyrics || prompt,
     is_instrumental: mode === "instrumental",
     audio_setting: audioSetting,
   };
+  if (prompt) outbound.prompt = prompt;
+  if (mode !== "instrumental") outbound.lyrics = lyrics || prompt;
   if (title) outbound.title = title;
   if (count > 1) outbound.count = count;
 

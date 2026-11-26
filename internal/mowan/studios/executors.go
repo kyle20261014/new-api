@@ -20,6 +20,7 @@ type ImageSubmitRequest struct {
 	Complexity      string
 	Transparent     bool
 	OutputFormat    string
+	Mode            string
 	Version         string
 	WebSearch       bool
 	Thinking        string
@@ -35,6 +36,7 @@ type ImageSubmitRequest struct {
 // StudioExecutionResult captures the synchronous or async outcome from the gateway relay/task layer.
 type StudioExecutionResult struct {
 	GatewayTaskID     string
+	GatewayBilled     bool
 	Protocol          string
 	Status            string // queued | running | succeeded | failed
 	Progress          int

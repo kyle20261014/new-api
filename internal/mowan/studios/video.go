@@ -65,13 +65,13 @@ var ValidCameraPresetKeys = []string{
 }
 
 // VideoGenerateRequest is the structured submission contract for Video Studio (A14).
+// All pricing is strictly server-resolved from gateway ratio/price settings; clients NEVER supply prices.
 type VideoGenerateRequest struct {
 	ModelName           string           `json:"model_name"`
 	Flow                string           `json:"flow"`
 	Prompt              string           `json:"prompt"`
 	Duration            int              `json:"duration"` // -1 for Smart Duration, or 1..300
 	SmartDurationMaxSec int              `json:"smart_duration_max_sec"`
-	SmartDurationUnitQ  float64          `json:"smart_duration_unit_quota,omitempty"`
 	AspectRatio         string           `json:"aspect_ratio"`
 	Resolution          string           `json:"resolution"`
 	Count               int              `json:"count"`
@@ -217,26 +217,8 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		return nil, err
 	}
 
-	// Smart Duration (-1): compute & pre-deduct at the model's longest cap using checked quota math!
-	var smartPreDeduct int64
-	if isSmart && req.SmartDurationUnitQ > 0 {
-		pre, preErr := ComputeSmartDurationPreDeduct(req.SmartDurationUnitQ, 1.0, effectiveCap)
-		if preErr != nil {
-			return nil, preErr
-		}
-		if pre.PreDeductedQuota > 0 {
-			if err := ChargeUserWalletQuota(ctx, db, userID, pre.PreDeductedQuota, req.ModelName, "smart_duration_pre_deduct", pre.Clamp); err != nil {
-				return nil, err
-			}
-			smartPreDeduct = pre.PreDeductedQuota
-		}
-	}
-
 	exec := getExecutors().Video
 	if exec == nil {
-		if smartPreDeduct > 0 {
-			_ = mutateUserQuota(ctx, db, userID, int(smartPreDeduct))
-		}
 		return nil, common.NewMessage("Video generation executor is unavailable")
 	}
 
@@ -281,7 +263,6 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		Protocol:            "task_plugin",
 		Status:              TaskStatusQueued,
 		Prompt:              req.Prompt,
-		PreDeductedQuota:    smartPreDeduct,
 		RefundStatus:        RefundStatusNone,
 		SmartDuration:       isSmart,
 		SmartDurationMaxSec: effectiveCap,
@@ -293,24 +274,26 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		task.Progress = 100
 		task.UpstreamError = execErr.Error()
 		task.FinishedAt = time.Now().Unix()
+		gatewayBilled := false
 		if execRes != nil {
 			task.Protocol = firstNonEmpty(execRes.Protocol, task.Protocol)
 			task.ChannelID = execRes.ChannelID
 			task.ChannelName = execRes.ChannelName
-			if execRes.PreDeductedQuota > task.PreDeductedQuota {
-				task.PreDeductedQuota = execRes.PreDeductedQuota
-			}
+			task.PreDeductedQuota = execRes.PreDeductedQuota
+			gatewayBilled = execRes.GatewayBilled
 		}
 		if err := persistStudioTask(ctx, db, task, paramsSnapshot, req.ReferenceAssets, nil); err != nil {
 			return nil, err
 		}
-		if task.PreDeductedQuota > 0 {
+		// Never double-refund when gateway RelayTask already rolled back its own BillingSession.
+		if task.PreDeductedQuota > 0 && !gatewayBilled {
 			_, _ = RefundStudioTaskQuota(ctx, db, task, task.UpstreamError)
 		}
 		dto := toStudioTaskDTO(task)
 		return &dto, nil
 	}
 
+	gatewayBilled := false
 	if execRes != nil {
 		task.GatewayTaskID = execRes.GatewayTaskID
 		task.Protocol = firstNonEmpty(execRes.Protocol, "task_plugin")
@@ -318,11 +301,10 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		task.Progress = execRes.Progress
 		task.ChannelID = execRes.ChannelID
 		task.ChannelName = execRes.ChannelName
-		if smartPreDeduct == 0 {
-			task.PreDeductedQuota = execRes.PreDeductedQuota
-		}
+		task.PreDeductedQuota = execRes.PreDeductedQuota
 		task.SettledQuota = execRes.SettledQuota
 		task.UpstreamError = execRes.UpstreamError
+		gatewayBilled = execRes.GatewayBilled
 		outputs = execRes.Outputs
 		if task.Status == TaskStatusSucceeded || task.Status == TaskStatusFailed {
 			task.FinishedAt = time.Now().Unix()
@@ -332,14 +314,42 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		}
 	}
 
+	// Single authoritative pre-deduct invariant:
+	// - When gateway RelayTask ran (gatewayBilled == true), model.Task.Quota is already deducted once.
+	// - When a non-gateway-billed executor handles Smart Duration without pre-deducting, derive
+	//   server-side pricing strictly from gateway ratio/price settings and pre-deduct once at cap.
+	if isSmart && !gatewayBilled && task.PreDeductedQuota == 0 {
+		usingGroup := "default"
+		if routing != nil && len(routing.OrderedCandidateGroups) > 0 {
+			usingGroup = routing.OrderedCandidateGroups[0]
+		}
+		unitPerSec, groupRatio := ResolveServerSmartDurationUnitQuota(req.ModelName, usingGroup)
+		if unitPerSec > 0 && groupRatio > 0 {
+			pre, preErr := ComputeSmartDurationPreDeduct(unitPerSec, groupRatio, effectiveCap)
+			if preErr != nil {
+				return nil, preErr
+			}
+			if pre.PreDeductedQuota > 0 {
+				if chargeErr := ChargeUserWalletQuota(ctx, db, userID, pre.PreDeductedQuota, req.ModelName, "smart_duration_pre_deduct", pre.Clamp); chargeErr != nil {
+					return nil, chargeErr
+				}
+				task.PreDeductedQuota = pre.PreDeductedQuota
+			}
+		}
+	}
+
 	if err := persistStudioTask(ctx, db, task, paramsSnapshot, req.ReferenceAssets, outputs); err != nil {
 		return nil, err
 	}
 
-	// If executor returned immediate completion with actual duration on Smart Duration (-1), settle immediately!
-	if isSmart && task.Status == TaskStatusSucceeded && execRes != nil && execRes.ActualDurationSec > 0 && smartPreDeduct > 0 {
-		unitPerSec := float64(smartPreDeduct) / float64(effectiveCap)
-		_, _ = SettleSmartDurationTask(ctx, db, task, execRes.ActualDurationSec, unitPerSec, 1.0)
+	// If executor returned immediate completion with actual duration on Smart Duration (-1),
+	// settle once (skipping if gateway already adjusted SettledQuota below PreDeductedQuota).
+	if isSmart && task.Status == TaskStatusSucceeded && execRes != nil && execRes.ActualDurationSec > 0 && task.PreDeductedQuota > 0 {
+		alreadyAdjustedByGateway := gatewayBilled && execRes.SettledQuota > 0 && execRes.SettledQuota < task.PreDeductedQuota
+		if !alreadyAdjustedByGateway {
+			unitPerSec := float64(task.PreDeductedQuota) / float64(effectiveCap)
+			_, _ = SettleSmartDurationTask(ctx, db, task, execRes.ActualDurationSec, unitPerSec, 1.0)
+		}
 	}
 
 	dto := toStudioTaskDTO(task)

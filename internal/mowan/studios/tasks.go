@@ -237,11 +237,34 @@ func SyncStudioTask(ctx context.Context, db *gorm.DB, row *StudioTask) error {
 
 	if synced.Status == TaskStatusSucceeded {
 		if row.SmartDuration && synced.ActualDurationSec > 0 && row.ActualDurationSec == 0 {
-			unitPerSec := 0.0
-			if row.SmartDurationMaxSec > 0 && row.PreDeductedQuota > 0 {
-				unitPerSec = float64(row.PreDeductedQuota) / float64(row.SmartDurationMaxSec)
+			// If gateway task polling already reduced task.Quota below pre_deducted_quota,
+			// mirror that settlement without issuing a duplicate wallet credit.
+			if synced.SettledQuota > 0 && row.PreDeductedQuota > 0 && synced.SettledQuota < row.PreDeductedQuota {
+				row.ActualDurationSec = synced.ActualDurationSec
+				row.SettledQuota = synced.SettledQuota
+				row.RefundedQuota = row.PreDeductedQuota - synced.SettledQuota
+				row.RefundStatus = RefundStatusPartialRefunded
+				updates["actual_duration_sec"] = row.ActualDurationSec
+				updates["settled_quota"] = row.SettledQuota
+				updates["refunded_quota"] = row.RefundedQuota
+				updates["refund_status"] = row.RefundStatus
+				changed = true
+				_, _ = workspace.SendSiteMessage(
+					db.WithContext(ctx),
+					row.UserID,
+					"task",
+					"视频智能时长差额已退回",
+					fmt.Sprintf("任务 %s（%s）按上限 %ds 预扣，实际出片 %ds，已自动退回差额额度 %d。",
+						row.ID, row.ModelName, row.SmartDurationMaxSec, row.ActualDurationSec, row.RefundedQuota),
+					0,
+				)
+			} else {
+				unitPerSec := 0.0
+				if row.SmartDurationMaxSec > 0 && row.PreDeductedQuota > 0 {
+					unitPerSec = float64(row.PreDeductedQuota) / float64(row.SmartDurationMaxSec)
+				}
+				_, _ = SettleSmartDurationTask(ctx, db, row, synced.ActualDurationSec, unitPerSec, 1.0)
 			}
-			_, _ = SettleSmartDurationTask(ctx, db, row, synced.ActualDurationSec, unitPerSec, 1.0)
 		} else if synced.SettledQuota > 0 && row.SettledQuota != synced.SettledQuota {
 			row.SettledQuota = synced.SettledQuota
 			updates["settled_quota"] = synced.SettledQuota
@@ -439,37 +462,206 @@ func ListStudioTasks(ctx context.Context, db *gorm.DB, userID int, q TaskListQue
 	return out, nil
 }
 
-// CancelStudioTask cancels a queued or running task owned by userID and refunds pre-deducted quota safely.
+// CancelStudioTask atomically cancels a queued or running task owned by userID inside ONE DB transaction,
+// verifying & transitioning any linked gateway model.Task / model.Midjourney so completed or already-refunded
+// gateway tasks can never be double-refunded or exploited for free generations.
 func CancelStudioTask(ctx context.Context, db *gorm.DB, userID int, taskID string) (*StudioTaskDTO, error) {
 	if db == nil {
 		return nil, errors.New("studios database unavailable")
 	}
-	var row StudioTask
-	if err := db.WithContext(ctx).First(&row, "id = ? AND user_id = ?", strings.TrimSpace(taskID), userID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, common.NewMessage("Task not found")
-		}
-		return nil, err
-	}
-	if row.Status != TaskStatusQueued && row.Status != TaskStatusRunning {
-		return nil, common.NewMessage("Only queued or running tasks can be cancelled")
-	}
+
+	var (
+		row              StudioTask
+		refundedWallet   int64
+		emitRefundNotice bool
+	)
 	now := time.Now().Unix()
-	res := db.WithContext(ctx).Model(&StudioTask{}).
-		Where("id = ? AND user_id = ? AND status IN ?", row.ID, userID, []string{TaskStatusQueued, TaskStatusRunning}).
-		Updates(map[string]any{
+
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&row, "id = ? AND user_id = ?", strings.TrimSpace(taskID), userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("Task not found")
+			}
+			return err
+		}
+		if row.Status != TaskStatusQueued && row.Status != TaskStatusRunning {
+			return common.NewMessage("Only queued or running tasks can be cancelled")
+		}
+
+		// Determine refundable quota safely while guarding any linked gateway task row.
+		var creditAmount int64
+		markRefunded := false
+		if gwID := strings.TrimSpace(row.GatewayTaskID); gwID != "" {
+			if row.Protocol == "midjourney" && tx.Migrator().HasTable(&model.Midjourney{}) {
+				var mj model.Midjourney
+				if err := tx.First(&mj, "mj_id = ? AND user_id = ?", gwID, userID).Error; err == nil {
+					upperStatus := strings.ToUpper(strings.TrimSpace(mj.Status))
+					if upperStatus == "SUCCESS" {
+						return common.NewMessage("Task has already completed and cannot be cancelled")
+					}
+					if upperStatus == "FAILURE" {
+						if mj.Quota > 0 {
+							cas := tx.Model(&model.Midjourney{}).
+								Where("id = ? AND quota > 0", mj.Id).
+								Update("quota", 0)
+							if cas.Error != nil {
+								return cas.Error
+							}
+							if cas.RowsAffected == 1 {
+								creditAmount = int64(mj.Quota)
+							}
+						}
+						if row.PreDeductedQuota > 0 || creditAmount > 0 {
+							markRefunded = true
+						}
+					} else {
+						cas := tx.Model(&model.Midjourney{}).
+							Where("id = ? AND status NOT IN ?", mj.Id, []string{"SUCCESS", "FAILURE"}).
+							Updates(map[string]any{
+								"status":      "FAILURE",
+								"fail_reason": "Cancelled by user",
+								"quota":       0,
+							})
+						if cas.Error != nil {
+							return cas.Error
+						}
+						if cas.RowsAffected == 0 {
+							return common.NewMessage("Task has already finished and cannot be cancelled")
+						}
+						if mj.Quota > 0 {
+							creditAmount = int64(mj.Quota)
+							markRefunded = true
+						}
+					}
+				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			} else if tx.Migrator().HasTable(&model.Task{}) {
+				var gwTask model.Task
+				if err := tx.First(&gwTask, "task_id = ? AND user_id = ?", gwID, userID).Error; err == nil {
+					if gwTask.Status == model.TaskStatusSuccess {
+						return common.NewMessage("Task has already completed and cannot be cancelled")
+					}
+					if gwTask.Status == model.TaskStatusFailure {
+						if gwTask.Quota > 0 {
+							cas := tx.Model(&model.Task{}).
+								Where("id = ? AND quota > 0", gwTask.ID).
+								Update("quota", 0)
+							if cas.Error != nil {
+								return cas.Error
+							}
+							if cas.RowsAffected == 1 {
+								creditAmount = int64(gwTask.Quota)
+							}
+						}
+						if row.PreDeductedQuota > 0 || creditAmount > 0 {
+							markRefunded = true
+						}
+					} else {
+						cas := tx.Model(&model.Task{}).
+							Where("id = ? AND status NOT IN ?", gwTask.ID, []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure}).
+							Updates(map[string]any{
+								"status":      model.TaskStatusFailure,
+								"fail_reason": "Cancelled by user",
+								"quota":       0,
+								"finish_time": now,
+								"updated_at":  now,
+							})
+						if cas.Error != nil {
+							return cas.Error
+						}
+						if cas.RowsAffected == 0 {
+							return common.NewMessage("Task has already finished and cannot be cancelled")
+						}
+						if gwTask.Quota > 0 {
+							creditAmount = int64(gwTask.Quota)
+							markRefunded = true
+						}
+					}
+				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
+		} else if row.PreDeductedQuota > 0 && row.RefundStatus != RefundStatusRefunded {
+			// Unlinked studio-managed task (no gateway Task/Midjourney row).
+			remaining := row.PreDeductedQuota - row.RefundedQuota
+			if remaining > 0 {
+				creditAmount = remaining
+				markRefunded = true
+			}
+		}
+
+		if creditAmount > int64(common.MaxQuota) {
+			creditAmount = int64(common.MaxQuota)
+		}
+
+		studioUpdates := map[string]any{
 			"status":      TaskStatusCancelled,
 			"finished_at": now,
 			"updated_at":  now,
-		})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected > 0 {
+		}
+		if markRefunded && (row.RefundStatus == RefundStatusNone || row.RefundStatus == RefundStatusPending) {
+			refundTotal := row.PreDeductedQuota
+			if refundTotal < creditAmount {
+				refundTotal = creditAmount
+			}
+			studioUpdates["refund_status"] = RefundStatusRefunded
+			studioUpdates["refunded_quota"] = refundTotal
+			studioUpdates["settled_quota"] = 0
+		}
+
+		res := tx.Model(&StudioTask{}).
+			Where("id = ? AND user_id = ? AND status IN ?", row.ID, userID, []string{TaskStatusQueued, TaskStatusRunning}).
+			Updates(studioUpdates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.NewMessage("Only queued or running tasks can be cancelled")
+		}
+
+		if creditAmount > 0 && (row.RefundStatus == RefundStatusNone || row.RefundStatus == RefundStatusPending) {
+			if err := mutateUserQuotaTx(ctx, tx, userID, int(creditAmount)); err != nil {
+				return err
+			}
+			refundedWallet = creditAmount
+			emitRefundNotice = true
+		}
+
 		row.Status = TaskStatusCancelled
 		row.FinishedAt = now
-		_, _ = RefundStudioTaskQuota(ctx, db, &row, "Cancelled by user")
+		row.UpdatedAt = now
+		if markRefunded && (row.RefundStatus == RefundStatusNone || row.RefundStatus == RefundStatusPending) {
+			row.RefundStatus = RefundStatusRefunded
+			if row.PreDeductedQuota < creditAmount {
+				row.RefundedQuota = creditAmount
+			} else {
+				row.RefundedQuota = row.PreDeductedQuota
+			}
+			row.SettledQuota = 0
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
+
+	if emitRefundNotice && refundedWallet > 0 {
+		invalidateStudioUserQuotaCache(db, userID)
+		recordStudioBillingLog(ctx, db, userID, model.LogTypeRefund, row.ModelName, int(refundedWallet), "studio_task_cancel_refund", nil, map[string]any{
+			"studio_task_id": row.ID,
+			"reason":         "Cancelled by user",
+		})
+		_, _ = workspace.SendSiteMessage(
+			db.WithContext(ctx),
+			userID,
+			"task",
+			"任务取消额度已退回",
+			fmt.Sprintf("任务 %s（%s）已取消，预扣额度 %d 已退回您的账户。", row.ID, row.ModelName, refundedWallet),
+			0,
+		)
+	}
+
 	dto := toStudioTaskDTO(&row)
 	return &dto, nil
 }

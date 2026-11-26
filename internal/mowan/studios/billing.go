@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -309,7 +310,31 @@ func attachStudioQuotaSaturation(ctx context.Context, other *model.LogOther, cla
 		clamp.Op, clamp.Kind, clamp.Original, clamp.Clamped, userID, modelName))
 }
 
-// ChargeUserWalletQuota verifies balance, deducts quota safely, and logs a consume record.
+// ResolveServerSmartDurationUnitQuota derives a trusted server-side per-second quota rate
+// and group ratio strictly from gateway pricing configuration (never from client input).
+func ResolveServerSmartDurationUnitQuota(modelName string, group string) (unitQuotaPerSec float64, groupRatio float64) {
+	groupRatio = 1.0
+	if trimmedGroup := strings.TrimSpace(group); trimmedGroup != "" {
+		if r := ratio_setting.GetGroupRatio(trimmedGroup); !math.IsNaN(r) && !math.IsInf(r, 0) && r >= 0 {
+			groupRatio = r
+		}
+	}
+	name := strings.TrimSpace(modelName)
+	if name == "" {
+		return 0, groupRatio
+	}
+	if price, usePrice := ratio_setting.GetModelPrice(name, false); usePrice && !math.IsNaN(price) && !math.IsInf(price, 0) && price > 0 {
+		return price * common.QuotaPerUnit, groupRatio
+	}
+	if modelRatio, exists, _ := ratio_setting.GetModelRatio(name); exists && !math.IsNaN(modelRatio) && !math.IsInf(modelRatio, 0) && modelRatio > 0 {
+		// Standard new-api ratio: 1.0 == $0.002 -> ratio * QuotaPerUnit * 0.002 = ratio * 1000 quota
+		return modelRatio * (common.QuotaPerUnit / ratio_setting.USD), groupRatio
+	}
+	return 0, groupRatio
+}
+
+// ChargeUserWalletQuota atomically verifies balance, deducts quota inside a DB transaction,
+// invalidates Redis cache after commit, and records a consume log.
 func ChargeUserWalletQuota(ctx context.Context, db *gorm.DB, userID int, quota int64, modelName, action string, clamp *common.QuotaClamp) error {
 	if quota <= 0 {
 		return nil
@@ -317,22 +342,19 @@ func ChargeUserWalletQuota(ctx context.Context, db *gorm.DB, userID int, quota i
 	if quota > int64(common.MaxQuota) {
 		return common.NewMessage("Charge exceeds single-request billing limit")
 	}
-	userQuota, err := getUserBalanceDB(ctx, db, userID)
-	if err != nil {
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return mutateUserQuotaTx(ctx, tx, userID, -int(quota))
+	}); err != nil {
 		return err
 	}
-	if int64(userQuota) < quota {
-		return common.NewMessage("Insufficient user quota")
-	}
-	if err := mutateUserQuota(ctx, db, userID, -int(quota)); err != nil {
-		return err
-	}
+	invalidateStudioUserQuotaCache(db, userID)
 	recordStudioBillingLog(ctx, db, userID, model.LogTypeConsume, modelName, int(quota), action, clamp, nil)
 	return nil
 }
 
-// SettleSmartDurationTask atomically settles a completed smart-duration video task ("多退少补"),
-// crediting any unused duration difference back to the user's wallet and sending a site message.
+// SettleSmartDurationTask atomically settles a completed smart-duration video task ("多退少补")
+// inside ONE database transaction (updating mowan_studio_tasks, linked model.Task if present,
+// and user wallet quota together), then syncing cache, billing log, and site message after commit.
 func SettleSmartDurationTask(
 	ctx context.Context,
 	db *gorm.DB,
@@ -359,20 +381,50 @@ func SettleSmartDurationTask(
 		return nil, err
 	}
 
-	// Atomic conditional update to prevent double refund/settlement across concurrent polls.
-	res := db.WithContext(ctx).Model(&StudioTask{}).
-		Where("id = ? AND user_id = ? AND actual_duration_sec = 0", task.ID, task.UserID).
-		Updates(map[string]any{
-			"actual_duration_sec": settlement.ActualDurationSec,
-			"settled_quota":       settlement.SettledQuota,
-			"refunded_quota":      settlement.RefundQuota,
-			"refund_status":       settlement.RefundStatus,
-			"updated_at":          time.Now().Unix(),
-		})
-	if res.Error != nil {
-		return nil, res.Error
+	applied := false
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Atomic conditional update to prevent double refund/settlement across concurrent polls.
+		res := tx.Model(&StudioTask{}).
+			Where("id = ? AND user_id = ? AND actual_duration_sec = 0", task.ID, task.UserID).
+			Updates(map[string]any{
+				"actual_duration_sec": settlement.ActualDurationSec,
+				"settled_quota":       settlement.SettledQuota,
+				"refunded_quota":      settlement.RefundQuota,
+				"refund_status":       settlement.RefundStatus,
+				"updated_at":          time.Now().Unix(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+
+		if settlement.RefundQuota > 0 {
+			if err := mutateUserQuotaTx(ctx, tx, task.UserID, int(settlement.RefundQuota)); err != nil {
+				return err
+			}
+		} else if settlement.ShortfallQuota > 0 {
+			if err := mutateUserQuotaTx(ctx, tx, task.UserID, -int(settlement.ShortfallQuota)); err != nil {
+				return err
+			}
+		}
+
+		// Keep linked gateway model.Task quota synchronized inside the same transaction.
+		if strings.TrimSpace(task.GatewayTaskID) != "" && task.Protocol != "midjourney" && tx.Migrator().HasTable(&model.Task{}) {
+			if err := tx.Model(&model.Task{}).
+				Where("task_id = ? AND user_id = ?", task.GatewayTaskID, task.UserID).
+				Update("quota", int(settlement.SettledQuota)).Error; err != nil {
+				return err
+			}
+		}
+		applied = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
+	if !applied {
 		return settlement, nil
 	}
 
@@ -382,9 +434,7 @@ func SettleSmartDurationTask(
 	task.RefundStatus = settlement.RefundStatus
 
 	if settlement.RefundQuota > 0 {
-		if err := mutateUserQuota(ctx, db, task.UserID, int(settlement.RefundQuota)); err != nil {
-			return settlement, err
-		}
+		invalidateStudioUserQuotaCache(db, task.UserID)
 		extra := map[string]any{
 			"studio_task_id":      task.ID,
 			"smart_duration":      true,
@@ -404,9 +454,7 @@ func SettleSmartDurationTask(
 			0,
 		)
 	} else if settlement.ShortfallQuota > 0 {
-		if err := mutateUserQuota(ctx, db, task.UserID, -int(settlement.ShortfallQuota)); err != nil {
-			return settlement, err
-		}
+		invalidateStudioUserQuotaCache(db, task.UserID)
 		extra := map[string]any{
 			"studio_task_id":      task.ID,
 			"smart_duration":      true,
@@ -418,7 +466,7 @@ func SettleSmartDurationTask(
 }
 
 // RefundStudioTaskQuota performs an idempotent full refund for a failed or cancelled studio task
-// and sends a "task" category site message notifying the user.
+// atomically inside ONE database transaction (task state + user wallet quota), then emits logs & site message.
 func RefundStudioTaskQuota(ctx context.Context, db *gorm.DB, task *StudioTask, reason string) (bool, error) {
 	if db == nil || task == nil {
 		return false, nil
@@ -434,18 +482,32 @@ func RefundStudioTaskQuota(ctx context.Context, db *gorm.DB, task *StudioTask, r
 		refundAmount = int64(common.MaxQuota)
 	}
 
-	res := db.WithContext(ctx).Model(&StudioTask{}).
-		Where("id = ? AND user_id = ? AND refund_status IN ?", task.ID, task.UserID, []string{RefundStatusNone, RefundStatusPending}).
-		Updates(map[string]any{
-			"refund_status":  RefundStatusRefunded,
-			"refunded_quota": task.PreDeductedQuota,
-			"settled_quota":  0,
-			"updated_at":     time.Now().Unix(),
-		})
-	if res.Error != nil {
-		return false, res.Error
+	applied := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&StudioTask{}).
+			Where("id = ? AND user_id = ? AND refund_status IN ?", task.ID, task.UserID, []string{RefundStatusNone, RefundStatusPending}).
+			Updates(map[string]any{
+				"refund_status":  RefundStatusRefunded,
+				"refunded_quota": task.PreDeductedQuota,
+				"settled_quota":  0,
+				"updated_at":     time.Now().Unix(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		if err := mutateUserQuotaTx(ctx, tx, task.UserID, int(refundAmount)); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	if res.RowsAffected == 0 {
+	if !applied {
 		return false, nil
 	}
 
@@ -453,9 +515,7 @@ func RefundStudioTaskQuota(ctx context.Context, db *gorm.DB, task *StudioTask, r
 	task.RefundedQuota = task.PreDeductedQuota
 	task.SettledQuota = 0
 
-	if err := mutateUserQuota(ctx, db, task.UserID, int(refundAmount)); err != nil {
-		return false, err
-	}
+	invalidateStudioUserQuotaCache(db, task.UserID)
 	extra := map[string]any{
 		"studio_task_id": task.ID,
 		"reason":         strings.TrimSpace(reason),
@@ -473,36 +533,34 @@ func RefundStudioTaskQuota(ctx context.Context, db *gorm.DB, task *StudioTask, r
 	return true, nil
 }
 
-func getUserBalanceDB(ctx context.Context, db *gorm.DB, userID int) (int, error) {
-	if db == model.DB && db != nil {
-		return model.GetUserQuota(userID, false)
-	}
-	var user model.User
-	if err := db.WithContext(ctx).Select("id", "quota").First(&user, "id = ?", userID).Error; err != nil {
-		return 0, err
-	}
-	return user.Quota, nil
-}
-
-func mutateUserQuota(ctx context.Context, db *gorm.DB, userID int, delta int) error {
+func mutateUserQuotaTx(ctx context.Context, tx *gorm.DB, userID int, delta int) error {
 	if delta == 0 {
 		return nil
-	}
-	if db == model.DB && db != nil {
-		if delta > 0 {
-			return model.IncreaseUserQuota(userID, delta, true)
-		}
-		return model.DecreaseUserQuota(userID, -delta, true)
 	}
 	if delta > 0 {
 		if err := common.ValidateWalletQuota(delta); err != nil {
 			return err
 		}
-		return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-			Update("quota", gorm.Expr("quota + ?", delta)).Error
+		res := tx.WithContext(ctx).Model(&model.User{}).
+			Where("id = ? AND quota <= ?", userID, common.MaxWalletQuota-delta).
+			Update("quota", gorm.Expr("quota + ?", delta))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 1 {
+			return nil
+		}
+		var count int64
+		if err := tx.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return model.ErrWalletQuotaLimitExceeded
 	}
 	abs := -delta
-	res := db.WithContext(ctx).Model(&model.User{}).Where("id = ? AND quota >= ?", userID, abs).
+	res := tx.WithContext(ctx).Model(&model.User{}).Where("id = ? AND quota >= ?", userID, abs).
 		Update("quota", gorm.Expr("quota - ?", abs))
 	if res.Error != nil {
 		return res.Error
@@ -511,6 +569,12 @@ func mutateUserQuota(ctx context.Context, db *gorm.DB, userID int, delta int) er
 		return common.NewMessage("Insufficient user quota")
 	}
 	return nil
+}
+
+func invalidateStudioUserQuotaCache(db *gorm.DB, userID int) {
+	if common.RedisEnabled && db == model.DB && userID > 0 {
+		_ = common.RedisDelKey(fmt.Sprintf("user:%d", userID))
+	}
 }
 
 func recordStudioBillingLog(

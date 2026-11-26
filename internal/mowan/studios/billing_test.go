@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -209,4 +210,178 @@ func TestVoiceCloneFeeConfigValidationAndPersistence(t *testing.T) {
 	require.Error(t, err)
 	_, err = SaveVoiceCloneFeeConfig(db, 0, 1001, 7)
 	require.Error(t, err)
+}
+
+func TestSmartDurationSingleAuthoritativeBillingAndTransactionalRollback(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 105, 500_000)
+
+	prevPrices := ratio_setting.ModelPrice2JSONString()
+	prevGroups := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		_ = ratio_setting.UpdateModelPriceByJSONString(prevPrices)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(prevGroups)
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	// Server-side price: $0.002/sec -> 1,000 quota/sec -> 30s cap = 30,000 quota
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"seedance-2.0":0.002}`))
+
+	// 1. Gateway-billed executor: SubmitVideoGeneration MUST NOT double-charge users.quota!
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		Video: func(_ context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{
+				GatewayTaskID:    "gw_sd_1",
+				GatewayBilled:    true,
+				Protocol:         "task_plugin",
+				Status:           TaskStatusQueued,
+				Progress:         5,
+				PreDeductedQuota: 30_000,
+			}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	taskGW, err := SubmitVideoGeneration(ctx, db, user.Id, VideoGenerateRequest{
+		ModelName:           "seedance-2.0",
+		Flow:                "text",
+		Prompt:              "Ocean sunset drone shot",
+		Duration:            -1,
+		SmartDurationMaxSec: 30,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(30_000), taskGW.PreDeductedQuota)
+	var afterGW model.User
+	require.NoError(t, db.First(&afterGW, user.Id).Error)
+	assert.Equal(t, 500_000, afterGW.Quota, "gateway-billed task must NOT trigger a second studio deduction")
+
+	// 2. Non-gateway-billed executor: derives price strictly from server ratio_setting and pre-deducts ONCE!
+	ReplaceExecutors(ExecutorSet{
+		Video: func(_ context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{
+				GatewayBilled: false,
+				Protocol:      "studio_direct",
+				Status:        TaskStatusQueued,
+				Progress:      5,
+			}, nil
+		},
+	})
+	taskServerPriced, err := SubmitVideoGeneration(ctx, db, user.Id, VideoGenerateRequest{
+		ModelName:           "seedance-2.0",
+		Flow:                "text",
+		Prompt:              "Mountain clouds timelapse",
+		Duration:            -1,
+		SmartDurationMaxSec: 30,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(30_000), taskServerPriced.PreDeductedQuota)
+	var afterServerPriced model.User
+	require.NoError(t, db.First(&afterServerPriced, user.Id).Error)
+	assert.Equal(t, 470_000, afterServerPriced.Quota)
+
+	// 3. Transactional rollback safety on RefundStudioTaskQuota & SettleSmartDurationTask:
+	// If user wallet update fails (e.g. user already at MaxWalletQuota -> ErrWalletQuotaLimitExceeded),
+	// the StudioTask row MUST roll back to refund_status='none' and actual_duration_sec=0!
+	cappedUser := seedTestUser(t, db, 106, common.MaxWalletQuota)
+	stuckRefund := &StudioTask{
+		ID:               "svid_rb_refund",
+		UserID:           cappedUser.Id,
+		Category:         "video",
+		ModelName:        "seedance-2.0",
+		Status:           TaskStatusFailed,
+		PreDeductedQuota: 10_000,
+		RefundStatus:     RefundStatusNone,
+	}
+	require.NoError(t, db.Create(stuckRefund).Error)
+
+	refunded, rbErr := RefundStudioTaskQuota(ctx, db, stuckRefund, "boom")
+	require.Error(t, rbErr)
+	assert.False(t, refunded)
+	var reloadedRefund StudioTask
+	require.NoError(t, db.First(&reloadedRefund, "id = ?", stuckRefund.ID).Error)
+	assert.Equal(t, RefundStatusNone, reloadedRefund.RefundStatus, "DB status MUST roll back when wallet credit fails")
+	assert.Equal(t, int64(0), reloadedRefund.RefundedQuota)
+
+	stuckSettle := &StudioTask{
+		ID:                  "svid_rb_settle",
+		UserID:              cappedUser.Id,
+		Category:            "video",
+		ModelName:           "seedance-2.0",
+		Status:              TaskStatusSucceeded,
+		SmartDuration:       true,
+		SmartDurationMaxSec: 30,
+		PreDeductedQuota:    30_000,
+		RefundStatus:        RefundStatusNone,
+	}
+	require.NoError(t, db.Create(stuckSettle).Error)
+
+	_, settleRbErr := SettleSmartDurationTask(ctx, db, stuckSettle, 10, 1000, 1.0)
+	require.Error(t, settleRbErr)
+	var reloadedSettle StudioTask
+	require.NoError(t, db.First(&reloadedSettle, "id = ?", stuckSettle.ID).Error)
+	assert.Equal(t, 0, reloadedSettle.ActualDurationSec, "actual_duration_sec MUST roll back on wallet error")
+	assert.Equal(t, RefundStatusNone, reloadedSettle.RefundStatus)
+}
+
+func TestCancelStudioTaskSafeGatewayCoordination(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	user := seedTestUser(t, db, 107, 100_000)
+
+	// Case A: Gateway task already SUCCEEDED -> cancellation refused, zero refund!
+	require.NoError(t, db.Create(&model.Task{
+		TaskID: "gw_done_1", UserId: user.Id, Status: model.TaskStatusSuccess, Quota: 8_000,
+	}).Error)
+	studioDone := &StudioTask{
+		ID: "svid_gw_done", UserID: user.Id, Category: "video", ModelName: "seedance-2.0",
+		GatewayTaskID: "gw_done_1", Protocol: "task_plugin", Status: TaskStatusRunning,
+		PreDeductedQuota: 8_000, RefundStatus: RefundStatusNone,
+	}
+	require.NoError(t, db.Create(studioDone).Error)
+	_, err := CancelStudioTask(ctx, db, user.Id, studioDone.ID)
+	require.Error(t, err)
+	var uA model.User
+	require.NoError(t, db.First(&uA, user.Id).Error)
+	assert.Equal(t, 100_000, uA.Quota, "already-succeeded gateway task MUST NOT be refunded")
+
+	// Case B: Gateway task already FAILURE with Quota == 0 (already refunded by gateway polling) -> NO double refund!
+	require.NoError(t, db.Create(&model.Task{
+		TaskID: "gw_already_ref", UserId: user.Id, Status: model.TaskStatusFailure, Quota: 0,
+	}).Error)
+	studioAlreadyRef := &StudioTask{
+		ID: "svid_gw_ref", UserID: user.Id, Category: "video", ModelName: "seedance-2.0",
+		GatewayTaskID: "gw_already_ref", Protocol: "task_plugin", Status: TaskStatusRunning,
+		PreDeductedQuota: 6_000, RefundStatus: RefundStatusNone,
+	}
+	require.NoError(t, db.Create(studioAlreadyRef).Error)
+	cancelledB, err := CancelStudioTask(ctx, db, user.Id, studioAlreadyRef.ID)
+	require.NoError(t, err)
+	assert.Equal(t, TaskStatusCancelled, cancelledB.Status)
+	assert.Equal(t, RefundStatusRefunded, cancelledB.RefundStatus)
+	var uB model.User
+	require.NoError(t, db.First(&uB, user.Id).Error)
+	assert.Equal(t, 100_000, uB.Quota, "gateway-refunded task MUST NOT credit wallet a second time")
+
+	// Case C: Active gateway task with Quota == 9,000 -> atomically fails gateway task (Quota->0) and refunds ONCE!
+	require.NoError(t, db.Create(&model.Task{
+		TaskID: "gw_active_1", UserId: user.Id, Status: model.TaskStatusInProgress, Quota: 9_000,
+	}).Error)
+	studioActive := &StudioTask{
+		ID: "svid_gw_active", UserID: user.Id, Category: "video", ModelName: "seedance-2.0",
+		GatewayTaskID: "gw_active_1", Protocol: "task_plugin", Status: TaskStatusRunning,
+		PreDeductedQuota: 9_000, RefundStatus: RefundStatusNone,
+	}
+	require.NoError(t, db.Create(studioActive).Error)
+	cancelledC, err := CancelStudioTask(ctx, db, user.Id, studioActive.ID)
+	require.NoError(t, err)
+	assert.Equal(t, TaskStatusCancelled, cancelledC.Status)
+	assert.Equal(t, RefundStatusRefunded, cancelledC.RefundStatus)
+	var gwAfter model.Task
+	require.NoError(t, db.First(&gwAfter, "task_id = ?", "gw_active_1").Error)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), gwAfter.Status)
+	assert.Equal(t, 0, gwAfter.Quota)
+	var uC model.User
+	require.NoError(t, db.First(&uC, user.Id).Error)
+	assert.Equal(t, 109_000, uC.Quota)
 }

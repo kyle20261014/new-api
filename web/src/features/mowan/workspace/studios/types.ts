@@ -155,7 +155,6 @@ export interface VideoGeneratePayload {
   cameras?: string[]
   reference_assets?: StudioRefAsset[]
   reference_link?: string
-  unit_quota_per_sec?: number
   extra_params?: Record<string, unknown>
 }
 

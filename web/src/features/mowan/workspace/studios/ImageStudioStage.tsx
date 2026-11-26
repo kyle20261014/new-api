@@ -62,7 +62,23 @@ import {
   type ImageParamsState,
 } from './studio-schemas'
 import { TaskPanel } from './TaskPanel'
-import type { StudioRefAsset, StudioTaskItem } from './types'
+import type {
+  ImageGeneratePayload,
+  StudioRefAsset,
+  StudioTaskItem,
+} from './types'
+
+function normalizeRestoredImageMode(
+  raw: unknown,
+  outputFormat: string
+): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if (s === 'gif' || outputFormat === 'GIF') return 'gif'
+  if (s === 'edit' || s === 'image_to_image') return 'edit'
+  return 'generate'
+}
 
 export function ImageStudioStage(props: WorkspaceStageProps) {
   if (!props.activeModel) return null
@@ -117,49 +133,7 @@ function ImageStudioStageInner(
   const totalEstimate = unitEstimate > 0 ? unitEstimate * params.count : 0
 
   const generateMutation = useMutation({
-    mutationFn: () => {
-      const countCheck = validateImageCount(params.count)
-      if (!countCheck.ok) {
-        return Promise.reject(new Error(t(countCheck.errorKey)))
-      }
-      if (useCustomRatio) {
-        const ratioCheck = validateCustomAspectRatio(
-          params.customRatioW,
-          params.customRatioH
-        )
-        if (!ratioCheck.ok) {
-          return Promise.reject(new Error(t(ratioCheck.errorKey)))
-        }
-      }
-      return generateStudioImage({
-        model_name: model.model_name,
-        prompt: prompt.trim(),
-        count: params.count,
-        aspect_ratio: useCustomRatio
-          ? 'custom'
-          : effectiveRatio || params.ratio,
-        custom_ratio_w: useCustomRatio
-          ? Number(params.customRatioW)
-          : undefined,
-        custom_ratio_h: useCustomRatio
-          ? Number(params.customRatioH)
-          : undefined,
-        resolution: params.resolution,
-        quality: params.quality,
-        complexity: params.complexity,
-        transparent: params.transparent,
-        output_format: params.outputFormat,
-        mode: params.mode,
-        version: params.version || undefined,
-        web_search: params.webSearch,
-        thinking: params.thinking,
-        mj_style: caps.isMidjourney ? params.mjStyle : undefined,
-        mj_quality: caps.isMidjourney ? params.mjQuality : undefined,
-        mj_stylize: caps.isMidjourney ? params.mjStylize : undefined,
-        mj_chaos: caps.isMidjourney ? params.mjChaos : undefined,
-        reference_assets: refs,
-      })
-    },
+    mutationFn: (payload: ImageGeneratePayload) => generateStudioImage(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'tasks'],
@@ -168,6 +142,91 @@ function ImageStudioStageInner(
     },
     onError: (err) => handleServerError(err),
   })
+
+  const handleSubmitCurrent = () => {
+    const countCheck = validateImageCount(params.count)
+    if (!countCheck.ok) {
+      handleServerError(new Error(t(countCheck.errorKey)))
+      return
+    }
+    if (useCustomRatio) {
+      const ratioCheck = validateCustomAspectRatio(
+        params.customRatioW,
+        params.customRatioH
+      )
+      if (!ratioCheck.ok) {
+        handleServerError(new Error(t(ratioCheck.errorKey)))
+        return
+      }
+    }
+    generateMutation.mutate({
+      model_name: model.model_name,
+      prompt: prompt.trim(),
+      count: params.count,
+      aspect_ratio: useCustomRatio ? 'custom' : effectiveRatio || params.ratio,
+      custom_ratio_w: useCustomRatio ? Number(params.customRatioW) : undefined,
+      custom_ratio_h: useCustomRatio ? Number(params.customRatioH) : undefined,
+      resolution: params.resolution,
+      quality: params.quality,
+      complexity: params.complexity,
+      transparent: params.transparent,
+      output_format: params.outputFormat,
+      mode: params.mode,
+      version: params.version || undefined,
+      web_search: params.webSearch,
+      thinking: caps.supportsThinking ? params.thinking : undefined,
+      mj_style: caps.isMidjourney ? params.mjStyle : undefined,
+      mj_quality: caps.isMidjourney ? params.mjQuality : undefined,
+      mj_stylize: caps.isMidjourney ? params.mjStylize : undefined,
+      mj_chaos: caps.isMidjourney ? params.mjChaos : undefined,
+      reference_assets: refs,
+    })
+  }
+
+  const buildImagePayloadFromTask = (
+    task: StudioTaskItem
+  ): ImageGeneratePayload => {
+    const p = task.params ?? {}
+    const targetModel = task.model_name || model.model_name
+    const isMj =
+      targetModel.toLowerCase().includes('midjourney') ||
+      targetModel.toLowerCase().startsWith('mj')
+    const rawFormat = String(p.output_format || 'PNG').toUpperCase()
+    const restoredMode = normalizeRestoredImageMode(p.mode, rawFormat)
+    const ratio = String(p.aspect_ratio || p.ratio || '1:1')
+    const isPresetRatio = caps.ratios.includes(ratio)
+    const isCustom = !isPresetRatio && ratio.includes(':')
+    const [cw = '', ch = ''] = isCustom ? ratio.split(':') : ['', '']
+    return {
+      model_name: targetModel,
+      prompt: (task.prompt ?? '').trim(),
+      count: Math.max(
+        1,
+        Math.min(IMAGE_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
+      ),
+      aspect_ratio: isCustom ? 'custom' : ratio,
+      custom_ratio_w: isCustom ? Number(cw) : undefined,
+      custom_ratio_h: isCustom ? Number(ch) : undefined,
+      resolution: String(p.resolution || '1K'),
+      quality: String(p.quality || 'standard'),
+      complexity: String(p.complexity || 'standard'),
+      transparent: Boolean(p.transparent),
+      output_format: rawFormat,
+      mode: restoredMode,
+      version: p.version ? String(p.version) : undefined,
+      web_search: Boolean(p.web_search),
+      thinking: p.thinking ? String(p.thinking) : undefined,
+      mj_style: isMj ? String(p.mj_style || 'default') : undefined,
+      mj_quality: isMj ? String(p.mj_quality || '1') : undefined,
+      mj_stylize: isMj
+        ? Math.max(0, Math.min(1000, Number(p.mj_stylize ?? 100)))
+        : undefined,
+      mj_chaos: isMj
+        ? Math.max(0, Math.min(100, Number(p.mj_chaos ?? 0)))
+        : undefined,
+      reference_assets: task.reference_assets ?? [],
+    }
+  }
 
   const handleReEdit = (task: StudioTaskItem) => {
     if (task.model_name && task.model_name !== model.model_name) {
@@ -181,6 +240,8 @@ function ImageStudioStageInner(
     setUseCustomRatio(!isPresetRatio && ratio.includes(':'))
     const [cw = '', ch = ''] =
       !isPresetRatio && ratio.includes(':') ? ratio.split(':') : ['', '']
+    const rawFormat = String(p.output_format || 'PNG').toUpperCase()
+    const restoredMode = normalizeRestoredImageMode(p.mode, rawFormat)
     setParams((prev) =>
       applyImageParamChange(prev, {
         count: Number(p.count) || 1,
@@ -191,21 +252,25 @@ function ImageStudioStageInner(
         quality: String(p.quality || 'standard'),
         complexity: String(p.complexity || 'standard'),
         transparent: Boolean(p.transparent),
-        outputFormat: String(p.output_format || 'PNG').toUpperCase(),
-        mode: String(p.mode || 'generate'),
+        outputFormat: rawFormat,
+        mode: restoredMode,
         version: String(p.version || prev.version),
         webSearch: Boolean(p.web_search),
         thinking: String(p.thinking || 'off'),
+        mjStyle: String(p.mj_style || prev.mjStyle),
+        mjQuality: String(p.mj_quality || prev.mjQuality),
+        mjStylize:
+          p.mj_stylize !== undefined ? Number(p.mj_stylize) : prev.mjStylize,
+        mjChaos: p.mj_chaos !== undefined ? Number(p.mj_chaos) : prev.mjChaos,
       })
     )
     toast.info(t('workspace.tasks.reEditAppliedToast'))
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const payload = buildImagePayloadFromTask(task)
     handleReEdit(task)
-    setTimeout(() => {
-      generateMutation.mutate()
-    }, 0)
+    generateMutation.mutate(payload)
   }
 
   const formatLocked = params.transparent || params.mode === 'gif'
@@ -561,7 +626,63 @@ function ImageStudioStageInner(
             </div>
           ) : null}
 
-          {/* Quality / Mode */}
+          {/* Quality */}
+          <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+            <div className='flex items-center gap-1'>
+              <span className='font-medium'>
+                {t('workspace.imageStudio.qualityLabel')}
+              </span>
+              <HelpPopover
+                ariaLabel={t('workspace.imageStudio.help.qualityTitle')}
+                title={t('workspace.imageStudio.help.qualityTitle')}
+              >
+                <p>{t('workspace.imageStudio.help.qualityBody')}</p>
+              </HelpPopover>
+            </div>
+            <select
+              data-testid='image-quality-select'
+              value={params.quality}
+              onChange={(e) => updateParams({ quality: e.target.value })}
+              className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+            >
+              <option value='standard'>
+                {t('workspace.imageStudio.qualities.standard')}
+              </option>
+              <option value='hd'>
+                {t('workspace.imageStudio.qualities.hd')}
+              </option>
+            </select>
+          </div>
+
+          {/* Complexity */}
+          <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+            <div className='flex items-center gap-1'>
+              <span className='font-medium'>
+                {t('workspace.imageStudio.complexityLabel')}
+              </span>
+              <HelpPopover
+                ariaLabel={t('workspace.imageStudio.help.complexityTitle')}
+                title={t('workspace.imageStudio.help.complexityTitle')}
+              >
+                <p>{t('workspace.imageStudio.help.complexityBody')}</p>
+              </HelpPopover>
+            </div>
+            <select
+              data-testid='image-complexity-select'
+              value={params.complexity}
+              onChange={(e) => updateParams({ complexity: e.target.value })}
+              className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+            >
+              <option value='standard'>
+                {t('workspace.imageStudio.complexities.standard')}
+              </option>
+              <option value='high'>
+                {t('workspace.imageStudio.complexities.high')}
+              </option>
+            </select>
+          </div>
+
+          {/* Mode */}
           <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
             <div className='flex items-center gap-1'>
               <span className='font-medium'>
@@ -592,13 +713,22 @@ function ImageStudioStageInner(
             </select>
           </div>
 
-          {/* Midjourney / Optional Capsules */}
+          {/* Model Version */}
           {caps.versions.length > 0 ? (
             <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-              <span className='font-medium'>
-                {t('workspace.imageStudio.versionLabel')}
-              </span>
+              <div className='flex items-center gap-1'>
+                <span className='font-medium'>
+                  {t('workspace.imageStudio.versionLabel')}
+                </span>
+                <HelpPopover
+                  ariaLabel={t('workspace.imageStudio.help.versionTitle')}
+                  title={t('workspace.imageStudio.help.versionTitle')}
+                >
+                  <p>{t('workspace.imageStudio.help.versionBody')}</p>
+                </HelpPopover>
+              </div>
               <select
+                data-testid='image-version-select'
                 value={params.version}
                 onChange={(e) => updateParams({ version: e.target.value })}
                 className='border-input bg-background h-7 rounded-md border px-2 text-xs'
@@ -610,6 +740,122 @@ function ImageStudioStageInner(
                 ))}
               </select>
             </div>
+          ) : null}
+
+          {/* Midjourney Capsules: Style / Quality / Stylize / Chaos */}
+          {caps.isMidjourney ? (
+            <>
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <div className='flex items-center gap-1'>
+                  <span className='font-medium'>
+                    {t('workspace.imageStudio.mjStyleLabel')}
+                  </span>
+                  <HelpPopover
+                    ariaLabel={t('workspace.imageStudio.help.mjStyleTitle')}
+                    title={t('workspace.imageStudio.help.mjStyleTitle')}
+                  >
+                    <p>{t('workspace.imageStudio.help.mjStyleBody')}</p>
+                  </HelpPopover>
+                </div>
+                <select
+                  data-testid='image-mj-style-select'
+                  value={params.mjStyle}
+                  onChange={(e) => updateParams({ mjStyle: e.target.value })}
+                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+                >
+                  <option value='default'>
+                    {t('workspace.imageStudio.mjStyles.default')}
+                  </option>
+                  <option value='raw'>
+                    {t('workspace.imageStudio.mjStyles.raw')}
+                  </option>
+                </select>
+              </div>
+
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <div className='flex items-center gap-1'>
+                  <span className='font-medium'>
+                    {t('workspace.imageStudio.mjQualityLabel')}
+                  </span>
+                  <HelpPopover
+                    ariaLabel={t('workspace.imageStudio.help.mjQualityTitle')}
+                    title={t('workspace.imageStudio.help.mjQualityTitle')}
+                  >
+                    <p>{t('workspace.imageStudio.help.mjQualityBody')}</p>
+                  </HelpPopover>
+                </div>
+                <select
+                  data-testid='image-mj-quality-select'
+                  value={params.mjQuality}
+                  onChange={(e) => updateParams({ mjQuality: e.target.value })}
+                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+                >
+                  <option value='0.5'>0.5x</option>
+                  <option value='1'>1x</option>
+                  <option value='2'>2x</option>
+                </select>
+              </div>
+
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <div className='flex items-center gap-1'>
+                  <span className='font-medium'>
+                    {t('workspace.imageStudio.mjStylizeLabel')}
+                  </span>
+                  <HelpPopover
+                    ariaLabel={t('workspace.imageStudio.help.mjStylizeTitle')}
+                    title={t('workspace.imageStudio.help.mjStylizeTitle')}
+                  >
+                    <p>{t('workspace.imageStudio.help.mjStylizeBody')}</p>
+                  </HelpPopover>
+                </div>
+                <Input
+                  type='number'
+                  data-testid='image-mj-stylize-input'
+                  min={0}
+                  max={1000}
+                  value={params.mjStylize}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    updateParams({
+                      mjStylize: Number.isFinite(n)
+                        ? Math.max(0, Math.min(1000, Math.trunc(n)))
+                        : 100,
+                    })
+                  }}
+                  className='h-7 w-20 text-right text-xs'
+                />
+              </div>
+
+              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+                <div className='flex items-center gap-1'>
+                  <span className='font-medium'>
+                    {t('workspace.imageStudio.mjChaosLabel')}
+                  </span>
+                  <HelpPopover
+                    ariaLabel={t('workspace.imageStudio.help.mjChaosTitle')}
+                    title={t('workspace.imageStudio.help.mjChaosTitle')}
+                  >
+                    <p>{t('workspace.imageStudio.help.mjChaosBody')}</p>
+                  </HelpPopover>
+                </div>
+                <Input
+                  type='number'
+                  data-testid='image-mj-chaos-input'
+                  min={0}
+                  max={100}
+                  value={params.mjChaos}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    updateParams({
+                      mjChaos: Number.isFinite(n)
+                        ? Math.max(0, Math.min(100, Math.trunc(n)))
+                        : 0,
+                    })
+                  }}
+                  className='h-7 w-20 text-right text-xs'
+                />
+              </div>
+            </>
           ) : null}
 
           {caps.supportsWebSearch ? (
@@ -627,9 +873,43 @@ function ImageStudioStageInner(
               </div>
               <input
                 type='checkbox'
+                data-testid='image-web-search-toggle'
                 checked={params.webSearch}
                 onChange={(e) => updateParams({ webSearch: e.target.checked })}
               />
+            </div>
+          ) : null}
+
+          {/* Thinking Mode Toggle / Selector */}
+          {caps.supportsThinking ? (
+            <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
+              <div className='flex items-center gap-1'>
+                <span className='font-medium'>
+                  {t('workspace.imageStudio.thinkingLabel')}
+                </span>
+                <HelpPopover
+                  ariaLabel={t('workspace.imageStudio.help.thinkingTitle')}
+                  title={t('workspace.imageStudio.help.thinkingTitle')}
+                >
+                  <p>{t('workspace.imageStudio.help.thinkingBody')}</p>
+                </HelpPopover>
+              </div>
+              <select
+                data-testid='image-thinking-select'
+                value={params.thinking}
+                onChange={(e) => updateParams({ thinking: e.target.value })}
+                className='border-input bg-background h-7 rounded-md border px-2 text-xs'
+              >
+                <option value='off'>
+                  {t('workspace.imageStudio.thinkingModes.off')}
+                </option>
+                <option value='auto'>
+                  {t('workspace.imageStudio.thinkingModes.auto')}
+                </option>
+                <option value='high'>
+                  {t('workspace.imageStudio.thinkingModes.high')}
+                </option>
+              </select>
             </div>
           ) : null}
         </div>
@@ -671,7 +951,7 @@ function ImageStudioStageInner(
               generateMutation.isPending ||
               Boolean(customRatioValidation && !customRatioValidation.ok)
             }
-            onClick={() => generateMutation.mutate()}
+            onClick={handleSubmitCurrent}
             className='h-9 gap-1.5 rounded-full px-5 text-xs'
           >
             {generateMutation.isPending ? (

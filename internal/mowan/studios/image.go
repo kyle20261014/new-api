@@ -37,6 +37,7 @@ type ImageGenerateRequest struct {
 	Complexity      string           `json:"complexity"`
 	Transparent     bool             `json:"transparent"`
 	OutputFormat    string           `json:"output_format"` // PNG | JPEG | WebP | SVG | GIF
+	Mode            string           `json:"mode"`          // generate | edit | gif | text_to_image | image_to_image
 	GIFFrames       int              `json:"gif_frames"`
 	GIFIntervalMS   int              `json:"gif_interval_ms"`
 	WebSearch       bool             `json:"web_search"`
@@ -112,8 +113,12 @@ func ValidateAndNormalizeImageRequest(req *ImageGenerateRequest) (resolvedSize s
 		req.AspectRatio = fmt.Sprintf("%g:%g", req.CustomRatioW, req.CustomRatioH)
 	}
 
-	// Output format normalization & exact A13 cascades:
+	// Output format & mode normalization with exact A13 cascades:
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
 	req.OutputFormat = strings.ToUpper(strings.TrimSpace(req.OutputFormat))
+	if req.Mode == "gif" && !req.Transparent {
+		req.OutputFormat = "GIF"
+	}
 	if req.OutputFormat == "" {
 		req.OutputFormat = "PNG"
 	}
@@ -129,10 +134,14 @@ func ValidateAndNormalizeImageRequest(req *ImageGenerateRequest) (resolvedSize s
 	// Cascade 1: Transparent background ON -> automatically lock output format to PNG!
 	if req.Transparent {
 		req.OutputFormat = "PNG"
+		if req.Mode == "gif" {
+			req.Mode = "generate"
+		}
 	}
 
 	// Cascade 2: GIF mode -> lock format to GIF & disable manual aspect/resolution override.
 	if req.OutputFormat == "GIF" {
+		req.Mode = "gif"
 		req.Transparent = false
 		req.AspectRatio = "adaptive"
 		req.Resolution = "adaptive"
@@ -147,6 +156,14 @@ func ValidateAndNormalizeImageRequest(req *ImageGenerateRequest) (resolvedSize s
 		}
 		if req.GIFIntervalMS < 50 || req.GIFIntervalMS > 2000 {
 			return "", common.NewMessage("GIF frame interval must be between 50 and 2000 ms")
+		}
+	}
+
+	if req.Mode == "" {
+		if len(req.ReferenceAssets) > 0 {
+			req.Mode = "edit"
+		} else {
+			req.Mode = "generate"
 		}
 	}
 
@@ -228,7 +245,7 @@ func SubmitImageGeneration(ctx context.Context, db *gorm.DB, userID int, req Ima
 	}
 
 	paramsSnapshot := map[string]any{
-		"mode":                 map[bool]string{true: "image_to_image", false: "text_to_image"}[len(req.ReferenceAssets) > 0],
+		"mode":                 req.Mode,
 		"count":                req.Count,
 		"version":              req.Version,
 		"aspect_ratio":         req.AspectRatio,
@@ -263,6 +280,7 @@ func SubmitImageGeneration(ctx context.Context, db *gorm.DB, userID int, req Ima
 		Complexity:      req.Complexity,
 		Transparent:     req.Transparent,
 		OutputFormat:    req.OutputFormat,
+		Mode:            req.Mode,
 		Version:         req.Version,
 		WebSearch:       req.WebSearch,
 		Thinking:        req.Thinking,

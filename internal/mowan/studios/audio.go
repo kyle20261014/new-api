@@ -62,6 +62,7 @@ type TTSGenerateRequest struct {
 	Text          string  `json:"text"`
 	VoiceID       string  `json:"voice_id"`
 	VoiceName     string  `json:"voice_name"`
+	VoiceGender   string  `json:"voice_gender"` // female | male | ""
 	ClonedVoiceID string  `json:"cloned_voice_id"`
 	Speed         float64 `json:"speed"`         // 0.5..2.0
 	Pitch         string  `json:"pitch"`         // deep | low | standard | high | bright
@@ -70,6 +71,19 @@ type TTSGenerateRequest struct {
 	QualityTier   string  `json:"quality_tier"`  // turbo | hd
 	OutputFormat  string  `json:"output_format"` // mp3 | wav | ogg
 	Count         int     `json:"count"`
+}
+
+func normalizeVoiceGender(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "f", "female":
+		return "female"
+	case "m", "male":
+		return "male"
+	case "", "auto", "all":
+		return "auto"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
 }
 
 // EstimateTTSBillableChars computes character count under the rule: 1 CJK rune ≈ 2 chars, ASCII = 1 char.
@@ -220,9 +234,7 @@ func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req Mus
 	if req.Bitrate == 0 {
 		req.Bitrate = 256000
 	}
-	if req.VocalGender == "" {
-		req.VocalGender = "auto"
-	}
+	req.VocalGender = normalizeVoiceGender(req.VocalGender)
 
 	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
 	if err != nil {
@@ -371,14 +383,28 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 	if req.QualityTier != "turbo" && req.QualityTier != "hd" {
 		return nil, common.NewMessage("Quality tier must be turbo or hd")
 	}
-	if req.Pitch == "" {
+	req.Pitch = strings.ToLower(strings.TrimSpace(req.Pitch))
+	if req.Pitch == "" || req.Pitch == "normal" {
 		req.Pitch = "standard"
 	}
 	if req.Emotion == "" {
 		req.Emotion = "auto"
 	}
+	req.SoundEffect = strings.ToLower(strings.TrimSpace(req.SoundEffect))
 	if req.SoundEffect == "" {
 		req.SoundEffect = "none"
+	}
+	resolvedGender := normalizeVoiceGender(req.VoiceGender)
+	if resolvedGender == "auto" && strings.TrimSpace(req.VoiceID) != "" {
+		for _, pv := range PresetVoices {
+			if pv.ID == strings.TrimSpace(req.VoiceID) {
+				resolvedGender = normalizeVoiceGender(pv.Gender)
+				break
+			}
+		}
+	}
+	if resolvedGender == "auto" {
+		resolvedGender = ""
 	}
 
 	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
@@ -412,6 +438,7 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 		"mode":               "tts",
 		"voice_id":           req.VoiceID,
 		"voice_name":         req.VoiceName,
+		"voice_gender":       resolvedGender,
 		"cloned_voice_id":    req.ClonedVoiceID,
 		"speed":              req.Speed,
 		"pitch":              req.Pitch,

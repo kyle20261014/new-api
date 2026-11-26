@@ -65,7 +65,12 @@ import {
   type VideoSlotSpec,
 } from './studio-schemas'
 import { TaskPanel } from './TaskPanel'
-import type { StudioRefAsset, StudioTaskItem, VideoFlow } from './types'
+import type {
+  StudioRefAsset,
+  StudioTaskItem,
+  VideoFlow,
+  VideoGeneratePayload,
+} from './types'
 
 export function VideoStudioStage(props: WorkspaceStageProps) {
   if (!props.activeModel) return null
@@ -129,49 +134,7 @@ function VideoStudioStageInner(
   const isSmartDuration = duration === -1
 
   const generateMutation = useMutation({
-    mutationFn: () => {
-      for (const slot of flowSpec.slots) {
-        const items = slotAssets[slot.slot] ?? []
-        if (slot.required && items.length === 0) {
-          return Promise.reject(
-            new Error(
-              t('workspace.videoStudio.missingSlotError', {
-                slot: t(slot.labelKey),
-              })
-            )
-          )
-        }
-        for (const item of items) {
-          if (
-            slot.maxDurationSec &&
-            item.duration_sec &&
-            item.duration_sec > slot.maxDurationSec
-          ) {
-            return Promise.reject(
-              new Error(
-                t('workspace.videoStudio.slotDurationExceededError', {
-                  max: formatNumber(VIDEO_MAX_SLOT_DURATION_SEC, locale),
-                })
-              )
-            )
-          }
-        }
-      }
-      return generateStudioVideo({
-        model_name: model.model_name,
-        flow,
-        prompt: prompt.trim(),
-        duration,
-        smart_duration_max_sec: isSmartDuration
-          ? VIDEO_SMART_DURATION_CAP_SEC
-          : undefined,
-        aspect_ratio: aspectRatio,
-        resolution,
-        count,
-        cameras,
-        reference_assets: flattenedRefs,
-      })
-    },
+    mutationFn: (payload: VideoGeneratePayload) => generateStudioVideo(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'tasks'],
@@ -181,12 +144,89 @@ function VideoStudioStageInner(
     onError: (err) => handleServerError(err),
   })
 
+  const handleSubmitCurrent = () => {
+    for (const slot of flowSpec.slots) {
+      const items = slotAssets[slot.slot] ?? []
+      if (slot.required && items.length === 0) {
+        handleServerError(
+          new Error(
+            t('workspace.videoStudio.missingSlotError', {
+              slot: t(slot.labelKey),
+            })
+          )
+        )
+        return
+      }
+      for (const item of items) {
+        if (
+          slot.maxDurationSec &&
+          item.duration_sec &&
+          item.duration_sec > slot.maxDurationSec
+        ) {
+          handleServerError(
+            new Error(
+              t('workspace.videoStudio.slotDurationExceededError', {
+                max: formatNumber(VIDEO_MAX_SLOT_DURATION_SEC, locale),
+              })
+            )
+          )
+          return
+        }
+      }
+    }
+    generateMutation.mutate({
+      model_name: model.model_name,
+      flow,
+      prompt: prompt.trim(),
+      duration,
+      smart_duration_max_sec: isSmartDuration
+        ? VIDEO_SMART_DURATION_CAP_SEC
+        : undefined,
+      aspect_ratio: aspectRatio,
+      resolution,
+      count,
+      cameras,
+      reference_assets: flattenedRefs,
+    })
+  }
+
+  const buildVideoPayloadFromTask = (
+    task: StudioTaskItem
+  ): VideoGeneratePayload => {
+    const p = task.params ?? {}
+    const restoredFlowRaw = String(p.flow || p.mode || 'text') as VideoFlow
+    const restoredFlow: VideoFlow = VIDEO_FLOW_MAP.has(restoredFlowRaw)
+      ? restoredFlowRaw
+      : 'text'
+    const restoredDuration = task.smart_duration
+      ? -1
+      : Number(p.duration ?? p.duration_sec) || 5
+    const smartCap =
+      task.smart_duration_max_sec ||
+      Number(p.smart_duration_max_sec) ||
+      VIDEO_SMART_DURATION_CAP_SEC
+    return {
+      model_name: task.model_name || model.model_name,
+      flow: restoredFlow,
+      prompt: (task.prompt ?? '').trim(),
+      duration: restoredDuration,
+      smart_duration_max_sec: restoredDuration === -1 ? smartCap : undefined,
+      aspect_ratio: String(p.aspect_ratio || '16:9'),
+      resolution: String(p.resolution || '1080p'),
+      count: Math.max(1, Math.min(4, Number(p.count) || 1)),
+      version: p.version ? String(p.version) : undefined,
+      cameras: Array.isArray(p.cameras) ? (p.cameras as string[]) : [],
+      reference_assets: task.reference_assets ?? [],
+      reference_link: p.reference_link ? String(p.reference_link) : undefined,
+    }
+  }
+
   const handleReEdit = (task: StudioTaskItem) => {
     if (task.model_name && task.model_name !== model.model_name) {
       props.onSelectModel?.(task.model_name)
     }
     const p = task.params ?? {}
-    const restoredFlow = String(p.flow || 'text') as VideoFlow
+    const restoredFlow = String(p.flow || p.mode || 'text') as VideoFlow
     setFlow(VIDEO_FLOW_MAP.has(restoredFlow) ? restoredFlow : 'text')
     setPrompt(task.prompt ?? '')
     setDuration(
@@ -208,10 +248,9 @@ function VideoStudioStageInner(
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const payload = buildVideoPayloadFromTask(task)
     handleReEdit(task)
-    setTimeout(() => {
-      generateMutation.mutate()
-    }, 0)
+    generateMutation.mutate(payload)
   }
 
   return (
@@ -614,7 +653,7 @@ function VideoStudioStageInner(
               missingRequiredSlots.length > 0 ||
               generateMutation.isPending
             }
-            onClick={() => generateMutation.mutate()}
+            onClick={handleSubmitCurrent}
             className='h-9 gap-1.5 rounded-full px-5 text-xs'
           >
             {generateMutation.isPending ? (

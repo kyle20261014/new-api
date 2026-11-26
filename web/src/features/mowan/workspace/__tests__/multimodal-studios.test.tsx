@@ -24,6 +24,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
@@ -158,6 +159,21 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
       'workspace.promptExpert.missingRefGuard',
       'workspace.audioStudio.lyricsModalTitle',
       'workspace.voiceClone.promptWarningBody',
+      'workspace.imageStudio.qualityLabel',
+      'workspace.imageStudio.complexityLabel',
+      'workspace.imageStudio.thinkingLabel',
+      'workspace.imageStudio.mjStyleLabel',
+      'workspace.audioStudio.versionLabel',
+      'workspace.audioStudio.countLabel',
+      'workspace.audioStudio.pitches.deep',
+      'workspace.audioStudio.pitches.standard',
+      'workspace.audioStudio.pitches.bright',
+      'workspace.audioStudio.effects.echo',
+      'workspace.audioStudio.effects.phone',
+      'workspace.audioStudio.effects.robotic',
+      'workspace.tasks.refModeAll',
+      'workspace.tasks.webSearchAll',
+      'workspace.tasks.bitrateAll',
       ...CAMERA_PRESETS.flatMap((p) => [p.labelKey, p.descKey]),
     ]
     const localeMap: Record<
@@ -694,6 +710,387 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
         lyrics: '[Verse 1]\nUnder silver clouds',
         style: 'Dream Pop',
       })
+    })
+  })
+
+  it('Iteration-2: verifies Image capsules (SVG/quality/complexity/thinking/MJ), Audio bitrates/version/count/SFX/pitches, cross-model Re-Edit preservation, direct Regenerate, and TaskPanel dynamic filters', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    // 1. Image Studio: SVG + quality + complexity + Midjourney capsules + direct Regenerate (no stale closure)
+    const imgTargetTask: StudioTaskItem = {
+      id: 'simg_regen',
+      user_id: 1,
+      category: 'image',
+      model_name: 'midjourney-v7',
+      gateway_task_id: 'mj_1',
+      protocol: 'midjourney',
+      status: 'succeeded',
+      prompt: 'Exact historical MJ prompt',
+      params: {
+        mode: 'gif',
+        output_format: 'GIF',
+        count: 3,
+        quality: 'hd',
+        complexity: 'high',
+        mj_style: 'raw',
+        mj_quality: '2',
+        mj_stylize: 250,
+        mj_chaos: 15,
+      },
+      outputs: [],
+      reference_assets: [],
+      channel_id: 1,
+      channel_name: 'MJ',
+      pre_deducted_quota: 0,
+      settled_quota: 0,
+      refunded_quota: 0,
+      refund_status: 'none',
+      smart_duration: false,
+      smart_duration_max_sec: 0,
+      actual_duration_sec: 0,
+      upstream_error: '',
+      progress: 100,
+      created_at: nowSec,
+      updated_at: nowSec,
+      finished_at: nowSec,
+    }
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [imgTargetTask],
+      total: 1,
+    })
+    const imgGenSpy = vi
+      .spyOn(studiosApi, 'generateStudioImage')
+      .mockResolvedValue(imgTargetTask)
+
+    render(
+      <ImageStudioStage
+        activeModel={makeModel('midjourney-v7', 'image')}
+        models={[
+          makeModel('midjourney-v7', 'image'),
+          makeModel('gpt-4o', 'chat'),
+        ]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+
+    const fmtOptions = [
+      ...(screen.getByTestId('image-format-select') as HTMLSelectElement)
+        .options,
+    ].map((o) => o.value)
+    expect(fmtOptions).toContain('SVG')
+    expect(screen.getByTestId('image-quality-select')).toBeTruthy()
+    expect(screen.getByTestId('image-complexity-select')).toBeTruthy()
+    expect(screen.getByTestId('image-mj-style-select')).toBeTruthy()
+    expect(screen.getByTestId('image-mj-quality-select')).toBeTruthy()
+    expect(screen.getByTestId('image-mj-stylize-input')).toBeTruthy()
+    expect(screen.getByTestId('image-mj-chaos-input')).toBeTruthy()
+
+    // Type a DIFFERENT draft prompt, then click Regenerate on historical task -> must submit target task directly!
+    fireEvent.change(screen.getByTestId('image-prompt-textarea'), {
+      target: { value: 'Unsaved draft in editor' },
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('task-regenerate-simg_regen')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('task-regenerate-simg_regen'))
+    await waitFor(() => {
+      expect(imgGenSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'midjourney-v7',
+          prompt: 'Exact historical MJ prompt',
+          mode: 'gif',
+          output_format: 'GIF',
+          count: 3,
+          mj_style: 'raw',
+          mj_stylize: 250,
+          mj_chaos: 15,
+        })
+      )
+    })
+
+    cleanup()
+
+    // 2. Image Studio on thinking-capable model renders thinking selector
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [],
+      total: 0,
+    })
+    render(
+      <ImageStudioStage
+        activeModel={makeModel('gemini-2.5-flash-image', 'image')}
+        models={[makeModel('gemini-2.5-flash-image', 'image')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+    expect(screen.getByTestId('image-thinking-select')).toBeTruthy()
+    cleanup()
+
+    // 3. Video Studio direct Regenerate without stale closure
+    const vidTargetTask: StudioTaskItem = {
+      id: 'svid_regen',
+      user_id: 1,
+      category: 'video',
+      model_name: 'seedance-2.0',
+      gateway_task_id: 'gw_v1',
+      protocol: 'task_plugin',
+      status: 'succeeded',
+      prompt: 'Historical aerial shot',
+      params: {
+        flow: 'text',
+        duration: -1,
+        smart_duration_max_sec: 30,
+        aspect_ratio: '9:16',
+        resolution: '1080p',
+        count: 2,
+      },
+      outputs: [],
+      reference_assets: [],
+      channel_id: 1,
+      channel_name: 'Doubao',
+      pre_deducted_quota: 0,
+      settled_quota: 0,
+      refunded_quota: 0,
+      refund_status: 'none',
+      smart_duration: true,
+      smart_duration_max_sec: 30,
+      actual_duration_sec: 0,
+      upstream_error: '',
+      progress: 100,
+      created_at: nowSec,
+      updated_at: nowSec,
+      finished_at: nowSec,
+    }
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [vidTargetTask],
+      total: 1,
+    })
+    const vidGenSpy = vi
+      .spyOn(studiosApi, 'generateStudioVideo')
+      .mockResolvedValue(vidTargetTask)
+
+    render(
+      <VideoStudioStage
+        activeModel={makeModel('seedance-2.0', 'video')}
+        models={[makeModel('seedance-2.0', 'video')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+    fireEvent.change(screen.getByTestId('video-prompt-textarea'), {
+      target: { value: 'Draft video prompt' },
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('task-regenerate-svid_regen')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('task-regenerate-svid_regen'))
+    await waitFor(() => {
+      expect(vidGenSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: 'Historical aerial shot',
+          duration: -1,
+          aspect_ratio: '9:16',
+          count: 2,
+        })
+      )
+    })
+    cleanup()
+
+    // 4. Audio Studio: Hailuo bitrates (NO 320000), version & count, TTS pitches & SFX,
+    //    AND cross-model Re-Edit preserving state across activeModel prop switch!
+    const sunoTask: StudioTaskItem = {
+      id: 'saud_suno',
+      user_id: 1,
+      category: 'audio',
+      model_name: 'music-2.5-plus',
+      gateway_task_id: 'gw_m1',
+      protocol: 'hailuo_music',
+      status: 'succeeded',
+      prompt: 'Midnight Synth Pop',
+      params: {
+        mode: 'song',
+        title: 'Neon Highway',
+        lyrics: '[Verse 1]\nCity lights glowing',
+        style: 'Synthwave 80s',
+        version: 'music-2.5+',
+        voice_gender: 'female',
+        sample_rate: 48000,
+        bitrate: 192000,
+        count: 4,
+      },
+      outputs: [],
+      reference_assets: [],
+      channel_id: 1,
+      channel_name: 'Hailuo',
+      pre_deducted_quota: 0,
+      settled_quota: 0,
+      refunded_quota: 0,
+      refund_status: 'none',
+      smart_duration: false,
+      smart_duration_max_sec: 0,
+      actual_duration_sec: 0,
+      upstream_error: '',
+      progress: 100,
+      created_at: nowSec,
+      updated_at: nowSec,
+      finished_at: nowSec,
+    }
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [sunoTask],
+      total: 1,
+    })
+    vi.spyOn(studiosApi, 'listStudioVoices').mockResolvedValue({
+      preset_voices: [...FALLBACK_PRESET_VOICES],
+      cloned_voices: [],
+      fees: {
+        creation_usd: 0,
+        activation_usd: 0.5,
+        creation_quota: 0,
+        activation_quota: 250000,
+        expiry_days: 7,
+      },
+    })
+    const musicGenSpy = vi
+      .spyOn(studiosApi, 'generateStudioMusic')
+      .mockResolvedValue(sunoTask)
+
+    const ttsModel = makeModel('tts-1-hd', 'audio')
+    const hailuoModel = makeModel('music-2.5-plus', 'audio')
+
+    function AudioHarness() {
+      const [active, setActive] = useState<WorkspaceModelItem>(ttsModel)
+      return (
+        <AudioStudioStage
+          activeModel={active}
+          models={[ttsModel, hailuoModel]}
+          prefs={MOCK_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+          onSelectModel={(name) => {
+            if (name === 'music-2.5-plus') setActive(hailuoModel)
+          }}
+        />
+      )
+    }
+
+    render(<AudioHarness />, { wrapper: createWrapper() })
+
+    // Verify TTS pitch & SFX options align strictly with spec A15 & audio.go
+    const pitchOpts = [
+      ...(screen.getByTestId('audio-tts-pitch-select') as HTMLSelectElement)
+        .options,
+    ].map((o) => o.value)
+    expect(pitchOpts).toEqual(['deep', 'low', 'standard', 'high', 'bright'])
+    const sfxOpts = [
+      ...(screen.getByTestId('audio-tts-sfx-select') as HTMLSelectElement)
+        .options,
+    ].map((o) => o.value)
+    expect(sfxOpts).toEqual(['none', 'echo', 'hall', 'phone', 'robotic'])
+
+    // Click Re-Edit on cross-model music task while viewing tts-1-hd -> switches activeModel to music-2.5-plus
+    // WITHOUT wiping restored form state!
+    await waitFor(() => {
+      expect(screen.getByTestId('task-reedit-saud_suno')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('task-reedit-saud_suno'))
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId('audio-lyrics-textarea') as HTMLTextAreaElement)
+          .value
+      ).toBe('[Verse 1]\nCity lights glowing')
+    })
+    expect(
+      (screen.getByTestId('audio-music-count-input') as HTMLInputElement).value
+    ).toBe('4')
+    expect(
+      (screen.getByTestId('audio-music-gender-select') as HTMLSelectElement)
+        .value
+    ).toBe('female')
+    const bitrateSelect = screen.getByTestId(
+      'audio-music-bitrate-select'
+    ) as HTMLSelectElement
+    expect(bitrateSelect.value).toBe('192000')
+    expect([...bitrateSelect.options].map((o) => o.value)).toEqual([
+      '64000',
+      '128000',
+      '192000',
+      '256000',
+    ])
+
+    // Direct Regenerate submits exact payload immediately
+    await waitFor(() => {
+      expect(screen.getByTestId('task-regenerate-saud_suno')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('task-regenerate-saud_suno'))
+    await waitFor(() => {
+      expect(musicGenSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'music-2.5-plus',
+          title: 'Neon Highway',
+          version: 'music-2.5+',
+          vocal_gender: 'female',
+          bitrate: 192000,
+          count: 4,
+        })
+      )
+    })
+    cleanup()
+
+    // 5. TaskPanel dynamic filters: ref_mode & web_search (image) + bitrate (audio)
+    const listSpy = vi
+      .spyOn(studiosApi, 'listStudioTasks')
+      .mockResolvedValue({ items: [], total: 0 })
+
+    const { rerender } = render(
+      <TaskPanel
+        category='image'
+        activeModelName='gpt-image-1'
+        onReEdit={vi.fn()}
+        onRegenerate={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+    fireEvent.change(screen.getByTestId('task-filter-image-ref-mode'), {
+      target: { value: 'reference' },
+    })
+    fireEvent.change(screen.getByTestId('task-filter-image-web-search'), {
+      target: { value: 'on' },
+    })
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ ref_mode: 'reference', web_search: 'on' }),
+        expect.anything()
+      )
+    })
+
+    rerender(
+      <TaskPanel
+        category='audio'
+        activeModelName='music-2.5-plus'
+        onReEdit={vi.fn()}
+        onRegenerate={vi.fn()}
+      />
+    )
+    fireEvent.change(screen.getByTestId('task-filter-audio-bitrate'), {
+      target: { value: '192000' },
+    })
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ bitrate: '192000' }),
+        expect.anything()
+      )
     })
   })
 })

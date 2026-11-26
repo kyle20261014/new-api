@@ -23,6 +23,22 @@ export const IMAGE_MAX_COUNT = 50
 export const IMAGE_MAX_ASPECT_FACTOR = 3.0
 export const VIDEO_MAX_SLOT_DURATION_SEC = 300
 export const VIDEO_SMART_DURATION_CAP_SEC = 30
+export const AUDIO_MAX_COUNT = 10
+export const HAILUO_VALID_BITRATES = [64000, 128000, 192000, 256000] as const
+export const TTS_PITCH_OPTIONS = [
+  'deep',
+  'low',
+  'standard',
+  'high',
+  'bright',
+] as const
+export const TTS_SFX_OPTIONS = [
+  'none',
+  'echo',
+  'hall',
+  'phone',
+  'robotic',
+] as const
 
 export interface ImageParamsState {
   count: number
@@ -33,7 +49,7 @@ export interface ImageParamsState {
   quality: string // 'standard' | 'hd'
   complexity: string // 'standard' | 'high'
   transparent: boolean
-  outputFormat: string // 'PNG' | 'JPEG' | 'WEBP' | 'GIF'
+  outputFormat: string // 'PNG' | 'JPEG' | 'WEBP' | 'SVG' | 'GIF'
   mode: string // 'generate' | 'edit' | 'gif'
   version: string
   webSearch: boolean
@@ -123,7 +139,7 @@ export function resolveImageCapabilities(
       : ['adaptive', '1K', '2K', '4K'],
     outputFormats: Array.isArray(schema.output_formats)
       ? (schema.output_formats as string[])
-      : ['PNG', 'JPEG', 'WEBP', 'GIF'],
+      : ['PNG', 'JPEG', 'WEBP', 'SVG', 'GIF'],
   }
 }
 
@@ -504,4 +520,23 @@ export function resolveAudioSubMode(
     return 'music'
   }
   return 'tts'
+}
+
+export function resolveMusicVersions(model: WorkspaceModelItem): string[] {
+  const schema =
+    model.param_schema && typeof model.param_schema === 'object'
+      ? (model.param_schema as Record<string, unknown>)
+      : {}
+  if (Array.isArray(schema.versions) && schema.versions.length > 0) {
+    return schema.versions.map(String)
+  }
+  const lower = `${model.model_name} ${model.display_name}`.toLowerCase()
+  if (
+    lower.includes('music-2.5') ||
+    lower.includes('hailuo') ||
+    lower.includes('minimax')
+  ) {
+    return ['music-2.5+', 'music-2.5']
+  }
+  return ['chirp-v4', 'chirp-v3-5', 'chirp-v3-0']
 }

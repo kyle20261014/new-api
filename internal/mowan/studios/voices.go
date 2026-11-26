@@ -331,6 +331,16 @@ func CreateClonedVoice(ctx context.Context, db *gorm.DB, store workspace.BlobSto
 	}
 
 	fees := LoadVoiceCloneFeeConfig(db)
+	refundCreationFee := func() {
+		if fees.CreationQuota <= 0 {
+			return
+		}
+		if txErr := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return mutateUserQuotaTx(ctx, tx, in.UserID, int(fees.CreationQuota))
+		}); txErr == nil {
+			invalidateStudioUserQuotaCache(db, in.UserID)
+		}
+	}
 	if fees.CreationQuota > 0 {
 		if err := ChargeUserWalletQuota(ctx, db, in.UserID, fees.CreationQuota, "voice-clone", "voice_clone_creation", nil); err != nil {
 			return nil, err
@@ -347,9 +357,7 @@ func CreateClonedVoice(ctx context.Context, db *gorm.DB, store workspace.BlobSto
 		Meta:                map[string]any{"duration_sec": srcDur, "voice_clone_slot": "source"},
 	})
 	if err != nil {
-		if fees.CreationQuota > 0 {
-			_ = mutateUserQuota(ctx, db, in.UserID, int(fees.CreationQuota))
-		}
+		refundCreationFee()
 		return nil, err
 	}
 
@@ -365,9 +373,7 @@ func CreateClonedVoice(ctx context.Context, db *gorm.DB, store workspace.BlobSto
 			Meta:                map[string]any{"duration_sec": promptDur, "voice_clone_slot": "prompt"},
 		})
 		if pErr != nil {
-			if fees.CreationQuota > 0 {
-				_ = mutateUserQuota(ctx, db, in.UserID, int(fees.CreationQuota))
-			}
+			refundCreationFee()
 			return nil, pErr
 		}
 		promptAssetID = pAsset.ID
@@ -403,9 +409,7 @@ func CreateClonedVoice(ctx context.Context, db *gorm.DB, store workspace.BlobSto
 		ExpiresAt:          &expiresAt,
 	}
 	if err := db.WithContext(ctx).Create(row).Error; err != nil {
-		if fees.CreationQuota > 0 {
-			_ = mutateUserQuota(ctx, db, in.UserID, int(fees.CreationQuota))
-		}
+		refundCreationFee()
 		return nil, err
 	}
 	return row, nil
@@ -446,16 +450,11 @@ func ActivateClonedVoiceForSynthesis(ctx context.Context, db *gorm.DB, userID in
 		return nil, 0, common.NewMessage("Cloned voice expired because it was not activated within 7 days")
 	}
 
-	// Atomically claim the single pending_activation -> active_permanent transition via CAS!
+	// Atomically claim the single pending_activation -> active_permanent transition and charge
+	// the activation fee inside ONE DB transaction (rolls back together on insufficient quota).
 	activationFee := voice.ActivationQuota
-	if activationFee > 0 {
-		bal, err := getUserBalanceDB(ctx, db, userID)
-		if err != nil {
-			return nil, 0, err
-		}
-		if int64(bal) < activationFee {
-			return nil, 0, common.NewMessage("Insufficient user quota for voice activation fee")
-		}
+	if activationFee > int64(common.MaxQuota) {
+		return nil, 0, common.NewMessage("Charge exceeds single-request billing limit")
 	}
 
 	var charged int64
@@ -484,7 +483,7 @@ func ActivateClonedVoiceForSynthesis(ctx context.Context, db *gorm.DB, userID in
 			return nil
 		}
 		if activationFee > 0 {
-			if err := ChargeUserWalletQuota(ctx, tx, userID, activationFee, "voice-clone-activation", "voice_clone_first_activation", nil); err != nil {
+			if err := mutateUserQuotaTx(ctx, tx, userID, -int(activationFee)); err != nil {
 				return err
 			}
 			charged = activationFee
@@ -497,6 +496,10 @@ func ActivateClonedVoiceForSynthesis(ctx context.Context, db *gorm.DB, userID in
 	})
 	if err != nil {
 		return nil, 0, err
+	}
+	if charged > 0 {
+		invalidateStudioUserQuotaCache(db, userID)
+		recordStudioBillingLog(ctx, db, userID, model.LogTypeConsume, "voice-clone-activation", int(charged), "voice_clone_first_activation", nil, nil)
 	}
 	return &voice, charged, nil
 }
@@ -599,7 +602,11 @@ func HandleCreateClonedVoice(c *gin.Context) {
 	} else {
 		fname, data, err := readUploadPart("source_audio")
 		if err != nil {
-			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Source audio file is required"))
+			if errors.Is(err, http.ErrMissingFile) {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Source audio file is required"))
+				return
+			}
+			writeStudioError(c, err)
 			return
 		}
 		in.SourceFilename = fname
@@ -614,9 +621,16 @@ func HandleCreateClonedVoice(c *gin.Context) {
 		}
 		in.PromptFilename = asset.Name + asset.FileExt
 		in.PromptBytes = data
-	} else if fname, data, err := readUploadPart("prompt_audio"); err == nil {
-		in.PromptFilename = fname
-		in.PromptBytes = data
+	} else {
+		fname, data, err := readUploadPart("prompt_audio")
+		if err != nil && !errors.Is(err, http.ErrMissingFile) {
+			writeStudioError(c, err)
+			return
+		}
+		if err == nil {
+			in.PromptFilename = fname
+			in.PromptBytes = data
+		}
 	}
 
 	row, err := CreateClonedVoice(c.Request.Context(), model.DB, workspace.DefaultBlobStore(), in)
