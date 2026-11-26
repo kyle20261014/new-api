@@ -105,6 +105,9 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		info.UsingGroup = originTask.Group
 	}
 
+	if info.ChannelMeta == nil {
+		info.InitChannelMeta(c)
+	}
 	if originTask.ChannelId != info.ChannelId {
 		key, _, newAPIError := ch.GetNextEnabledKey()
 		if newAPIError != nil {
@@ -119,6 +122,15 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		info.ChannelId = originTask.ChannelId
 		info.ChannelType = ch.Type
 		info.ApiKey = key
+	}
+	if ch.Type == constant.ChannelTypeTaskPlugin {
+		pluginKey := strings.TrimSpace(ch.GetSetting().TaskPluginKey)
+		if pluginKey == "" {
+			pluginKey = strings.TrimSpace(string(originTask.Platform))
+		}
+		if pluginKey != "" {
+			c.Set("task_plugin_key", pluginKey)
+		}
 	}
 
 	// 提取 remix 参数（时长、分辨率 → OtherRatios）

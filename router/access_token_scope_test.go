@@ -105,6 +105,12 @@ var accessTokenHelperRoutes = map[string]authz.Permission{
 	"PUT /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminWrite,
 	"GET /api/mowan/admin/workspace/skills/reports":                      authz.WorkspaceAdminRead,
 	"PUT /api/mowan/admin/workspace/skills/reports/:id":                  authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/prompt-experts":                      authz.WorkspaceAdminRead,
+	"POST /api/mowan/admin/workspace/prompt-experts":                     authz.WorkspaceAdminWrite,
+	"PUT /api/mowan/admin/workspace/prompt-experts/:id":                  authz.WorkspaceAdminWrite,
+	"DELETE /api/mowan/admin/workspace/prompt-experts/:id":               authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/voice-clone-fees":                    authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/voice-clone-fees":                    authz.WorkspaceAdminWrite,
 }
 
 func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {

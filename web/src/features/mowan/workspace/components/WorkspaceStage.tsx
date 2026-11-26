@@ -53,16 +53,23 @@ export type WorkspaceStageCustomRenderer = (
   props: WorkspaceStageProps
 ) => ReactElement | null
 
-let customStageRenderer: WorkspaceStageCustomRenderer | null = null
+const customStageRenderers: WorkspaceStageCustomRenderer[] = []
 
 /**
  * Extension seam for Wave 2 (`cloud-chat-and-assets`) & Wave 3 (`multimodal-studios`)
  * to plug full streaming chat and image/video/audio studios into `<WorkspaceStage />`.
+ * Passing `null` clears all registered renderers (useful in isolated tests).
  */
 export function registerWorkspaceStageRenderer(
   renderer: WorkspaceStageCustomRenderer | null
 ): void {
-  customStageRenderer = renderer
+  if (renderer === null) {
+    customStageRenderers.length = 0
+    return
+  }
+  if (!customStageRenderers.includes(renderer)) {
+    customStageRenderers.push(renderer)
+  }
 }
 
 export function WorkspaceStage(props: WorkspaceStageProps) {
@@ -70,8 +77,8 @@ export function WorkspaceStage(props: WorkspaceStageProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [draftsByModel, setDraftsByModel] = useState<Record<string, string>>({})
 
-  if (customStageRenderer) {
-    const rendered = customStageRenderer(props)
+  for (const renderer of customStageRenderers) {
+    const rendered = renderer(props)
     if (rendered !== null) {
       return rendered
     }

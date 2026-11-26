@@ -24,6 +24,7 @@ func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(asyncTaskPollHandler{})
 	service.RegisterSystemTaskHandler(diagnosticDispatcher{})
 	workspace.RegisterAssetCleanupTask()
+	RegisterStudiosSystemTasks()
 }
 
 // channelTestHandler runs the scheduled "test all channels" job. Enablement and

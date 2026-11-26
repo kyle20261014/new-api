@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/internal/mowan/docproc"
 	"github.com/QuantumNous/new-api/internal/mowan/idatariver"
 	"github.com/QuantumNous/new-api/internal/mowan/mediaworker"
+	"github.com/QuantumNous/new-api/internal/mowan/studios"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -79,6 +80,8 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	mediaworker.RegisterRoutes(api)
 	controller.RegisterWorkspaceAgentKitExecutors()
 	agentkit.RegisterRoutes(api)
+	controller.RegisterWorkspaceStudiosExecutors()
+	studios.RegisterRoutes(api)
 
 	wsAdmin := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/models", authz.WorkspaceAdminRead, workspace.AdminListModels)
@@ -98,4 +101,10 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	handlePermissionRoute(wsAdmin, http.MethodPut, "/feedbacks/:id/reply", authz.WorkspaceAdminWrite, workspace.AdminReplyFeedback)
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/support", authz.WorkspaceAdminRead, workspace.AdminGetSupportConfig)
 	handlePermissionRoute(wsAdmin, http.MethodPut, "/support", authz.WorkspaceAdminWrite, workspace.AdminUpdateSupportConfig)
+	handlePermissionRoute(wsAdmin, http.MethodGet, "/prompt-experts", authz.WorkspaceAdminRead, studios.AdminListPromptExperts)
+	handlePermissionRoute(wsAdmin, http.MethodPost, "/prompt-experts", authz.WorkspaceAdminWrite, studios.AdminCreatePromptExpert)
+	handlePermissionRoute(wsAdmin, http.MethodPut, "/prompt-experts/:id", authz.WorkspaceAdminWrite, studios.AdminUpdatePromptExpert)
+	handlePermissionRoute(wsAdmin, http.MethodDelete, "/prompt-experts/:id", authz.WorkspaceAdminWrite, studios.AdminDeletePromptExpert)
+	handlePermissionRoute(wsAdmin, http.MethodGet, "/voice-clone-fees", authz.WorkspaceAdminRead, studios.AdminGetVoiceCloneFees)
+	handlePermissionRoute(wsAdmin, http.MethodPut, "/voice-clone-fees", authz.WorkspaceAdminWrite, studios.AdminUpdateVoiceCloneFees)
 }

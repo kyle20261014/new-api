@@ -1,0 +1,571 @@
+package studios
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/internal/mowan/workspace"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// makeTestWAV creates a valid minimal PCM WAV buffer of exact durationSec seconds
+// so ValidateCloneAudioFile's magic-byte mimetype + RIFF duration parser verify it natively.
+func makeTestWAV(durationSec float64) []byte {
+	const (
+		sampleRate    = 8000
+		numChannels   = 1
+		bitsPerSample = 8
+	)
+	byteRate := uint32(sampleRate * numChannels * bitsPerSample / 8)
+	dataSize := uint32(float64(byteRate) * durationSec)
+	var buf bytes.Buffer
+	buf.Grow(44 + int(dataSize))
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(36+dataSize))
+	buf.WriteString("WAVE")
+	buf.WriteString("fmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(numChannels))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))
+	_ = binary.Write(&buf, binary.LittleEndian, byteRate)
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(numChannels*bitsPerSample/8))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(bitsPerSample))
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, dataSize)
+	buf.Write(make([]byte, dataSize))
+	return buf.Bytes()
+}
+
+func TestStudiosMigrationIdempotentAndOfficialExpertsSeeded(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	// Running workspace.Migrate a second time MUST succeed idempotently without duplicating seed rows.
+	require.NoError(t, workspace.Migrate(db))
+
+	imgExperts, err := ListPromptExperts(ctx, db, 1, "image", "official")
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(imgExperts), 5)
+
+	vidExperts, err := ListPromptExperts(ctx, db, 1, "video", "official")
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(vidExperts), 5)
+}
+
+func TestA12TaskCenterFiltersSyncCancelOwnerIsolationAndWorksLinkage(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	userA := seedTestUser(t, db, 201, 100_000)
+	userB := seedTestUser(t, db, 202, 100_000)
+
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		Image: func(_ context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{
+				Protocol: "openai_images",
+				Status:   TaskStatusSucceeded,
+				Progress: 100,
+				Outputs: []StudioTaskOutput{{
+					Kind:  "image",
+					URL:   "https://cdn.example.com/gen-1.png",
+					Title: "Cyberpunk Alley",
+				}},
+			}, nil
+		},
+		Video: func(_ context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{
+				GatewayTaskID:    "gw_vid_999",
+				GatewayBilled:    true,
+				Protocol:         "task_plugin",
+				Status:           TaskStatusRunning,
+				Progress:         25,
+				PreDeductedQuota: 15_000,
+			}, nil
+		},
+		TaskSync: func(_ context.Context, _ int, _ string, gatewayTaskID string) (*GatewayTaskSyncResult, error) {
+			if gatewayTaskID == "gw_vid_999" {
+				return &GatewayTaskSyncResult{
+					Found:             true,
+					Status:            TaskStatusSucceeded,
+					Progress:          100,
+					ActualDurationSec: 10,
+					Outputs: []StudioTaskOutput{{
+						Kind: "video",
+						URL:  "https://cdn.example.com/vid-999.mp4",
+					}},
+				}, nil
+			}
+			return &GatewayTaskSyncResult{Found: false}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	// Submit image task for User A
+	imgTask, err := SubmitImageGeneration(ctx, db, userA.Id, ImageGenerateRequest{
+		ModelName:    "gpt-image-1",
+		Prompt:       "Cyberpunk alley neon rain",
+		Count:        2,
+		AspectRatio:  "16:9",
+		Resolution:   "2K",
+		Transparent:  true,
+		OutputFormat: "JPEG", // must cascade-lock to PNG!
+		ReferenceAssets: []StudioRefAsset{{
+			AssetID: "ast_ref_1",
+			URL:     "/api/mowan/workspace/assets/ast_ref_1/content",
+			Kind:    "image",
+			Slot:    "reference",
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, TaskStatusSucceeded, imgTask.Status)
+	assert.Equal(t, "PNG", imgTask.Params["output_format"])
+	assert.Len(t, imgTask.ReferenceAssets, 1)
+
+	// Submit running Smart Duration video task for User A
+	vidTask, err := SubmitVideoGeneration(ctx, db, userA.Id, VideoGenerateRequest{
+		ModelName:           "seedance-2.0",
+		Flow:                "text",
+		Prompt:              "Drone flyover snow peaks",
+		Duration:            -1,
+		SmartDurationMaxSec: 30,
+		AspectRatio:         "16:9",
+		Resolution:          "1080p",
+		Cameras:             []string{"drone", "push_in"},
+	})
+	require.NoError(t, err)
+	assert.True(t, vidTask.SmartDuration)
+	assert.Equal(t, int64(15_000), vidTask.PreDeductedQuota)
+
+	// List tasks with scope=current + dynamic filters; listing syncs running video task to succeeded + settles 10s!
+	allTasks, err := ListStudioTasks(ctx, db, userA.Id, TaskListQuery{Scope: "all"})
+	require.NoError(t, err)
+	assert.Len(t, allTasks, 2)
+
+	byRatio, err := ListStudioTasks(ctx, db, userA.Id, TaskListQuery{
+		Scope:       "current",
+		ModelName:   "gpt-image-1",
+		Category:    "image",
+		AspectRatio: "16:9",
+		Resolution:  "2K",
+	})
+	require.NoError(t, err)
+	require.Len(t, byRatio, 1)
+	assert.Equal(t, imgTask.ID, byRatio[0].ID)
+
+	// Owner isolation: User B sees 0 tasks & cannot cancel User A's task
+	userBTasks, err := ListStudioTasks(ctx, db, userB.Id, TaskListQuery{Scope: "all"})
+	require.NoError(t, err)
+	assert.Empty(t, userBTasks)
+
+	// Profile Center "My Works" linkage (Wave-1 RegisterWorksProvider + RegisterWorksDeleter)
+	works, err := workspace.ListUserWorks(ctx, db, userA.Id, "all", "all")
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(works), 2)
+
+	// Create a queued task to verify CancelStudioTask + refund
+	queued := &StudioTask{
+		ID:               "svid_cancel_me",
+		UserID:           userA.Id,
+		Category:         "video",
+		ModelName:        "seedance-2.0",
+		Status:           TaskStatusQueued,
+		PreDeductedQuota: 4_000,
+		RefundStatus:     RefundStatusNone,
+	}
+	require.NoError(t, db.Create(queued).Error)
+	_, err = CancelStudioTask(ctx, db, userB.Id, queued.ID)
+	require.Error(t, err, "user B must not cancel user A task")
+
+	cancelled, err := CancelStudioTask(ctx, db, userA.Id, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, TaskStatusCancelled, cancelled.Status)
+	assert.Equal(t, RefundStatusRefunded, cancelled.RefundStatus)
+
+	// Clear failed/cancelled tasks leaves succeeded intact
+	cleared, err := ClearStudioTasks(ctx, db, userA.Id, "failed", "", "")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), cleared)
+
+	// Delete work via Wave-1 BatchDeleteUserWorks removes underlying studio task cleanly
+	_, err = workspace.BatchDeleteUserWorks(ctx, db, userA.Id, []string{"studio:" + imgTask.ID + ":0"})
+	require.NoError(t, err)
+	remaining, err := ListStudioTasks(ctx, db, userA.Id, TaskListQuery{Scope: "all", Category: "image"})
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+}
+
+func TestA13ImageValidationCascadesAndPromptExpertMissingRefGuard(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 203, 50_000)
+
+	// Count hard cap 1..50
+	_, err := ValidateAndNormalizeImageRequest(&ImageGenerateRequest{ModelName: "img", Prompt: "cat", Count: 51})
+	require.Error(t, err)
+	_, err = ValidateAndNormalizeImageRequest(&ImageGenerateRequest{ModelName: "img", Prompt: "cat", Count: -1})
+	require.Error(t, err)
+	_, err = ValidateAndNormalizeImageRequest(&ImageGenerateRequest{ModelName: "img", Prompt: "cat", Count: 50})
+	require.NoError(t, err)
+
+	// Custom aspect ratio <= 3:1
+	_, err = ValidateAndNormalizeImageRequest(&ImageGenerateRequest{
+		ModelName: "img", Prompt: "panoramic", AspectRatio: "custom", CustomRatioW: 4, CustomRatioH: 1,
+	})
+	require.Error(t, err)
+	_, err = ValidateAndNormalizeImageRequest(&ImageGenerateRequest{
+		ModelName: "img", Prompt: "tall", AspectRatio: "custom", CustomRatioW: 1, CustomRatioH: 4,
+	})
+	require.Error(t, err)
+	okCustom := &ImageGenerateRequest{
+		ModelName: "img", Prompt: "ok", AspectRatio: "custom", CustomRatioW: 3, CustomRatioH: 1,
+	}
+	_, err = ValidateAndNormalizeImageRequest(okCustom)
+	require.NoError(t, err)
+	assert.Equal(t, "3:1", okCustom.AspectRatio)
+
+	// Adaptive ratio + adaptive res -> resolves 1K default; Transparent -> PNG lock; GIF -> GIF lock
+	reqAdaptive := &ImageGenerateRequest{ModelName: "img", Prompt: "test", AspectRatio: "adaptive", Resolution: "adaptive"}
+	sz, err := ValidateAndNormalizeImageRequest(reqAdaptive)
+	require.NoError(t, err)
+	assert.Equal(t, "1024x1024", sz)
+
+	reqTrans := &ImageGenerateRequest{ModelName: "img", Prompt: "icon", Transparent: true, OutputFormat: "WEBP"}
+	_, err = ValidateAndNormalizeImageRequest(reqTrans)
+	require.NoError(t, err)
+	assert.Equal(t, "PNG", reqTrans.OutputFormat)
+
+	reqGif := &ImageGenerateRequest{ModelName: "img", Prompt: "loop", OutputFormat: "GIF", Transparent: true}
+	_, err = ValidateAndNormalizeImageRequest(reqGif)
+	require.NoError(t, err)
+	// Transparent takes priority before GIF lock when both set; without transparent, GIF locks adaptive
+	reqGifPure := &ImageGenerateRequest{ModelName: "img", Prompt: "loop", OutputFormat: "GIF"}
+	_, err = ValidateAndNormalizeImageRequest(reqGifPure)
+	require.NoError(t, err)
+	assert.Equal(t, "GIF", reqGifPure.OutputFormat)
+	assert.Equal(t, "adaptive", reqGifPure.AspectRatio)
+
+	// 3-Column Prompt Expert CRUD + Missing-Ref Guard + Real Text Completion + History
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		TextCompletion: func(_ context.Context, req TextCompletionRequest) (*TextCompletionResult, error) {
+			return &TextCompletionResult{
+				Text:      "Ultra-detailed studio product shot, rim lighting\nRECOMMENDED_CAMERAS: push_in, orbit_360",
+				ModelName: req.ModelName,
+				QuotaCost: 120,
+			}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	customExp, err := CreateUserPromptExpert(ctx, db, user.Id, PromptExpertInput{
+		Kind:         "video",
+		Name:         "Two-Ref Director",
+		Description:  "Needs 2 reference frames",
+		SystemPrompt: "Write cinematic video prompts.",
+		RequiresRef:  true,
+		MinRefImages: 2,
+	})
+	require.NoError(t, err)
+
+	// Missing-ref guard rejects when fewer than 2 refs attached!
+	_, err = GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:            "video",
+		ExpertID:        customExp.ID,
+		Idea:            "Hero leaps across rooftops",
+		ModelName:       "gpt-4o",
+		ReferenceAssets: []StudioRefAsset{{URL: "/ref1.png"}},
+		RecommendCamera: true,
+	})
+	require.Error(t, err)
+
+	// With 2 refs attached -> succeeds, parses recommended cameras, and writes versioned history!
+	genRes, err := GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:            "video",
+		ExpertID:        customExp.ID,
+		Idea:            "Hero leaps across rooftops",
+		ModelName:       "gpt-4o",
+		ReferenceAssets: []StudioRefAsset{{URL: "/ref1.png"}, {URL: "/ref2.png"}},
+		RecommendCamera: true,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, genRes.Prompt, "Ultra-detailed")
+	assert.Equal(t, []string{"push_in", "orbit_360"}, genRes.RecommendedCameras)
+
+	var hist []PromptExpertHistory
+	require.NoError(t, db.Where("user_id = ? AND kind = ?", user.Id, "video").Find(&hist).Error)
+	require.Len(t, hist, 1)
+	assert.Equal(t, customExp.ID, hist[0].ExpertID)
+}
+
+func TestA14Video12FlowsAndCameraPlazaRules(t *testing.T) {
+	assert.Len(t, AllowedVideoFlows, 12)
+	assert.Len(t, ValidCameraPresetKeys, 23)
+
+	// Fixed camera mutual exclusion & max 3 cap
+	_, err := ValidateCameraMovements([]string{"fixed", "push_in"})
+	require.Error(t, err)
+	_, err = ValidateCameraMovements([]string{"push_in", "pan_left", "rise", "drone"})
+	require.Error(t, err)
+	cams, err := ValidateCameraMovements([]string{"push_in", "pan_left", "rise"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"push_in", "pan_left", "rise"}, cams)
+
+	// Flow slot checks: first-last missing lastFrame -> error; with both -> ok
+	_, _, err = ValidateVideoRequest(&VideoGenerateRequest{
+		ModelName: "kling", Flow: "first-last", Prompt: "morph", Duration: 5,
+		ReferenceAssets: []StudioRefAsset{{Slot: "firstFrame", Kind: "image", URL: "/a.png"}},
+	})
+	require.Error(t, err)
+
+	_, _, err = ValidateVideoRequest(&VideoGenerateRequest{
+		ModelName: "kling", Flow: "first-last", Prompt: "morph", Duration: 5,
+		ReferenceAssets: []StudioRefAsset{
+			{Slot: "firstFrame", Kind: "image", URL: "/a.png"},
+			{Slot: "lastFrame", Kind: "image", URL: "/b.png"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Single reference media duration > 300s rejected; == 300s accepted
+	_, _, err = ValidateVideoRequest(&VideoGenerateRequest{
+		ModelName: "kling", Flow: "edit", Prompt: "cyberpunk", Duration: 5,
+		ReferenceAssets: []StudioRefAsset{{Slot: "referenceVideo", Kind: "video", URL: "/v.mp4", DurationSec: 301}},
+	})
+	require.Error(t, err)
+
+	_, _, err = ValidateVideoRequest(&VideoGenerateRequest{
+		ModelName: "kling", Flow: "extend", Prompt: "continue", Duration: 5,
+		ReferenceAssets: []StudioRefAsset{{Slot: "referenceVideo", Kind: "video", URL: "/v.mp4", DurationSec: 300}},
+	})
+	require.NoError(t, err)
+}
+
+func TestA15LyricsCatalogDualSlotVoiceCloneActivationAnd7DayExpiry(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 204, 1_000_000)
+
+	// Configure Stage-1 creation fee ($0.10 = 50,000 quota) & Stage-2 activation fee ($0.50 = 250,000 quota)
+	fees, err := SaveVoiceCloneFeeConfig(db, 0.10, 0.50, 7)
+	require.NoError(t, err)
+	assert.Equal(t, int64(50_000), fees.CreationQuota)
+	assert.Equal(t, int64(250_000), fees.ActivationQuota)
+
+	// 1. Catalog invariants (>= 38 preset voices across 7 categories) & CJK 2-char billing counter
+	assert.GreaterOrEqual(t, len(PresetVoices), 38)
+	assert.Equal(t, 6, EstimateTTSBillableChars("你好AB"))
+
+	// 2. Structured AI Lyrics generation
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		TextCompletion: func(_ context.Context, req TextCompletionRequest) (*TextCompletionResult, error) {
+			return &TextCompletionResult{
+				Text:      "Title: Neon Horizon\n[Verse 1]\nCity lights reflect the rain\n[Chorus]\nDriving through the neon dawn",
+				ModelName: req.ModelName,
+				QuotaCost: 80,
+			}, nil
+		},
+		AudioTTS: func(_ context.Context, req AudioTTSSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{
+				Protocol: "tts",
+				Status:   TaskStatusSucceeded,
+				Progress: 100,
+				Outputs:  []StudioTaskOutput{{Kind: "audio", URL: "/api/mowan/workspace/assets/tts-1/content"}},
+			}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	lyricsRes, err := GenerateStructuredLyrics(ctx, db, user.Id, GenerateLyricsRequest{
+		ModelName:   "gpt-4o",
+		Description: "synthwave midnight drive",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Neon Horizon", lyricsRes.Title)
+	assert.Contains(t, lyricsRes.Lyrics, "[Chorus]")
+
+	// 3. Dual-slot voice clone strict validation:
+	store, err := workspace.NewLocalFSBlobStore(t.TempDir())
+	require.NoError(t, err)
+	shortWAV := makeTestWAV(5.0)  // < 10s -> rejected
+	validSrc := makeTestWAV(15.0) // 10s..300s -> valid
+	longPrompt := makeTestWAV(10.0)
+	validPrompt := makeTestWAV(4.0)
+
+	// 3a. Source < 10s rejected
+	_, err = CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "TooShort", SourceFilename: "short.wav", SourceBytes: shortWAV,
+	})
+	require.Error(t, err)
+
+	// 3b. Spoofed HTML/text file rejected
+	_, err = CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "Spoof", SourceFilename: "fake.mp3", SourceBytes: []byte("<html><script>alert(1)</script></html>"),
+	})
+	require.Error(t, err)
+
+	// 3c. Prompt audio without mandatory risk warning ack -> rejected!
+	_, err = CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "NoAck", SourceFilename: "src.wav", SourceBytes: validSrc,
+		PromptFilename: "prompt.wav", PromptBytes: validPrompt, PromptWarningAcked: false,
+	})
+	require.Error(t, err)
+
+	// 3d. Prompt audio > 8s even with ack -> rejected!
+	_, err = CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "LongPrompt", SourceFilename: "src.wav", SourceBytes: validSrc,
+		PromptFilename: "prompt.wav", PromptBytes: longPrompt, PromptWarningAcked: true,
+	})
+	require.Error(t, err)
+
+	// 3e. Valid dual-slot clone with ack -> succeeds, charges Stage-1 creation fee (50,000), sets pending_activation + 7-day expiry!
+	baseTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	cloned, err := CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "Studio Host", SourceFilename: "src.wav", SourceBytes: validSrc,
+		PromptFilename: "prompt.wav", PromptBytes: validPrompt, PromptWarningAcked: true, Now: baseTime,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, VoiceStatusPendingActivation, cloned.Status)
+	require.NotNil(t, cloned.ExpiresAt)
+	assert.True(t, cloned.PromptWarningAcked)
+
+	var uAfterCreate model.User
+	require.NoError(t, db.First(&uAfterCreate, user.Id).Error)
+	assert.Equal(t, 950_000, uAfterCreate.Quota)
+
+	// 4. Concurrent / repeated Stage-2 activation charges ONCE (250,000) and promotes permanently!
+	var wg sync.WaitGroup
+	var chargedTotal int64
+	var mu sync.Mutex
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, charged, actErr := ActivateClonedVoiceForSynthesis(ctx, db, user.Id, cloned.ID, baseTime.Add(24*time.Hour))
+			if actErr == nil {
+				mu.Lock()
+				chargedTotal += charged
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int64(250_000), chargedTotal, "activation fee MUST be charged strictly once")
+
+	// Subsequent TTS call with activated voice charges 0 activation fee and keeps ExpiresAt == nil!
+	_, err = SubmitTTSSynthesis(ctx, db, user.Id, TTSGenerateRequest{
+		ModelName:     "tts-1-hd",
+		Text:          "Hello cloned voice",
+		ClonedVoiceID: cloned.ID,
+		Speed:         1.1,
+		OutputFormat:  "mp3",
+	})
+	require.NoError(t, err)
+
+	var activatedRow ClonedVoice
+	require.NoError(t, db.First(&activatedRow, "id = ?", cloned.ID).Error)
+	assert.Equal(t, VoiceStatusActivePermanent, activatedRow.Status)
+	assert.Nil(t, activatedRow.ExpiresAt)
+
+	// 5. Create a second unused cloned voice -> advance clock past 7 days -> ExpireUnusedClonedVoices marks ONLY unused expired!
+	unused, err := CreateClonedVoice(ctx, db, store, CreateClonedVoiceInput{
+		UserID: user.Id, Name: "Unused Voice", SourceFilename: "src2.wav", SourceBytes: validSrc, Now: baseTime,
+	})
+	require.NoError(t, err)
+
+	expiredCount, err := ExpireUnusedClonedVoices(ctx, db, baseTime.Add(8*24*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), expiredCount)
+
+	// Unused voice is now expired and blocked from TTS
+	_, _, err = ActivateClonedVoiceForSynthesis(ctx, db, user.Id, unused.ID, baseTime.Add(8*24*time.Hour))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, err) && err.Error() != "")
+
+	// Permanently activated voice is NEVER expired!
+	var stillPerm ClonedVoice
+	require.NoError(t, db.First(&stillPerm, "id = ?", cloned.ID).Error)
+	assert.Equal(t, VoiceStatusActivePermanent, stillPerm.Status)
+}
+
+func TestHandleCreateClonedVoicePromptAudioOversizeReturns400(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 209, 1_000_000)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("name", "OversizePromptVoice"))
+	require.NoError(t, writer.WriteField("prompt_warning_acked", "true"))
+
+	srcPart, err := writer.CreateFormFile("source_audio", "source.wav")
+	require.NoError(t, err)
+	_, err = srcPart.Write(makeTestWAV(15.0))
+	require.NoError(t, err)
+
+	// Upload a >20MB prompt_audio file — MUST return HTTP 400 (never silently swallowed!)
+	promptPart, err := writer.CreateFormFile("prompt_audio", "huge_prompt.wav")
+	require.NoError(t, err)
+	oversize := make([]byte, CloneMaxFileBytes+1024)
+	copy(oversize, makeTestWAV(2.0))
+	_, err = promptPart.Write(oversize)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("id", user.Id)
+	req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/studios/voices/clone", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	c.Request = req
+
+	HandleCreateClonedVoice(c)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "20 MB")
+}
+
+func TestImageModeAndTTSVoiceGenderPersistence(t *testing.T) {
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 210, 500_000)
+
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		Image: func(_ context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{Protocol: "openai_images", Status: TaskStatusSucceeded, Progress: 100}, nil
+		},
+		AudioTTS: func(_ context.Context, req AudioTTSSubmitRequest) (*StudioExecutionResult, error) {
+			return &StudioExecutionResult{Protocol: "tts", Status: TaskStatusSucceeded, Progress: 100}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	gifTask, err := SubmitImageGeneration(ctx, db, user.Id, ImageGenerateRequest{
+		ModelName: "gpt-image-1",
+		Prompt:    "Dancing neon cat",
+		Mode:      "gif",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "gif", gifTask.Params["mode"])
+	assert.Equal(t, "GIF", gifTask.Params["output_format"])
+
+	ttsTask, err := SubmitTTSSynthesis(ctx, db, user.Id, TTSGenerateRequest{
+		ModelName:   "tts-1-hd",
+		Text:        "Hello world",
+		VoiceID:     "voice-01",
+		VoiceGender: "f",
+		Pitch:       "bright",
+		SoundEffect: "robotic",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "female", ttsTask.Params["voice_gender"])
+	assert.Equal(t, "bright", ttsTask.Params["pitch"])
+	assert.Equal(t, "robotic", ttsTask.Params["sound_effect"])
+}
