@@ -49,4 +49,41 @@ export type {
   MediaOperationId,
   MediaProcessorPrefill,
 } from './media-tools'
+export {
+  AssetsDialog,
+  ReferenceAssetPickerDialog,
+  TextAssetPickerDialog,
+} from './assets'
+export type {
+  AssetKind,
+  AssetSemanticTag,
+  AssetsDialogProps,
+  MessageAttachmentRef,
+  ReferenceAssetPickerDialogProps,
+  TextAssetPickerDialogProps,
+  WorkspaceAssetItem,
+} from './assets'
+export {
+  CloudChatStage,
+  CompareDialog,
+  HistoryDrawer,
+  TurnNavigator,
+  openMediaTools,
+  registerChatComposerSlot,
+  registerChatMessageAction,
+  registerChatMessageArtifactRenderer,
+  registerMediaToolsHandler,
+} from './chat'
+export type {
+  ChatComposerSlotContext,
+  ChatComposerSlotRegistration,
+  ChatMessageActionContext,
+  ChatMessageActionRegistration,
+  ChatMessageArtifactContext,
+  ChatMessageArtifactRenderer,
+  MediaToolsOpenPayload,
+  OpenMediaToolsHandler,
+  WorkspaceConversationItem,
+  WorkspaceMessageItem,
+} from './chat'
 export * from './types'

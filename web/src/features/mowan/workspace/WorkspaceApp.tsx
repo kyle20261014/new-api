@@ -59,6 +59,7 @@ import type {
   WorkspaceMainView,
   WorkspaceStoredLocale,
 } from './types'
+import './chat/register'
 
 import './workspace.css'
 
@@ -515,12 +516,14 @@ export function WorkspaceApp() {
           {mainView === 'llm' ? (
             <WorkspaceStage
               activeModel={activeModel}
+              models={models}
               prefs={prefs}
               sessionEpoch={sessionEpoch}
               onOpenGuide={() => setGuideOpen(true)}
               onToggleEnterToSend={(enterToSend) =>
                 handleUpdatePrefs({ enter_to_send: enterToSend })
               }
+              onSelectModel={(modelName) => setSelectedModelName(modelName)}
             />
           ) : null}
         </main>

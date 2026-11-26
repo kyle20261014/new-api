@@ -71,6 +71,8 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	ws.GET("/uploads/:id", workspace.ServeUpload)
 	ws.GET("/help", workspace.ListHelpArticles)
 	ws.GET("/support", workspace.GetSupportConfig)
+	controller.RegisterWorkspaceRelayExecutors()
+	workspace.RegisterChatAssetRoutes(ws)
 
 	docproc.RegisterRoutes(api)
 	mediaworker.RegisterRoutes(api)

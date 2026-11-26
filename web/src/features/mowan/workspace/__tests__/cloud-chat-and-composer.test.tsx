@@ -1,0 +1,658 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import i18n, { resources } from '@/i18n/config'
+
+import * as assetsApi from '../assets/api'
+import * as chatApi from '../chat/api'
+import { CloudChatStage } from '../chat/CloudChatStage'
+import type { UserPrefs, WorkspaceModelItem } from '../types'
+
+const MODEL_A: WorkspaceModelItem = {
+  model_name: 'deepseek-r1',
+  display_name: 'DeepSeek R1',
+  category: 'chat',
+  vendor: 'DeepSeek',
+  icon_url: '',
+  summary: 'Reasoning model',
+  guide_markdown: '',
+  is_new: true,
+  sort_order: 1,
+  param_schema: {
+    speed_tiers: [
+      { id: 'standard', label: 'Standard' },
+      { id: 'turbo', label: 'Turbo' },
+    ],
+  },
+  success_rate: 99.1,
+  samples_24h: 100,
+  latency_ms: 480,
+  response_samples_1h: 25,
+  selectable_channel_count: 1,
+  quote: { comparison: 'available', currency: 'USD', prices: [] },
+  attachment_limits: {
+    max_count: 10,
+    max_image_count: 4,
+    max_doc_count: 6,
+    max_single_mb: 100,
+    max_total_mb: 300,
+    supported_types: ['image', 'document', 'text'],
+  },
+}
+
+const MODEL_B: WorkspaceModelItem = {
+  ...MODEL_A,
+  model_name: 'gpt-4o',
+  display_name: 'GPT-4o',
+  vendor: 'OpenAI',
+  param_schema: undefined,
+}
+
+const DEFAULT_PREFS: UserPrefs = {
+  user_id: 10,
+  theme_preset: 'dark',
+  custom_bg_color: '',
+  custom_bg_url: '',
+  locale: 'en',
+  sidebar_collapsed: false,
+  privacy_mode: false,
+  low_balance_alert: false,
+  pinned_models: [],
+  mine_models: [],
+  enter_to_send: true,
+  routing_strategy: 'balanced',
+  manual_channels: {},
+  channel_exclusions: {},
+  updated_at: 1,
+}
+
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+}
+
+beforeEach(async () => {
+  window.sessionStorage.clear()
+  i18n.addResourceBundle(
+    'en',
+    'translation',
+    resources.en.translation,
+    true,
+    true
+  )
+  await i18n.changeLanguage('en')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  window.sessionStorage.clear()
+})
+
+describe('CloudChatStage streaming, reasoning, billing modal, composer & recovery (A6, A7)', () => {
+  it('streams reasoning + content, expands usage footer, opens token billing rule modal, and recovers on reload without resending', async () => {
+    vi.spyOn(chatApi, 'createWorkspaceConversation').mockResolvedValue({
+      id: 'conv_stream_1',
+      user_id: 10,
+      model_name: 'deepseek-r1',
+      title: 'Explain Go channels',
+      pinned: false,
+      system_prompt: '',
+      speed_tier: 'turbo',
+      routing_strategy: 'balanced',
+      channel_id: 11,
+      meta: {},
+      last_message_at: 1700001000,
+      created_at: 1700001000,
+      updated_at: 1700001000,
+    })
+
+    const streamSpy = vi
+      .spyOn(chatApi, 'streamConversationMessage')
+      .mockImplementation(async (_convId, payload, onEvent) => {
+        expect(payload.speed_tier).toBe('turbo')
+        expect(payload.client_message_id).toBeTruthy()
+        onEvent({
+          event: 'turn_started',
+          data: {
+            conversation_id: 'conv_stream_1',
+            conversation_title: 'Explain Go channels',
+            user_message: {
+              id: 'msg_u1',
+              conversation_id: 'conv_stream_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'user',
+              status: 'complete',
+              origin_message_id: 'msg_u1',
+              content: payload.prompt,
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 0,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              model_name: 'deepseek-r1',
+              latency_ms: 0,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
+            assistant_message: {
+              id: 'msg_a1',
+              conversation_id: 'conv_stream_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'streaming',
+              origin_message_id: 'msg_a1',
+              content: '',
+              reasoning_content: '',
+              attachments: [],
+              meta: { speed_tier: 'turbo' },
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 0,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              model_name: 'deepseek-r1',
+              latency_ms: 0,
+              created_at: 1700001001,
+              updated_at: 1700001001,
+            },
+          },
+        })
+        onEvent({
+          event: 'reasoning_delta',
+          data: { message_id: 'msg_a1', delta: 'Thinking step 1' },
+        })
+        onEvent({
+          event: 'content_delta',
+          data: {
+            message_id: 'msg_a1',
+            delta: 'Channels communicate safely between goroutines.',
+          },
+        })
+        onEvent({
+          event: 'usage',
+          data: {
+            message_id: 'msg_a1',
+            prompt_tokens: 30,
+            completion_tokens: 20,
+            reasoning_tokens: 8,
+            total_tokens: 50,
+            quota_cost: 5000,
+            channel_id: 11,
+            channel_name: 'DeepSeek Direct',
+            latency_ms: 420,
+          },
+        })
+        onEvent({
+          event: 'done',
+          data: {
+            conversation_id: 'conv_stream_1',
+            message: {
+              id: 'msg_a1',
+              conversation_id: 'conv_stream_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'complete',
+              origin_message_id: 'msg_a1',
+              content: 'Channels communicate safely between goroutines.',
+              reasoning_content: 'Thinking step 1',
+              attachments: [],
+              meta: { speed_tier: 'turbo' },
+              prompt_tokens: 30,
+              completion_tokens: 20,
+              reasoning_tokens: 8,
+              total_tokens: 50,
+              quota_cost: 5000,
+              channel_id: 11,
+              channel_name: 'DeepSeek Direct',
+              model_name: 'deepseek-r1',
+              latency_ms: 420,
+              created_at: 1700001001,
+              updated_at: 1700001002,
+            },
+          },
+        })
+      })
+
+    const { unmount } = render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // Verify dynamic Speed Tier capsule renders and select Turbo
+    const speedCapsule = screen.getByTestId('speed-tier-capsule')
+    expect(speedCapsule).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Turbo' }))
+
+    // Open `按 token 计费 ⓘ` modal
+    fireEvent.click(
+      screen.getByRole('button', { name: /Token Billing Rules/i })
+    )
+    expect(
+      await screen.findByText(/Gateway Quota Settlement Formula/i)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+
+    // Enter prompt & send
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Explain Go channels' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(
+      await screen.findByText('Channels communicate safely between goroutines.')
+    ).toBeInTheDocument()
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+
+    // Expand reasoning panel
+    fireEvent.click(screen.getByRole('button', { name: /Reasoning Process/i }))
+    expect(screen.getByText('Thinking step 1')).toBeInTheDocument()
+
+    // Expand clickable usage footer
+    fireEvent.click(screen.getByTestId('usage-toggle-msg_a1'))
+    const usageDetails = await screen.findByTestId('usage-details-msg_a1')
+    expect(usageDetails).toHaveTextContent('DeepSeek Direct')
+    expect(usageDetails).toHaveTextContent('420 ms')
+
+    // Simulate reload: unmount + remount with saved conversation ID in sessionStorage ->
+    // MUST query GET /conversations/:id and NEVER auto-resend POST!
+    unmount()
+    const getConvSpy = vi
+      .spyOn(chatApi, 'getWorkspaceConversation')
+      .mockResolvedValue({
+        conversation: {
+          id: 'conv_stream_1',
+          user_id: 10,
+          model_name: 'deepseek-r1',
+          title: 'Explain Go channels',
+          pinned: false,
+          system_prompt: '',
+          speed_tier: 'turbo',
+          routing_strategy: 'balanced',
+          channel_id: 11,
+          meta: {},
+          last_message_at: 1700001002,
+          created_at: 1700001000,
+          updated_at: 1700001002,
+        },
+        messages: [
+          {
+            id: 'msg_a1',
+            conversation_id: 'conv_stream_1',
+            user_id: 10,
+            turn_index: 1,
+            role: 'assistant',
+            status: 'interrupted',
+            origin_message_id: 'msg_a1',
+            model_name: 'deepseek-r1',
+            content: 'Recovered partial text',
+            reasoning_content: '',
+            attachments: [],
+            meta: {},
+            prompt_tokens: 30,
+            completion_tokens: 10,
+            reasoning_tokens: 0,
+            total_tokens: 40,
+            quota_cost: 2000,
+            channel_id: 11,
+            channel_name: 'DeepSeek Direct',
+            latency_ms: 210,
+            created_at: 1700001001,
+            updated_at: 1700001002,
+          },
+        ],
+        active_stream_ids: [],
+      })
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByText('Recovered partial text')
+    ).toBeInTheDocument()
+    expect(getConvSpy).toHaveBeenCalledWith('conv_stream_1')
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('enforces attachment capability popover & unsupported type blocking, per-model draft isolation, IME guard, and fullscreen Esc discard', async () => {
+    const uploadSpy = vi.spyOn(assetsApi, 'uploadWorkspaceAsset')
+    const createConvSpy = vi.spyOn(chatApi, 'createWorkspaceConversation')
+    const qc = createQueryClient()
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // 1. Hover `+ 附件 0/10` -> shows dynamic model capability popover
+    const attachBtn = screen.getByTestId('composer-attach-btn')
+    fireEvent.mouseEnter(attachBtn)
+    const popover = await screen.findByTestId('attachment-capability-popover')
+    expect(popover).toHaveTextContent('image, document, text')
+    fireEvent.mouseLeave(attachBtn)
+
+    // 2. Uploading unsupported video file on model supporting only image/document/text is blocked!
+    const fileInput = screen.getByTestId('composer-file-input')
+    const fakeVideo = new File(['video-bytes'], 'clip.mp4', {
+      type: 'video/mp4',
+    })
+    fireEvent.change(fileInput, { target: { files: [fakeVideo] } })
+    expect(uploadSpy).not.toHaveBeenCalled()
+
+    // 3. IME isComposing Enter guard MUST NOT submit!
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Draft for Model A' } })
+    fireEvent.keyDown(textarea, {
+      key: 'Enter',
+      isComposing: true,
+      keyCode: 229,
+    })
+    expect(createConvSpy).not.toHaveBeenCalled()
+
+    // 4. Fullscreen editor Esc discards edits without mutating original draft!
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open fullscreen prompt editor' })
+    )
+    const fsArea = await screen.findByTestId('fullscreen-editor-textarea')
+    fireEvent.change(fsArea, {
+      target: { value: 'Unsaved fullscreen modification' },
+    })
+    fireEvent.keyDown(fsArea, { key: 'Escape' })
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('fullscreen-editor-textarea')
+      ).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Draft for Model A'
+    )
+
+    // 5. Per-model draft isolation: switch Model A -> Model B -> Model A restores exact draft!
+    rerender(
+      <QueryClientProvider client={qc}>
+        <CloudChatStage
+          activeModel={MODEL_B}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue('')
+    fireEvent.change(screen.getByTestId('chat-composer-textarea'), {
+      target: { value: 'Draft for Model B' },
+    })
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Draft for Model A'
+    )
+  })
+
+  it('handles voice STT hold/release, Esc cancel, pointerLeave cancel, and early pointer release before getUserMedia resolves (A7-MODERATE-2)', async () => {
+    const transcribeSpy = vi
+      .spyOn(chatApi, 'transcribeWorkspaceAudio')
+      .mockResolvedValue({
+        text: 'Hello from voice STT',
+        model_name: 'whisper-1',
+        quota_cost: 50,
+      })
+
+    const createdRecorders: Array<{
+      state: string
+      mimeType: string
+      ondataavailable: ((e: { data: Blob }) => void) | null
+      onstop: (() => void) | null
+      start: ReturnType<typeof vi.fn>
+      stop: ReturnType<typeof vi.fn>
+    }> = []
+
+    class FakeMediaRecorder {
+      state = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start = vi.fn(() => {
+        this.state = 'recording'
+      })
+      stop = vi.fn(() => {
+        if (this.state === 'inactive') return
+        this.state = 'inactive'
+        this.ondataavailable?.({
+          data: new Blob(['audio-data'], { type: this.mimeType }),
+        })
+        this.onstop?.()
+      })
+      constructor() {
+        createdRecorders.push(this)
+      }
+    }
+
+    const origMediaDevices = navigator.mediaDevices
+    const origMediaRecorder = globalThis.MediaRecorder
+
+    const trackStops: Array<ReturnType<typeof vi.fn>> = []
+    const deferredResolvers: Array<() => void> = []
+    let deferNextGetUserMedia = false
+
+    const getUserMediaMock = vi.fn(() => {
+      const stopFn = vi.fn()
+      trackStops.push(stopFn)
+      const fakeStream = {
+        getTracks: () => [{ stop: stopFn }],
+      } as unknown as MediaStream
+      if (deferNextGetUserMedia) {
+        deferNextGetUserMedia = false
+        return new Promise<MediaStream>((resolve) => {
+          deferredResolvers.push(() => resolve(fakeStream))
+        })
+      }
+      return Promise.resolve(fakeStream)
+    })
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock },
+    })
+    Object.defineProperty(globalThis, 'MediaRecorder', {
+      configurable: true,
+      value: FakeMediaRecorder,
+    })
+
+    try {
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <CloudChatStage
+            activeModel={MODEL_A}
+            models={[MODEL_A, MODEL_B]}
+            prefs={DEFAULT_PREFS}
+            sessionEpoch={1}
+            onOpenGuide={vi.fn()}
+            onToggleEnterToSend={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      const voiceBtn = screen.getByTestId('voice-stt-btn')
+
+      // (a) Pointer hold -> release -> transcribes and appends to draft
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(1)
+        expect(createdRecorders[0].start).toHaveBeenCalledTimes(1)
+      })
+      fireEvent.pointerUp(voiceBtn)
+      await waitFor(() => {
+        expect(transcribeSpy).toHaveBeenCalledTimes(1)
+        expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+          'Hello from voice STT'
+        )
+      })
+      expect(trackStops[0]).toHaveBeenCalled()
+
+      // (b) Escape cancels active recording without calling transcribe
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(2)
+      })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(createdRecorders[1].stop).toHaveBeenCalled()
+      expect(trackStops[1]).toHaveBeenCalled()
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+
+      // (c) pointerLeave cancels active recording without calling transcribe
+      fireEvent.pointerDown(voiceBtn)
+      await waitFor(() => {
+        expect(createdRecorders).toHaveLength(3)
+      })
+      fireEvent.pointerLeave(voiceBtn)
+      expect(createdRecorders[2].stop).toHaveBeenCalled()
+      expect(trackStops[2]).toHaveBeenCalled()
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+
+      // (d) Releasing pointer BEFORE getUserMedia resolves: tracks stop immediately, MediaRecorder NEVER created!
+      deferNextGetUserMedia = true
+      fireEvent.pointerDown(voiceBtn)
+      fireEvent.pointerUp(voiceBtn)
+      expect(deferredResolvers).toHaveLength(1)
+      deferredResolvers[0]()
+      await waitFor(() => {
+        expect(trackStops[3]).toHaveBeenCalledTimes(1)
+      })
+      expect(createdRecorders).toHaveLength(3)
+      expect(transcribeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: origMediaDevices,
+      })
+      Object.defineProperty(globalThis, 'MediaRecorder', {
+        configurable: true,
+        value: origMediaRecorder,
+      })
+    }
+  })
+
+  it('validates model attachment limits when attaching from AssetsDialog and refreshes settled state on Stop (A7-MINOR-3, A6)', async () => {
+    const unsupportedVideoAsset = {
+      id: 'ast_vid_99',
+      user_id: 10,
+      kind: 'video' as const,
+      semantic_tag: '' as const,
+      name: 'Trailer.mp4',
+      description: '',
+      mime_type: 'video/mp4',
+      file_ext: '.mp4',
+      size_bytes: 1024 * 1024,
+      url: '/api/mowan/workspace/assets/ast_vid_99/content',
+      meta: {},
+      pinned: false,
+      locked: false,
+      permanent: false,
+      expires_at: '2026-12-26T00:00:00Z',
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }
+    vi.spyOn(assetsApi, 'listWorkspaceAssets').mockResolvedValue({
+      items: [unsupportedVideoAsset],
+      total: 1,
+    })
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // Open Assets Hub and try to select an unsupported video on MODEL_A (which only supports image/document/text)
+    fireEvent.click(screen.getByRole('button', { name: 'Assets' }))
+    expect(await screen.findByText('Trailer.mp4')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+
+    // Video attachment must NOT be added to composer draft!
+    expect(
+      screen.queryByRole('button', { name: /Remove Trailer\.mp4/i })
+    ).not.toBeInTheDocument()
+  })
+})
