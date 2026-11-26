@@ -263,7 +263,7 @@ function AudioStudioStageInner(
       text: ttsText.trim(),
       voice_id: selectedClonedVoiceId ? undefined : selectedVoiceId,
       cloned_voice_id: selectedClonedVoiceId || undefined,
-      voice_gender: pv?.gender,
+      voice_gender: selectedClonedVoiceId ? undefined : pv?.gender,
       speed,
       pitch,
       emotion,

@@ -576,6 +576,9 @@ func executeStudioMidjourney(ctx context.Context, user *model.User, req studios.
 	if req.MJStyle == "raw" && !strings.Contains(prompt, "--style") {
 		prompt += " --style raw"
 	}
+	if q := strings.TrimSpace(req.MJQuality); q != "" && !strings.Contains(prompt, "--q ") && !strings.Contains(prompt, "--quality") {
+		prompt += " --q " + q
+	}
 	if req.MJStylize > 0 && !strings.Contains(prompt, "--s") {
 		prompt += fmt.Sprintf(" --s %d", req.MJStylize)
 	}
@@ -1189,6 +1192,65 @@ func executeStudioTextCompletion(ctx context.Context, req studios.TextCompletion
 	}, nil
 }
 
+// resolveGatewayFundingState inspects mowan_routing_submissions + mowan_routing_funding_sessions
+// so Studio task sync never mistakes a still-reserved funding session for an already-completed refund/settlement.
+func resolveGatewayFundingState(ctx context.Context, localTaskID int64, taskKind string, taskQuota int, isFailure bool) (finalized bool, gatewayRefunded bool, settledQuota int64, refundedQuota int64) {
+	if model.DB == nil || localTaskID <= 0 {
+		if isFailure {
+			return taskQuota == 0, taskQuota == 0, 0, 0
+		}
+		return false, false, int64(taskQuota), 0
+	}
+	db := model.DB.WithContext(ctx)
+	fundID := fmt.Sprintf("task:%d", localTaskID)
+	if taskKind == "midjourney" {
+		fundID = fmt.Sprintf("midjourney:%d", localTaskID)
+	}
+	hasSubmission := false
+	if db.Migrator().HasTable(&model.RoutingSubmission{}) {
+		var sub model.RoutingSubmission
+		q := db.Where("local_task_id = ?", localTaskID)
+		if taskKind == "midjourney" {
+			q = q.Where("local_task_kind = ?", "midjourney")
+		} else {
+			q = q.Where("local_task_kind = ? OR local_task_kind = ? OR local_task_kind IS NULL", "task", "")
+		}
+		if res := q.Find(&sub); res.Error == nil && res.RowsAffected > 0 {
+			hasSubmission = true
+			fundID = sub.FundingID
+		}
+	}
+	if db.Migrator().HasTable(&model.RoutingFundingSession{}) {
+		var fund model.RoutingFundingSession
+		if res := db.Where("funding_id = ?", fundID).Find(&fund); res.Error == nil && res.RowsAffected > 0 {
+			switch fund.Status {
+			case "refunded":
+				var op model.RoutingFundingOperation
+				if db.Migrator().HasTable(&model.RoutingFundingOperation{}) {
+					if opRes := db.Where("operation_id = ?", fundID+":terminal:refund").Find(&op); opRes.Error == nil && opRes.RowsAffected > 0 && op.Delta < 0 {
+						refundedQuota = int64(-op.Delta)
+					}
+				}
+				return true, true, 0, refundedQuota
+			case "settled":
+				return true, false, int64(fund.Quota), 0
+			default:
+				// Status == "reserved": gateway finalizer has NOT committed yet!
+				return false, false, int64(fund.Quota), 0
+			}
+		}
+	}
+	if hasSubmission {
+		// Journaled submission exists without finalized session -> not finalized.
+		return false, false, int64(taskQuota), 0
+	}
+	// Legacy non-journaled task without funding session row.
+	if isFailure {
+		return taskQuota == 0, taskQuota == 0, 0, 0
+	}
+	return false, false, int64(taskQuota), 0
+}
+
 func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTaskID string) (*studios.GatewayTaskSyncResult, error) {
 	if strings.TrimSpace(gatewayTaskID) == "" {
 		return &studios.GatewayTaskSyncResult{Found: false}, nil
@@ -1208,6 +1270,9 @@ func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTas
 		case "SUCCESS":
 			res.Status = studios.TaskStatusSucceeded
 			res.Progress = 100
+			finalized, _, settled, _ := resolveGatewayFundingState(ctx, int64(mj.Id), "midjourney", mj.Quota, false)
+			res.FundingFinalized = finalized
+			res.SettledQuota = settled
 			if strings.TrimSpace(mj.ImageUrl) != "" {
 				res.Outputs = append(res.Outputs, studios.StudioTaskOutput{
 					Kind: "image",
@@ -1223,9 +1288,11 @@ func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTas
 		case "FAILURE":
 			res.Status = studios.TaskStatusFailed
 			res.Progress = 100
-			if mj.Quota == 0 {
-				res.GatewayRefunded = true
-			}
+			finalized, refunded, settled, refundedQ := resolveGatewayFundingState(ctx, int64(mj.Id), "midjourney", mj.Quota, true)
+			res.FundingFinalized = finalized
+			res.GatewayRefunded = refunded
+			res.SettledQuota = settled
+			res.RefundedQuota = refundedQ
 		case "IN_PROGRESS":
 			res.Status = studios.TaskStatusRunning
 		default:
@@ -1248,6 +1315,9 @@ func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTas
 	case model.TaskStatusSuccess:
 		res.Status = studios.TaskStatusSucceeded
 		res.Progress = 100
+		finalized, _, settled, _ := resolveGatewayFundingState(ctx, task.ID, "task", task.Quota, false)
+		res.FundingFinalized = finalized
+		res.SettledQuota = settled
 		if taskFailReasonIsLegacyResultURL(task.FailReason) {
 			res.UpstreamError = ""
 		}
@@ -1310,9 +1380,11 @@ func executeStudioTaskSync(ctx context.Context, userID int, protocol, gatewayTas
 	case model.TaskStatusFailure:
 		res.Status = studios.TaskStatusFailed
 		res.Progress = 100
-		if task.Quota == 0 {
-			res.GatewayRefunded = true
-		}
+		finalized, refunded, settled, refundedQ := resolveGatewayFundingState(ctx, task.ID, "task", task.Quota, true)
+		res.FundingFinalized = finalized
+		res.GatewayRefunded = refunded
+		res.SettledQuota = settled
+		res.RefundedQuota = refundedQ
 	case model.TaskStatusInProgress:
 		res.Status = studios.TaskStatusRunning
 	default:

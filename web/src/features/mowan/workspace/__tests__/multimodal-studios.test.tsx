@@ -43,9 +43,11 @@ import {
   ImageStudioStage,
   LyricsGeneratorDialog,
   PromptExpertStudioDialog,
+  resolveSmartDurationMaxSec,
   TaskPanel,
   toggleCameraSelection,
   validateCustomAspectRatio,
+  VIDEO_FLOW_MAP,
   VIDEO_FLOW_SPECS,
   VideoStudioStage,
   VoicePickerDialog,
@@ -438,7 +440,7 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
         model_name: 'gpt-4o',
         idea: 'cat',
         ref_count: 0,
-        target_duration: 0,
+        target_duration_sec: 0,
         recommend_camera: false,
         generated_prompt: 'Masterpiece editorial shot with rim light',
         recommended_cameras: [],
@@ -1092,5 +1094,20 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
         expect.anything()
       )
     })
+
+    // 6. BILL-3 & polish invariants: per-model Smart Duration cap and MV required referenceImage
+    expect(resolveSmartDurationMaxSec('doubao-seedance-1-5-pro-251215')).toBe(
+      12
+    )
+    expect(resolveSmartDurationMaxSec('doubao-seedance-2-0-260128')).toBe(15)
+    expect(resolveSmartDurationMaxSec('doubao-seedance-2-5-260628')).toBe(30)
+    expect(
+      VIDEO_FLOW_MAP.get('mv')?.slots.find((s) => s.slot === 'referenceImage')
+        ?.required
+    ).toBe(true)
+    expect(
+      VIDEO_FLOW_MAP.get('omni')?.slots.find((s) => s.slot === 'referenceImage')
+        ?.required
+    ).toBe(false)
   })
 })

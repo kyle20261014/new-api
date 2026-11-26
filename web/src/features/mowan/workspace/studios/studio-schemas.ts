@@ -418,7 +418,7 @@ export const VIDEO_FLOW_SPECS: ReadonlyArray<VideoFlowSpec> = [
         slot: 'referenceImage',
         labelKey: 'workspace.videoStudio.slots.referenceImage',
         acceptKinds: ['image'],
-        required: false,
+        required: true,
         maxItems: 4,
       },
     ],
@@ -479,6 +479,44 @@ export const VIDEO_FLOW_SPECS: ReadonlyArray<VideoFlowSpec> = [
 export const VIDEO_FLOW_MAP = new Map<VideoFlow, VideoFlowSpec>(
   VIDEO_FLOW_SPECS.map((f) => [f.id, f])
 )
+
+export function resolveSmartDurationMaxSec(modelName: string): number {
+  const lower = (modelName || '').trim().toLowerCase()
+  switch (lower) {
+    case 'doubao-seedance-1-0-pro-250528':
+    case 'doubao-seedance-1-0-lite-t2v':
+    case 'doubao-seedance-1-0-lite-i2v':
+    case 'doubao-seedance-1-5-pro-251215':
+      return 12
+    case 'doubao-seedance-2-0-260128':
+    case 'doubao-seedance-2-0-fast-260128':
+    case 'doubao-seedance-2-0-mini-260615':
+      return 15
+    case 'doubao-seedance-2-5-260628':
+      return 30
+    default:
+      break
+  }
+  if (
+    lower.includes('seedance-1-0') ||
+    lower.includes('seedance-1.0') ||
+    lower.includes('seedance-1-5') ||
+    lower.includes('seedance-1.5')
+  ) {
+    return 12
+  }
+  if (
+    lower.includes('seedance-2-0') ||
+    lower.includes('seedance-2.0') ||
+    lower.includes('sora')
+  ) {
+    return 15
+  }
+  if (lower.includes('seedance-2-5') || lower.includes('seedance-2.5')) {
+    return 30
+  }
+  return VIDEO_SMART_DURATION_CAP_SEC
+}
 
 export function supportsSmartDuration(model: WorkspaceModelItem): boolean {
   const schema =

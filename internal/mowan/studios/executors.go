@@ -139,6 +139,7 @@ type GatewayTaskSyncResult struct {
 	Progress          int
 	Outputs           []StudioTaskOutput
 	UpstreamError     string
+	FundingFinalized  bool
 	GatewayRefunded   bool
 	RefundedQuota     int64
 	SettledQuota      int64

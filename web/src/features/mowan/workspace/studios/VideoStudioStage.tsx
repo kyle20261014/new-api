@@ -57,11 +57,11 @@ import { CameraDialog } from './CameraDialog'
 import { FullscreenPromptDialog } from './FullscreenPromptDialog'
 import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
 import {
+  resolveSmartDurationMaxSec,
   supportsSmartDuration,
   VIDEO_FLOW_MAP,
   VIDEO_FLOW_SPECS,
   VIDEO_MAX_SLOT_DURATION_SEC,
-  VIDEO_SMART_DURATION_CAP_SEC,
   type VideoSlotSpec,
 } from './studio-schemas'
 import { TaskPanel } from './TaskPanel'
@@ -180,7 +180,7 @@ function VideoStudioStageInner(
       prompt: prompt.trim(),
       duration,
       smart_duration_max_sec: isSmartDuration
-        ? VIDEO_SMART_DURATION_CAP_SEC
+        ? resolveSmartDurationMaxSec(model.model_name)
         : undefined,
       aspect_ratio: aspectRatio,
       resolution,
@@ -204,7 +204,7 @@ function VideoStudioStageInner(
     const smartCap =
       task.smart_duration_max_sec ||
       Number(p.smart_duration_max_sec) ||
-      VIDEO_SMART_DURATION_CAP_SEC
+      resolveSmartDurationMaxSec(task.model_name || model.model_name)
     return {
       model_name: task.model_name || model.model_name,
       flow: restoredFlow,
@@ -622,7 +622,10 @@ function VideoStudioStageInner(
             className='rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-300'
           >
             {t('workspace.videoStudio.smartDurationNotice', {
-              max: formatNumber(VIDEO_SMART_DURATION_CAP_SEC, locale),
+              max: formatNumber(
+                resolveSmartDurationMaxSec(model.model_name),
+                locale
+              ),
             })}
           </div>
         ) : null}
@@ -638,7 +641,10 @@ function VideoStudioStageInner(
               <p>{t('workspace.videoStudio.billingModalBody')}</p>
               <p>
                 {t('workspace.videoStudio.smartDurationNotice', {
-                  max: formatNumber(VIDEO_SMART_DURATION_CAP_SEC, locale),
+                  max: formatNumber(
+                    resolveSmartDurationMaxSec(model.model_name),
+                    locale
+                  ),
                 })}
               </p>
             </div>

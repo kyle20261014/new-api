@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 export type StudioCategory = 'image' | 'video' | 'audio'
 
 export type StudioTaskStatus =
@@ -250,7 +249,7 @@ export interface PromptExpertHistoryItem {
   model_name: string
   idea: string
   ref_count: number
-  target_duration: number
+  target_duration_sec: number
   recommend_camera: boolean
   generated_prompt: string
   recommended_cameras: string[]
@@ -299,8 +298,8 @@ export interface ClonedVoiceItem {
   prompt_duration_sec?: number
   prompt_warning_acked: boolean
   status: 'pending_activation' | 'active_permanent' | 'expired'
-  creation_fee_quota: number
-  activation_fee_quota: number
+  creation_quota: number
+  activation_quota: number
   activated_at?: number | string | null
   expires_at?: number | string | null
   remote_voice_id?: string

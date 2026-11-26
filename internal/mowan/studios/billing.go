@@ -156,6 +156,42 @@ func SaveVoiceCloneFeeConfig(db *gorm.DB, creationUSD, activationUSD float64, ex
 	return cfg, nil
 }
 
+// ResolveSmartDurationMaxSec returns the authoritative server-side maximum output duration
+// (in seconds) that a video model reserves under Smart Duration (-1), aligned with
+// plugins/tasks/doubao/plugin.js VIDEO_MODELS and other video model profiles.
+func ResolveSmartDurationMaxSec(modelName string) int {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	switch lower {
+	case "doubao-seedance-1-0-pro-250528",
+		"doubao-seedance-1-0-lite-t2v",
+		"doubao-seedance-1-0-lite-i2v",
+		"doubao-seedance-1-5-pro-251215":
+		return 12
+	case "doubao-seedance-2-0-260128",
+		"doubao-seedance-2-0-fast-260128",
+		"doubao-seedance-2-0-mini-260615":
+		return 15
+	case "doubao-seedance-2-5-260628":
+		return 30
+	}
+	switch {
+	case strings.Contains(lower, "seedance-1-0"),
+		strings.Contains(lower, "seedance-1.0"),
+		strings.Contains(lower, "seedance-1-5"),
+		strings.Contains(lower, "seedance-1.5"):
+		return 12
+	case strings.Contains(lower, "seedance-2-0"),
+		strings.Contains(lower, "seedance-2.0"),
+		strings.Contains(lower, "sora"):
+		return 15
+	case strings.Contains(lower, "seedance-2-5"),
+		strings.Contains(lower, "seedance-2.5"):
+		return 30
+	default:
+		return DefaultSmartDurationCap
+	}
+}
+
 // ValidateSmartDurationInput enforces hard bounds for video duration inputs, including Smart Duration (-1).
 func ValidateSmartDurationInput(duration int, smartCap int) (isSmart bool, effectiveCap int, err error) {
 	if duration == -1 {
@@ -352,9 +388,10 @@ func ChargeUserWalletQuota(ctx context.Context, db *gorm.DB, userID int, quota i
 	return nil
 }
 
-// SettleSmartDurationTask atomically settles a completed smart-duration video task ("多退少补")
-// inside ONE database transaction (updating mowan_studio_tasks, linked model.Task if present,
-// and user wallet quota together), then syncing cache, billing log, and site message after commit.
+// SettleSmartDurationTask atomically settles a completed pure studio-managed smart-duration video task ("多退少补")
+// inside ONE database transaction (updating mowan_studio_tasks and user wallet quota together),
+// then syncing cache, billing log, and site message after commit.
+// Gateway-owned tasks (GatewayTaskID != "") MUST settle strictly through gateway's FinalizeTaskFunding ledger.
 func SettleSmartDurationTask(
 	ctx context.Context,
 	db *gorm.DB,
@@ -365,6 +402,9 @@ func SettleSmartDurationTask(
 ) (*SmartDurationSettlementResult, error) {
 	if db == nil || task == nil {
 		return nil, errors.New("invalid smart duration settlement arguments")
+	}
+	if strings.TrimSpace(task.GatewayTaskID) != "" {
+		return nil, errors.New("gateway-owned studio task must settle via gateway funding ledger")
 	}
 	// Idempotent guard: already settled or refunded.
 	if task.ActualDurationSec > 0 && (task.SettledQuota > 0 || task.RefundedQuota > 0) {
@@ -406,15 +446,6 @@ func SettleSmartDurationTask(
 			}
 		} else if settlement.ShortfallQuota > 0 {
 			if err := mutateUserQuotaTx(ctx, tx, task.UserID, -int(settlement.ShortfallQuota)); err != nil {
-				return err
-			}
-		}
-
-		// Keep linked gateway model.Task quota synchronized inside the same transaction.
-		if strings.TrimSpace(task.GatewayTaskID) != "" && task.Protocol != "midjourney" && tx.Migrator().HasTable(&model.Task{}) {
-			if err := tx.Model(&model.Task{}).
-				Where("task_id = ? AND user_id = ?", task.GatewayTaskID, task.UserID).
-				Update("quota", int(settlement.SettledQuota)).Error; err != nil {
 				return err
 			}
 		}
@@ -465,11 +496,15 @@ func SettleSmartDurationTask(
 	return settlement, nil
 }
 
-// RefundStudioTaskQuota performs an idempotent full refund for a failed or cancelled studio task
+// RefundStudioTaskQuota performs an idempotent full refund for a pure studio-managed failed/cancelled task
 // atomically inside ONE database transaction (task state + user wallet quota), then emits logs & site message.
+// Gateway-owned tasks (GatewayTaskID != "") MUST refund strictly through gateway's FinalizeTaskFunding ledger.
 func RefundStudioTaskQuota(ctx context.Context, db *gorm.DB, task *StudioTask, reason string) (bool, error) {
 	if db == nil || task == nil {
 		return false, nil
+	}
+	if strings.TrimSpace(task.GatewayTaskID) != "" {
+		return false, errors.New("gateway-owned studio task must refund via gateway funding ledger")
 	}
 	if task.PreDeductedQuota <= 0 || task.RefundStatus == RefundStatusRefunded {
 		return false, nil

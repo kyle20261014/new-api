@@ -144,6 +144,12 @@ func ValidateVideoRequest(req *VideoGenerateRequest) (isSmart bool, effectiveCap
 	if err != nil {
 		return false, 0, err
 	}
+	if isSmart {
+		// Always bind Smart Duration cap strictly to the server-side model profile
+		// (e.g. Seedance 1.0/1.5 = 12s, Seedance 2.0 / Sora = 15s, Seedance 2.5 = 30s).
+		effectiveCap = ResolveSmartDurationMaxSec(req.ModelName)
+		req.SmartDurationMaxSec = effectiveCap
+	}
 
 	cleanCameras, camErr := ValidateCameraMovements(req.Cameras)
 	if camErr != nil {
