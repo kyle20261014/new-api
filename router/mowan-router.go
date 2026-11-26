@@ -4,7 +4,9 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/internal/mowan/docproc"
 	"github.com/QuantumNous/new-api/internal/mowan/idatariver"
+	"github.com/QuantumNous/new-api/internal/mowan/mediaworker"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -69,6 +71,9 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	ws.GET("/uploads/:id", workspace.ServeUpload)
 	ws.GET("/help", workspace.ListHelpArticles)
 	ws.GET("/support", workspace.GetSupportConfig)
+
+	docproc.RegisterRoutes(api)
+	mediaworker.RegisterRoutes(api)
 
 	wsAdmin := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/models", authz.WorkspaceAdminRead, workspace.AdminListModels)

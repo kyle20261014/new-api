@@ -56,6 +56,12 @@ go.work.sum
 # Raw image-generation drafts; selected and reserve brand concepts are tracked.
 /generate/image/
 
+# Python sidecar virtual environments and caches
+workers/docmedia/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
 # >>> Comet managed project state >>>
 !/.comet/
 /.comet/*
