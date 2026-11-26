@@ -546,6 +546,7 @@ func executeTaskSubmissionWith(
 	submit taskSubmitAttempt,
 ) (*taskSubmissionOutcome, *taskdto.TaskError) {
 	c.Set("mowan_routing_async", true)
+	c.Set("mowan_durable_funding", true)
 	defer service.ReleaseRoutingUnusedProbes(c)
 	policy := service.RequestPolicy(c)
 	diagnostics := newTaskPluginSubmitDiagnostics(c)

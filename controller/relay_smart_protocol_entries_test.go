@@ -372,12 +372,10 @@ func TestWssHelperSmartActualRealtimeEntry(t *testing.T) {
 				sends.Add(1)
 				assert.Equal(t, "/v1/realtime", r.URL.Path)
 				assert.Equal(t, "Bearer fixture-upstream-key", r.Header.Get("Authorization"))
-				var reservation model.RoutingFundingSession
-				if !assert.NoError(t, db.First(&reservation).Error) {
-					return
-				}
-				assert.Equal(t, "reserved", reservation.Status)
-				assert.Zero(t, reservation.Quota, "empty realtime session reserves zero before usage")
+				var sessionCount int64
+				assert.NoError(t, db.Model(&model.RoutingFundingSession{}).Count(&sessionCount).Error)
+				assert.Zero(t, sessionCount, "empty realtime fast-path session skips reserve(0) ledger writes")
+				assertSmartEntryBalances(t, db, 0)
 				if outcome == "handshake_rejected" {
 					http.Error(w, "try another channel", http.StatusServiceUnavailable)
 					return
@@ -477,11 +475,14 @@ func TestRelayTaskPluginEndpointSmartMixedProviderHealthIsolation(t *testing.T) 
 				case "/v1/responses":
 					ordinarySends.Add(1)
 					assert.Equal(t, "default", <-selectedGroups)
-					var funding model.RoutingFundingSession
-					require.NoError(t, db.First(&funding).Error)
-					assert.Equal(t, "reserved", funding.Status)
-					require.Positive(t, funding.Quota)
-					assertSmartEntryBalances(t, db, funding.Quota)
+					var sessionCount int64
+					require.NoError(t, db.Model(&model.RoutingFundingSession{}).Count(&sessionCount).Error)
+					assert.Zero(t, sessionCount, "sync /v1/responses fast path must not write funding sessions")
+					var u model.User
+					require.NoError(t, db.First(&u, 1).Error)
+					held := 1_000_000 - u.Quota
+					require.Positive(t, held)
+					assertSmartEntryBalances(t, db, held)
 					_, _ = io.WriteString(w, `{"id":"resp_owned","object":"response","created_at":1,"status":"completed","model":"kling-v3","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
 				case "/v1/videos/text2video":
 					pluginSends.Add(1)

@@ -105,38 +105,20 @@ func TestRoutingIntegrationDatabaseMatrix(t *testing.T) {
 				err := MigrateRoutingFunding(db)
 				require.Error(t, err, "an incompatible schema must not be ignored")
 				t.Logf("actual %s migration rejected: %v", dialect, err)
-				require.ErrorIs(t, InitializeRoutingFundingMode(db, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
-				require.ErrorIs(t, ValidateRoutingFundingMode(peer, "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
+				require.Error(t, InitializeRoutingFundingMode(db))
+				require.ErrorIs(t, ValidateRoutingFundingMode(peer), ErrRoutingFundingMigrationBlocked)
 			})
 			t.Run("fresh_schema_and_repeat_start", func(t *testing.T) {
 				for attempt := range 2 {
 					migrate()
 					if attempt == 0 {
-						require.ErrorIs(t, InitializeRoutingFundingMode(db, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked, "empty schema is not deployment evidence")
-						require.NoError(t, db.Create(&RoutingFundingMode{ID: 1, Mode: "sync_db_v1"}).Error)
-						require.ErrorIs(t, InitializeRoutingFundingMode(db, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked, "a bare marker is not deployment evidence")
-						require.ErrorIs(t, ValidateRoutingFundingMode(peer, "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked)
+						require.ErrorIs(t, ValidateRoutingFundingMode(peer), ErrRoutingFundingMigrationBlocked, "peer must fail before master initializes mode")
 					}
-					receipt := syntheticRoutingMigrationReceipt(t, db)
-					data, err := common.Marshal(receipt)
-					require.NoError(t, err)
-					require.NoError(t, InitializeRoutingFundingMode(db, string(data), "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, receipt.NodeCount))
-					for _, mutate := range []func(*RoutingFundingMigrationReceipt){
-						func(r *RoutingFundingMigrationReceipt) { r.DeploymentID = "wrong-deployment" },
-						func(r *RoutingFundingMigrationReceipt) { r.DatabaseVersion = "wrong-version" },
-						func(r *RoutingFundingMigrationReceipt) { r.PoolMaxOpenConns++ },
-					} {
-						invalid := receipt
-						mutate(&invalid)
-						replacement, err := common.Marshal(invalid)
-						require.NoError(t, err)
-						require.ErrorIs(t, InitializeRoutingFundingMode(db, string(replacement), "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, receipt.NodeCount), ErrRoutingFundingMigrationBlocked)
-						var stored RoutingFundingMode
-						require.NoError(t, peer.First(&stored, 1).Error)
-						require.Equal(t, string(data), stored.Evidence, "rejected replacement must retain the reviewed evidence")
-					}
-					require.NoError(t, InitializeRoutingFundingMode(db, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1))
-					require.NoError(t, ValidateRoutingFundingMode(peer, "sync_db_v1", receipt.DeploymentID, receipt.CandidateCommit, receipt.NodeCount))
+					require.NoError(t, InitializeRoutingFundingMode(db))
+					require.NoError(t, ValidateRoutingFundingMode(peer))
+					var stored RoutingFundingMode
+					require.NoError(t, peer.First(&stored, 1).Error)
+					require.Equal(t, RoutingFundingSyncDBMode, stored.Mode)
 					for _, table := range owned {
 						require.True(t, peer.Migrator().HasTable(table), "missing real schema for %T", table)
 					}
@@ -161,7 +143,8 @@ func TestRoutingIntegrationDatabaseMatrix(t *testing.T) {
 				require.Equal(t, token.AutoGroups, reloaded.AutoGroups)
 				require.True(t, reloaded.CrossGroupRetry)
 			}
-			require.ErrorIs(t, InitializeRoutingFundingMode(db, "", "sync_db_v1", "synthetic-test-only", "0000000000000000000000000000000000000000", 1), ErrRoutingFundingMigrationBlocked, "existing balances require reviewed migration evidence")
+			require.NoError(t, InitializeRoutingFundingMode(db))
+			require.NoError(t, ValidateRoutingFundingMode(peer))
 			t.Run("two_connection_configuration_cas", func(t *testing.T) {
 				policy := smartrouting.DefaultPolicy()
 				write := func(handle *gorm.DB, expected int64) error {

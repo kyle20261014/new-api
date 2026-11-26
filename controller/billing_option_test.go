@@ -24,6 +24,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestUpdateOptionRejectsInvalidTaskBillingExpressions(t *testing.T) {
@@ -287,17 +288,29 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 					info.UserSetting.BillingPreference = "wallet_only"
 					price, err := helper.ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{MaxTokens: 10000})
 					require.NoError(t, err)
-					require.Nil(t, service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info))
+					preConsumeWrites := 0
+					const writeCounter = "trust_quota_write_counter"
+					require.NoError(t, db.Callback().Create().Before("gorm:create").Register(writeCounter, func(*gorm.DB) { preConsumeWrites++ }))
+					require.NoError(t, db.Callback().Update().Before("gorm:update").Register(writeCounter, func(*gorm.DB) { preConsumeWrites++ }))
+					apiErr := service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info)
+					_ = db.Callback().Create().Remove(writeCounter)
+					_ = db.Callback().Update().Remove(writeCounter)
+					require.Nil(t, apiErr)
 					assert.Equal(t, tc.wantHeld, info.FinalPreConsumedQuota)
+					if tc.wantHeld == 0 {
+						assert.Zero(t, preConsumeWrites, "TrustQuotaUSD bypass must skip reserve(0) DB writes")
+					}
 					require.NoError(t, db.First(&user, user.Id).Error)
 					assert.Equal(t, tc.wallet-tc.wantHeld, user.Quota)
 					if !tc.unlimited {
 						require.NoError(t, db.First(&token, token.Id).Error)
 						assert.Equal(t, tc.token-tc.wantHeld, token.RemainQuota)
 					}
-					var fund model.RoutingFundingSession
-					require.NoError(t, db.First(&fund, "user_id = ?", user.Id).Error)
-					assert.Equal(t, tc.wantHeld, fund.Quota, "even trusted zero holds must be durable")
+					var sessionCount, opCount int64
+					require.NoError(t, db.Model(&model.RoutingFundingSession{}).Where("user_id = ?", user.Id).Count(&sessionCount).Error)
+					require.NoError(t, db.Model(&model.RoutingFundingOperation{}).Where("user_id = ?", user.Id).Count(&opCount).Error)
+					assert.Zero(t, sessionCount, "ordinary sync billing must not write funding sessions")
+					assert.Zero(t, opCount, "ordinary sync billing must not write funding operations")
 					if tc.wantHeld == 0 {
 						session := info.Billing.(*service.BillingSession)
 						require.Nil(t, service.PrepareTieredBillingForSelectedGroup(ctx, info))
@@ -320,7 +333,11 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 					require.NoError(t, info.Billing.Settle(actual))
 					require.NoError(t, db.First(&user, user.Id).Error)
 					assert.Equal(t, tc.wallet-actual, user.Quota)
-					if !tc.unlimited {
+					if tc.unlimited {
+						model.FlushUnlimitedTokenStats()
+						require.NoError(t, db.First(&token, token.Id).Error)
+						assert.Equal(t, actual, token.UsedQuota)
+					} else {
 						require.NoError(t, db.First(&token, token.Id).Error)
 						assert.Equal(t, tc.token-actual, token.RemainQuota)
 					}

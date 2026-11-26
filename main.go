@@ -57,8 +57,7 @@ func main() {
 	})
 	kitutil.SetSystemErrorLogging(common.SysError)
 
-	var pilot fundingPilotStartup
-	err := InitResources(&pilot)
+	err := InitResources()
 	if err != nil {
 		common.FatalLog(common.LogText("failed to initialize resources: %s", err.Error()))
 		return
@@ -74,9 +73,6 @@ func main() {
 
 	kitutil.Debug.Store(common.DebugEnabled)
 
-	if pilot.lock != nil {
-		defer pilot.close()
-	}
 	defer func() {
 		err := model.CloseDB()
 		if err != nil {
@@ -163,11 +159,8 @@ func main() {
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
 
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
-		common.BatchUpdateEnabled = true
-		common.SysLog(common.LogText("batch update enabled with interval %ss", strconv.Itoa(common.BatchUpdateInterval)))
-		model.InitBatchUpdater()
-	}
+	initBatchUpdaterFromEnv(model.InitBatchUpdater)
+	model.StartUnlimitedTokenStatsFlusher()
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
@@ -209,7 +202,7 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr:    pilot.listenAddress(port),
+		Addr:    ":" + port,
 		Handler: server,
 	}
 
@@ -240,6 +233,7 @@ func main() {
 		common.SysError(common.LogText("routing metrics shutdown flush failed: %v", err))
 	}
 	flushCancel()
+	model.StopUnlimitedTokenStatsFlusher()
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
@@ -290,7 +284,17 @@ func InjectGoogleAnalytics() {
 	indexPage = bytes.ReplaceAll(indexPage, placeholder, analyticsInject)
 }
 
-func InitResources(pilot *fundingPilotStartup) error {
+func initBatchUpdaterFromEnv(startUpdater func()) {
+	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
+		common.BatchUpdateEnabled = true
+		common.SysLog(common.LogText("WARNING: BATCH_UPDATE_ENABLED=true detected; user and token balance batching is permanently disabled to keep primary database authoritative, only non-balance usage statistics will be batched (interval %ss)", strconv.Itoa(common.BatchUpdateInterval)))
+		if startUpdater != nil {
+			startUpdater()
+		}
+	}
+}
+
+func InitResources() error {
 	// Initialize resources here if needed
 	// This is a placeholder function for future resource initialization
 	err := godotenv.Load(".env")
@@ -310,33 +314,7 @@ func InitResources(pilot *fundingPilotStartup) error {
 
 	service.InitHttpClient()
 
-	mode := os.Getenv("MOWAN_FUNDING_MODE")
-	if mode == "" {
-		mode = "sync_db_v1"
-	}
-	nodeCount, err := strconv.Atoi(os.Getenv("MOWAN_FUNDING_NODE_COUNT"))
-	if err != nil || nodeCount <= 0 {
-		return fmt.Errorf("%w: MOWAN_FUNDING_NODE_COUNT must be a positive integer", model.ErrRoutingFundingMigrationBlocked)
-	}
-	deploymentID, candidateCommit := os.Getenv("MOWAN_FUNDING_DEPLOYMENT_ID"), os.Getenv("MOWAN_FUNDING_CANDIDATE_COMMIT")
-	var receipt []byte
-	if common.IsMasterNode {
-		if path := os.Getenv("MOWAN_FUNDING_RECONCILIATION_RECEIPT"); path != "" {
-			receipt, err = os.ReadFile(path)
-			if err != nil {
-				return fmt.Errorf("read reviewed funding migration receipt: %w", err)
-			}
-			if len(receipt) > 65536 {
-				return errors.New("funding migration receipt exceeds 64 KiB")
-			}
-		}
-	}
-	if mode == model.RoutingFundingPilotMode {
-		if err = pilot.configure(string(receipt), deploymentID, candidateCommit, nodeCount); err != nil {
-			return err
-		}
-	}
-	if err = model.InitDBWithStartupGuard(pilot.acquire); err != nil {
+	if err = model.InitDB(); err != nil {
 		return fmt.Errorf("initialize database: %w", err)
 	}
 	if common.IsMasterNode {
@@ -355,11 +333,11 @@ func InitResources(pilot *fundingPilotStartup) error {
 		if err = model.MigrateRoutingFunding(model.DB); err != nil {
 			return fmt.Errorf("initialize smart routing funding: %w", err)
 		}
-		if err = model.InitializeRoutingFundingMode(model.DB, string(receipt), mode, deploymentID, candidateCommit, nodeCount); err != nil {
-			return fmt.Errorf("funding migration blocked for %s: %w", mode, err)
+		if err = model.InitializeRoutingFundingMode(model.DB); err != nil {
+			return fmt.Errorf("initialize funding mode: %w", err)
 		}
 	}
-	if err = model.ValidateRoutingFundingMode(model.DB, mode, deploymentID, candidateCommit, nodeCount); err != nil {
+	if err = model.ValidateRoutingFundingMode(model.DB); err != nil {
 		return fmt.Errorf("validate shared funding authority: %w", err)
 	}
 	if err = authz.Init(model.DB); err != nil {
