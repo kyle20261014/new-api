@@ -9746,6 +9746,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.artifacts.clickToRunWebPreview": "Нажмите, чтобы запустить веб-предпросмотр",
+    "workspace.artifacts.sandboxRunNote": "Запускается в изолированной песочнице и не влияет на текущую страницу",
+    "workspace.artifacts.downloadHtmlTooltip": "Скачать HTML",
+    "workspace.artifacts.stopPreviewShort": "Остановить",
+    "workspace.artifacts.reloadPreviewBtn": "Перезагрузить",
+    "workspace.artifacts.closeFullscreenAria": "Закрыть"
   }
 }

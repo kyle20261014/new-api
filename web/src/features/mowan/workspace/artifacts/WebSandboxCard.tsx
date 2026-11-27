@@ -17,40 +17,73 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  Code2,
   Download,
   Globe,
   Maximize2,
   Play,
-  Shield,
+  RotateCcw,
   Square,
+  X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 
-import { PrototypeDialog as Dialog } from '../components/shared'
+import { formatAssetBytes } from '../assets/api'
 
 export interface WebSandboxCardProps {
   title: string
   html: string
 }
 
+function getUtf8ByteLength(text: string): number {
+  if (!text) return 0
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length
+  }
+  return text.length
+}
+
 /**
- * Stoppable Isolated HTML Web Sandbox Card (A19):
- * - Preview NEVER auto-executes until user explicitly clicks `运行预览` (`Run Preview`)
+ * Stoppable Isolated HTML Web Sandbox Card (A19, aligned 1:1 with 雪狼AI):
+ * - Preview NEVER auto-executes until user explicitly clicks the play button or preview body
  * - Strictly runs inside `<iframe sandbox="allow-scripts" srcDoc={html} />`
  *   (NO `allow-same-origin` — zero access to cookies, localStorage, or session tokens!)
- * - Prominent `停止预览` (`Stop Preview`) immediately unmounts & destroys the `<iframe>` DOM node!
- * - Supports Fullscreen preview (same strict sandbox) & 1-click `.html` download.
+ * - Stop immediately unmounts & destroys the inline `<iframe>` DOM node
+ * - Fullscreen overlay works from both idle and running states (with reload, download, Escape close)
  */
 export function WebSandboxCard(props: WebSandboxCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [running, setRunning] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [showSource, setShowSource] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
+
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const resolvedTitle = props.title || t('workspace.artifacts.webpageTitle')
+
+  const htmlSizeLabel = useMemo(() => {
+    const bytes = getUtf8ByteLength(props.html)
+    return formatAssetBytes(bytes, locale)
+  }, [props.html, locale])
+
+  useEffect(() => {
+    if (!fullscreen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setFullscreen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [fullscreen])
 
   const handleDownloadHtml = () => {
     const blob = new Blob([props.html], { type: 'text/html;charset=utf-8' })
@@ -67,139 +100,178 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
     URL.revokeObjectURL(url)
   }
 
+  const fullscreenOverlay =
+    fullscreen && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            data-testid='web-sandbox-fullscreen-overlay'
+            className='ws-web-preview-overlay'
+            role='dialog'
+            aria-modal='true'
+            aria-label={resolvedTitle}
+          >
+            <header className='ws-web-preview-overlay-bar'>
+              <span
+                className='ws-web-preview-overlay-title'
+                title={resolvedTitle}
+              >
+                {resolvedTitle}
+              </span>
+              <div className='ws-web-preview-overlay-actions'>
+                <button
+                  type='button'
+                  className='ws-web-preview-overlay-btn'
+                  data-testid='web-sandbox-fullscreen-reload-btn'
+                  title={t('workspace.artifacts.reloadPreviewBtn')}
+                  aria-label={t('workspace.artifacts.reloadPreviewBtn')}
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                >
+                  <RotateCcw size={15} strokeWidth={2} aria-hidden='true' />
+                </button>
+                <button
+                  type='button'
+                  className='ws-web-preview-overlay-btn'
+                  data-testid='web-sandbox-fullscreen-download-btn'
+                  title={t('workspace.artifacts.downloadHtmlTooltip')}
+                  aria-label={t('workspace.artifacts.downloadHtmlTooltip')}
+                  onClick={handleDownloadHtml}
+                >
+                  <Download size={15} strokeWidth={2} aria-hidden='true' />
+                </button>
+                <button
+                  type='button'
+                  className='ws-web-preview-overlay-btn'
+                  data-testid='web-sandbox-fullscreen-close-btn'
+                  aria-label={t('workspace.artifacts.closeFullscreenAria')}
+                  onClick={() => setFullscreen(false)}
+                >
+                  <X size={15} strokeWidth={2} aria-hidden='true' />
+                </button>
+              </div>
+            </header>
+
+            <div className='ws-web-preview-overlay-body'>
+              <iframe
+                key={reloadNonce}
+                data-testid='web-sandbox-fullscreen-iframe'
+                title={resolvedTitle}
+                sandbox='allow-scripts'
+                srcDoc={props.html}
+                className='ws-web-preview-overlay-frame'
+              />
+            </div>
+          </div>,
+          document.body
+        )
+      : null
+
   return (
     <>
       <section
         data-testid='web-sandbox-card'
-        className='border-border bg-card space-y-2.5 rounded-2xl border p-3.5 text-xs shadow-sm'
+        data-running={running ? 'true' : 'false'}
+        className='ws-web-preview'
       >
-        <header className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-1.5'>
-            <Globe className='size-4 text-sky-500' aria-hidden='true' />
-            <span className='font-semibold'>
-              {props.title || t('workspace.artifacts.webpageTitle')}
+        <header className='ws-web-preview-header'>
+          <div className='ws-web-preview-meta'>
+            <span className='ws-web-preview-icon' aria-hidden='true'>
+              <Globe size={13.5} strokeWidth={2.2} />
             </span>
-            <Badge
-              variant='outline'
-              className='gap-0.5 px-1.5 py-0 text-[10px]'
+            <span className='ws-web-preview-title' title={resolvedTitle}>
+              {resolvedTitle}
+            </span>
+            <span
+              className='ws-web-preview-size'
+              data-testid='web-sandbox-size'
             >
-              <Shield
-                className='size-2.5 text-emerald-500'
-                aria-hidden='true'
-              />
-              <span>{t('workspace.artifacts.sandboxIsolatedBadge')}</span>
-            </Badge>
+              {htmlSizeLabel}
+            </span>
           </div>
 
-          <div className='flex flex-wrap items-center gap-1'>
+          <div className='ws-web-preview-actions'>
             {running ? (
-              <Button
+              <button
                 type='button'
-                size='sm'
-                variant='destructive'
+                className='ws-web-preview-icon-btn'
                 data-testid='web-sandbox-stop-btn'
+                title={t('workspace.artifacts.stopPreviewShort')}
+                aria-label={t('workspace.artifacts.stopPreviewBtn')}
                 onClick={() => setRunning(false)}
-                className='h-7 gap-1 px-2.5 text-[11px]'
               >
-                <Square className='size-3 fill-current' aria-hidden='true' />
-                <span>{t('workspace.artifacts.stopPreviewBtn')}</span>
-              </Button>
+                <Square size={12.5} strokeWidth={2.1} aria-hidden='true' />
+              </button>
             ) : (
-              <Button
+              <button
                 type='button'
-                size='sm'
+                className='ws-web-preview-icon-btn'
                 data-testid='web-sandbox-run-btn'
+                title={t('workspace.artifacts.runPreviewBtn')}
+                aria-label={t('workspace.artifacts.runPreviewBtn')}
                 onClick={() => setRunning(true)}
-                className='h-7 gap-1 px-2.5 text-[11px]'
               >
-                <Play className='size-3 fill-current' aria-hidden='true' />
-                <span>{t('workspace.artifacts.runPreviewBtn')}</span>
-              </Button>
+                <Play size={13} strokeWidth={2.1} aria-hidden='true' />
+              </button>
             )}
 
-            <Button
+            <button
               type='button'
-              size='sm'
-              variant='ghost'
-              onClick={() => setShowSource((v) => !v)}
-              className='h-7 gap-1 px-2 text-[11px]'
-            >
-              <Code2 className='size-3' aria-hidden='true' />
-              <span>{t('workspace.artifacts.toggleSourceBtn')}</span>
-            </Button>
-
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
+              className='ws-web-preview-icon-btn'
               data-testid='web-sandbox-download-btn'
+              title={t('workspace.artifacts.downloadHtmlTooltip')}
+              aria-label={t('workspace.artifacts.downloadHtmlTooltip')}
               onClick={handleDownloadHtml}
-              className='h-7 gap-1 px-2 text-[11px]'
             >
-              <Download className='size-3' aria-hidden='true' />
-              <span>{t('workspace.artifacts.downloadHtmlBtn')}</span>
-            </Button>
+              <Download size={13.5} strokeWidth={2} aria-hidden='true' />
+            </button>
 
-            {running ? (
-              <Button
-                type='button'
-                size='icon'
-                variant='ghost'
-                className='size-7'
-                data-testid='web-sandbox-fullscreen-btn'
-                aria-label={t('workspace.artifacts.fullscreenAria')}
-                onClick={() => setFullscreen(true)}
-              >
-                <Maximize2 className='size-3.5' aria-hidden='true' />
-              </Button>
-            ) : null}
+            <button
+              type='button'
+              className='ws-web-preview-icon-btn'
+              data-testid='web-sandbox-fullscreen-btn'
+              title={t('workspace.artifacts.fullscreenAria')}
+              aria-label={t('workspace.artifacts.fullscreenAria')}
+              onClick={() => setFullscreen(true)}
+            >
+              <Maximize2 size={13.5} strokeWidth={2} aria-hidden='true' />
+            </button>
           </div>
         </header>
 
-        {running ? (
-          <div className='overflow-hidden rounded-xl border bg-white'>
+        <div className='ws-web-preview-body'>
+          {running ? (
             <iframe
               data-testid='web-sandbox-iframe'
-              title={props.title || 'Sandboxed Webpage Preview'}
+              title={resolvedTitle}
               sandbox='allow-scripts'
               srcDoc={props.html}
-              className='h-80 w-full border-0'
+              className='ws-web-preview-frame'
             />
-          </div>
-        ) : (
-          <div
-            data-testid='web-sandbox-stopped-placeholder'
-            className='border-border bg-muted/30 text-muted-foreground flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed py-8 text-center'
-          >
-            <Shield className='size-5 text-emerald-500/80' aria-hidden='true' />
-            <p>{t('workspace.artifacts.sandboxClickToRunHint')}</p>
-          </div>
-        )}
-
-        {showSource ? (
-          <pre className='border-border bg-muted/40 max-h-60 overflow-auto rounded-xl border p-2.5 font-mono text-[11px] whitespace-pre-wrap'>
-            {props.html}
-          </pre>
-        ) : null}
+          ) : (
+            <button
+              type='button'
+              data-testid='web-sandbox-stopped-placeholder'
+              className='ws-web-preview-placeholder'
+              onClick={() => setRunning(true)}
+            >
+              <span className='ws-web-preview-play-circle' aria-hidden='true'>
+                <Play
+                  size={18}
+                  strokeWidth={2.2}
+                  className='ws-web-preview-play-icon'
+                />
+              </span>
+              <span className='ws-web-preview-placeholder-title'>
+                {t('workspace.artifacts.clickToRunWebPreview')}
+              </span>
+              <span className='ws-web-preview-placeholder-note'>
+                {t('workspace.artifacts.sandboxRunNote')}
+              </span>
+            </button>
+          )}
+        </div>
       </section>
 
-      <Dialog
-        open={fullscreen}
-        onOpenChange={setFullscreen}
-        title={props.title || t('workspace.artifacts.webpageTitle')}
-        contentClassName='sm:max-w-6xl'
-        contentHeight='80vh'
-      >
-        {fullscreen ? (
-          <iframe
-            data-testid='web-sandbox-fullscreen-iframe'
-            title={props.title || 'Fullscreen Sandboxed Preview'}
-            sandbox='allow-scripts'
-            srcDoc={props.html}
-            className='h-[72vh] w-full rounded-xl border bg-white'
-          />
-        ) : null}
-      </Dialog>
+      {fullscreenOverlay}
     </>
   )
 }

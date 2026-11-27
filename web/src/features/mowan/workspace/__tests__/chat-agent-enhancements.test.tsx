@@ -900,6 +900,23 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
     expect(
       screen.getByTestId('web-sandbox-stopped-placeholder')
     ).toBeInTheDocument()
+    expect(screen.getByTestId('web-sandbox-size')).toHaveTextContent(/\d+ B/)
+    // Regression guard: internal i18n code like 'zhCN' must never crash Intl.NumberFormat
+    expect(assetsApi.formatAssetBytes(19073, 'zhCN')).toBe('18.6 KB')
+
+    // Clicking fullscreen while idle opens isolated fullscreen overlay without starting inline card
+    fireEvent.click(screen.getByTestId('web-sandbox-fullscreen-btn'))
+    const fullscreenIframe = screen.getByTestId('web-sandbox-fullscreen-iframe')
+    expect(fullscreenIframe.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(fullscreenIframe.getAttribute('sandbox')).not.toContain(
+      'allow-same-origin'
+    )
+    fireEvent.click(screen.getByTestId('web-sandbox-fullscreen-reload-btn'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(
+      screen.queryByTestId('web-sandbox-fullscreen-overlay')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('web-sandbox-iframe')).not.toBeInTheDocument()
 
     // Click Run Preview -> iframe mounts with EXACT sandbox="allow-scripts" (NEVER allow-same-origin!)
     fireEvent.click(screen.getByTestId('web-sandbox-run-btn'))
@@ -914,6 +931,12 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
     expect(
       screen.getByTestId('web-sandbox-stopped-placeholder')
     ).toBeInTheDocument()
+
+    // Clicking anywhere on the preview placeholder body also starts preview cleanly
+    fireEvent.click(screen.getByTestId('web-sandbox-stopped-placeholder'))
+    expect(screen.getByTestId('web-sandbox-iframe')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('web-sandbox-stop-btn'))
+    expect(screen.queryByTestId('web-sandbox-iframe')).not.toBeInTheDocument()
 
     // 2. DocumentArtifactCard: Save to Assets uploads binary cleanly
     fireEvent.click(screen.getByTestId('doc-artifact-save-asset-btn'))

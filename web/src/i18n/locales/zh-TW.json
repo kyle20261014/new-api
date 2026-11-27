@@ -9746,6 +9746,12 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "workspace.artifacts.clickToRunWebPreview": "點擊執行網頁預覽",
+    "workspace.artifacts.sandboxRunNote": "在隔離沙箱中執行，不會影響目前頁面",
+    "workspace.artifacts.downloadHtmlTooltip": "下載 HTML",
+    "workspace.artifacts.stopPreviewShort": "停止",
+    "workspace.artifacts.reloadPreviewBtn": "重新載入",
+    "workspace.artifacts.closeFullscreenAria": "關閉"
   }
 }

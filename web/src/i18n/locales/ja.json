@@ -9746,6 +9746,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "workspace.artifacts.clickToRunWebPreview": "クリックして Web プレビューを実行",
+    "workspace.artifacts.sandboxRunNote": "隔離サンドボックスで実行され、現在のページには影響しません",
+    "workspace.artifacts.downloadHtmlTooltip": "HTML をダウンロード",
+    "workspace.artifacts.stopPreviewShort": "停止",
+    "workspace.artifacts.reloadPreviewBtn": "再読み込み",
+    "workspace.artifacts.closeFullscreenAria": "閉じる"
   }
 }

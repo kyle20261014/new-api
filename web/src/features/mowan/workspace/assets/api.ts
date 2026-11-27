@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ApiResponse } from '@/features/keys/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -169,12 +170,13 @@ export function formatAssetBytes(
   bytes: number,
   locale: string | undefined
 ): string {
+  const intlLocale = toIntlLocale(locale)
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  if (bytes < 1024) return `${formatNumber(bytes, locale)} B`
+  if (bytes < 1024) return `${formatNumber(bytes, intlLocale)} B`
   const kb = bytes / 1024
-  if (kb < 1024) return `${formatNumber(Number(kb.toFixed(1)), locale)} KB`
+  if (kb < 1024) return `${formatNumber(Number(kb.toFixed(1)), intlLocale)} KB`
   const mb = kb / 1024
-  return `${formatNumber(Number(mb.toFixed(2)), locale)} MB`
+  return `${formatNumber(Number(mb.toFixed(2)), intlLocale)} MB`
 }
 
 export function semanticTagLabelKey(tag: AssetSemanticTag): string {

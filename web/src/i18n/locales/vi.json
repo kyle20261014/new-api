@@ -9746,6 +9746,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.artifacts.clickToRunWebPreview": "Nhấp để chạy bản xem trước trang web",
+    "workspace.artifacts.sandboxRunNote": "Chạy trong sandbox cô lập, không ảnh hưởng đến trang hiện tại",
+    "workspace.artifacts.downloadHtmlTooltip": "Tải xuống HTML",
+    "workspace.artifacts.stopPreviewShort": "Dừng",
+    "workspace.artifacts.reloadPreviewBtn": "Tải lại",
+    "workspace.artifacts.closeFullscreenAria": "Đóng"
   }
 }
