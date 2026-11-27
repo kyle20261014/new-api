@@ -61,6 +61,7 @@ import type {
 
 const ACTIVE_CONV_STORAGE_KEY = 'mowan-workspace-active-conversation'
 const INTRO_SCOPE = { 'data-v-aef30e7d': '' } as const
+const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
 
 function createEmptyDraft(): ChatDraftState {
   return {
@@ -221,10 +222,58 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const abortRef = useRef<AbortController | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
+  const messageListRef = useRef<HTMLDivElement>(null)
+  const isPinnedToBottomRef = useRef(true)
+  const lastScrollTopRef = useRef(0)
+  const autoScrollingRef = useRef(false)
   const lastEpochRef = useRef(props.sessionEpoch)
   const hydratedConvRef = useRef(false)
   const onSelectModelRef = useRef(props.onSelectModel)
   onSelectModelRef.current = props.onSelectModel
+
+  const scrollToBottom = useCallback(() => {
+    const el = messagesContainerRef.current
+    if (!el) return
+    autoScrollingRef.current = true
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      window.requestAnimationFrame(() => {
+        autoScrollingRef.current = false
+        if (messagesContainerRef.current) {
+          lastScrollTopRef.current = messagesContainerRef.current.scrollTop
+        }
+      })
+    } else {
+      autoScrollingRef.current = false
+    }
+  }, [])
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesContainerRef.current
+    if (!el || autoScrollingRef.current) return
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (distanceFromBottom <= AUTO_SCROLL_BOTTOM_THRESHOLD_PX) {
+      isPinnedToBottomRef.current = true
+    } else if (el.scrollTop < lastScrollTopRef.current - 2) {
+      isPinnedToBottomRef.current = false
+    }
+    lastScrollTopRef.current = el.scrollTop
+  }, [])
+
+  const handleMessagesWheel = useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      const el = messagesContainerRef.current
+      if (!el) return
+      if (event.deltaY < 0 && el.scrollHeight > el.clientHeight + 2) {
+        isPinnedToBottomRef.current = false
+      }
+    },
+    []
+  )
 
   const activeModelName = model?.model_name ?? ''
   const currentDraft = draftsByModel[activeModelName] ?? createEmptyDraft()
@@ -254,6 +303,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     async (convId: string, notifyError = false) => {
       try {
         const detail = await getWorkspaceConversation(convId)
+        isPinnedToBottomRef.current = true
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
@@ -284,6 +334,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       .then((detail) => {
         if (cancelled) return
         hydratedConvRef.current = true
+        isPinnedToBottomRef.current = true
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
@@ -379,14 +430,38 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     }
   }, [])
 
-  // Auto-scroll to bottom when messages grow or stream content updates
-  const lastContentLen = messages.at(-1)?.content.length ?? 0
+  // Sticky auto-scroll: follow bottom when content overflows/grows unless user actively scrolled up.
+  const lastMsg = messages.at(-1)
+  const lastActiveToolBytes =
+    lastMsg?.meta?.active_tool && typeof lastMsg.meta.active_tool === 'object'
+      ? Number(
+          (lastMsg.meta.active_tool as { bytes?: unknown }).bytes ?? 0
+        )
+      : 0
+  const lastArtifactsCount = Array.isArray(lastMsg?.meta?.artifacts)
+    ? lastMsg.meta.artifacts.length
+    : 0
+  const lastToolEventsCount = Array.isArray(lastMsg?.meta?.tool_events)
+    ? lastMsg.meta.tool_events.length
+    : 0
+  const autoScrollSignal = `${lastMsg?.id ?? ''}:${lastMsg?.status ?? ''}:${lastMsg?.content.length ?? 0}:${lastMsg?.reasoning_content.length ?? 0}:${lastActiveToolBytes}:${lastArtifactsCount}:${lastToolEventsCount}`
+
+  useLayoutEffect(() => {
+    if (messages.length === 0 || !isPinnedToBottomRef.current) return
+    scrollToBottom()
+  }, [conversation?.id, messages.length, autoScrollSignal, scrollToBottom])
+
   useEffect(() => {
-    const el = messagesContainerRef.current
-    if (el && messages.length > 0) {
-      el.scrollTop = el.scrollHeight
-    }
-  }, [conversation?.id, messages.length, lastContentLen])
+    const listEl = messageListRef.current
+    if (!listEl || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (isPinnedToBottomRef.current) {
+        scrollToBottom()
+      }
+    })
+    observer.observe(listEl)
+    return () => observer.disconnect()
+  }, [messages.length, scrollToBottom])
 
   if (!model) {
     return (
@@ -414,6 +489,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     const clientMsgId = generateClientMessageId()
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    isPinnedToBottomRef.current = true
     setRecoveringRun(false)
 
     let liveAsstId = ''
@@ -813,6 +889,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const handleJumpToTurn = (turnIndex: number) => {
     const container = messagesContainerRef.current
     if (!container) return
+    isPinnedToBottomRef.current = false
     const target = container.querySelector<HTMLElement>(
       `[data-turn-index="${turnIndex}"]`
     )
@@ -904,9 +981,15 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         </div>
 
         {/* Scrollable Message List */}
-        <div ref={messagesContainerRef} className='chat-scroll'>
+        <div
+          ref={messagesContainerRef}
+          data-testid='chat-scroll-container'
+          className='chat-scroll'
+          onScroll={handleMessagesScroll}
+          onWheel={handleMessagesWheel}
+        >
           {messages.length > 0 ? (
-            <div className='message-list'>
+            <div ref={messageListRef} className='message-list'>
               {messages.map((msg) => (
                 <ChatMessageCard
                   key={msg.id}

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -843,5 +844,172 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       await screen.findByText('StrictMode recovered message')
     ).toBeInTheDocument()
     expect(onSelectModel).toHaveBeenCalledWith(MODEL_B.model_name)
+  })
+
+  it('auto-scrolls to bottom as content overflows, pauses when user scrolls up, and resumes at bottom', async () => {
+    vi.spyOn(chatApi, 'createWorkspaceConversation').mockResolvedValue({
+      id: 'conv_scroll_1',
+      user_id: 10,
+      model_name: MODEL_A.model_name,
+      title: 'Scroll Test',
+      pinned: false,
+      system_prompt: '',
+      speed_tier: '',
+      routing_strategy: 'balanced',
+      channel_id: 11,
+      meta: {},
+      last_message_at: 1700001000,
+      created_at: 1700001000,
+      updated_at: 1700001000,
+    })
+
+    const streamCtrl: {
+      emit?: (ev: { event: string; data: Record<string, unknown> }) => void
+      finish?: () => void
+    } = {}
+    vi.spyOn(chatApi, 'streamConversationMessage').mockImplementation(
+      async (_convId, _payload, onEvent) => {
+        streamCtrl.emit = onEvent
+        onEvent({
+          event: 'turn_started',
+          data: {
+            conversation_id: 'conv_scroll_1',
+            user_message: {
+              id: 'msg_u_s1',
+              conversation_id: 'conv_scroll_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'user',
+              status: 'complete',
+              origin_message_id: 'msg_u_s1',
+              model_name: MODEL_A.model_name,
+              content: 'Write a very long story',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 5,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 5,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              latency_ms: 0,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
+            assistant_message: {
+              id: 'msg_a_s1',
+              conversation_id: 'conv_scroll_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'streaming',
+              origin_message_id: 'msg_a_s1',
+              model_name: MODEL_A.model_name,
+              content: '',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 5,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 5,
+              quota_cost: 0,
+              channel_id: 11,
+              channel_name: 'Primary',
+              latency_ms: 0,
+              created_at: 1700001001,
+              updated_at: 1700001001,
+            },
+          },
+        })
+        await new Promise<void>((resolve) => {
+          streamCtrl.finish = resolve
+        })
+      }
+    )
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    const scrollEl = screen.getByTestId('chat-scroll-container')
+    let mockScrollHeight = 1200
+    Object.defineProperty(scrollEl, 'clientHeight', {
+      configurable: true,
+      get: () => 500,
+    })
+    Object.defineProperty(scrollEl, 'scrollHeight', {
+      configurable: true,
+      get: () => mockScrollHeight,
+    })
+
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Write a very long story' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(streamCtrl.emit).toBeDefined()
+    })
+
+    // 1. Streaming reasoning delta grows height -> auto-scrolls to bottom
+    mockScrollHeight = 1600
+    act(() => {
+      streamCtrl.emit?.({
+        event: 'reasoning_delta',
+        data: { message_id: 'msg_a_s1', delta: 'Thinking step 1...' },
+      })
+    })
+    await waitFor(() => {
+      expect(scrollEl.scrollTop).toBe(1600)
+    })
+
+    // 2. User actively scrolls upward -> pauses auto-scroll even as more chunks arrive
+    fireEvent.wheel(scrollEl, { deltaY: -120 })
+    scrollEl.scrollTop = 300
+    fireEvent.scroll(scrollEl)
+
+    mockScrollHeight = 2200
+    act(() => {
+      streamCtrl.emit?.({
+        event: 'content_delta',
+        data: { message_id: 'msg_a_s1', delta: 'Paragraph 1 of long story.' },
+      })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('chat-message-msg_a_s1')).toHaveTextContent(
+        /Paragraph 1 of long story/
+      )
+    })
+    expect(scrollEl.scrollTop).toBe(300)
+
+    // 3. User scrolls back down near bottom -> resumes auto-scroll on subsequent chunks
+    scrollEl.scrollTop = 1690 // distanceFromBottom = 2200 - 1690 - 500 = 10 <= 48
+    fireEvent.scroll(scrollEl)
+
+    mockScrollHeight = 2600
+    act(() => {
+      streamCtrl.emit?.({
+        event: 'content_delta',
+        data: { message_id: 'msg_a_s1', delta: ' Paragraph 2 resumes follow.' },
+      })
+    })
+    await waitFor(() => {
+      expect(scrollEl.scrollTop).toBe(2600)
+    })
+
+    act(() => {
+      streamCtrl.finish?.()
+    })
   })
 })
