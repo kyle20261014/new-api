@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  ArrowDownToLine,
   ArrowUp,
   Clapperboard,
   CornerDownLeft,
@@ -81,6 +82,10 @@ export interface ChatComposerProps {
   enterToSend: boolean
   isStreaming: boolean
   canCompare: boolean
+  collapsed?: boolean
+  focusNonce?: number
+  showScrollToBottom?: boolean
+  onScrollToBottom?: () => void
   onDraftChange: (updater: (prev: ChatDraftState) => ChatDraftState) => void
   onToggleEnterToSend: (enterToSend: boolean) => void
   onSend: () => void
@@ -176,6 +181,15 @@ export function ChatComposer(props: ChatComposerProps) {
     el.style.height = 'auto'
     el.style.height = `${Math.min(maxHeight, Math.max(64, el.scrollHeight))}px`
   }, [props.draft.text])
+
+  // Focus textarea when user clicks the collapsed keyboard FAB to expand the composer.
+  useEffect(() => {
+    if (!props.focusNonce || props.collapsed) return
+    const timer = window.setTimeout(() => {
+      textareaRef.current?.focus({ preventScroll: true })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [props.focusNonce, props.collapsed])
 
   const stopTracks = useCallback(() => {
     if (recordTimerRef.current !== null) {
@@ -809,6 +823,27 @@ export function ChatComposer(props: ChatComposerProps) {
             title={t('workspace.billing.tokenModalTitle')}
             description={t('workspace.billing.tokenModalSubtitle')}
           />
+
+          {/* Expanded-state Back-to-Bottom Button aligned right above `.composer-actions` (matches 雪狼AI) */}
+          {props.onScrollToBottom ? (
+            <button
+              type='button'
+              data-testid='chat-scroll-bottom-external'
+              className={cn(
+                'ws-external-scroll-bottom',
+                props.showScrollToBottom && !props.collapsed && 'is-visible'
+              )}
+              aria-label={t('workspace.chat.scrollToBottomAria')}
+              title={t('workspace.chat.scrollToBottomAria')}
+              aria-hidden={!props.showScrollToBottom || Boolean(props.collapsed)}
+              tabIndex={
+                props.showScrollToBottom && !props.collapsed ? 0 : -1
+              }
+              onClick={props.onScrollToBottom}
+            >
+              <ArrowDownToLine size={19} strokeWidth={2.3} aria-hidden='true' />
+            </button>
+          ) : null}
 
           {/* Outer-Right 4 Circular Action Buttons (matches prototype `.composer-actions`) */}
           <div className='composer-actions'>

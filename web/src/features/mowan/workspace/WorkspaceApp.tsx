@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpToLine,
   ChevronRight,
   History,
   LayoutGrid,
@@ -189,6 +190,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ActiveTopDialog>(null)
+  const [chatScrollTopVisible, setChatScrollTopVisible] = useState(false)
 
   const floatingExpandRef = useRef<HTMLButtonElement>(null)
   const pendingFocusExpandRef = useRef(false)
@@ -243,6 +245,26 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   )
   const support = bootstrapQuery.data?.support ?? DEFAULT_SUPPORT
   const unreadCount = bootstrapQuery.data?.unread_message_count ?? 0
+
+  // Track chat scroll-to-top orb visibility emitted by CloudChatStage.
+  useEffect(() => {
+    const onVisibility = (event: Event) => {
+      const visible = Boolean(
+        (event as CustomEvent<{ visible?: boolean }>).detail?.visible
+      )
+      setChatScrollTopVisible(visible)
+    }
+    window.addEventListener(
+      'mowan-workspace:chat-scroll-top-visibility',
+      onVisibility
+    )
+    return () => {
+      window.removeEventListener(
+        'mowan-workspace:chat-scroll-top-visibility',
+        onVisibility
+      )
+    }
+  }, [])
 
   // Sync persisted preferences once on initial bootstrap
   useEffect(() => {
@@ -688,6 +710,28 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               onClick={() => setGuideOpen(true)}
             >
               <Lightbulb size={14} aria-hidden='true' />
+            </button>
+          ) : null}
+
+          {!isMedia && mainView === 'llm' && activeModel ? (
+            <button
+              type='button'
+              data-testid='chat-scroll-top-btn'
+              className={cn(
+                'topbar-orb topbar-orb-scroll-top',
+                chatScrollTopVisible && 'is-visible'
+              )}
+              aria-label={t('workspace.chat.scrollToTopAria')}
+              title={t('workspace.chat.scrollToTopAria')}
+              aria-hidden={!chatScrollTopVisible}
+              tabIndex={chatScrollTopVisible ? 0 : -1}
+              onClick={() =>
+                window.dispatchEvent(
+                  new Event('mowan-workspace:scroll-chat-to-top')
+                )
+              }
+            >
+              <ArrowUpToLine size={15} strokeWidth={2.6} aria-hidden='true' />
             </button>
           ) : null}
 

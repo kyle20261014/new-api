@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Sparkles } from 'lucide-react'
+import { ArrowDownToLine, ChevronDown, Keyboard, Sparkles } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -31,6 +31,7 @@ import { toast } from 'sonner'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import '../agent/register'
 import { EVENT_OPEN_CONVERSATION } from '../agent/api'
@@ -62,6 +63,20 @@ import type {
 
 const INTRO_SCOPE = { 'data-v-aef30e7d': '' } as const
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
+const SCROLL_TOP_SHOW_THRESHOLD_PX = 180
+const SCROLL_TOP_HIDE_UPWARD_DELTA_PX = 200
+const COMPOSER_AUTO_COLLAPSE_DIST_PX = 200
+const COMPOSER_AUTO_EXPAND_DIST_PX = 160
+const COMPANION_BOTTOM_MIN_DIST_PX = 280
+const COMPANION_BOTTOM_MAX_DIST_PX = 480
+
+function smoothScrollElementTo(el: HTMLElement, top: number): void {
+  if (typeof el.scrollTo === 'function') {
+    el.scrollTo({ top, behavior: 'smooth' })
+  } else {
+    el.scrollTop = top
+  }
+}
 
 function createEmptyDraft(): ChatDraftState {
   return {
@@ -218,6 +233,13 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
+  const [showScrollTop, setShowScrollTop] = useState(false)
+  const [composerCollapsed, setComposerCollapsed] = useState(false)
+  const [showScrollBottomExpanded, setShowScrollBottomExpanded] =
+    useState(false)
+  const [showScrollBottomCompanion, setShowScrollBottomCompanion] =
+    useState(false)
+  const [composerFocusNonce, setComposerFocusNonce] = useState(0)
 
   const abortRef = useRef<AbortController | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -225,7 +247,16 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const messageListRef = useRef<HTMLDivElement>(null)
   const isPinnedToBottomRef = useRef(true)
   const lastScrollTopRef = useRef(0)
+  const upwardScrollDeltaRef = useRef(0)
   const autoScrollingRef = useRef(false)
+  const programmaticScrollRef = useRef<'top' | 'bottom' | null>(null)
+  const programmaticTimerRef = useRef<number | null>(null)
+  const manualExpandedWhileScrolledRef = useRef(false)
+  const composerCollapsedRef = useRef(false)
+  composerCollapsedRef.current = composerCollapsed
+  const messagesCountRef = useRef(0)
+  messagesCountRef.current = messages.length
+  const hasComposerDraftRef = useRef(false)
   const lastEpochRef = useRef(props.sessionEpoch)
   const hydratedConvRef = useRef(false)
   const prevModelNameRef = useRef(props.activeModel?.model_name ?? '')
@@ -235,6 +266,52 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const convLoadSeqRef = useRef(0)
   const onSelectModelRef = useRef(props.onSelectModel)
   onSelectModelRef.current = props.onSelectModel
+
+  const resetScrollControls = useCallback(() => {
+    if (programmaticTimerRef.current !== null) {
+      window.clearTimeout(programmaticTimerRef.current)
+      programmaticTimerRef.current = null
+    }
+    programmaticScrollRef.current = null
+    upwardScrollDeltaRef.current = 0
+    manualExpandedWhileScrolledRef.current = false
+    setComposerCollapsed(false)
+    setShowScrollTop(false)
+    setShowScrollBottomExpanded(false)
+    setShowScrollBottomCompanion(false)
+  }, [])
+
+  // Sync topbar "Back to top" orb visibility with WorkspaceApp topbar.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(
+      new CustomEvent('mowan-workspace:chat-scroll-top-visibility', {
+        detail: { visible: showScrollTop && messages.length > 0 },
+      })
+    )
+  }, [showScrollTop, messages.length])
+
+  useEffect(() => {
+    return () => {
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current)
+        programmaticTimerRef.current = null
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('mowan-workspace:chat-scroll-top-visibility', {
+            detail: { visible: false },
+          })
+        )
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (messages.length === 0) {
+      resetScrollControls()
+    }
+  }, [messages.length, resetScrollControls])
 
   useEffect(() => {
     const nextModelName = props.activeModel?.model_name ?? ''
@@ -259,13 +336,14 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         setStreamingMsgId(null)
         setConversation(null)
         setMessages([])
+        resetScrollControls()
         if (typeof window !== 'undefined') {
           window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
         }
       }
     }
     prevModelNameRef.current = nextModelName
-  }, [props.activeModel?.model_name])
+  }, [props.activeModel?.model_name, resetScrollControls])
 
   const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current
@@ -273,6 +351,12 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     autoScrollingRef.current = true
     el.scrollTop = el.scrollHeight
     lastScrollTopRef.current = el.scrollTop
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+    setShowScrollBottomExpanded(false)
+    setShowScrollBottomCompanion(false)
+    setShowScrollTop(
+      messagesCountRef.current > 0 && maxScroll >= SCROLL_TOP_SHOW_THRESHOLD_PX
+    )
     if (
       typeof window !== 'undefined' &&
       typeof window.requestAnimationFrame === 'function'
@@ -288,22 +372,197 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     }
   }, [])
 
+  const handleScrollToTop = useCallback(() => {
+    const el = messagesContainerRef.current
+    if (!el) return
+    isPinnedToBottomRef.current = false
+    upwardScrollDeltaRef.current = 0
+    setShowScrollTop(false)
+    if (programmaticTimerRef.current !== null) {
+      window.clearTimeout(programmaticTimerRef.current)
+    }
+    programmaticScrollRef.current = 'top'
+    programmaticTimerRef.current = window.setTimeout(() => {
+      programmaticScrollRef.current = null
+      programmaticTimerRef.current = null
+    }, 900)
+    smoothScrollElementTo(el, 0)
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+    if (maxScroll > 2) {
+      const willCollapse =
+        maxScroll >= COMPOSER_AUTO_COLLAPSE_DIST_PX &&
+        !hasComposerDraftRef.current &&
+        !manualExpandedWhileScrolledRef.current
+      if (willCollapse) {
+        setComposerCollapsed(true)
+        const companionThreshold = Math.min(
+          Math.max(el.clientHeight * 0.45, COMPANION_BOTTOM_MIN_DIST_PX),
+          COMPANION_BOTTOM_MAX_DIST_PX
+        )
+        setShowScrollBottomCompanion(maxScroll >= companionThreshold)
+        setShowScrollBottomExpanded(false)
+      } else {
+        setShowScrollBottomExpanded(
+          maxScroll >= AUTO_SCROLL_BOTTOM_THRESHOLD_PX
+        )
+        setShowScrollBottomCompanion(false)
+      }
+    }
+  }, [])
+
+  const handleScrollToBottom = useCallback(() => {
+    const el = messagesContainerRef.current
+    if (!el) return
+    isPinnedToBottomRef.current = true
+    manualExpandedWhileScrolledRef.current = false
+    upwardScrollDeltaRef.current = 0
+    setComposerCollapsed(false)
+    setShowScrollBottomExpanded(false)
+    setShowScrollBottomCompanion(false)
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+    if (
+      messagesCountRef.current > 0 &&
+      maxScroll >= SCROLL_TOP_SHOW_THRESHOLD_PX
+    ) {
+      setShowScrollTop(true)
+    }
+    if (programmaticTimerRef.current !== null) {
+      window.clearTimeout(programmaticTimerRef.current)
+    }
+    programmaticScrollRef.current = 'bottom'
+    programmaticTimerRef.current = window.setTimeout(() => {
+      programmaticScrollRef.current = null
+      programmaticTimerRef.current = null
+    }, 900)
+    smoothScrollElementTo(el, el.scrollHeight)
+  }, [])
+
+  const handleExpandComposer = useCallback(() => {
+    const el = messagesContainerRef.current
+    const maxScroll = el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0
+    const distFromBottom = el ? Math.max(0, maxScroll - el.scrollTop) : 0
+    manualExpandedWhileScrolledRef.current =
+      distFromBottom > COMPOSER_AUTO_EXPAND_DIST_PX
+    setComposerCollapsed(false)
+    setShowScrollBottomCompanion(false)
+    setShowScrollBottomExpanded(
+      messagesCountRef.current > 0 &&
+        maxScroll > 2 &&
+        distFromBottom >= AUTO_SCROLL_BOTTOM_THRESHOLD_PX
+    )
+    setComposerFocusNonce((n) => n + 1)
+  }, [])
+
   const handleMessagesScroll = useCallback(() => {
     const el = messagesContainerRef.current
     if (!el || autoScrollingRef.current) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+    const scrollTop = el.scrollTop
+    const distanceFromBottom = Math.max(0, maxScroll - scrollTop)
+    const delta = scrollTop - lastScrollTopRef.current
+
     if (distanceFromBottom <= AUTO_SCROLL_BOTTOM_THRESHOLD_PX) {
       isPinnedToBottomRef.current = true
-    } else if (el.scrollTop < lastScrollTopRef.current - 2) {
+    } else if (delta < -2) {
       isPinnedToBottomRef.current = false
     }
-    lastScrollTopRef.current = el.scrollTop
+
+    if (programmaticScrollRef.current === 'bottom') {
+      if (distanceFromBottom <= AUTO_SCROLL_BOTTOM_THRESHOLD_PX) {
+        programmaticScrollRef.current = null
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current)
+          programmaticTimerRef.current = null
+        }
+      }
+      lastScrollTopRef.current = scrollTop
+      return
+    }
+
+    if (programmaticScrollRef.current === 'top') {
+      if (scrollTop <= 2) {
+        programmaticScrollRef.current = null
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current)
+          programmaticTimerRef.current = null
+        }
+      }
+      setShowScrollTop(false)
+      lastScrollTopRef.current = scrollTop
+      return
+    }
+
+    if (messagesCountRef.current === 0 || maxScroll <= 2) {
+      upwardScrollDeltaRef.current = 0
+      manualExpandedWhileScrolledRef.current = false
+      setShowScrollTop(false)
+      setComposerCollapsed(false)
+      setShowScrollBottomExpanded(false)
+      setShowScrollBottomCompanion(false)
+      lastScrollTopRef.current = scrollTop
+      return
+    }
+
+    // 1. Topbar Back-to-Top orb (matches 雪狼AI: show on scrollDown >= 180px, hide after ~200px upward scroll or < 180px)
+    if (scrollTop < SCROLL_TOP_SHOW_THRESHOLD_PX) {
+      upwardScrollDeltaRef.current = 0
+      setShowScrollTop(false)
+    } else if (delta > 0) {
+      upwardScrollDeltaRef.current = 0
+      setShowScrollTop(true)
+    } else if (delta < 0) {
+      upwardScrollDeltaRef.current += Math.abs(delta)
+      if (upwardScrollDeltaRef.current >= SCROLL_TOP_HIDE_UPWARD_DELTA_PX) {
+        setShowScrollTop(false)
+      }
+    }
+
+    // 2. Auto-collapse / auto-expand composer (matches 雪狼AI: collapse on upward scroll >= 200px if no draft & not manually expanded; auto-expand <= 160px)
+    let nextCollapsed = composerCollapsedRef.current
+    if (distanceFromBottom <= COMPOSER_AUTO_EXPAND_DIST_PX) {
+      nextCollapsed = false
+      manualExpandedWhileScrolledRef.current = false
+    } else if (
+      delta < 0 &&
+      distanceFromBottom >= COMPOSER_AUTO_COLLAPSE_DIST_PX &&
+      !hasComposerDraftRef.current &&
+      !manualExpandedWhileScrolledRef.current
+    ) {
+      nextCollapsed = true
+    }
+    if (nextCollapsed !== composerCollapsedRef.current) {
+      setComposerCollapsed(nextCollapsed)
+    }
+
+    // 3. Back-to-bottom buttons (expanded external ↓ vs collapsed companion ↓ beside ⌨)
+    if (nextCollapsed) {
+      const companionThreshold = Math.min(
+        Math.max(el.clientHeight * 0.45, COMPANION_BOTTOM_MIN_DIST_PX),
+        COMPANION_BOTTOM_MAX_DIST_PX
+      )
+      setShowScrollBottomExpanded(false)
+      setShowScrollBottomCompanion(distanceFromBottom >= companionThreshold)
+    } else {
+      setShowScrollBottomCompanion(false)
+      setShowScrollBottomExpanded(
+        distanceFromBottom >= AUTO_SCROLL_BOTTOM_THRESHOLD_PX
+      )
+    }
+
+    lastScrollTopRef.current = scrollTop
   }, [])
 
   const handleMessagesWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
       const el = messagesContainerRef.current
       if (!el) return
+      if (programmaticScrollRef.current !== null) {
+        programmaticScrollRef.current = null
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current)
+          programmaticTimerRef.current = null
+        }
+      }
       if (event.deltaY < 0 && el.scrollHeight > el.clientHeight + 2) {
         isPinnedToBottomRef.current = false
       }
@@ -313,6 +572,11 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   const activeModelName = model?.model_name ?? ''
   const currentDraft = draftsByModel[activeModelName] ?? createEmptyDraft()
+  hasComposerDraftRef.current = Boolean(
+    currentDraft.text.trim() ||
+      currentDraft.attachments.length > 0 ||
+      currentDraft.quotedMessage
+  )
 
   const updateCurrentDraft = useCallback(
     (updater: (prev: ChatDraftState) => ChatDraftState) => {
@@ -342,6 +606,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         const detail = await getWorkspaceConversation(convId)
         if (seq !== convLoadSeqRef.current) return
         isPinnedToBottomRef.current = true
+        resetScrollControls()
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
@@ -364,7 +629,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         }
       }
     },
-    []
+    [resetScrollControls]
   )
 
   useEffect(() => {
@@ -384,6 +649,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         if (cancelled || seq !== convLoadSeqRef.current) return
         hydratedConvRef.current = true
         isPinnedToBottomRef.current = true
+        resetScrollControls()
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
@@ -405,7 +671,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     return () => {
       cancelled = true
     }
-  }, [model])
+  }, [model, resetScrollControls])
 
   // Poll live server state when recovering an in-flight background generation after reload or transient disconnect.
   useEffect(() => {
@@ -452,8 +718,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     setStreamingMsgId(null)
     setConversation(null)
     setMessages([])
+    resetScrollControls()
     persistActiveConversationId(null)
-  }, [props.sessionEpoch])
+  }, [props.sessionEpoch, resetScrollControls])
 
   useEffect(() => {
     const onOpenConv = (event: Event) => {
@@ -466,11 +733,19 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     const onOpenHistory = () => setHistoryOpen(true)
     window.addEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
     window.addEventListener('mowan-workspace:open-history', onOpenHistory)
+    window.addEventListener(
+      'mowan-workspace:scroll-chat-to-top',
+      handleScrollToTop
+    )
     return () => {
       window.removeEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
       window.removeEventListener('mowan-workspace:open-history', onOpenHistory)
+      window.removeEventListener(
+        'mowan-workspace:scroll-chat-to-top',
+        handleScrollToTop
+      )
     }
-  }, [loadConversationFromServer])
+  }, [loadConversationFromServer, handleScrollToTop])
 
   useEffect(() => {
     return () => {
@@ -976,6 +1251,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     setStreamingMsgId(null)
     setConversation(null)
     setMessages([])
+    resetScrollControls()
     persistActiveConversationId(null)
   }
 
@@ -1064,12 +1340,13 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   privacyMode={props.prefs.privacy_mode}
                   isStreaming={streamingMsgId === msg.id}
                   isLatestAssistant={msg.id === latestAssistantMsgId}
-                  onQuote={(target) =>
+                  onQuote={(target) => {
                     updateCurrentDraft((prev) => ({
                       ...prev,
                       quotedMessage: target,
                     }))
-                  }
+                    handleExpandComposer()
+                  }}
                   onEditResend={(target, newPrompt) =>
                     void handleEditResend(target, newPrompt)
                   }
@@ -1082,22 +1359,74 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           ) : null}
         </div>
 
-        {/* Prototype Floating Composer Dock */}
-        <ChatComposer
-          model={model}
-          conversationId={conversation?.id ?? null}
-          draft={currentDraft}
-          enterToSend={props.prefs.enter_to_send}
-          isStreaming={streamingMsgId !== null}
-          canCompare={chatModels.length >= 2}
-          onDraftChange={updateCurrentDraft}
-          onToggleEnterToSend={props.onToggleEnterToSend}
-          onSend={() => void handleSend()}
-          onStop={() => void handleStop()}
-          onOpenAssetsHub={() => setAssetsOpen(true)}
-          onOpenCompare={() => setCompareOpen(true)}
-          onOpenGuide={props.onOpenGuide}
-        />
+        {/* Collapsed Composer Bottom Floating Controls (`⌨` Expand + companion `↓` Back to Bottom, matches 雪狼AI) */}
+        <div
+          className={cn(
+            'ws-collapsed-composer-fabs',
+            composerCollapsed && 'is-visible',
+            showScrollBottomCompanion && 'has-companion'
+          )}
+          aria-hidden={!composerCollapsed}
+        >
+          <button
+            type='button'
+            data-testid='composer-expand-fab'
+            className='ws-composer-fab ws-composer-fab-keyboard'
+            aria-label={t('workspace.chat.expandComposerAria')}
+            title={t('workspace.chat.expandComposerAria')}
+            tabIndex={composerCollapsed ? 0 : -1}
+            onClick={handleExpandComposer}
+          >
+            <Keyboard size={20} strokeWidth={2.2} aria-hidden='true' />
+          </button>
+
+          <button
+            type='button'
+            data-testid='chat-scroll-bottom-companion'
+            className={cn(
+              'ws-composer-fab ws-composer-fab-bottom',
+              composerCollapsed && showScrollBottomCompanion && 'is-visible'
+            )}
+            aria-label={t('workspace.chat.scrollToBottomAria')}
+            title={t('workspace.chat.scrollToBottomAria')}
+            aria-hidden={!composerCollapsed || !showScrollBottomCompanion}
+            tabIndex={composerCollapsed && showScrollBottomCompanion ? 0 : -1}
+            onClick={handleScrollToBottom}
+          >
+            <ArrowDownToLine size={20} strokeWidth={2.3} aria-hidden='true' />
+          </button>
+        </div>
+
+        {/* Prototype Floating Composer Dock (smooth bottom-center scale + fade collapse/expand animation) */}
+        <div
+          data-testid='chat-composer-dock'
+          data-collapsed={composerCollapsed}
+          className={cn(
+            'ws-chat-composer-dock',
+            composerCollapsed && 'is-collapsed'
+          )}
+          aria-hidden={composerCollapsed}
+        >
+          <ChatComposer
+            model={model}
+            conversationId={conversation?.id ?? null}
+            draft={currentDraft}
+            enterToSend={props.prefs.enter_to_send}
+            isStreaming={streamingMsgId !== null}
+            canCompare={chatModels.length >= 2}
+            collapsed={composerCollapsed}
+            focusNonce={composerFocusNonce}
+            showScrollToBottom={showScrollBottomExpanded}
+            onScrollToBottom={handleScrollToBottom}
+            onDraftChange={updateCurrentDraft}
+            onToggleEnterToSend={props.onToggleEnterToSend}
+            onSend={() => void handleSend()}
+            onStop={() => void handleStop()}
+            onOpenAssetsHub={() => setAssetsOpen(true)}
+            onOpenCompare={() => setCompareOpen(true)}
+            onOpenGuide={props.onOpenGuide}
+          />
+        </div>
       </div>
 
       {/* Right-Edge Collapsible Turn Navigator Rail + Floating Panel (A8, single-model chat only) */}

@@ -1119,4 +1119,193 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     expect(errPill).toHaveTextContent('Reading Webpage failed')
     expect(errPill).toHaveTextContent('upstream timeout')
   })
+
+  it('auto-collapses composer on scroll up, protects non-empty draft, toggles top/bottom buttons, and expands smoothly via keyboard FAB', async () => {
+    window.sessionStorage.setItem(
+      'mowan-workspace-active-conversation',
+      'conv_long_scroll'
+    )
+    vi.spyOn(chatApi, 'getWorkspaceConversation').mockResolvedValue({
+      conversation: {
+        id: 'conv_long_scroll',
+        user_id: 10,
+        model_name: MODEL_A.model_name,
+        title: 'Long Thread',
+        pinned: false,
+        system_prompt: '',
+        speed_tier: '',
+        routing_strategy: 'balanced',
+        channel_id: 11,
+        meta: {},
+        last_message_at: 1700001002,
+        created_at: 1700001000,
+        updated_at: 1700001002,
+      },
+      messages: [
+        {
+          id: 'msg_long_u1',
+          conversation_id: 'conv_long_scroll',
+          user_id: 10,
+          turn_index: 1,
+          role: 'user',
+          status: 'complete',
+          origin_message_id: 'msg_long_u1',
+          model_name: MODEL_A.model_name,
+          content: 'Long conversation prompt',
+          reasoning_content: '',
+          attachments: [],
+          meta: {},
+          prompt_tokens: 10,
+          completion_tokens: 0,
+          reasoning_tokens: 0,
+          total_tokens: 10,
+          quota_cost: 0,
+          channel_id: 11,
+          channel_name: 'Primary',
+          latency_ms: 0,
+          created_at: 1700001000,
+          updated_at: 1700001000,
+        },
+        {
+          id: 'msg_long_a1',
+          conversation_id: 'conv_long_scroll',
+          user_id: 10,
+          turn_index: 1,
+          role: 'assistant',
+          status: 'complete',
+          origin_message_id: 'msg_long_a1',
+          model_name: MODEL_A.model_name,
+          content: 'Long detailed response body',
+          reasoning_content: '',
+          attachments: [],
+          meta: {},
+          prompt_tokens: 10,
+          completion_tokens: 200,
+          reasoning_tokens: 0,
+          total_tokens: 210,
+          quota_cost: 100,
+          channel_id: 11,
+          channel_name: 'Primary',
+          latency_ms: 300,
+          created_at: 1700001001,
+          updated_at: 1700001002,
+        },
+      ],
+      active_stream_ids: [],
+    })
+
+    const topVisibilityEvents: boolean[] = []
+    const onTopVisibility = (event: Event) => {
+      topVisibilityEvents.push(
+        Boolean((event as CustomEvent<{ visible?: boolean }>).detail?.visible)
+      )
+    }
+    window.addEventListener(
+      'mowan-workspace:chat-scroll-top-visibility',
+      onTopVisibility
+    )
+
+    try {
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <CloudChatStage
+            activeModel={MODEL_A}
+            models={[MODEL_A, MODEL_B]}
+            prefs={DEFAULT_PREFS}
+            sessionEpoch={1}
+            onOpenGuide={vi.fn()}
+            onToggleEnterToSend={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      expect(
+        await screen.findByText('Long detailed response body')
+      ).toBeInTheDocument()
+
+      const scrollEl = screen.getByTestId('chat-scroll-container')
+      Object.defineProperty(scrollEl, 'scrollHeight', {
+        configurable: true,
+        get: () => 2600,
+      })
+      Object.defineProperty(scrollEl, 'clientHeight', {
+        configurable: true,
+        get: () => 800,
+      })
+
+      const dock = screen.getByTestId('chat-composer-dock')
+      const expandFab = screen.getByTestId('composer-expand-fab')
+      const companionBottomBtn = screen.getByTestId(
+        'chat-scroll-bottom-companion'
+      )
+      const externalBottomBtn = screen.getByTestId(
+        'chat-scroll-bottom-external'
+      )
+
+      // Start at bottom (scrollTop = 1800, maxScroll = 1800)
+      scrollEl.scrollTop = 1800
+      fireEvent.scroll(scrollEl)
+      expect(dock).toHaveAttribute('data-collapsed', 'false')
+      expect(externalBottomBtn).not.toHaveClass('is-visible')
+      expect(topVisibilityEvents.at(-1)).toBe(true)
+
+      // Scroll up 240px (distFromBottom = 240 >= 200, < companion threshold 360) -> composer auto-collapses, ⌨ shown alone, topbar ⤒ hides
+      scrollEl.scrollTop = 1560
+      fireEvent.scroll(scrollEl)
+      expect(dock).toHaveAttribute('data-collapsed', 'true')
+      expect(companionBottomBtn).not.toHaveClass('is-visible')
+      expect(topVisibilityEvents.at(-1)).toBe(false)
+
+      // Scroll up further to distFromBottom = 600 (>= 360) -> companion ↓ appears next to ⌨
+      scrollEl.scrollTop = 1200
+      fireEvent.scroll(scrollEl)
+      expect(dock).toHaveAttribute('data-collapsed', 'true')
+      expect(companionBottomBtn).toHaveClass('is-visible')
+
+      // Click ⌨ FAB -> expands composer and shows external ↓ beside right rail (sticky while scrolled up!)
+      fireEvent.click(expandFab)
+      expect(dock).toHaveAttribute('data-collapsed', 'false')
+      expect(externalBottomBtn).toHaveClass('is-visible')
+      expect(companionBottomBtn).not.toHaveClass('is-visible')
+
+      // Scrolling up further while manually expanded keeps composer expanded
+      scrollEl.scrollTop = 800
+      fireEvent.scroll(scrollEl)
+      expect(dock).toHaveAttribute('data-collapsed', 'false')
+      expect(externalBottomBtn).toHaveClass('is-visible')
+
+      // Scrolling down +60px with scrollTop >= 180 re-shows topbar ⤒
+      scrollEl.scrollTop = 860
+      fireEvent.scroll(scrollEl)
+      expect(topVisibilityEvents.at(-1)).toBe(true)
+
+      // Click external ↓ -> scrolls back to bottom and hides ↓
+      fireEvent.click(externalBottomBtn)
+      expect(scrollEl.scrollTop).toBe(2600)
+      expect(externalBottomBtn).not.toHaveClass('is-visible')
+
+      // Typing draft text protects composer from auto-collapsing on scroll up
+      fireEvent.change(screen.getByTestId('chat-composer-textarea'), {
+        target: { value: 'Unsent draft message' },
+      })
+      scrollEl.scrollTop = 1800
+      fireEvent.scroll(scrollEl)
+      scrollEl.scrollTop = 900
+      fireEvent.scroll(scrollEl)
+      expect(dock).toHaveAttribute('data-collapsed', 'false')
+      expect(externalBottomBtn).toHaveClass('is-visible')
+
+      // Dispatching topbar ⤒ event scrolls to top (0) and hides topbar ⤒
+      act(() => {
+        window.dispatchEvent(new Event('mowan-workspace:scroll-chat-to-top'))
+      })
+      expect(scrollEl.scrollTop).toBe(0)
+      expect(topVisibilityEvents.at(-1)).toBe(false)
+    } finally {
+      window.removeEventListener(
+        'mowan-workspace:chat-scroll-top-visibility',
+        onTopVisibility
+      )
+    }
+  })
 })
