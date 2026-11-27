@@ -176,3 +176,16 @@ export function formatAssetBytes(
   const mb = kb / 1024
   return `${formatNumber(Number(mb.toFixed(2)), locale)} MB`
 }
+
+export function semanticTagLabelKey(tag: AssetSemanticTag): string {
+  switch (tag) {
+    case 'character':
+      return 'workspace.assets.tagCharacter'
+    case 'scene':
+      return 'workspace.assets.tagScene'
+    case 'prop':
+      return 'workspace.assets.tagProp'
+    default:
+      return 'workspace.assets.tagNone'
+  }
+}

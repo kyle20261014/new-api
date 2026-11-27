@@ -17,25 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Infinity as InfinityIcon, Plus, Search } from 'lucide-react'
+import { Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { EmptyState } from '@/components/empty-state'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { PrototypeDialog as Dialog } from '../components/shared'
-import { createWorkspaceTextAsset, listWorkspaceAssets } from './api'
 import {
-  ASSET_MAX_NAME_LENGTH,
-  ASSET_MAX_TEXT_CONTENT_LENGTH,
-  type WorkspaceAssetItem,
-} from './types'
+  createWorkspaceTextAsset,
+  deleteWorkspaceAsset,
+  listWorkspaceAssets,
+  updateWorkspaceAsset,
+} from './api'
+import {
+  AssetCardVisual,
+  AssetRetentionBanner,
+  AssetTextSubModal,
+} from './asset-picker-ui'
+import type { WorkspaceAssetItem } from './types'
 
 export interface TextAssetPickerDialogProps {
   open: boolean
@@ -44,18 +45,18 @@ export interface TextAssetPickerDialogProps {
 }
 
 /**
- * Quick picker and creator for permanent text snippet assets (<= 5,000 chars) (A5).
+ * Prototype-exact permanent text snippet asset picker (<= 5,000 chars) (A5).
  */
 export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const [tab, setTab] = useState<'all' | 'text'>('text')
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newContent, setNewContent] = useState('')
+  const [editing, setEditing] = useState<WorkspaceAssetItem | null>(null)
 
   const query = useQuery({
-    queryKey: ['workspace', 'assets', 'text', 'all', search.trim()],
+    queryKey: ['workspace', 'assets', 'text', tab, search.trim()],
     queryFn: ({ signal }) =>
       listWorkspaceAssets(
         { kind: 'text', q: search.trim() || undefined },
@@ -65,16 +66,14 @@ export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
   })
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      createWorkspaceTextAsset({
-        name: newName.trim(),
-        text_content: newContent.trim(),
-      }),
+    mutationFn: (payload: {
+      name: string
+      description: string
+      text_content: string
+    }) => createWorkspaceTextAsset(payload),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
       setCreating(false)
-      setNewName('')
-      setNewContent('')
       toast.success(t('workspace.assets.textCreated'))
       props.onInsertText(created.text_content ?? '', created)
       props.onOpenChange(false)
@@ -82,141 +81,209 @@ export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
     onError: (err) => handleServerError(err),
   })
 
+  const updateMutation = useMutation({
+    mutationFn: (payload: {
+      id: string
+      name: string
+      text_content: string
+    }) =>
+      updateWorkspaceAsset(payload.id, {
+        name: payload.name,
+        text_content: payload.text_content,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
+      setEditing(null)
+      toast.success(t('workspace.assets.updatedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteWorkspaceAsset(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
+      toast.success(t('workspace.assets.deletedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
   const items = query.data?.items ?? []
+  const hasSubModal = creating || editing !== null
 
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(next) => {
+        if (!next && hasSubModal) {
+          setCreating(false)
+          setEditing(null)
+          return
+        }
+        props.onOpenChange(next)
+      }}
+      initialFocus={false}
       title={t('workspace.assets.textPickerTitle')}
-      description={t('workspace.assets.textPickerDesc')}
-      contentClassName='sm:max-w-xl'
+      contentClassName='zcxzq-modal'
+      headerClassName='zcxzq-header'
+      titleClassName='zcxzq-title'
+      closeClassName='zcxzq-close'
+      bodyClassName='zcxzq-dialog-inner'
     >
-      <div className='space-y-3 text-xs'>
-        <div className='flex items-center gap-2'>
-          <div className='relative flex-1'>
-            <Search
-              className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-              aria-hidden='true'
-            />
-            <Input
+      <div className='zcxzq-shell'>
+        <div className='zcxzq-toolbar'>
+          <div className='zcxzq-toolbar-row'>
+            <input
+              type='text'
+              className='zcxzq-search'
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('workspace.assets.searchPlaceholder')}
               aria-label={t('workspace.assets.searchPlaceholder')}
-              className='h-8 pl-8 text-xs'
             />
+            <button
+              type='button'
+              className='zcxzq-create-btn'
+              onClick={() => setCreating(true)}
+            >
+              {t('workspace.assets.newTextAction')}
+            </button>
           </div>
-          <Button
-            type='button'
-            size='sm'
-            variant={creating ? 'secondary' : 'outline'}
-            onClick={() => setCreating((v) => !v)}
-            className='h-8 gap-1 text-xs'
-          >
-            <Plus className='size-3.5' aria-hidden='true' />
-            <span>{t('workspace.assets.newTextBtn')}</span>
-          </Button>
+
+          <div className='zcxzq-type-tabs'>
+            <button
+              type='button'
+              className={
+                tab === 'all' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
+              }
+              onClick={() => setTab('all')}
+            >
+              {t('workspace.assets.tabAll')}
+            </button>
+            <button
+              type='button'
+              className={
+                tab === 'text' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
+              }
+              onClick={() => setTab('text')}
+            >
+              {t('workspace.assets.tabText')}
+            </button>
+          </div>
+
+          {tab === 'all' ? <AssetRetentionBanner /> : null}
         </div>
 
-        {creating ? (
-          <div className='border-border bg-muted/20 space-y-2.5 rounded-xl border p-3'>
-            <Input
-              value={newName}
-              maxLength={ASSET_MAX_NAME_LENGTH}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder={t('workspace.assets.namePlaceholder')}
-              aria-label={t('workspace.assets.nameLabel')}
-              className='h-8 text-xs'
-            />
-            <Textarea
-              value={newContent}
-              maxLength={ASSET_MAX_TEXT_CONTENT_LENGTH}
-              onChange={(e) => setNewContent(e.target.value)}
-              placeholder={t('workspace.assets.textContentPlaceholder')}
-              aria-label={t('workspace.assets.textContentLabel')}
-              className='min-h-[110px] text-xs'
-            />
-            <div className='flex items-center justify-between'>
-              <span className='text-muted-foreground text-[11px]'>
-                {newContent.length}/{ASSET_MAX_TEXT_CONTENT_LENGTH} ·{' '}
-                {t('workspace.assets.permanentBadge')}
-              </span>
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='ghost'
-                  onClick={() => setCreating(false)}
-                >
-                  {t('workspace.common.cancel')}
-                </Button>
-                <Button
-                  type='button'
-                  size='sm'
-                  disabled={
-                    createMutation.isPending ||
-                    !newName.trim() ||
-                    !newContent.trim()
-                  }
-                  onClick={() => createMutation.mutate()}
-                >
-                  {t('workspace.assets.createAndInsertBtn')}
-                </Button>
+        <div className='zcxzq-body'>
+          {items.length === 0 ? (
+            <div className='zcxzq-empty'>
+              <div className='zcxzq-empty-icon' aria-hidden='true'>
+                📦
+              </div>
+              <div className='zcxzq-empty-title'>
+                {t('workspace.assets.emptyTextTitle')}
               </div>
             </div>
-          </div>
-        ) : null}
-
-        {items.length === 0 ? (
-          <EmptyState
-            title={t('workspace.assets.emptyTextTitle')}
-            description={t('workspace.assets.emptyTextDesc')}
-          />
-        ) : (
-          <div className='max-h-72 space-y-2 overflow-y-auto pr-1'>
-            {items.map((item) => (
-              <div
-                key={item.id}
-                className='border-border bg-card flex items-start justify-between gap-3 rounded-xl border p-3 transition-colors hover:border-sky-500/40'
-              >
-                <div className='min-w-0 flex-1 space-y-1'>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-foreground truncate font-medium'>
-                      {item.name}
-                    </span>
-                    <Badge
-                      variant='secondary'
-                      className='gap-1 px-1.5 py-0 text-[10px]'
-                    >
-                      <InfinityIcon
-                        className='size-3 text-emerald-500'
-                        aria-hidden='true'
-                      />
-                      <span>{t('workspace.assets.permanentBadge')}</span>
-                    </Badge>
-                  </div>
-                  <p className='text-muted-foreground line-clamp-2 text-[11px] leading-relaxed'>
-                    {item.text_content}
-                  </p>
-                </div>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='secondary'
-                  className='h-7 shrink-0 text-xs'
+          ) : (
+            <div className='zcxzq-grid'>
+              {items.map((item) => (
+                <div
+                  key={item.id}
+                  role='button'
+                  tabIndex={0}
+                  className='zcxzq-card'
                   onClick={() => {
                     props.onInsertText(item.text_content ?? '', item)
                     props.onOpenChange(false)
                   }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      props.onInsertText(item.text_content ?? '', item)
+                      props.onOpenChange(false)
+                    }
+                  }}
                 >
-                  {t('workspace.assets.insertBtn')}
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
+                  <div className='zcxzq-card-media'>
+                    <AssetCardVisual asset={item} />
+                    <div
+                      className='zcxzq-card-actions'
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type='button'
+                        className='ws-zcxzq-action-use'
+                        onClick={() => {
+                          props.onInsertText(item.text_content ?? '', item)
+                          props.onOpenChange(false)
+                        }}
+                      >
+                        {t('workspace.assets.insertBtn')}
+                      </button>
+                      <button
+                        type='button'
+                        className='zcxzq-edit-btn'
+                        aria-label={t('workspace.assets.editBtn')}
+                        title={t('workspace.assets.editBtn')}
+                        onClick={() => setEditing(item)}
+                      >
+                        <Pencil size={10} aria-hidden='true' />
+                      </button>
+                      <button
+                        type='button'
+                        className='zcxzq-delete-btn'
+                        aria-label={t('workspace.assets.deleteBtn')}
+                        title={t('workspace.assets.deleteBtn')}
+                        disabled={deleteMutation.isPending}
+                        onClick={() => deleteMutation.mutate(item.id)}
+                      >
+                        <Trash2 size={10} aria-hidden='true' />
+                      </button>
+                    </div>
+                  </div>
+                  <div className='zcxzq-meta'>
+                    <div className='zcxzq-name' title={item.name}>
+                      {item.name}
+                    </div>
+                    <div className='zcxzq-voice'>
+                      <span className='ws-zcxzq-ret-perm'>
+                        {t('workspace.assets.permanentBadge')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      <AssetTextSubModal
+        open={creating}
+        title={t('workspace.assets.createTextTitle')}
+        submitLabel={t('workspace.assets.createAndInsertBtn')}
+        submitting={createMutation.isPending}
+        onClose={() => setCreating(false)}
+        onSubmit={(payload) => createMutation.mutate(payload)}
+      />
+
+      <AssetTextSubModal
+        open={editing !== null}
+        title={t('workspace.assets.editTitle')}
+        initialName={editing?.name}
+        initialContent={editing?.text_content}
+        submitLabel={t('workspace.common.save')}
+        submitting={updateMutation.isPending}
+        onClose={() => setEditing(null)}
+        onSubmit={(payload) => {
+          if (!editing) return
+          updateMutation.mutate({
+            id: editing.id,
+            name: payload.name,
+            text_content: payload.text_content,
+          })
+        }}
+      />
     </Dialog>
   )
 }

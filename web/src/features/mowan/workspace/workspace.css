@@ -661,6 +661,151 @@ html[data-theme='light'] .sidebar .vendor-filter-btn {
   background: rgba(255, 255, 255, 0.72) !important;
 }
 
+/* Prototype Asset Picker (.zcxzq-*) production extensions */
+.zcxzq-modal .zcxzq-search:focus,
+.zcxzq-modal .zcxzq-search:focus-visible,
+.zcxzq-modal .zcxzq-sub-input:focus,
+.zcxzq-modal .zcxzq-sub-input:focus-visible,
+.zcxzq-modal .zcxzq-sub-textarea:focus,
+.zcxzq-modal .zcxzq-sub-textarea:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: #00cae0 !important;
+}
+
+.ws-zcxzq-tab-divider {
+  display: inline-block;
+  width: 1px;
+  height: 1rem;
+  align-self: center;
+  margin: 0 0.125rem;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme='light'] .ws-zcxzq-tab-divider {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.ws-zcxzq-semantic-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.zcxzq-type-tab.ws-zcxzq-sub-tab {
+  height: 1.625rem;
+  padding: 0 0.625rem;
+  font-size: 0.6875rem;
+  opacity: 0.88;
+}
+
+.zcxzq-type-tab.ws-zcxzq-sub-tab.active {
+  opacity: 1;
+  background: rgba(0, 202, 224, 0.16);
+  border-color: rgba(0, 202, 224, 0.55);
+  color: #38e8ff;
+}
+
+html[data-theme='light'] .zcxzq-type-tab.ws-zcxzq-sub-tab.active {
+  background: rgba(0, 161, 194, 0.12);
+  border-color: rgba(0, 161, 194, 0.45);
+  color: #007d99;
+}
+
+.zcxzq-card-media .zcxzq-card-actions {
+  left: 0.25rem;
+  right: 0.25rem;
+  max-width: calc(100% - 0.5rem);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.2rem;
+  padding: 0.2rem 0.25rem;
+  border-radius: 0.5rem;
+  box-sizing: border-box;
+}
+
+.ws-zcxzq-drop-active {
+  outline: 0.125rem dashed #00cae0;
+  outline-offset: -0.5rem;
+  background: rgba(0, 202, 224, 0.05);
+}
+
+.ws-zcxzq-lock-indicator {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.58);
+  border: 0.0625rem solid rgba(251, 191, 36, 0.55);
+  color: #fbbf24;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+}
+
+.ws-zcxzq-action-use {
+  height: 1.25rem;
+  padding: 0 0.45rem;
+  border: none;
+  border-radius: 999px;
+  background: #00cae0;
+  color: #ffffff;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 0.15s ease;
+}
+
+.ws-zcxzq-action-use:hover {
+  filter: brightness(1.08);
+}
+
+.ws-zcxzq-ret-perm {
+  color: #34d399;
+}
+
+html[data-theme='light'] .ws-zcxzq-ret-perm {
+  color: #059669;
+}
+
+.ws-zcxzq-preview-modal {
+  width: 34rem;
+}
+
+.ws-zcxzq-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.ws-zcxzq-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  color: #8c99a0;
+}
+
+.ws-zcxzq-progress-track {
+  height: 0.25rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ws-zcxzq-progress-fill {
+  height: 100%;
+  background: #00cae0;
+  transition: width 0.15s ease;
+}
+
 /* Mobile (<= 760px) responsive polish: drawer width, hero spacing, toolbar wrapping */
 @media (max-width: 760px) {
   body.sidebar-open .demo-shell .sidebar {

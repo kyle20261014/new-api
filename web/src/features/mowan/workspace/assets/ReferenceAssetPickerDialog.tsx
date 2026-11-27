@@ -17,26 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  FileAudio,
-  FileText,
-  FileVideo,
-  Search,
-  Upload,
-} from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
+import { useMemo, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { EmptyState } from '@/components/empty-state'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
 
 import { PrototypeDialog as Dialog } from '../components/shared'
 import {
@@ -45,6 +33,12 @@ import {
   listWorkspaceAssets,
   uploadWorkspaceAsset,
 } from './api'
+import {
+  AssetCardVisual,
+  AssetRetentionBanner,
+  AssetUploadSubModal,
+  type UploadableAssetKind,
+} from './asset-picker-ui'
 import type {
   AssetKind,
   AssetSemanticTag,
@@ -63,54 +57,16 @@ export interface ReferenceAssetPickerDialogProps {
   onConfirm: (selectedAssets: WorkspaceAssetItem[]) => void
 }
 
-const SEMANTIC_OPTIONS: ReadonlyArray<{
-  id: AssetSemanticTagFilter
-  labelKey: string
-}> = [
-  { id: 'all', labelKey: 'workspace.assets.tagAll' },
-  { id: 'character', labelKey: 'workspace.assets.tagCharacter' },
-  { id: 'scene', labelKey: 'workspace.assets.tagScene' },
-  { id: 'prop', labelKey: 'workspace.assets.tagProp' },
-]
+type RefPickerTab =
+  | 'all'
+  | 'character'
+  | 'scene'
+  | 'prop'
+  | 'video'
+  | 'audio'
+  | 'document'
 
-/**
- * Reusable reference asset picker exported for Chat (A5/A7) and Wave 3 Multimodal Studios.
- * Enforces caller-specified `allowedKinds` and `maxSelect`, supports semantic tag filtering
- * (`character/scene/prop`) and in-dialog instant upload.
- */
-function semanticTagLabelKey(tag: AssetSemanticTag): string {
-  switch (tag) {
-    case 'character':
-      return 'workspace.assets.tagCharacter'
-    case 'scene':
-      return 'workspace.assets.tagScene'
-    case 'prop':
-      return 'workspace.assets.tagProp'
-    default:
-      return 'workspace.assets.tagNone'
-  }
-}
-
-function renderReferencePreview(item: WorkspaceAssetItem) {
-  if (item.kind === 'image' && item.url) {
-    return (
-      <img src={item.url} alt={item.name} className='size-full object-cover' />
-    )
-  }
-  if (item.kind === 'video') {
-    return (
-      <FileVideo className='text-muted-foreground size-7' aria-hidden='true' />
-    )
-  }
-  if (item.kind === 'audio') {
-    return (
-      <FileAudio className='text-muted-foreground size-7' aria-hidden='true' />
-    )
-  }
-  return (
-    <FileText className='text-muted-foreground size-7' aria-hidden='true' />
-  )
-}
+const ROLE_TABS = new Set<RefPickerTab>(['character', 'scene', 'prop'])
 
 export function ReferenceAssetPickerDialog(
   props: ReferenceAssetPickerDialogProps
@@ -125,22 +81,28 @@ function ReferenceAssetPickerDialogContent(
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const allowedKinds = useMemo<AssetKind[]>(
     () =>
       props.allowedKinds && props.allowedKinds.length > 0
         ? props.allowedKinds
-        : ['image', 'document', 'audio', 'video', 'text'],
+        : ['image', 'document', 'audio', 'video'],
     [props.allowedKinds]
   )
-  const allowsImages = allowedKinds.includes('image')
-
-  const [kindFilter] = useState<'all' | AssetKind>(
-    allowedKinds.length === 1 ? allowedKinds[0] : 'all'
+  const uploadableKinds = useMemo<UploadableAssetKind[]>(
+    () =>
+      allowedKinds.filter(
+        (k): k is UploadableAssetKind =>
+          k === 'image' || k === 'video' || k === 'audio' || k === 'document'
+      ),
+    [allowedKinds]
   )
-  const [semanticFilter, setSemanticFilter] = useState<AssetSemanticTagFilter>(
-    props.defaultSemanticTag ?? 'all'
+
+  const allowsImages = allowedKinds.includes('image')
+  const [activeTab, setActiveTab] = useState<RefPickerTab>(
+    props.defaultSemanticTag && props.defaultSemanticTag !== 'all'
+      ? props.defaultSemanticTag
+      : 'all'
   )
   const [search, setSearch] = useState('')
   const [selectedIds, setSelectedIds] = useState<string[]>(
@@ -150,19 +112,63 @@ function ReferenceAssetPickerDialogContent(
     Map<string, WorkspaceAssetItem>
   >(() => new Map())
 
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadInitialFile, setUploadInitialFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
+
+  const tabs = useMemo<Array<{ id: RefPickerTab; label: string }>>(() => {
+    const next: Array<{ id: RefPickerTab; label: string }> = [
+      { id: 'all', label: t('workspace.assets.tabAll') },
+    ]
+    if (allowsImages) {
+      next.push(
+        { id: 'character', label: t('workspace.assets.tagCharacter') },
+        { id: 'scene', label: t('workspace.assets.tagScene') },
+        { id: 'prop', label: t('workspace.assets.tagProp') }
+      )
+    }
+    if (allowedKinds.includes('video')) {
+      next.push({ id: 'video', label: t('workspace.assets.tabVideo') })
+    }
+    if (allowedKinds.includes('audio')) {
+      next.push({ id: 'audio', label: t('workspace.assets.tabAudio') })
+    }
+    if (allowedKinds.includes('document')) {
+      next.push({ id: 'document', label: t('workspace.assets.tabDocument') })
+    }
+    return next
+  }, [allowedKinds, allowsImages, t])
+
+  const isRoleTab = ROLE_TABS.has(activeTab)
+  let queryKind: 'all' | AssetKind =
+    allowedKinds.length === 1 ? allowedKinds[0] : 'all'
+  if (isRoleTab) {
+    queryKind = 'image'
+  } else if (
+    activeTab === 'video' ||
+    activeTab === 'audio' ||
+    activeTab === 'document'
+  ) {
+    queryKind = activeTab
+  }
+  const querySemantic: AssetSemanticTagFilter = isRoleTab
+    ? (activeTab as AssetSemanticTagFilter)
+    : 'all'
+
   const query = useQuery({
     queryKey: [
       'workspace',
       'assets',
-      kindFilter,
-      allowsImages ? semanticFilter : 'all',
+      queryKind,
+      querySemantic,
       search.trim(),
     ],
     queryFn: ({ signal }) =>
       listWorkspaceAssets(
         {
-          kind: kindFilter,
-          semantic_tag: allowsImages ? semanticFilter : 'all',
+          kind: queryKind,
+          semantic_tag: querySemantic,
           q: search.trim() || undefined,
         },
         signal
@@ -179,8 +185,13 @@ function ReferenceAssetPickerDialogContent(
   )
 
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => {
-      const kind = inferAssetKindFromFile(file)
+    mutationFn: (payload: {
+      file: File
+      name: string
+      description: string
+      semantic_tag: AssetSemanticTag
+    }) => {
+      const kind = inferAssetKindFromFile(payload.file)
       if (!allowedKinds.includes(kind)) {
         return Promise.reject(
           new Error(
@@ -190,11 +201,17 @@ function ReferenceAssetPickerDialogContent(
           )
         )
       }
-      const tag: AssetSemanticTag =
-        kind === 'image' && semanticFilter !== 'all' ? semanticFilter : ''
-      return uploadWorkspaceAsset(file, { semantic_tag: tag })
+      return uploadWorkspaceAsset(payload.file, {
+        name: payload.name,
+        description: payload.description,
+        semantic_tag: payload.semantic_tag,
+        onProgress: setUploadProgress,
+      })
     },
     onSuccess: (uploaded) => {
+      setUploadProgress(null)
+      setUploadOpen(false)
+      setUploadInitialFile(null)
       void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
       setSelectedMap((prev) => {
         const next = new Map(prev)
@@ -209,7 +226,10 @@ function ReferenceAssetPickerDialogContent(
       })
       toast.success(t('workspace.assets.uploadSuccess'))
     },
-    onError: (err) => handleServerError(err),
+    onError: (err) => {
+      setUploadProgress(null)
+      handleServerError(err)
+    },
   })
 
   const toggleSelect = (item: WorkspaceAssetItem) => {
@@ -248,146 +268,214 @@ function ReferenceAssetPickerDialogContent(
     props.onOpenChange(false)
   }
 
+  let defaultUploadKind: UploadableAssetKind = uploadableKinds[0] ?? 'image'
+  if (activeTab === 'document' && uploadableKinds.includes('document')) {
+    defaultUploadKind = 'document'
+  } else if (activeTab === 'video' && uploadableKinds.includes('video')) {
+    defaultUploadKind = 'video'
+  } else if (activeTab === 'audio' && uploadableKinds.includes('audio')) {
+    defaultUploadKind = 'audio'
+  } else if (isRoleTab && uploadableKinds.includes('image')) {
+    defaultUploadKind = 'image'
+  }
+
+  let uploadActionLabel = t('workspace.assets.uploadImageAction')
+  if (defaultUploadKind === 'document') {
+    uploadActionLabel = t('workspace.assets.uploadDocAction')
+  } else if (defaultUploadKind === 'video') {
+    uploadActionLabel = t('workspace.assets.uploadVideoAction')
+  } else if (defaultUploadKind === 'audio') {
+    uploadActionLabel = t('workspace.assets.uploadAudioAction')
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setIsDragging(false)
+    const dropped = event.dataTransfer.files?.[0]
+    if (dropped && uploadableKinds.length > 0) {
+      setUploadInitialFile(dropped)
+      setUploadOpen(true)
+    }
+  }
+
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(next) => {
+        if (!next && uploadOpen) {
+          setUploadOpen(false)
+          setUploadInitialFile(null)
+          return
+        }
+        props.onOpenChange(next)
+      }}
+      initialFocus={false}
       title={props.title ?? t('workspace.assets.referencePickerTitle')}
-      description={t('workspace.assets.referencePickerDesc', {
-        selected: formatNumber(selectedIds.length, locale),
-        max: formatNumber(props.maxSelect, locale),
-      })}
-      contentClassName='sm:max-w-3xl'
+      contentClassName='zcxzq-modal'
+      headerClassName='zcxzq-header'
+      titleClassName='zcxzq-title'
+      closeClassName='zcxzq-close'
+      bodyClassName='zcxzq-dialog-inner'
+      footerClassName='zcxzq-footer'
       footer={
         <>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => props.onOpenChange(false)}
-          >
-            {t('workspace.common.cancel')}
-          </Button>
-          <Button type='button' onClick={handleConfirm}>
-            {t('workspace.assets.confirmSelectionBtn', {
+          <span className='zcxzq-selected-count'>
+            {t('workspace.assets.selectedCount', {
               count: formatNumber(selectedIds.length, locale),
             })}
-          </Button>
+          </span>
+          <div className='zcxzq-footer-btns'>
+            <button
+              type='button'
+              className='zcxzq-btn-secondary'
+              onClick={() => props.onOpenChange(false)}
+            >
+              {t('workspace.common.cancel')}
+            </button>
+            <button
+              type='button'
+              className='zcxzq-btn-primary'
+              disabled={
+                selectedIds.length === 0 &&
+                (props.initialSelectedIds?.length ?? 0) === 0
+              }
+              onClick={handleConfirm}
+            >
+              {selectedIds.length > 0
+                ? t('workspace.assets.confirmSelectionBtn', {
+                    count: formatNumber(selectedIds.length, locale),
+                  })
+                : t('workspace.assets.confirmSelectionEmptyBtn')}
+            </button>
+          </div>
         </>
       }
     >
-      <div className='space-y-3 text-xs'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='relative min-w-[200px] flex-1'>
-            <Search
-              className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-              aria-hidden='true'
-            />
-            <Input
+      <div className='zcxzq-shell'>
+        <div className='zcxzq-toolbar'>
+          <div className='zcxzq-toolbar-row'>
+            <input
+              type='text'
+              className='zcxzq-search'
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('workspace.assets.searchPlaceholder')}
               aria-label={t('workspace.assets.searchPlaceholder')}
-              className='h-8 pl-8 text-xs'
             />
+            {uploadableKinds.length > 0 ? (
+              <button
+                type='button'
+                className='zcxzq-create-btn'
+                disabled={uploadMutation.isPending}
+                onClick={() => {
+                  setUploadInitialFile(null)
+                  setUploadOpen(true)
+                }}
+              >
+                {uploadActionLabel}
+              </button>
+            ) : null}
           </div>
 
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            disabled={uploadMutation.isPending}
-            onClick={() => fileInputRef.current?.click()}
-            className='h-8 gap-1 text-xs'
-          >
-            <Upload className='size-3.5' aria-hidden='true' />
-            <span>{t('workspace.assets.instantUploadBtn')}</span>
-          </Button>
-          <input
-            ref={fileInputRef}
-            type='file'
-            className='hidden'
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) uploadMutation.mutate(file)
-              e.target.value = ''
-            }}
-          />
-        </div>
-
-        {allowsImages ? (
-          <div className='flex flex-wrap items-center gap-1.5'>
-            {SEMANTIC_OPTIONS.map((tag) => (
+          <div className='zcxzq-type-tabs'>
+            {tabs.map((tab) => (
               <button
-                key={tag.id}
+                key={tab.id}
                 type='button'
-                aria-pressed={semanticFilter === tag.id}
-                onClick={() => setSemanticFilter(tag.id)}
-                className={cn(
-                  'rounded-full border px-2.5 py-1 text-xs transition-colors',
-                  semanticFilter === tag.id
-                    ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                    : 'border-border text-muted-foreground hover:bg-accent'
-                )}
+                aria-pressed={activeTab === tab.id}
+                data-active={activeTab === tab.id}
+                className={
+                  activeTab === tab.id
+                    ? 'zcxzq-type-tab active'
+                    : 'zcxzq-type-tab'
+                }
+                onClick={() => setActiveTab(tab.id)}
               >
-                {t(tag.labelKey)}
+                {tab.label}
               </button>
             ))}
           </div>
-        ) : null}
 
-        {filteredItems.length === 0 ? (
-          <EmptyState
-            title={t('workspace.assets.emptyTitle')}
-            description={t('workspace.assets.emptyDesc')}
-          />
-        ) : (
-          <div className='grid max-h-[360px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3'>
-            {filteredItems.map((item) => {
-              const selected = selectedIds.includes(item.id)
-              return (
-                <button
-                  key={item.id}
-                  type='button'
-                  role='checkbox'
-                  aria-checked={selected}
-                  onClick={() => toggleSelect(item)}
-                  className={cn(
-                    'relative flex flex-col gap-1.5 rounded-xl border p-2 text-left transition-colors',
-                    selected
-                      ? 'border-sky-500 bg-sky-500/10'
-                      : 'border-border bg-card hover:bg-accent/40'
-                  )}
-                >
-                  <div className='bg-muted/40 relative flex h-24 w-full items-center justify-center overflow-hidden rounded-lg'>
-                    {renderReferencePreview(item)}
-                    {selected ? (
-                      <span className='absolute top-1.5 right-1.5 inline-flex size-5 items-center justify-center rounded-full bg-sky-500 text-white'>
-                        <Check className='size-3' aria-hidden='true' />
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className='flex items-center justify-between gap-1'>
-                    <span className='text-foreground truncate font-medium'>
-                      {item.name}
-                    </span>
-                    {item.semantic_tag ? (
-                      <Badge
-                        variant='secondary'
-                        className='shrink-0 px-1 py-0 text-[10px]'
+          <AssetRetentionBanner />
+        </div>
+
+        <div
+          className={
+            isDragging ? 'zcxzq-body ws-zcxzq-drop-active' : 'zcxzq-body'
+          }
+          onDragOver={(e) => {
+            e.preventDefault()
+            setIsDragging(true)
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+        >
+          {filteredItems.length === 0 ? (
+            <div className='zcxzq-empty'>
+              <div className='zcxzq-empty-icon' aria-hidden='true'>
+                📦
+              </div>
+              <div className='zcxzq-empty-title'>
+                {t('workspace.assets.emptyPrototypeTitle')}
+              </div>
+            </div>
+          ) : (
+            <div className='zcxzq-grid'>
+              {filteredItems.map((item) => {
+                const selected = selectedIds.includes(item.id)
+                return (
+                  <button
+                    key={item.id}
+                    type='button'
+                    role='checkbox'
+                    aria-checked={selected}
+                    data-selected={selected}
+                    className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
+                    onClick={() => toggleSelect(item)}
+                  >
+                    <div className='zcxzq-card-media'>
+                      <AssetCardVisual asset={item} />
+                      <span
+                        className={
+                          selected
+                            ? 'zcxzq-checkmark checked'
+                            : 'zcxzq-checkmark'
+                        }
+                        aria-hidden='true'
                       >
-                        {t(semanticTagLabelKey(item.semantic_tag))}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <span className='text-muted-foreground text-[11px]'>
-                    {formatAssetBytes(item.size_bytes, locale)}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+                        {selected ? <Check size={11} strokeWidth={3} /> : null}
+                      </span>
+                    </div>
+                    <div className='zcxzq-meta'>
+                      <div className='zcxzq-name' title={item.name}>
+                        {item.name}
+                      </div>
+                      <div className='zcxzq-voice'>
+                        {formatAssetBytes(item.size_bytes, locale)}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
+
+      <AssetUploadSubModal
+        open={uploadOpen}
+        allowedKinds={uploadableKinds}
+        initialKind={defaultUploadKind}
+        initialRole={isRoleTab ? (activeTab as AssetSemanticTag) : ''}
+        initialFile={uploadInitialFile}
+        uploading={uploadMutation.isPending}
+        uploadProgress={uploadProgress}
+        onClose={() => {
+          setUploadOpen(false)
+          setUploadInitialFile(null)
+        }}
+        onSubmit={(payload) => uploadMutation.mutate(payload)}
+      />
     </Dialog>
   )
 }

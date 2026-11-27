@@ -18,40 +18,28 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Clock,
+  Check,
   Download,
   Eye,
-  FileAudio,
   FileText,
-  FileVideo,
   Film,
   Image as ImageIcon,
-  Infinity as InfinityIcon,
   Lock,
   Pencil,
-  Plus,
-  Search,
   Sparkles,
   Trash2,
   Unlock,
-  Upload,
+  X,
 } from 'lucide-react'
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
-import { EmptyState } from '@/components/empty-state'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
 
 import { hasMediaToolsHandler, openMediaTools } from '../chat/extensions'
 import { PrototypeDialog as Dialog } from '../components/shared'
@@ -59,10 +47,19 @@ import {
   createWorkspaceTextAsset,
   deleteWorkspaceAsset,
   formatAssetBytes,
+  inferAssetKindFromFile,
   listWorkspaceAssets,
+  semanticTagLabelKey,
   updateWorkspaceAsset,
   uploadWorkspaceAsset,
 } from './api'
+import {
+  AssetCardVisual,
+  AssetRetentionBanner,
+  AssetTextSubModal,
+  AssetUploadSubModal,
+  type UploadableAssetKind,
+} from './asset-picker-ui'
 import {
   ASSET_MAX_DESCRIPTION_LENGTH,
   ASSET_MAX_NAME_LENGTH,
@@ -98,71 +95,35 @@ const SEMANTIC_FILTERS: ReadonlyArray<{
   { id: 'prop', labelKey: 'workspace.assets.tagProp' },
 ]
 
-function semanticTagLabelKey(tag: AssetSemanticTag): string {
-  switch (tag) {
-    case 'character':
-      return 'workspace.assets.tagCharacter'
-    case 'scene':
-      return 'workspace.assets.tagScene'
-    case 'prop':
-      return 'workspace.assets.tagProp'
-    default:
-      return 'workspace.assets.tagNone'
-  }
-}
-
-function renderAssetThumb(asset: WorkspaceAssetItem) {
-  if (asset.kind === 'image' && asset.url) {
-    return (
-      <img
-        src={asset.url}
-        alt={asset.name}
-        className='size-full object-cover'
-        loading='lazy'
-      />
-    )
-  }
-  if (asset.kind === 'video') {
-    return (
-      <FileVideo className='text-muted-foreground size-8' aria-hidden='true' />
-    )
-  }
-  if (asset.kind === 'audio') {
-    return (
-      <FileAudio className='text-muted-foreground size-8' aria-hidden='true' />
-    )
-  }
-  if (asset.kind === 'text') {
-    return (
-      <p className='text-muted-foreground line-clamp-4 p-2.5 text-[11px] leading-relaxed'>
-        {asset.text_content}
-      </p>
-    )
-  }
-  return (
-    <FileText className='text-muted-foreground size-8' aria-hidden='true' />
-  )
-}
+const ALL_UPLOAD_KINDS: UploadableAssetKind[] = [
+  'image',
+  'video',
+  'audio',
+  'document',
+]
 
 export function AssetsDialog(props: AssetsDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [kindTab, setKindTab] = useState<AssetKindFilter>('all')
   const [semanticFilter, setSemanticFilter] =
     useState<AssetSemanticTagFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
-  const [uploadTag, setUploadTag] = useState<AssetSemanticTag>('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedMap, setSelectedMap] = useState<
+    Map<string, WorkspaceAssetItem>
+  >(() => new Map())
+
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadInitialKind, setUploadInitialKind] =
+    useState<UploadableAssetKind>('image')
+  const [uploadInitialFile, setUploadInitialFile] = useState<File | null>(null)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const [isDragging, setIsDragging] = useState(false)
 
   const [textModalOpen, setTextModalOpen] = useState(false)
-  const [textName, setTextName] = useState('')
-  const [textDesc, setTextDesc] = useState('')
-  const [textContent, setTextContent] = useState('')
-
   const [editingAsset, setEditingAsset] = useState<WorkspaceAssetItem | null>(
     null
   )
@@ -177,6 +138,16 @@ export function AssetsDialog(props: AssetsDialogProps) {
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceAssetItem | null>(
     null
   )
+
+  useEffect(() => {
+    if (!props.open) return
+    setSelectedIds([])
+    setSelectedMap(new Map())
+    setUploadOpen(false)
+    setUploadInitialFile(null)
+    setTextModalOpen(false)
+    setEditingAsset(null)
+  }, [props.open])
 
   const assetsQuery = useQuery({
     queryKey: [
@@ -204,14 +175,33 @@ export function AssetsDialog(props: AssetsDialogProps) {
   }
 
   const uploadMutation = useMutation({
-    mutationFn: (file: File) =>
-      uploadWorkspaceAsset(file, {
-        semantic_tag: uploadTag,
+    mutationFn: (payload: {
+      file: File
+      name: string
+      description: string
+      semantic_tag: AssetSemanticTag
+    }) =>
+      uploadWorkspaceAsset(payload.file, {
+        name: payload.name,
+        description: payload.description,
+        semantic_tag: payload.semantic_tag,
         onProgress: setUploadProgress,
       }),
-    onSuccess: () => {
+    onSuccess: (created) => {
       setUploadProgress(null)
+      setUploadOpen(false)
+      setUploadInitialFile(null)
       invalidateAssets()
+      if (props.onSelectAsset) {
+        setSelectedMap((prev) => {
+          const next = new Map(prev)
+          next.set(created.id, created)
+          return next
+        })
+        setSelectedIds((prev) =>
+          prev.includes(created.id) ? prev : [...prev, created.id]
+        )
+      }
       toast.success(t('workspace.assets.uploadSuccess'))
     },
     onError: (err) => {
@@ -221,17 +211,13 @@ export function AssetsDialog(props: AssetsDialogProps) {
   })
 
   const createTextMutation = useMutation({
-    mutationFn: () =>
-      createWorkspaceTextAsset({
-        name: textName.trim(),
-        description: textDesc.trim(),
-        text_content: textContent.trim(),
-      }),
+    mutationFn: (payload: {
+      name: string
+      description: string
+      text_content: string
+    }) => createWorkspaceTextAsset(payload),
     onSuccess: () => {
       setTextModalOpen(false)
-      setTextName('')
-      setTextDesc('')
-      setTextContent('')
       invalidateAssets()
       toast.success(t('workspace.assets.textCreated'))
     },
@@ -253,25 +239,38 @@ export function AssetsDialog(props: AssetsDialogProps) {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteWorkspaceAsset(id),
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
       setDeleteTarget(null)
+      setSelectedIds((prev) => prev.filter((id) => id !== deletedId))
       invalidateAssets()
       toast.success(t('workspace.assets.deletedToast'))
     },
     onError: (err) => handleServerError(err),
   })
 
-  const handleFiles = (files: FileList | null) => {
-    if (!files || files.length === 0) return
-    const first = files[0]
-    if (!first) return
-    uploadMutation.mutate(first)
+  const openUploadModal = (file?: File) => {
+    if (file) {
+      const inferred = inferAssetKindFromFile(file)
+      const nextKind: UploadableAssetKind =
+        inferred === 'text' ? 'document' : inferred
+      setUploadInitialKind(nextKind)
+      setUploadInitialFile(file)
+    } else {
+      const nextKind: UploadableAssetKind =
+        kindTab === 'video' || kindTab === 'audio' || kindTab === 'document'
+          ? kindTab
+          : 'image'
+      setUploadInitialKind(nextKind)
+      setUploadInitialFile(null)
+    }
+    setUploadOpen(true)
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
     setIsDragging(false)
-    handleFiles(event.dataTransfer.files)
+    const dropped = event.dataTransfer.files?.[0]
+    if (dropped) openUploadModal(dropped)
   }
 
   const startEdit = (asset: WorkspaceAssetItem) => {
@@ -282,632 +281,681 @@ export function AssetsDialog(props: AssetsDialogProps) {
     setEditTextContent(asset.text_content ?? '')
   }
 
+  const toggleSelect = (asset: WorkspaceAssetItem) => {
+    if (!props.onSelectAsset) {
+      setPreviewAsset(asset)
+      return
+    }
+    setSelectedIds((prev) => {
+      if (prev.includes(asset.id)) {
+        setSelectedMap((m) => {
+          const next = new Map(m)
+          next.delete(asset.id)
+          return next
+        })
+        return prev.filter((id) => id !== asset.id)
+      }
+      setSelectedMap((m) => {
+        const next = new Map(m)
+        next.set(asset.id, asset)
+        return next
+      })
+      return [...prev, asset.id]
+    })
+  }
+
+  const handleConfirmSelected = () => {
+    if (!props.onSelectAsset) return
+    const byId = new Map(items.map((item) => [item.id, item]))
+    for (const id of selectedIds) {
+      const target = selectedMap.get(id) ?? byId.get(id)
+      if (target) props.onSelectAsset(target)
+    }
+    props.onOpenChange(false)
+  }
+
+  const hasSubModal =
+    uploadOpen || textModalOpen || editingAsset !== null || previewAsset !== null
+
+  const handleDialogOpenChange = (next: boolean) => {
+    if (!next && hasSubModal) {
+      setUploadOpen(false)
+      setTextModalOpen(false)
+      setEditingAsset(null)
+      setPreviewAsset(null)
+      return
+    }
+    props.onOpenChange(next)
+  }
+
   const items = assetsQuery.data?.items ?? []
   const mediaToolsReady = hasMediaToolsHandler()
+  const isPickerMode = Boolean(props.onSelectAsset)
+
+  let uploadButtonLabel = t('workspace.assets.uploadFileAction')
+  if (kindTab === 'image') {
+    uploadButtonLabel = t('workspace.assets.uploadImageAction')
+  } else if (kindTab === 'video') {
+    uploadButtonLabel = t('workspace.assets.uploadVideoAction')
+  } else if (kindTab === 'audio') {
+    uploadButtonLabel = t('workspace.assets.uploadAudioAction')
+  } else if (kindTab === 'document') {
+    uploadButtonLabel = t('workspace.assets.uploadDocAction')
+  }
 
   return (
     <>
       <Dialog
         open={props.open}
-        onOpenChange={props.onOpenChange}
-        title={t('workspace.assets.dialogTitle')}
-        description={t('workspace.assets.dialogDesc')}
-        contentClassName='sm:max-w-4xl'
-      >
-        <div className='space-y-4'>
-          {/* Top toolbar: Tabs + Search + Actions */}
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <Tabs
-              value={kindTab}
-              onValueChange={(val) => {
-                setKindTab(val as AssetKindFilter)
-                if (val !== 'all' && val !== 'image') {
-                  setSemanticFilter('all')
-                }
-              }}
-            >
-              <TabsList>
-                {ASSET_TABS.map((tab) => (
-                  <TabsTrigger key={tab.id} value={tab.id} className='text-xs'>
-                    {t(tab.labelKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-
-            <div className='flex flex-wrap items-center gap-2'>
-              <div className='relative w-48'>
-                <Search
-                  className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-                  aria-hidden='true'
-                />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('workspace.assets.searchPlaceholder')}
-                  aria-label={t('workspace.assets.searchPlaceholder')}
-                  className='h-8 pl-8 text-xs'
-                />
+        onOpenChange={handleDialogOpenChange}
+        initialFocus={false}
+        title={
+          isPickerMode
+            ? t('workspace.assets.referencePickerTitle')
+            : t('workspace.assets.dialogTitle')
+        }
+        contentClassName='zcxzq-modal'
+        headerClassName='zcxzq-header'
+        titleClassName='zcxzq-title'
+        closeClassName='zcxzq-close'
+        bodyClassName='zcxzq-dialog-inner'
+        footerClassName='zcxzq-footer'
+        footer={
+          isPickerMode ? (
+            <>
+              <span className='zcxzq-selected-count'>
+                {t('workspace.assets.selectedCount', {
+                  count: formatNumber(selectedIds.length, locale),
+                })}
+              </span>
+              <div className='zcxzq-footer-btns'>
+                <button
+                  type='button'
+                  className='zcxzq-btn-secondary'
+                  onClick={() => props.onOpenChange(false)}
+                >
+                  {t('workspace.common.cancel')}
+                </button>
+                <button
+                  type='button'
+                  className='zcxzq-btn-primary'
+                  disabled={selectedIds.length === 0}
+                  onClick={handleConfirmSelected}
+                >
+                  {selectedIds.length > 0
+                    ? t('workspace.assets.confirmSelectionBtn', {
+                        count: formatNumber(selectedIds.length, locale),
+                      })
+                    : t('workspace.assets.confirmSelectionEmptyBtn')}
+                </button>
               </div>
-
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => setTextModalOpen(true)}
-                className='h-8 gap-1 text-xs'
-              >
-                <Plus className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.assets.newTextBtn')}</span>
-              </Button>
-
-              <Button
-                type='button'
-                size='sm'
-                disabled={uploadMutation.isPending}
-                onClick={() => fileInputRef.current?.click()}
-                className='h-8 gap-1 text-xs'
-              >
-                <Upload className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.assets.uploadBtn')}</span>
-              </Button>
+            </>
+          ) : (
+            <>
+              <span className='zcxzq-selected-count'>
+                {t('workspace.assets.totalCount', {
+                  count: formatNumber(items.length, locale),
+                })}
+              </span>
+              <div className='zcxzq-footer-btns'>
+                <button
+                  type='button'
+                  className='zcxzq-btn-secondary'
+                  onClick={() => props.onOpenChange(false)}
+                >
+                  {t('workspace.common.close')}
+                </button>
+              </div>
+            </>
+          )
+        }
+      >
+        <div className='zcxzq-shell'>
+          <div className='zcxzq-toolbar'>
+            <div className='zcxzq-toolbar-row'>
               <input
-                ref={fileInputRef}
-                type='file'
-                className='hidden'
-                onChange={(e) => {
-                  handleFiles(e.target.files)
-                  e.target.value = ''
-                }}
+                type='text'
+                className='zcxzq-search'
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('workspace.assets.searchPlaceholder')}
+                aria-label={t('workspace.assets.searchPlaceholder')}
               />
+              {kindTab === 'text' ? (
+                <button
+                  type='button'
+                  className='zcxzq-create-btn'
+                  onClick={() => setTextModalOpen(true)}
+                >
+                  {t('workspace.assets.newTextAction')}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type='button'
+                    className='zcxzq-create-btn'
+                    onClick={() => setTextModalOpen(true)}
+                  >
+                    {t('workspace.assets.newTextAction')}
+                  </button>
+                  <button
+                    type='button'
+                    className='zcxzq-create-btn'
+                    disabled={uploadMutation.isPending}
+                    onClick={() => openUploadModal()}
+                  >
+                    {uploadButtonLabel}
+                  </button>
+                </>
+              )}
             </div>
+
+            <div className='zcxzq-type-tabs'>
+              {ASSET_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type='button'
+                  className={
+                    kindTab === tab.id
+                      ? 'zcxzq-type-tab active'
+                      : 'zcxzq-type-tab'
+                  }
+                  data-active={kindTab === tab.id}
+                  onClick={() => {
+                    setKindTab(tab.id)
+                    if (tab.id !== 'all' && tab.id !== 'image') {
+                      setSemanticFilter('all')
+                    }
+                  }}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
+
+              {kindTab === 'all' || kindTab === 'image' ? (
+                <>
+                  <span className='ws-zcxzq-tab-divider' aria-hidden='true' />
+                  <div
+                    className='ws-zcxzq-semantic-group'
+                    role='group'
+                    aria-label={t('workspace.assets.semanticFilterAria')}
+                  >
+                    {SEMANTIC_FILTERS.map((tag) => (
+                      <button
+                        key={tag.id}
+                        type='button'
+                        aria-pressed={semanticFilter === tag.id}
+                        className={
+                          semanticFilter === tag.id
+                            ? 'zcxzq-type-tab ws-zcxzq-sub-tab active'
+                            : 'zcxzq-type-tab ws-zcxzq-sub-tab'
+                        }
+                        onClick={() => setSemanticFilter(tag.id)}
+                      >
+                        {t(tag.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            <AssetRetentionBanner />
           </div>
 
-          {/* Image semantic tag filters + Upload tag selector */}
-          {kindTab === 'all' || kindTab === 'image' ? (
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div
-                className='flex flex-wrap items-center gap-1.5'
-                role='group'
-                aria-label={t('workspace.assets.semanticFilterAria')}
-              >
-                {SEMANTIC_FILTERS.map((tag) => (
-                  <button
-                    key={tag.id}
-                    type='button'
-                    aria-pressed={semanticFilter === tag.id}
-                    onClick={() => setSemanticFilter(tag.id)}
-                    className={cn(
-                      'rounded-full border px-2.5 py-1 text-xs transition-colors',
-                      semanticFilter === tag.id
-                        ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground hover:bg-accent'
-                    )}
-                  >
-                    {t(tag.labelKey)}
-                  </button>
-                ))}
-              </div>
-
-              <div className='text-muted-foreground flex items-center gap-1.5 text-xs'>
-                <span>{t('workspace.assets.uploadImageTagLabel')}:</span>
-                {(['', 'character', 'scene', 'prop'] as const).map((tag) => (
-                  <button
-                    key={tag || 'none'}
-                    type='button'
-                    aria-pressed={uploadTag === tag}
-                    onClick={() => setUploadTag(tag)}
-                    className={cn(
-                      'rounded-md border px-2 py-0.5 text-[11px]',
-                      uploadTag === tag
-                        ? 'border-sky-500 bg-sky-500/15 text-foreground font-medium'
-                        : 'border-border hover:bg-accent'
-                    )}
-                  >
-                    {t(semanticTagLabelKey(tag))}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Drag-drop upload bar + retention notice */}
           <div
+            className={
+              isDragging ? 'zcxzq-body ws-zcxzq-drop-active' : 'zcxzq-body'
+            }
             onDragOver={(e) => {
               e.preventDefault()
               setIsDragging(true)
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            className={cn(
-              'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-3.5 py-2.5 text-xs transition-colors',
-              isDragging
-                ? 'border-sky-500 bg-sky-500/10'
-                : 'border-border/80 bg-muted/20 text-muted-foreground'
-            )}
           >
-            <span>{t('workspace.assets.dropHint')}</span>
-            <span className='text-[11px]'>
-              {t('workspace.assets.retentionNotice')}
-            </span>
-          </div>
-
-          {uploadProgress !== null ? (
-            <div className='space-y-1'>
-              <div className='text-muted-foreground flex justify-between text-xs'>
-                <span>{t('workspace.assets.uploading')}</span>
-                <span>{formatNumber(uploadProgress, locale)}%</span>
+            {items.length === 0 ? (
+              <div className='zcxzq-empty'>
+                <div className='zcxzq-empty-icon' aria-hidden='true'>
+                  📦
+                </div>
+                <div className='zcxzq-empty-title'>
+                  {t('workspace.assets.emptyPrototypeTitle')}
+                </div>
               </div>
-              <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
-                <div
-                  className='h-full bg-sky-500 transition-all'
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-            </div>
-          ) : null}
+            ) : (
+              <div className='zcxzq-grid'>
+                {items.map((asset) => {
+                  const selected =
+                    isPickerMode && selectedIds.includes(asset.id)
+                  return (
+                    <div
+                      key={asset.id}
+                      data-testid={`asset-card-${asset.id}`}
+                      role='button'
+                      tabIndex={0}
+                      aria-pressed={isPickerMode ? selected : undefined}
+                      className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
+                      onClick={() => toggleSelect(asset)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          toggleSelect(asset)
+                        }
+                      }}
+                    >
+                      <div className='zcxzq-card-media'>
+                        <AssetCardVisual asset={asset} />
 
-          {/* Asset Grid */}
-          {items.length === 0 ? (
-            <EmptyState
-              title={t('workspace.assets.emptyTitle')}
-              description={t('workspace.assets.emptyDesc')}
-            />
-          ) : (
-            <div className='grid max-h-[420px] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3'>
-              {items.map((asset) => (
-                <div
-                  key={asset.id}
-                  data-testid={`asset-card-${asset.id}`}
-                  className='border-border bg-card flex flex-col justify-between gap-2.5 rounded-xl border p-3 text-xs'
-                >
-                  <div className='space-y-2'>
-                    <div className='bg-muted/40 relative flex h-28 items-center justify-center overflow-hidden rounded-lg'>
-                      {renderAssetThumb(asset)}
-
-                      <div className='absolute top-1.5 left-1.5 flex flex-wrap gap-1'>
-                        <Badge
-                          variant='secondary'
-                          className='gap-1 px-1.5 py-0 text-[10px]'
-                        >
-                          {asset.permanent ? (
-                            <>
-                              <InfinityIcon
-                                className='size-3 text-emerald-500'
-                                aria-hidden='true'
-                              />
-                              <span>
-                                {t('workspace.assets.permanentBadge')}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <Clock
-                                className='size-3 text-amber-500'
-                                aria-hidden='true'
-                              />
-                              <span>
-                                {t('workspace.assets.retention30dBadge')}
-                              </span>
-                            </>
-                          )}
-                        </Badge>
-
-                        {asset.semantic_tag ? (
-                          <Badge
-                            variant='outline'
-                            className='bg-background/85 px-1.5 py-0 text-[10px]'
+                        {isPickerMode ? (
+                          <span
+                            className={
+                              selected
+                                ? 'zcxzq-checkmark checked'
+                                : 'zcxzq-checkmark'
+                            }
+                            aria-hidden='true'
                           >
-                            {t(semanticTagLabelKey(asset.semantic_tag))}
-                          </Badge>
+                            {selected ? (
+                              <Check size={11} strokeWidth={3} />
+                            ) : null}
+                          </span>
                         ) : null}
+                        {!isPickerMode && asset.locked ? (
+                          <span
+                            className='ws-zcxzq-lock-indicator'
+                            title={t('workspace.assets.unlockBtn')}
+                          >
+                            <Lock size={10} aria-hidden='true' />
+                          </span>
+                        ) : null}
+
+                        <div
+                          className='zcxzq-card-actions'
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <button
+                            type='button'
+                            className='zcxzq-edit-btn'
+                            aria-label={t('workspace.assets.previewBtn')}
+                            title={t('workspace.assets.previewBtn')}
+                            onClick={() => setPreviewAsset(asset)}
+                          >
+                            <Eye size={10} aria-hidden='true' />
+                          </button>
+                          <button
+                            type='button'
+                            className='zcxzq-edit-btn'
+                            aria-label={t('workspace.assets.editBtn')}
+                            title={t('workspace.assets.editBtn')}
+                            onClick={() => startEdit(asset)}
+                          >
+                            <Pencil size={10} aria-hidden='true' />
+                          </button>
+                          {!asset.permanent ? (
+                            <button
+                              type='button'
+                              className='zcxzq-edit-btn'
+                              aria-label={
+                                asset.locked
+                                  ? t('workspace.assets.unlockBtn')
+                                  : t('workspace.assets.lockBtn')
+                              }
+                              title={
+                                asset.locked
+                                  ? t('workspace.assets.unlockBtn')
+                                  : t('workspace.assets.lockBtn')
+                              }
+                              onClick={() =>
+                                updateMutation.mutate({
+                                  id: asset.id,
+                                  patch: { locked: !asset.locked },
+                                })
+                              }
+                            >
+                              {asset.locked ? (
+                                <Lock size={10} aria-hidden='true' />
+                              ) : (
+                                <Unlock size={10} aria-hidden='true' />
+                              )}
+                            </button>
+                          ) : null}
+                          {asset.url ? (
+                            <a
+                              href={`${asset.url}?download=1`}
+                              download={asset.name}
+                              className='zcxzq-edit-btn'
+                              aria-label={t('workspace.assets.downloadBtn')}
+                              title={t('workspace.assets.downloadBtn')}
+                            >
+                              <Download size={10} aria-hidden='true' />
+                            </a>
+                          ) : null}
+                          {mediaToolsReady &&
+                          (asset.kind === 'image' ||
+                            asset.kind === 'audio' ||
+                            asset.kind === 'video') ? (
+                            <button
+                              type='button'
+                              className='zcxzq-edit-btn'
+                              aria-label={t('workspace.assets.openMediaTools')}
+                              title={t('workspace.assets.openMediaTools')}
+                              onClick={() =>
+                                openMediaTools({
+                                  assetId: asset.id,
+                                  kind: asset.kind,
+                                  url: asset.url,
+                                  name: asset.name,
+                                })
+                              }
+                            >
+                              <Film size={10} aria-hidden='true' />
+                            </button>
+                          ) : null}
+                          <button
+                            type='button'
+                            className='zcxzq-delete-btn'
+                            aria-label={t('workspace.assets.deleteBtn')}
+                            title={t('workspace.assets.deleteBtn')}
+                            onClick={() => setDeleteTarget(asset)}
+                          >
+                            <Trash2 size={10} aria-hidden='true' />
+                          </button>
+                          {props.onSelectAsset ? (
+                            <button
+                              type='button'
+                              className='ws-zcxzq-action-use'
+                              onClick={() => {
+                                props.onSelectAsset?.(asset)
+                                props.onOpenChange(false)
+                              }}
+                            >
+                              {t('workspace.assets.useAssetBtn')}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className='zcxzq-meta'>
+                        <div className='zcxzq-name' title={asset.name}>
+                          {asset.name}
+                        </div>
+                        <div className='zcxzq-voice'>
+                          <span>
+                            {formatAssetBytes(asset.size_bytes, locale)}
+                          </span>
+                          {' · '}
+                          <span
+                            className={
+                              asset.permanent
+                                ? 'ws-zcxzq-ret-perm'
+                                : 'ws-zcxzq-ret-temp'
+                            }
+                          >
+                            {asset.permanent
+                              ? t('workspace.assets.permanentBadge')
+                              : t('workspace.assets.retention30dBadge')}
+                          </span>
+                        </div>
                       </div>
                     </div>
-
-                    <div>
-                      <div className='text-foreground truncate font-medium'>
-                        {asset.name}
-                      </div>
-                      {asset.description ? (
-                        <p className='text-muted-foreground mt-0.5 line-clamp-2 text-[11px]'>
-                          {asset.description}
-                        </p>
-                      ) : null}
-                      <div className='text-muted-foreground mt-1 flex items-center justify-between text-[11px]'>
-                        <span>
-                          {formatAssetBytes(asset.size_bytes, locale)}
-                        </span>
-                        <span>
-                          {asset.expires_at
-                            ? new Date(asset.expires_at).toLocaleDateString(
-                                locale
-                              )
-                            : t('workspace.assets.neverExpires')}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className='border-border/60 flex flex-wrap items-center justify-between gap-1 border-t pt-2'>
-                    <div className='flex items-center gap-1'>
-                      <Button
-                        type='button'
-                        size='icon'
-                        variant='ghost'
-                        className='size-7'
-                        aria-label={t('workspace.assets.previewBtn')}
-                        onClick={() => setPreviewAsset(asset)}
-                      >
-                        <Eye className='size-3.5' aria-hidden='true' />
-                      </Button>
-                      <Button
-                        type='button'
-                        size='icon'
-                        variant='ghost'
-                        className='size-7'
-                        aria-label={t('workspace.assets.editBtn')}
-                        onClick={() => startEdit(asset)}
-                      >
-                        <Pencil className='size-3.5' aria-hidden='true' />
-                      </Button>
-                      {!asset.permanent ? (
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='ghost'
-                          className='size-7'
-                          aria-label={
-                            asset.locked
-                              ? t('workspace.assets.unlockBtn')
-                              : t('workspace.assets.lockBtn')
-                          }
-                          onClick={() =>
-                            updateMutation.mutate({
-                              id: asset.id,
-                              patch: { locked: !asset.locked },
-                            })
-                          }
-                        >
-                          {asset.locked ? (
-                            <Lock
-                              className='size-3.5 text-amber-500'
-                              aria-hidden='true'
-                            />
-                          ) : (
-                            <Unlock className='size-3.5' aria-hidden='true' />
-                          )}
-                        </Button>
-                      ) : null}
-                      {asset.url ? (
-                        <a
-                          href={`${asset.url}?download=1`}
-                          download={asset.name}
-                          aria-label={t('workspace.assets.downloadBtn')}
-                          className='hover:bg-accent inline-flex size-7 items-center justify-center rounded-md'
-                        >
-                          <Download className='size-3.5' aria-hidden='true' />
-                        </a>
-                      ) : null}
-                      {mediaToolsReady &&
-                      (asset.kind === 'image' ||
-                        asset.kind === 'audio' ||
-                        asset.kind === 'video') ? (
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='ghost'
-                          className='size-7'
-                          aria-label={t('workspace.assets.openMediaTools')}
-                          onClick={() =>
-                            openMediaTools({
-                              assetId: asset.id,
-                              kind: asset.kind,
-                              url: asset.url,
-                              name: asset.name,
-                            })
-                          }
-                        >
-                          <Film className='size-3.5' aria-hidden='true' />
-                        </Button>
-                      ) : null}
-                      <Button
-                        type='button'
-                        size='icon'
-                        variant='ghost'
-                        className='text-destructive hover:text-destructive size-7'
-                        aria-label={t('workspace.assets.deleteBtn')}
-                        onClick={() => setDeleteTarget(asset)}
-                      >
-                        <Trash2 className='size-3.5' aria-hidden='true' />
-                      </Button>
-                    </div>
-
-                    {props.onSelectAsset ? (
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='secondary'
-                        className='h-7 px-2.5 text-[11px]'
-                        onClick={() => {
-                          props.onSelectAsset?.(asset)
-                          props.onOpenChange(false)
-                        }}
-                      >
-                        {t('workspace.assets.useAssetBtn')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Dialog>
-
-      {/* Create Permanent Text Asset Sub-Dialog */}
-      <Dialog
-        open={textModalOpen}
-        onOpenChange={setTextModalOpen}
-        title={t('workspace.assets.createTextTitle')}
-        description={t('workspace.assets.createTextDesc')}
-        contentClassName='sm:max-w-lg'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setTextModalOpen(false)}
-            >
-              {t('workspace.common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              disabled={
-                createTextMutation.isPending ||
-                !textName.trim() ||
-                !textContent.trim()
-              }
-              onClick={() => createTextMutation.mutate()}
-            >
-              {t('workspace.common.save')}
-            </Button>
-          </>
-        }
-      >
-        <div className='space-y-3 text-xs'>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-new-text-name'>
-              {t('workspace.assets.nameLabel')} ({textName.length}/
-              {ASSET_MAX_NAME_LENGTH})
-            </label>
-            <Input
-              id='ws-new-text-name'
-              value={textName}
-              maxLength={ASSET_MAX_NAME_LENGTH}
-              onChange={(e) => setTextName(e.target.value)}
-              placeholder={t('workspace.assets.namePlaceholder')}
-            />
-          </div>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-new-text-desc'>
-              {t('workspace.assets.descLabel')} ({textDesc.length}/
-              {ASSET_MAX_DESCRIPTION_LENGTH})
-            </label>
-            <Input
-              id='ws-new-text-desc'
-              value={textDesc}
-              maxLength={ASSET_MAX_DESCRIPTION_LENGTH}
-              onChange={(e) => setTextDesc(e.target.value)}
-              placeholder={t('workspace.assets.descPlaceholder')}
-            />
-          </div>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-new-text-content'>
-              {t('workspace.assets.textContentLabel')} ({textContent.length}/
-              {ASSET_MAX_TEXT_CONTENT_LENGTH})
-            </label>
-            <Textarea
-              id='ws-new-text-content'
-              value={textContent}
-              maxLength={ASSET_MAX_TEXT_CONTENT_LENGTH}
-              onChange={(e) => setTextContent(e.target.value)}
-              placeholder={t('workspace.assets.textContentPlaceholder')}
-              className='min-h-[160px]'
-            />
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
-      </Dialog>
 
-      {/* Edit Asset Metadata / Text Sub-Dialog */}
-      <Dialog
-        open={editingAsset !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditingAsset(null)
-        }}
-        title={t('workspace.assets.editTitle')}
-        contentClassName='sm:max-w-lg'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setEditingAsset(null)}
-            >
-              {t('workspace.common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              disabled={updateMutation.isPending || !editName.trim()}
-              onClick={() => {
-                if (!editingAsset) return
-                updateMutation.mutate({
-                  id: editingAsset.id,
-                  patch: {
-                    name: editName.trim(),
-                    description: editDesc.trim(),
-                    semantic_tag:
-                      editingAsset.kind === 'image' ? editTag : undefined,
-                    text_content:
-                      editingAsset.kind === 'text'
-                        ? editTextContent.trim()
-                        : undefined,
-                  },
-                })
-              }}
-            >
-              {t('workspace.common.save')}
-            </Button>
-          </>
-        }
-      >
-        <div className='space-y-3 text-xs'>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-edit-asset-name'>
-              {t('workspace.assets.nameLabel')} ({editName.length}/
-              {ASSET_MAX_NAME_LENGTH})
-            </label>
-            <Input
-              id='ws-edit-asset-name'
-              value={editName}
-              maxLength={ASSET_MAX_NAME_LENGTH}
-              onChange={(e) => setEditName(e.target.value)}
-            />
-          </div>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-edit-asset-desc'>
-              {t('workspace.assets.descLabel')} ({editDesc.length}/
-              {ASSET_MAX_DESCRIPTION_LENGTH})
-            </label>
-            <Input
-              id='ws-edit-asset-desc'
-              value={editDesc}
-              maxLength={ASSET_MAX_DESCRIPTION_LENGTH}
-              onChange={(e) => setEditDesc(e.target.value)}
-            />
-          </div>
-          {editingAsset?.kind === 'image' ? (
-            <div className='space-y-1'>
-              <div className='font-medium'>
-                {t('workspace.assets.semanticTagLabel')}
-              </div>
-              <div className='flex flex-wrap gap-1.5'>
-                {(['', 'character', 'scene', 'prop'] as const).map((tag) => (
-                  <button
-                    key={tag || 'none'}
-                    type='button'
-                    aria-pressed={editTag === tag}
-                    onClick={() => setEditTag(tag)}
-                    className={cn(
-                      'rounded-full border px-2.5 py-1 text-xs',
-                      editTag === tag
-                        ? 'border-sky-500 bg-sky-500/15 font-medium'
-                        : 'border-border hover:bg-accent'
-                    )}
-                  >
-                    {t(semanticTagLabelKey(tag))}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {editingAsset?.kind === 'text' ? (
-            <div className='space-y-1'>
-              <label className='font-medium' htmlFor='ws-edit-asset-text'>
-                {t('workspace.assets.textContentLabel')} (
-                {editTextContent.length}/{ASSET_MAX_TEXT_CONTENT_LENGTH})
-              </label>
-              <Textarea
-                id='ws-edit-asset-text'
-                value={editTextContent}
-                maxLength={ASSET_MAX_TEXT_CONTENT_LENGTH}
-                onChange={(e) => setEditTextContent(e.target.value)}
-                className='min-h-[160px]'
-              />
-            </div>
-          ) : null}
-        </div>
-      </Dialog>
+        {/* Inline Upload Sub-Modal */}
+        <AssetUploadSubModal
+          open={uploadOpen}
+          allowedKinds={ALL_UPLOAD_KINDS}
+          initialKind={uploadInitialKind}
+          initialRole={semanticFilter !== 'all' ? semanticFilter : ''}
+          initialFile={uploadInitialFile}
+          uploading={uploadMutation.isPending}
+          uploadProgress={uploadProgress}
+          onClose={() => {
+            setUploadOpen(false)
+            setUploadInitialFile(null)
+          }}
+          onSubmit={(payload) => uploadMutation.mutate(payload)}
+        />
 
-      {/* Asset Preview Sub-Dialog */}
-      <Dialog
-        open={previewAsset !== null}
-        onOpenChange={(open) => {
-          if (!open) setPreviewAsset(null)
-        }}
-        title={previewAsset?.name ?? ''}
-        description={previewAsset?.description || previewAsset?.mime_type}
-        contentClassName='sm:max-w-2xl'
-      >
-        {previewAsset ? (
-          <div className='space-y-3'>
-            {previewAsset.kind === 'image' && previewAsset.url ? (
-              <div className='bg-muted/40 flex max-h-[60vh] items-center justify-center overflow-hidden rounded-xl p-2'>
-                <img
-                  src={previewAsset.url}
-                  alt={previewAsset.name}
-                  className='max-h-[56vh] max-w-full rounded-lg object-contain'
-                />
-              </div>
-            ) : null}
-            {previewAsset.kind === 'audio' && previewAsset.url ? (
-              <audio
-                controls
-                src={previewAsset.url}
-                className='w-full'
-                preload='metadata'
-              />
-            ) : null}
-            {previewAsset.kind === 'video' && previewAsset.url ? (
-              <video
-                controls
-                src={previewAsset.url}
-                className='max-h-[56vh] w-full rounded-xl bg-black'
-                preload='metadata'
-              />
-            ) : null}
-            {previewAsset.kind === 'text' ? (
-              <div className='space-y-2'>
-                <div className='flex justify-end'>
-                  <CopyButton
-                    value={previewAsset.text_content ?? ''}
-                    size='sm'
-                    variant='outline'
-                  >
-                    <span className='ml-1 text-xs'>
-                      {t('workspace.common.copy')}
-                    </span>
-                  </CopyButton>
-                </div>
-                <pre className='bg-muted/40 max-h-[50vh] overflow-auto rounded-xl p-3 text-xs whitespace-pre-wrap'>
-                  {previewAsset.text_content}
-                </pre>
-              </div>
-            ) : null}
-            {previewAsset.kind === 'document' ? (
-              <div className='border-border bg-muted/30 flex items-center justify-between rounded-xl border p-4 text-xs'>
-                <div className='flex items-center gap-3'>
-                  <FileText
-                    className='size-6 text-sky-500'
-                    aria-hidden='true'
-                  />
-                  <div>
-                    <div className='font-medium'>{previewAsset.name}</div>
-                    <div className='text-muted-foreground'>
-                      {previewAsset.mime_type} ·{' '}
-                      {formatAssetBytes(previewAsset.size_bytes, locale)}
-                    </div>
-                  </div>
-                </div>
-                <a
-                  href={`${previewAsset.url}?download=1`}
-                  download={previewAsset.name}
-                  className='bg-primary text-primary-foreground inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium'
+        {/* Inline New Text Asset Sub-Modal */}
+        <AssetTextSubModal
+          open={textModalOpen}
+          title={t('workspace.assets.createTextTitle')}
+          showDescription
+          submitLabel={t('workspace.common.save')}
+          submitting={createTextMutation.isPending}
+          onClose={() => setTextModalOpen(false)}
+          onSubmit={(payload) => createTextMutation.mutate(payload)}
+        />
+
+        {/* Inline Edit Asset Sub-Modal */}
+        {editingAsset ? (
+          <div
+            className='zcxzq-sub-mask'
+            onClick={() => setEditingAsset(null)}
+          >
+            <div
+              className='zcxzq-sub-modal'
+              role='dialog'
+              aria-modal='true'
+              aria-label={t('workspace.assets.editTitle')}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className='zcxzq-sub-header'>
+                <h4>{t('workspace.assets.editTitle')}</h4>
+                <button
+                  type='button'
+                  className='zcxzq-close'
+                  aria-label={t('workspace.common.close')}
+                  onClick={() => setEditingAsset(null)}
                 >
-                  <Download className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.assets.downloadBtn')}</span>
-                </a>
+                  <X size={16} aria-hidden='true' />
+                </button>
               </div>
-            ) : null}
+              <div className='zcxzq-sub-body'>
+                <label className='zcxzq-sub-label' htmlFor='ws-edit-asset-name'>
+                  {t('workspace.assets.nameLabel')} ({editName.length}/
+                  {ASSET_MAX_NAME_LENGTH})
+                </label>
+                <input
+                  id='ws-edit-asset-name'
+                  type='text'
+                  className='zcxzq-sub-input'
+                  value={editName}
+                  maxLength={ASSET_MAX_NAME_LENGTH}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+
+                <label className='zcxzq-sub-label' htmlFor='ws-edit-asset-desc'>
+                  {t('workspace.assets.descLabel')} ({editDesc.length}/
+                  {ASSET_MAX_DESCRIPTION_LENGTH})
+                </label>
+                <input
+                  id='ws-edit-asset-desc'
+                  type='text'
+                  className='zcxzq-sub-input'
+                  value={editDesc}
+                  maxLength={ASSET_MAX_DESCRIPTION_LENGTH}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                />
+
+                {editingAsset.kind === 'image' ? (
+                  <>
+                    <label className='zcxzq-sub-label'>
+                      {t('workspace.assets.semanticTagLabel')}
+                    </label>
+                    <div className='zcxzq-upload-chip-row'>
+                      {(['', 'character', 'scene', 'prop'] as const).map(
+                        (tag) => (
+                          <button
+                            key={tag || 'none'}
+                            type='button'
+                            aria-pressed={editTag === tag}
+                            onClick={() => setEditTag(tag)}
+                            className={
+                              editTag === tag
+                                ? 'zcxzq-upload-chip active'
+                                : 'zcxzq-upload-chip'
+                            }
+                          >
+                            {t(semanticTagLabelKey(tag))}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </>
+                ) : null}
+
+                {editingAsset.kind === 'text' ? (
+                  <>
+                    <label
+                      className='zcxzq-sub-label'
+                      htmlFor='ws-edit-asset-text'
+                    >
+                      {t('workspace.assets.textContentLabel')} (
+                      {editTextContent.length}/{ASSET_MAX_TEXT_CONTENT_LENGTH})
+                    </label>
+                    <textarea
+                      id='ws-edit-asset-text'
+                      className='zcxzq-sub-textarea'
+                      value={editTextContent}
+                      maxLength={ASSET_MAX_TEXT_CONTENT_LENGTH}
+                      onChange={(e) => setEditTextContent(e.target.value)}
+                    />
+                  </>
+                ) : null}
+              </div>
+              <div className='zcxzq-sub-footer'>
+                <button
+                  type='button'
+                  className='zcxzq-btn-secondary'
+                  onClick={() => setEditingAsset(null)}
+                >
+                  {t('workspace.common.cancel')}
+                </button>
+                <button
+                  type='button'
+                  className='zcxzq-btn-primary'
+                  disabled={updateMutation.isPending || !editName.trim()}
+                  onClick={() =>
+                    updateMutation.mutate({
+                      id: editingAsset.id,
+                      patch: {
+                        name: editName.trim(),
+                        description: editDesc.trim(),
+                        semantic_tag:
+                          editingAsset.kind === 'image' ? editTag : undefined,
+                        text_content:
+                          editingAsset.kind === 'text'
+                            ? editTextContent.trim()
+                            : undefined,
+                      },
+                    })
+                  }
+                >
+                  {t('workspace.common.save')}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Inline Preview Sub-Modal */}
+        {previewAsset ? (
+          <div
+            className='zcxzq-sub-mask'
+            onClick={() => setPreviewAsset(null)}
+          >
+            <div
+              className='zcxzq-sub-modal ws-zcxzq-preview-modal'
+              role='dialog'
+              aria-modal='true'
+              aria-label={previewAsset.name}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className='zcxzq-sub-header'>
+                <h4 className='truncate pr-2'>{previewAsset.name}</h4>
+                <button
+                  type='button'
+                  className='zcxzq-close'
+                  aria-label={t('workspace.common.close')}
+                  onClick={() => setPreviewAsset(null)}
+                >
+                  <X size={16} aria-hidden='true' />
+                </button>
+              </div>
+              <div className='zcxzq-sub-body'>
+                {previewAsset.kind === 'image' && previewAsset.url ? (
+                  <img
+                    src={previewAsset.url}
+                    alt={previewAsset.name}
+                    className='max-h-[24rem] w-full rounded-md bg-black/30 object-contain'
+                  />
+                ) : null}
+                {previewAsset.kind === 'audio' && previewAsset.url ? (
+                  <audio
+                    controls
+                    src={previewAsset.url}
+                    className='w-full'
+                    preload='metadata'
+                  />
+                ) : null}
+                {previewAsset.kind === 'video' && previewAsset.url ? (
+                  <video
+                    controls
+                    src={previewAsset.url}
+                    className='max-h-[24rem] w-full rounded-md bg-black'
+                    preload='metadata'
+                  />
+                ) : null}
+                {previewAsset.kind === 'text' ? (
+                  <div className='space-y-2'>
+                    <div className='flex justify-end'>
+                      <CopyButton
+                        value={previewAsset.text_content ?? ''}
+                        size='sm'
+                        variant='outline'
+                      >
+                        <span className='ml-1 text-xs'>
+                          {t('workspace.common.copy')}
+                        </span>
+                      </CopyButton>
+                    </div>
+                    <pre className='zcxzq-sub-textarea max-h-[20rem] whitespace-pre-wrap'>
+                      {previewAsset.text_content}
+                    </pre>
+                  </div>
+                ) : null}
+                {previewAsset.kind === 'document' ? (
+                  <div className='zcxzq-upload-preview'>
+                    <div className='zcxzq-upload-meta'>
+                      <FileText
+                        size={18}
+                        className='shrink-0 text-sky-400'
+                        aria-hidden='true'
+                      />
+                      <span className='zcxzq-upload-fname'>
+                        {previewAsset.name} ·{' '}
+                        {formatAssetBytes(previewAsset.size_bytes, locale)}
+                      </span>
+                      <a
+                        href={`${previewAsset.url}?download=1`}
+                        download={previewAsset.name}
+                        className='zcxzq-btn-primary inline-flex items-center gap-1'
+                      >
+                        <Download size={12} aria-hidden='true' />
+                        <span>{t('workspace.assets.downloadBtn')}</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
           </div>
         ) : null}
       </Dialog>
@@ -931,5 +979,4 @@ export function AssetsDialog(props: AssetsDialogProps) {
   )
 }
 
-// Keep lucide icon references clean when needed by sub-components
 export { ImageIcon, Sparkles }
