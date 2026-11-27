@@ -8903,7 +8903,7 @@
     "workspace.history.expandTurnNav": "Mở rộng mục lục lượt",
     "workspace.history.exportBtn": "Xuất cuộc trò chuyện",
     "workspace.history.exportFormatAria": "Chọn định dạng xuất",
-    "workspace.history.exportTitle": "Xuất cuộc trò chuyện",
+    "workspace.history.exportTitle": "Loại tệp xuất",
     "workspace.history.mergeBtn": "Gộp",
     "workspace.history.mergeConfirmBtn": "Xác nhận",
     "workspace.history.mergeDesc": "{{count}} cuộc trò chuyện đã chọn sẽ được hợp nhất theo thứ tự thời gian thành một cuộc trò chuyện mới (tự động loại bỏ tin nhắn trùng). Lưu ý: tin nhắn từ các cuộc trò chuyện khác nhau sẽ xen kẽ theo thời gian và có thể gây xung đột ngữ cảnh; cuộc trò chuyện dài hơn sẽ tiêu tốn nhiều token hơn khi tiếp tục chat.",
@@ -9755,6 +9755,8 @@
     "workspace.artifacts.closeFullscreenAria": "Đóng",
     "workspace.history.currentConversationLabel": "Cuộc trò chuyện hiện tại: ",
     "workspace.history.transferSearchPlaceholder": "Tìm tên mô hình...",
-    "workspace.history.transferEmptyModels": "Không tìm thấy mô hình trò chuyện phù hợp"
+    "workspace.history.transferEmptyModels": "Không tìm thấy mô hình trò chuyện phù hợp",
+    "workspace.history.exportConfirmBtn": "Xác nhận",
+    "workspace.history.exportedToast": "Đã xuất cuộc trò chuyện"
   }
 }

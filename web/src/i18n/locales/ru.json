@@ -8903,7 +8903,7 @@
     "workspace.history.expandTurnNav": "Развернуть навигатор",
     "workspace.history.exportBtn": "Экспортировать диалог",
     "workspace.history.exportFormatAria": "Выберите формат экспорта",
-    "workspace.history.exportTitle": "Экспорт диалога",
+    "workspace.history.exportTitle": "Формат экспорта",
     "workspace.history.mergeBtn": "Объединить",
     "workspace.history.mergeConfirmBtn": "Подтвердить",
     "workspace.history.mergeDesc": "Выбранные диалоги ({{count}}) будут объединены в хронологическом порядке в новый диалог (с автоматической дедупликацией сообщений). Внимание: сообщения из разных диалогов переплетутся по времени, что может вызвать конфликты контекста, а более длинный диалог увеличит расход токенов.",
@@ -9755,6 +9755,8 @@
     "workspace.artifacts.closeFullscreenAria": "Закрыть",
     "workspace.history.currentConversationLabel": "Текущий диалог: ",
     "workspace.history.transferSearchPlaceholder": "Поиск модели...",
-    "workspace.history.transferEmptyModels": "Подходящие чат-модели не найдены"
+    "workspace.history.transferEmptyModels": "Подходящие чат-модели не найдены",
+    "workspace.history.exportConfirmBtn": "Подтвердить",
+    "workspace.history.exportedToast": "Диалог экспортирован"
   }
 }

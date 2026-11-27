@@ -40,12 +40,12 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { ModelAvatar, PrototypeDialog } from '../components/shared'
+import { ModelAvatar } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import {
   batchDeleteWorkspaceConversations,
   deleteWorkspaceConversation,
-  getConversationExportUrl,
+  downloadWorkspaceConversationExport,
   listWorkspaceConversations,
   mergeWorkspaceConversations,
   transferWorkspaceConversation,
@@ -71,10 +71,17 @@ export interface HistoryDrawerProps {
 
 const EXPORT_FORMATS: readonly ConversationExportFormat[] = [
   'md',
-  'json',
   'txt',
+  'json',
   'html',
 ]
+
+const EXPORT_FORMAT_LABELS: Record<ConversationExportFormat, string> = {
+  md: 'Markdown',
+  txt: 'TXT',
+  json: 'JSON',
+  html: 'HTML',
+}
 
 /**
  * Prototype-exact Left Edge Vertical Pull Handle (`.celan-rail`) + Frosted Slide-Out
@@ -101,6 +108,13 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
 
   const [exportConv, setExportConv] =
     useState<WorkspaceConversationItem | null>(null)
+  const [exportFormat, setExportFormat] =
+    useState<ConversationExportFormat>('md')
+  const [exportPopoverPos, setExportPopoverPos] = useState<{
+    top: number
+    left: number
+  } | null>(null)
+  const exportPopoverRef = useRef<HTMLDivElement | null>(null)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [isSheet, setIsSheet] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 900 : false
@@ -146,7 +160,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
       if (
         panelRef.current?.contains(target) ||
         railRef.current?.contains(target) ||
-        target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+        target.closest(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [data-testid="export-popover"]'
+        )
       ) {
         return
       }
@@ -318,6 +334,76 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     onError: (err) => handleServerError(err),
   })
 
+  const closeExportPopover = () => {
+    setExportConv(null)
+    setExportPopoverPos(null)
+  }
+
+  useEffect(() => {
+    if (!props.open) {
+      setExportConv(null)
+      setExportPopoverPos(null)
+    }
+  }, [props.open])
+
+  useEffect(() => {
+    if (!exportConv) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setExportConv(null)
+        setExportPopoverPos(null)
+      }
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target) return
+      if (
+        exportPopoverRef.current?.contains(target) ||
+        target.closest('.thread-icon.is-export')
+      ) {
+        return
+      }
+      setExportConv(null)
+      setExportPopoverPos(null)
+    }
+    const onDismiss = () => {
+      setExportConv(null)
+      setExportPopoverPos(null)
+    }
+    const listEl = panelRef.current?.querySelector('.thread-list')
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onDismiss)
+    document.addEventListener('pointerdown', onPointerDown)
+    listEl?.addEventListener('scroll', onDismiss, { passive: true })
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onDismiss)
+      document.removeEventListener('pointerdown', onPointerDown)
+      listEl?.removeEventListener('scroll', onDismiss)
+    }
+  }, [exportConv])
+
+  const exportMutation = useMutation({
+    mutationFn: ({
+      conv,
+      format,
+    }: {
+      conv: WorkspaceConversationItem
+      format: ConversationExportFormat
+    }) =>
+      downloadWorkspaceConversationExport(
+        conv.id,
+        format,
+        conv.title || conv.model_name
+      ),
+    onSuccess: () => {
+      closeExportPopover()
+      toast.success(t('workspace.history.exportedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
   const allSelected =
     items.length > 0 && items.every((item) => selectedIds.includes(item.id))
 
@@ -485,6 +571,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                   data-testid={`history-item-${conv.id}`}
                   className='thread-row'
                   data-active={isActive}
+                  data-menu-open={
+                    exportConv?.id === conv.id ? 'true' : undefined
+                  }
                   role='button'
                   tabIndex={0}
                   onClick={() => {
@@ -649,7 +738,40 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                         type='button'
                         className='thread-icon is-export'
                         aria-label={t('workspace.history.exportBtn')}
-                        onClick={() => setExportConv(conv)}
+                        aria-expanded={exportConv?.id === conv.id}
+                        aria-haspopup='dialog'
+                        onClick={(e) => {
+                          if (exportConv?.id === conv.id) {
+                            closeExportPopover()
+                            return
+                          }
+                          const anchorEl =
+                            e.currentTarget.closest('.thread-row') ??
+                            e.currentTarget
+                          const rect = anchorEl.getBoundingClientRect()
+                          const popoverWidth = 256
+                          const popoverHeight = 112
+                          const vw =
+                            typeof window !== 'undefined'
+                              ? window.innerWidth
+                              : 1280
+                          const vh =
+                            typeof window !== 'undefined'
+                              ? window.innerHeight
+                              : 800
+                          const left = Math.min(
+                            Math.max(rect.right - popoverWidth, 12),
+                            Math.max(12, vw - popoverWidth - 12)
+                          )
+                          const fitsBelow =
+                            rect.bottom + 4 + popoverHeight <= vh - 12
+                          const top = fitsBelow
+                            ? rect.bottom + 4
+                            : Math.max(12, rect.top - popoverHeight - 4)
+                          setExportFormat('md')
+                          setExportPopoverPos({ top, left })
+                          setExportConv(conv)
+                        }}
                       >
                         <Download size={12} aria-hidden='true' />
                       </button>
@@ -977,37 +1099,75 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           )
         : null}
 
-      {/* 4-Format Conversation Export Dialog (A8: MD / JSON / TXT / HTML) */}
-      <PrototypeDialog
-        open={exportConv !== null}
-        onOpenChange={(open) => {
-          if (!open) setExportConv(null)
-        }}
-        title={t('workspace.history.exportTitle')}
-        description={exportConv?.title || exportConv?.model_name}
-        contentClassName='sm:max-w-sm'
-      >
-        {exportConv ? (
-          <div className='grid grid-cols-2 gap-2'>
-            {EXPORT_FORMATS.map((fmt) => (
-              <a
-                key={fmt}
-                href={getConversationExportUrl(exportConv.id, fmt)}
-                download
-                onClick={() => setExportConv(null)}
-                className='secondary-button flex items-center justify-center gap-1.5 uppercase'
+      {/* Compact Floating Conversation Export Popover (A8: MD / TXT / JSON / HTML, 1:1 aligned with 雪狼AI) */}
+      {exportConv && exportPopoverPos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={exportPopoverRef}
+              data-testid='export-popover'
+              className='ws-export-popover'
+              role='dialog'
+              aria-label={t('workspace.history.exportTitle')}
+              style={{
+                top: `${exportPopoverPos.top}px`,
+                left: `${exportPopoverPos.left}px`,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className='ws-export-popover-title'>
+                {t('workspace.history.exportTitle')}
+              </div>
+              <div
+                className='ws-export-popover-types'
+                role='radiogroup'
+                aria-label={t('workspace.history.exportTitle')}
               >
-                <Download
-                  size={13}
-                  className='text-sky-400'
-                  aria-hidden='true'
-                />
-                <span>.{fmt}</span>
-              </a>
-            ))}
-          </div>
-        ) : null}
-      </PrototypeDialog>
+                {EXPORT_FORMATS.map((fmt) => {
+                  const active = exportFormat === fmt
+                  return (
+                    <button
+                      key={fmt}
+                      type='button'
+                      role='radio'
+                      aria-checked={active}
+                      data-active={active ? 'true' : 'false'}
+                      data-testid={`export-format-${fmt}`}
+                      className='ws-export-popover-type'
+                      onClick={() => setExportFormat(fmt)}
+                    >
+                      {EXPORT_FORMAT_LABELS[fmt]}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className='ws-export-popover-actions'>
+                <button
+                  type='button'
+                  data-testid='export-cancel-btn'
+                  className='ws-export-popover-cancel'
+                  onClick={closeExportPopover}
+                >
+                  {t('workspace.common.cancel')}
+                </button>
+                <button
+                  type='button'
+                  data-testid='export-confirm-btn'
+                  className='ws-export-popover-confirm'
+                  disabled={exportMutation.isPending}
+                  onClick={() =>
+                    exportMutation.mutate({
+                      conv: exportConv,
+                      format: exportFormat,
+                    })
+                  }
+                >
+                  {t('workspace.history.exportConfirmBtn')}
+                </button>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       <ConfirmDialog
         open={batchDeleteOpen}

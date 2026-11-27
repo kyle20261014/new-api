@@ -8903,7 +8903,7 @@
     "workspace.history.expandTurnNav": "展开轮次导航",
     "workspace.history.exportBtn": "导出会话",
     "workspace.history.exportFormatAria": "选择导出格式",
-    "workspace.history.exportTitle": "选择导出格式",
+    "workspace.history.exportTitle": "导出文件类型",
     "workspace.history.mergeBtn": "合并会话",
     "workspace.history.mergeConfirmBtn": "确定",
     "workspace.history.mergeDesc": "将把已选择的 {{count}} 个对话按时间顺序合并为一个新对话（自动按原始消息去重）。请注意：不同对话的消息会按时间交错排列，上下文可能出现逻辑冲突；合并后对话变长，继续聊天消耗的 Token 会增加。",
@@ -9755,6 +9755,8 @@
     "workspace.artifacts.closeFullscreenAria": "关闭",
     "workspace.history.currentConversationLabel": "当前对话：",
     "workspace.history.transferSearchPlaceholder": "搜索模型名称...",
-    "workspace.history.transferEmptyModels": "未找到匹配的聊天模型"
+    "workspace.history.transferEmptyModels": "未找到匹配的聊天模型",
+    "workspace.history.exportConfirmBtn": "确定",
+    "workspace.history.exportedToast": "对话已导出"
   }
 }

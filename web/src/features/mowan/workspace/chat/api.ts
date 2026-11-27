@@ -192,6 +192,99 @@ export function getConversationExportUrl(
   return `/api/mowan/workspace/conversations/${encodeURIComponent(conversationId)}/export?${params.toString()}`
 }
 
+function parseExportFilename(
+  disposition: string,
+  fallbackTitle: string,
+  format: ConversationExportFormat
+): string {
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim())
+      if (decoded) return decoded
+    } catch {
+      // ignore malformed URI sequence
+    }
+  }
+  const plainMatch = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)
+  if (plainMatch?.[1]?.trim()) {
+    return plainMatch[1].trim()
+  }
+  const safeBase =
+    fallbackTitle
+      .replaceAll(/[\r\n/\\?%*:|"<>]+/g, '_')
+      .trim()
+      .slice(0, 48) || 'conversation'
+  return `${safeBase}.${format}`
+}
+
+export async function downloadWorkspaceConversationExport(
+  conversationId: string,
+  format: ConversationExportFormat,
+  fallbackTitle?: string,
+  turns?: number[]
+): Promise<string> {
+  const url = getConversationExportUrl(conversationId, format, turns)
+  try {
+    const res = await api.get<Blob>(url, {
+      responseType: 'blob',
+      disableDuplicate: true,
+    })
+    const contentType = String(res.headers['content-type'] || '')
+    if (format !== 'json' && contentType.includes('application/json')) {
+      const text = await res.data.text()
+      let message = ''
+      try {
+        const parsed = JSON.parse(text) as {
+          success?: boolean
+          message?: string
+        }
+        if (parsed.success === false) {
+          message = parsed.message || 'Export failed'
+        }
+      } catch {
+        // non-JSON payload, proceed with download
+      }
+      if (message) {
+        throw new Error(message)
+      }
+    }
+    const disposition = String(res.headers['content-disposition'] || '')
+    const filename = parseExportFilename(
+      disposition,
+      fallbackTitle || conversationId,
+      format
+    )
+    const blobUrl = URL.createObjectURL(res.data)
+    const link = document.createElement('a')
+    link.href = blobUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+    return filename
+  } catch (err: unknown) {
+    const responseData = (
+      err as { response?: { data?: unknown } } | null | undefined
+    )?.response?.data
+    if (responseData instanceof Blob) {
+      try {
+        const text = await responseData.text()
+        const parsed = JSON.parse(text) as { message?: string }
+        if (parsed.message) {
+          throw new Error(parsed.message)
+        }
+      } catch (inner) {
+        if (inner instanceof Error && inner.message && !(inner instanceof SyntaxError)) {
+          throw inner
+        }
+      }
+    }
+    throw err
+  }
+}
+
 export async function transcribeWorkspaceAudio(
   audioBlob: Blob,
   filename = 'recording.webm'

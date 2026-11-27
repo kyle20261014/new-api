@@ -1755,7 +1755,8 @@ html[data-theme='light']
   .ws-transfer-backdrop,
   .ws-transfer-dialog,
   .ws-merge-backdrop,
-  .ws-merge-dialog {
+  .ws-merge-dialog,
+  .ws-export-popover {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     animation-duration: 0.01ms !important;
@@ -3121,4 +3122,191 @@ html[data-theme='light'] .ws-merge-btn-cancel:hover {
   .ws-merge-footer {
     padding: 14px 18px 18px;
   }
+}
+
+/* ==========================================================================
+   Compact Floating Conversation Export Popover (1:1 aligned with 雪狼AI)
+   ========================================================================== */
+.chat-side-panel.celan-panel .thread-row[data-menu-open='true'] .thread-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-side-panel.celan-panel
+  .thread-row[data-menu-open='true']
+  .thread-icon.is-export {
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.14);
+}
+
+html[data-theme='light']
+  .chat-side-panel.celan-panel
+  .thread-row[data-menu-open='true']
+  .thread-icon.is-export {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.14);
+}
+
+.ws-export-popover {
+  position: fixed;
+  z-index: 270;
+  width: 256px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #181a20;
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: wsFullscreenDialogIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ws-export-popover-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ws-export-popover-types {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.ws-export-popover-type {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ws-export-popover-type:hover:not([data-active='true']) {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ws-export-popover-type[data-active='true'] {
+  border-color: rgba(250, 204, 21, 0.48);
+  background: rgba(250, 204, 21, 0.15);
+  color: #fde047;
+  font-weight: 600;
+}
+
+.ws-export-popover-type:focus-visible {
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45);
+}
+
+.ws-export-popover-actions {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ws-export-popover-cancel,
+.ws-export-popover-confirm {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    filter 140ms ease,
+    opacity 140ms ease;
+}
+
+.ws-export-popover-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.8);
+  font-weight: 500;
+}
+
+.ws-export-popover-cancel:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.ws-export-popover-confirm {
+  border: 0;
+  background: linear-gradient(135deg, #ffe066, #ffc53d);
+  color: #1a1203;
+  font-weight: 600;
+}
+
+.ws-export-popover-confirm:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ws-export-popover-confirm:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+html[data-theme='light'] .ws-export-popover {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme='light'] .ws-export-popover-title {
+  color: #0f172a;
+}
+
+html[data-theme='light'] .ws-export-popover-types {
+  border-color: rgba(15, 23, 42, 0.08);
+  background: #f1f5f9;
+}
+
+html[data-theme='light'] .ws-export-popover-type {
+  color: #475569;
+}
+
+html[data-theme='light'] .ws-export-popover-type:hover:not([data-active='true']) {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+html[data-theme='light'] .ws-export-popover-type[data-active='true'] {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: #fef3c7;
+  color: #b45309;
+}
+
+html[data-theme='light'] .ws-export-popover-cancel {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #334155;
+}
+
+html[data-theme='light'] .ws-export-popover-cancel:hover {
+  background: #f1f5f9;
+  color: #0f172a;
 }

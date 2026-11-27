@@ -236,6 +236,9 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
         ...SAMPLE_CONVS[0],
         model_name: 'claude-sonnet-4',
       })
+    const exportSpy = vi
+      .spyOn(chatApi, 'downloadWorkspaceConversationExport')
+      .mockResolvedValue('Architecture Review.json')
     const mergeSpy = vi
       .spyOn(chatApi, 'mergeWorkspaceConversations')
       .mockResolvedValue({
@@ -297,6 +300,29 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     fireEvent.click(screen.getByTestId('transfer-dialog-save-btn'))
     await waitFor(() => {
       expect(transferSpy).toHaveBeenCalledWith('conv_1', 'claude-sonnet-4')
+    })
+
+    // Open compact floating export popover for conv_1 and run authenticated export download
+    fireEvent.click(
+      within(conv1Row).getByRole('button', { name: 'Export conversation' })
+    )
+    expect(screen.getByTestId('export-popover')).toBeInTheDocument()
+    expect(screen.getByTestId('export-format-md')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    fireEvent.click(screen.getByTestId('export-format-json'))
+    expect(screen.getByTestId('export-format-json')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    fireEvent.click(screen.getByTestId('export-confirm-btn'))
+    await waitFor(() => {
+      expect(exportSpy).toHaveBeenCalledWith(
+        'conv_1',
+        'json',
+        'Architecture Review'
+      )
     })
 
     // Select both conversations and merge chronologically

@@ -8903,7 +8903,7 @@
     "workspace.history.expandTurnNav": "Expand turn navigator",
     "workspace.history.exportBtn": "Export conversation",
     "workspace.history.exportFormatAria": "Select export format",
-    "workspace.history.exportTitle": "Export Conversation",
+    "workspace.history.exportTitle": "Export file format",
     "workspace.history.mergeBtn": "Merge",
     "workspace.history.mergeConfirmBtn": "Confirm",
     "workspace.history.mergeDesc": "The {{count}} selected conversations will be merged chronologically into a new conversation (automatically deduplicated by original message). Note: messages from different conversations will interleave by timestamp, which may cause context conflicts; the merged conversation will be longer and consume more tokens in follow-up chats.",
@@ -9755,6 +9755,8 @@
     "workspace.artifacts.closeFullscreenAria": "Close",
     "workspace.history.currentConversationLabel": "Current conversation: ",
     "workspace.history.transferSearchPlaceholder": "Search model name...",
-    "workspace.history.transferEmptyModels": "No matching chat models found"
+    "workspace.history.transferEmptyModels": "No matching chat models found",
+    "workspace.history.exportConfirmBtn": "Confirm",
+    "workspace.history.exportedToast": "Conversation exported"
   }
 }

@@ -8903,7 +8903,7 @@
     "workspace.history.expandTurnNav": "ターン一覧を展開",
     "workspace.history.exportBtn": "会話をエクスポート",
     "workspace.history.exportFormatAria": "エクスポート形式を選択",
-    "workspace.history.exportTitle": "会話をエクスポート",
+    "workspace.history.exportTitle": "エクスポート形式",
     "workspace.history.mergeBtn": "マージ",
     "workspace.history.mergeConfirmBtn": "確定",
     "workspace.history.mergeDesc": "選択した {{count}} 件の会話を時系列で 1 つの新しい会話に統合します（元のメッセージ単位で自動重複排除）。注意：異なる会話のメッセージが時刻順に混ざるため文脈に矛盾が生じる場合があり、会話が長くなることで今後のトークン消費が増えます。",
@@ -9755,6 +9755,8 @@
     "workspace.artifacts.closeFullscreenAria": "閉じる",
     "workspace.history.currentConversationLabel": "現在の会話：",
     "workspace.history.transferSearchPlaceholder": "モデル名を検索...",
-    "workspace.history.transferEmptyModels": "一致するチャットモデルが見つかりません"
+    "workspace.history.transferEmptyModels": "一致するチャットモデルが見つかりません",
+    "workspace.history.exportConfirmBtn": "確定",
+    "workspace.history.exportedToast": "会話をエクスポートしました"
   }
 }
