@@ -158,7 +158,7 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
         open={skillsOpen}
         onOpenChange={setSkillsOpen}
         activeModelName={props.ctx.model.model_name}
-        onActiveSkillsChanged={(summary) => setLocalSkillsSummary(summary)}
+        onActiveSkillsChanged={setLocalSkillsSummary}
       />
     </span>
   )

@@ -26,6 +26,7 @@ import {
   waitFor,
 } from '@testing-library/react'
 import { strToU8, zipSync } from 'fflate'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -856,5 +857,39 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
     await waitFor(() => {
       expect(uploadSpy).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('does not loop GET /agent/skills when parent passes an inline onActiveSkillsChanged callback', async () => {
+    const emptyActive: ActiveSkillsSummary = {
+      resident: null,
+      on_demand: [],
+      on_demand_count: 0,
+      max_on_demand: 30,
+      resident_limit: 30000,
+      on_demand_max_len: 50000,
+    }
+    const listSpy = vi
+      .spyOn(agentApi, 'listWorkspaceSkills')
+      .mockResolvedValue({ items: [], active: emptyActive })
+
+    function StatefulHost() {
+      const [, setSummary] = useState<ActiveSkillsSummary | null>(null)
+      return (
+        <SkillsDialog
+          open
+          onOpenChange={() => {}}
+          onActiveSkillsChanged={(s) => setSummary(s)}
+        />
+      )
+    }
+
+    render(<StatefulHost />)
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledTimes(1)
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+    expect(listSpy).toHaveBeenCalledTimes(1)
   })
 })

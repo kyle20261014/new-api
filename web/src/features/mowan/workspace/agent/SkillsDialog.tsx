@@ -160,30 +160,45 @@ export function SkillsDialog(props: SkillsDialogProps) {
   const [reportDetail, setReportDetail] = useState('')
   const [submittingReport, setSubmittingReport] = useState(false)
 
-  const { onActiveSkillsChanged } = props
+  const onActiveSkillsChangedRef = useRef(props.onActiveSkillsChanged)
+  useEffect(() => {
+    onActiveSkillsChangedRef.current = props.onActiveSkillsChanged
+  }, [props.onActiveSkillsChanged])
 
-  const loadSkills = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await listWorkspaceSkills({
-        source,
-        category,
-        q: query.trim() || undefined,
-        sort: sortBy,
-      })
-      setSkills(res.items ?? [])
-      setActiveSummary(res.active)
-      onActiveSkillsChanged?.(res.active)
-    } catch (err) {
-      handleServerError(err)
-    } finally {
-      setLoading(false)
-    }
-  }, [source, category, query, sortBy, onActiveSkillsChanged])
+  const loadSkills = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true)
+      try {
+        const res = await listWorkspaceSkills(
+          {
+            source,
+            category,
+            q: query.trim() || undefined,
+            sort: sortBy,
+          },
+          signal
+        )
+        if (signal?.aborted) return
+        setSkills(res.items ?? [])
+        setActiveSummary(res.active)
+        onActiveSkillsChangedRef.current?.(res.active)
+      } catch (err) {
+        if (signal?.aborted) return
+        handleServerError(err)
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false)
+        }
+      }
+    },
+    [source, category, query, sortBy]
+  )
 
   useEffect(() => {
     if (!props.open) return
-    void loadSkills()
+    const controller = new AbortController()
+    void loadSkills(controller.signal)
+    return () => controller.abort()
   }, [props.open, loadSkills])
 
   const handleActivate = async (
