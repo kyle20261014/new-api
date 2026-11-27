@@ -1062,3 +1062,33 @@ html[data-theme='light'] .source-skills-portal .jngc-detail-desc {
 html[data-theme='light'] .source-skills-portal .jngc-cat-fee {
   color: #d97706;
 }
+
+/* Markmap interactive mind map contrast overrides (works inline and in fullscreen portal) */
+.ws-markmap-svg,
+.ws-markmap-svg.markmap {
+  --markmap-text-color: #f1f5f9;
+  --markmap-a-color: #38bdf8;
+  --markmap-a-hover-color: #7dd3fc;
+  --markmap-code-bg: rgba(255, 255, 255, 0.12);
+  --markmap-code-color: #e2e8f0;
+  --markmap-highlight-bg: rgba(250, 204, 21, 0.28);
+  --markmap-circle-open-bg: #1e2433;
+  color: var(--markmap-text-color);
+}
+
+.ws-markmap-svg .markmap-foreign,
+.ws-markmap-svg .markmap-foreign > div {
+  color: var(--markmap-text-color);
+}
+
+html[data-theme='light'] .ws-markmap-svg,
+html[data-theme='light'] .ws-markmap-svg.markmap {
+  --markmap-text-color: #1e293b;
+  --markmap-a-color: #0284c7;
+  --markmap-a-hover-color: #0369a1;
+  --markmap-code-bg: rgba(15, 23, 42, 0.08);
+  --markmap-code-color: #334155;
+  --markmap-highlight-bg: #fef08a;
+  --markmap-circle-open-bg: #ffffff;
+  color: var(--markmap-text-color);
+}

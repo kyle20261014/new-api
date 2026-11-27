@@ -835,9 +835,9 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('markmap-svg').innerHTML).toContain(
-        'markmap-rendered-node'
-      )
+      const markmapSvg = screen.getByTestId('markmap-svg')
+      expect(markmapSvg).toHaveClass('ws-markmap-svg')
+      expect(markmapSvg.innerHTML).toContain('markmap-rendered-node')
       expect(screen.getByTestId('mock-vchart-canvas')).toBeInTheDocument()
     })
     expect(screen.getByTestId('vchart-artifact-card')).toHaveAttribute(

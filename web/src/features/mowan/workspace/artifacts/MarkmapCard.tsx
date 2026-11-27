@@ -149,7 +149,7 @@ function MarkmapCanvas(props: {
       <svg
         ref={targetRef}
         data-testid='markmap-svg'
-        className={`bg-background/70 w-full rounded-xl ${props.heightClass}`}
+        className={`ws-markmap-svg bg-background/70 w-full rounded-xl ${props.heightClass}`}
       />
       {renderFailed ? (
         <pre className='text-muted-foreground mt-2 max-h-48 overflow-auto rounded-lg p-2 font-mono text-[11px] whitespace-pre-wrap'>
