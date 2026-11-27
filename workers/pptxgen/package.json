@@ -1,0 +1,10 @@
+{
+  "name": "mowan-pptxgen-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PptxGenJS multi-layout 16:9 PPTX presentation rendering engine for Mowan AI Gateway",
+  "dependencies": {
+    "pptxgenjs": "^4.0.1"
+  }
+}

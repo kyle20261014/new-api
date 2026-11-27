@@ -161,8 +161,9 @@ def test_health_endpoint():
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    for cap in ("pdf_parse", "docx_parse", "pptx_parse", "pptx_generate", "docx_generate"):
+    for cap in ("pdf_parse", "docx_parse", "pptx_parse", "docx_generate"):
         assert cap in body["capabilities"]
+    assert "pptx_generate" not in body["capabilities"]
     assert "pymupdf" in body["versions"]
 
 
@@ -283,49 +284,6 @@ def test_parse_docx_and_pptx():
     assert "Speaker talking points" in pptx_data["text"]
 
 
-def test_generate_pptx_editable_deck_and_image_embed():
-    client = TestClient(create_app())
-    png_b64 = base64.b64encode(_make_minimal_png(16, 16)).decode("ascii")
-
-    resp = client.post(
-        "/v1/generate/pptx",
-        json={
-            "title": "Mowan AI Quarterly Review",
-            "subtitle": "Commercial Deck Prototype",
-            "theme_preset": "dark_tech",
-            "slides": [
-                {
-                    "title": "Key Metrics",
-                    "bullets": ["99.9% availability", "18 ffmpeg media operations"],
-                    "table": {
-                        "headers": ["Quarter", "Throughput"],
-                        "rows": [["Q1", "10M"], ["Q2", "18M"]],
-                    },
-                    "notes": "Highlight latency improvements.",
-                },
-                {
-                    "title": "Visual Architecture",
-                    "paragraphs": ["Unified Go + Python Sidecar pipeline."],
-                    "image_base64": png_b64,
-                    "image_caption": "System Diagram",
-                },
-            ],
-        },
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.headers["x-content-type-options"] == "nosniff"
-    assert ".pptx" in resp.headers["content-disposition"]
-
-    prs = Presentation(io.BytesIO(resp.content))
-    # 1 cover slide + 2 content slides
-    assert len(prs.slides) == 3
-    slide1_text = "\n".join(s.text for s in prs.slides[1].shapes if s.has_text_frame)
-    assert "Key Metrics" in slide1_text
-    assert "18 ffmpeg media operations" in slide1_text
-    assert any(s.has_table for s in prs.slides[1].shapes)
-    assert "Highlight latency improvements." in prs.slides[1].notes_slide.notes_text_frame.text
-
-
 def test_generate_docx_programmatic_and_docxtpl_template():
     client = TestClient(create_app())
 
@@ -438,42 +396,6 @@ def test_go_sidecar_interop_normalized_and_explicit_null_payloads():
     rendered_doc = DocxDocument(io.BytesIO(r_tpl.content))
     assert "Hello GoClient" in "\n".join(p.text for p in rendered_doc.paragraphs)
 
-    # 3. Cover-only PPTX with explicit null slides AND normalized empty slides
-    for slides_val in (None, []):
-        r_cover = client.post(
-            "/v1/generate/pptx",
-            json={
-                "title": "Cover Only Presentation",
-                "subtitle": "Executive Title",
-                "theme_preset": "corporate",
-                "primary_color": None,
-                "accent_color": None,
-                "background_color": None,
-                "template_base64": None,
-                "slides": slides_val,
-            },
-        )
-        assert r_cover.status_code == 200, r_cover.text
-        prs = Presentation(io.BytesIO(r_cover.content))
-        assert len(prs.slides) == 1
-
-    # 4. PPTX slide with explicit null bullets/paragraphs/layout and null TableSpec headers/rows
-    r_sparse = client.post(
-        "/v1/generate/pptx",
-        json={
-            "title": "Sparse Slide Deck",
-            "slides": [
-                {
-                    "title": "Data Slide",
-                    "bullets": None,
-                    "paragraphs": None,
-                    "layout": None,
-                    "table": {"headers": None, "rows": [["Row1", "Val1"]]},
-                }
-            ],
-        },
-    )
-    assert r_sparse.status_code == 200, r_sparse.text
-    prs_sparse = Presentation(io.BytesIO(r_sparse.content))
-    assert len(prs_sparse.slides) == 2
-    assert any(s.has_table for s in prs_sparse.slides[1].shapes)
+    # 3. Legacy Python /v1/generate/pptx route has been removed (replaced by PptxGenJS worker)
+    r_removed = client.post("/v1/generate/pptx", json={"title": "Legacy"})
+    assert r_removed.status_code == 404

@@ -1134,6 +1134,23 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
       <ChatToolCalls
         toolEvents={[
           {
+            id: 'tc_spec',
+            name: 'generate_document',
+            summary: 'spec_loaded',
+            display_args: 'PPTX',
+          },
+          {
+            id: 'tc_skill',
+            name: 'load_skill',
+            display_args: '办公文档排版助手',
+          },
+          {
+            id: 'tc_pptx',
+            name: 'generate_document',
+            display_args: 'Demo演示_三页样张.pptx',
+            item_count: 3,
+          },
+          {
             id: 'tc_err',
             name: 'web_search',
             error:
@@ -1142,8 +1159,41 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
         ]}
       />
     )
+    expect(
+      screen.getByTestId('tool-event-generate_document-spec')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('tool-event-load_skill').textContent).toContain(
+      '办公文档排版助手'
+    )
+    expect(
+      screen.getByTestId('tool-event-generate_document').textContent
+    ).toContain('Demo演示_三页样张.pptx')
     const pill = screen.getByTestId('tool-event-web_search')
     expect(pill.textContent).not.toContain('answer directly')
     expect(pill.textContent).toContain('deepseek-search')
+  })
+
+  it('renders dark PPTX DocumentArtifactCard with format tone and slide count metadata', () => {
+    render(
+      <DocumentArtifactCard
+        title='Demo演示_三页样张.pptx'
+        file={{
+          filename: 'Demo演示_三页样张.pptx',
+          format: 'pptx',
+          mime_type:
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          size_bytes: 23490,
+          slide_count: 3,
+          asset_id: 'ast_pptx_demo',
+          url: '/api/mowan/workspace/assets/ast_pptx_demo/content',
+        }}
+      />
+    )
+    const card = screen.getByTestId('document-artifact-card')
+    expect(card).toHaveAttribute('data-doc-format', 'pptx')
+    expect(card.textContent).toContain('Demo演示_三页样张.pptx')
+    expect(card.textContent).toContain('22.9 KB')
+    expect(screen.getByTestId('doc-artifact-save-asset-btn')).toBeDisabled()
+    expect(screen.getByTestId('doc-artifact-download-btn')).toBeEnabled()
   })
 })

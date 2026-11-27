@@ -2,6 +2,7 @@ package agentkit
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -227,6 +228,7 @@ type ArtifactFile struct {
 	Format     string `json:"format"`
 	MimeType   string `json:"mime_type"`
 	SizeBytes  int64  `json:"size_bytes"`
+	SlideCount int    `json:"slide_count,omitempty"`
 	AssetID    string `json:"asset_id,omitempty"`
 	URL        string `json:"url,omitempty"`
 	DataBase64 string `json:"data_base64,omitempty"`
@@ -1214,16 +1216,162 @@ func buildAgentTools(
 		registerMediaGenTool("audio", "generate_audio", "Generate audio/speech/music using user-authorized models.", eff.AudioGenModels)
 	}
 
-	// 7. Document Generation (`docproc`)
+	// 7. Document Generation (`docproc` — Two-Stage Progressive Disclosure + PptxGenJS Multi-Layout Engine)
 	if eff.DocGen {
+		tableParamInfo := &schema.ParameterInfo{
+			Type: schema.Object,
+			Desc: "Optional structured table",
+			SubParams: map[string]*schema.ParameterInfo{
+				"headers": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Header cells"},
+				"rows": {
+					Type:     schema.Array,
+					ElemInfo: &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+					Desc:     "Data rows",
+				},
+			},
+		}
+		cardParamInfo := &schema.ParameterInfo{
+			Type: schema.Object,
+			SubParams: map[string]*schema.ParameterInfo{
+				"badge":       {Type: schema.String, Desc: "Short index badge e.g. 01, 02"},
+				"tag":         {Type: schema.String, Desc: "Short pill tag e.g. 成立, +38%"},
+				"title":       {Type: schema.String, Desc: "Card title"},
+				"value":       {Type: schema.String, Desc: "Optional hero stat value e.g. 4.0亿"},
+				"label":       {Type: schema.String, Desc: "KPI label (for kpi-metrics)"},
+				"delta":       {Type: schema.String, Desc: "KPI delta badge (for kpi-metrics)"},
+				"description": {Type: schema.String, Desc: "Concise 1-2 line insight"},
+				"accent":      {Type: schema.String, Enum: []string{"primary", "accent"}, Desc: "Optional accent tone"},
+			},
+		}
 		register(&simpleTool{
 			info: &schema.ToolInfo{
 				Name: "generate_document",
-				Desc: "Generate a downloadable office document (.xlsx, .docx, .pptx, .txt, .md) and attach a download + save-to-assets card.",
+				Desc: "Generate a downloadable office document (.pptx, .docx, .xlsx, .txt, .md) and attach a download + save-to-assets card. IMPORTANT for .pptx (and recommended for .docx/.xlsx): FIRST call generate_document with ONLY {\"format\":\"pptx\"} (omitting slides/content) to retrieve the complete formatting manual, layouts, and themes; THEN call generate_document a second time with the full structured payload.",
 				ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-					"format":     {Type: schema.String, Desc: "Document format", Enum: []string{"xlsx", "docx", "pptx", "txt", "md"}, Required: true},
-					"title":      {Type: schema.String, Desc: "Document title", Required: true},
-					"plain_text": {Type: schema.String, Desc: "Document body content"},
+					"format":           {Type: schema.String, Desc: "Document format", Enum: []string{"pptx", "docx", "xlsx", "txt", "md"}, Required: true},
+					"action":           {Type: schema.String, Desc: "Use get_spec (or omit content) on step 1 to retrieve the format manual; use generate on step 2.", Enum: []string{"get_spec", "generate"}},
+					"filename":         {Type: schema.String, Desc: "Optional output filename without extension (e.g. Demo演示_三页样张)"},
+					"title":            {Type: schema.String, Desc: "Document or presentation title (required when generating)"},
+					"subtitle":         {Type: schema.String, Desc: "Optional subtitle or tagline"},
+					"author":           {Type: schema.String, Desc: "Optional author or presenter"},
+					"footer_text":      {Type: schema.String, Desc: "Optional PPTX slide footer text (e.g. Demo Deck · 3 Pages)"},
+					"theme_preset":     {Type: schema.String, Desc: "PPTX visual theme preset", Enum: []string{"navy_teal", "dark_tech", "minimal_light", "editorial_warm", "pitch_bold", "gov_red"}},
+					"style_preset":     {Type: schema.String, Desc: "DOCX style preset", Enum: []string{"standard", "business", "official"}},
+					"primary_color":    {Type: schema.String, Desc: "Optional 6-digit hex primary color override (e.g. 1E3A5F)"},
+					"accent_color":     {Type: schema.String, Desc: "Optional 6-digit hex accent color override (e.g. 12B0A0)"},
+					"background_color": {Type: schema.String, Desc: "Optional 6-digit hex slide background override"},
+					"slides": {
+						Type: schema.Array,
+						Desc: "Ordered PPTX slides array. Exact length equals requested page count (start with layout=title, end with layout=closing).",
+						ElemInfo: &schema.ParameterInfo{
+							Type: schema.Object,
+							SubParams: map[string]*schema.ParameterInfo{
+								"layout": {
+									Type: schema.String,
+									Desc: "Semantic slide layout",
+									Enum: []string{"title", "section", "cards-grid", "kpi-metrics", "two-column", "bullets", "timeline", "table", "chart", "image-text", "quote", "closing"},
+								},
+								"kicker":     {Type: schema.String, Desc: "Short uppercase kicker label above title"},
+								"title":      {Type: schema.String, Desc: "Slide headline"},
+								"subtitle":   {Type: schema.String, Desc: "Slide subtitle or lead sentence"},
+								"meta":       {Type: schema.String, Desc: "Optional cover metadata line"},
+								"bullets":    {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Concise bullet items"},
+								"paragraphs": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Short narrative paragraphs or summary callout"},
+								"cards":      {Type: schema.Array, ElemInfo: cardParamInfo, Desc: "Cards for cards-grid layout (2/3/4/6 cards)"},
+								"metrics":    {Type: schema.Array, ElemInfo: cardParamInfo, Desc: "Hero KPI metrics for kpi-metrics layout (2-4 metrics)"},
+								"columns": {
+									Type: schema.Array,
+									Desc: "Comparison columns for two-column layout (2-3 columns)",
+									ElemInfo: &schema.ParameterInfo{
+										Type: schema.Object,
+										SubParams: map[string]*schema.ParameterInfo{
+											"title":     {Type: schema.String, Desc: "Column heading"},
+											"tag":       {Type: schema.String, Desc: "Optional column subtitle/tag"},
+											"items":     {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "Column bullet items"},
+											"highlight": {Type: schema.Boolean, Desc: "Accent border highlight"},
+										},
+									},
+								},
+								"steps": {
+									Type: schema.Array,
+									Desc: "Ordered steps for timeline layout (3-5 steps)",
+									ElemInfo: &schema.ParameterInfo{
+										Type: schema.Object,
+										SubParams: map[string]*schema.ParameterInfo{
+											"step":        {Type: schema.String, Desc: "Step badge e.g. 01"},
+											"date":        {Type: schema.String, Desc: "Date or stage label"},
+											"title":       {Type: schema.String, Desc: "Step title"},
+											"description": {Type: schema.String, Desc: "Step detail"},
+										},
+									},
+								},
+								"table": tableParamInfo,
+								"chart": {
+									Type: schema.Object,
+									Desc: "Native editable PowerPoint chart for chart layout",
+									SubParams: map[string]*schema.ParameterInfo{
+										"chart_type": {Type: schema.String, Enum: []string{"col", "bar", "line", "pie", "doughnut"}, Desc: "Chart type"},
+										"title":      {Type: schema.String, Desc: "Chart title"},
+										"categories": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "X-axis or slice labels"},
+										"series": {
+											Type: schema.Array,
+											ElemInfo: &schema.ParameterInfo{
+												Type: schema.Object,
+												SubParams: map[string]*schema.ParameterInfo{
+													"name":   {Type: schema.String, Desc: "Series name"},
+													"values": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.Number}, Desc: "Numeric values"},
+												},
+											},
+											Desc: "Data series",
+										},
+										"takeaway": {Type: schema.String, Desc: "Key chart takeaway"},
+									},
+								},
+								"quote": {
+									Type: schema.Object,
+									Desc: "Statement for quote layout",
+									SubParams: map[string]*schema.ParameterInfo{
+										"text":   {Type: schema.String, Desc: "Quote statement"},
+										"author": {Type: schema.String, Desc: "Speaker / source"},
+										"role":   {Type: schema.String, Desc: "Role / context"},
+									},
+								},
+								"image_asset_id": {Type: schema.String, Desc: "Optional workspace image asset_id to embed on image-text slide"},
+								"image_caption":  {Type: schema.String, Desc: "Caption beneath embedded image"},
+								"notes":          {Type: schema.String, Desc: "Presenter speaker notes for this slide"},
+							},
+						},
+					},
+					"sections": {
+						Type: schema.Array,
+						Desc: "Structured sections for .docx generation",
+						ElemInfo: &schema.ParameterInfo{
+							Type: schema.Object,
+							SubParams: map[string]*schema.ParameterInfo{
+								"heading":    {Type: schema.String, Desc: "Section heading"},
+								"level":      {Type: schema.Integer, Desc: "Heading level 1-4"},
+								"paragraphs": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+								"bullets":    {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+								"table":      tableParamInfo,
+							},
+						},
+					},
+					"sheets": {
+						Type: schema.Array,
+						Desc: "Structured worksheets for .xlsx generation",
+						ElemInfo: &schema.ParameterInfo{
+							Type: schema.Object,
+							SubParams: map[string]*schema.ParameterInfo{
+								"name":    {Type: schema.String, Desc: "Worksheet name"},
+								"headers": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+								"rows": {
+									Type:     schema.Array,
+									ElemInfo: &schema.ParameterInfo{Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+								},
+							},
+						},
+					},
+					"plain_text": {Type: schema.String, Desc: "Document body content for .txt/.md (or Markdown fallback)"},
 				}),
 			},
 			run: func(ctx context.Context, argsJSON string) (string, error) {
@@ -1231,6 +1379,43 @@ func buildAgentTools(
 				if err := common.UnmarshalJsonStr(argsJSON, &req); err != nil {
 					return "", errors.New("invalid generate_document arguments")
 				}
+				format := strings.ToLower(strings.TrimSpace(req.Format))
+				if format == "" {
+					return "", errors.New("format is required (pptx, docx, xlsx, txt, md)")
+				}
+				req.Format = format
+
+				// Stage 1 (Progressive Disclosure): return format manual when action=get_spec or no content was supplied.
+				hasContent := len(req.Slides) > 0 ||
+					len(req.Sections) > 0 ||
+					len(req.Sheets) > 0 ||
+					strings.TrimSpace(req.PlainText) != "" ||
+					strings.TrimSpace(req.TemplateBase64) != ""
+				if strings.EqualFold(strings.TrimSpace(req.Action), "get_spec") || !hasContent {
+					raw, _ := common.Marshal(map[string]any{
+						"spec_loaded": true,
+						"format":      format,
+						"manual":      docproc.DocumentFormatManual(format),
+					})
+					return string(raw), nil
+				}
+
+				// Resolve any slide image_asset_id references owned by this user into base64 payloads for PptxGenJS.
+				if format == "pptx" && in.DB != nil {
+					for i := range req.Slides {
+						aid := strings.TrimSpace(req.Slides[i].ImageAssetID)
+						if aid != "" && strings.TrimSpace(req.Slides[i].ImageBase64) == "" {
+							if assetRec, imgBytes, rErr := workspace.ReadAssetBytes(ctx, in.DB, workspace.DefaultBlobStore(), in.UserID, aid, 10*1024*1024); rErr == nil && len(imgBytes) > 0 {
+								mime := "image/png"
+								if assetRec != nil && strings.HasPrefix(strings.ToLower(assetRec.MimeType), "image/") {
+									mime = assetRec.MimeType
+								}
+								req.Slides[i].ImageBase64 = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(imgBytes)
+							}
+						}
+					}
+				}
+
 				generated, err := docproc.DefaultEngine().GenerateDocument(ctx, req)
 				if err != nil {
 					return "", err
@@ -1254,12 +1439,13 @@ func buildAgentTools(
 					Kind:  "document",
 					Title: generated.Filename,
 					File: &ArtifactFile{
-						Filename:  generated.Filename,
-						Format:    generated.Format,
-						MimeType:  generated.MimeType,
-						SizeBytes: generated.SizeBytes,
-						AssetID:   assetID,
-						URL:       assetURL,
+						Filename:   generated.Filename,
+						Format:     generated.Format,
+						MimeType:   generated.MimeType,
+						SizeBytes:  generated.SizeBytes,
+						SlideCount: generated.SlideCount,
+						AssetID:    assetID,
+						URL:        assetURL,
 					},
 				}
 				state.addArtifact(art)
@@ -1268,12 +1454,14 @@ func buildAgentTools(
 					Data:  map[string]any{"message_id": in.AssistantMsgID, "artifact": art},
 				})
 				raw, _ := common.Marshal(map[string]any{
-					"generated": true,
-					"filename":  generated.Filename,
-					"format":    generated.Format,
-					"size":      generated.SizeBytes,
-					"asset_id":  assetID,
-					"url":       assetURL,
+					"generated":   true,
+					"filename":    generated.Filename,
+					"format":      generated.Format,
+					"size":        generated.SizeBytes,
+					"slide_count": generated.SlideCount,
+					"engine":      generated.EngineUsed,
+					"asset_id":    assetID,
+					"url":         assetURL,
 				})
 				return string(raw), nil
 			},
@@ -1510,6 +1698,8 @@ func buildCapabilityDirectives(eff EffectiveSettings, resident *WorkspaceSkill, 
 	}
 	if !eff.DocGen {
 		b.WriteString("[Capability Rule]: Document file generation is OFF — deliver content as plain text/Markdown instead of calling document generators.\n")
+	} else {
+		b.WriteString("[Document Generation Protocol]: When creating a .pptx, .docx, or .xlsx file, FIRST call `generate_document` with ONLY {\"format\":\"<ext>\"} (no content) to retrieve the formatting manual, THEN call `generate_document` a second time with full structured content (never use placeholders; for PPTX match the exact requested slide count, vary visual layouts, and include speaker notes).\n")
 	}
 	if !eff.Mindmap {
 		b.WriteString("[Capability Rule]: Mind map rendering is OFF — present hierarchical outlines as plain Markdown bullet text instead of mindmap artifacts.\n")
@@ -2285,8 +2475,18 @@ func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) To
 		// Title is already extracted cleanly into DisplayArgs; avoid dumping raw {"rendered":true} JSON.
 	case "generate_document":
 		if isJSONResult {
+			if loaded, ok := resMap["spec_loaded"].(bool); ok && loaded {
+				rec.Summary = "spec_loaded"
+				if fm, ok := resMap["format"].(string); ok && strings.TrimSpace(fm) != "" {
+					rec.DisplayArgs = strings.ToUpper(strings.TrimSpace(fm))
+				}
+				break
+			}
 			if fn, ok := resMap["filename"].(string); ok && strings.TrimSpace(fn) != "" {
 				rec.DisplayArgs = truncateRunesClean(strings.TrimSpace(fn), 60)
+			}
+			if sc, ok := resMap["slide_count"].(float64); ok && int(sc) > 0 {
+				rec.ItemCount = int(sc)
 			}
 		}
 	case "generate_image", "generate_video", "generate_audio":
@@ -2321,6 +2521,12 @@ func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) To
 		if isJSONResult {
 			if sk, ok := resMap["name"].(string); ok && strings.TrimSpace(sk) != "" {
 				rec.DisplayArgs = truncateRunesClean(strings.TrimSpace(sk), 48)
+			}
+		} else if strings.HasPrefix(rawResultStr, "[Skill Loaded:") {
+			firstLine, _, _ := strings.Cut(rawResultStr, "\n")
+			nameText := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(firstLine, "[Skill Loaded:"), "]"))
+			if nameText != "" {
+				rec.DisplayArgs = truncateRunesClean(nameText, 48)
 			}
 		}
 	default:

@@ -83,53 +83,6 @@ class TableSpec(BaseModel):
         return v
 
 
-class PptxSlideSpec(BaseModel):
-    title: str = ""
-    subtitle: str = ""
-    bullets: list[str] = Field(default_factory=list)
-    paragraphs: list[str] = Field(default_factory=list)
-    table: TableSpec | None = None
-    notes: str = ""
-    layout: Literal["title", "content", "table", "image", "blank"] = "content"
-    image_base64: str | None = None
-    image_caption: str = ""
-
-    @field_validator("bullets", "paragraphs", mode="before")
-    @classmethod
-    def _coerce_slide_lists(cls, v: Any) -> Any:
-        return [] if v is None else v
-
-    @field_validator("layout", mode="before")
-    @classmethod
-    def _coerce_layout(cls, v: Any) -> Any:
-        if v is None or (isinstance(v, str) and not v.strip()):
-            return "content"
-        return v
-
-
-class PptxGenerateRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=255)
-    subtitle: str = Field(default="", max_length=500)
-    theme_preset: Literal["corporate", "dark_tech", "editorial", "minimal"] = "corporate"
-    primary_color: str | None = None
-    accent_color: str | None = None
-    background_color: str | None = None
-    template_base64: str | None = None
-    slides: list[PptxSlideSpec] = Field(default_factory=list, max_length=120)
-
-    @field_validator("slides", mode="before")
-    @classmethod
-    def _coerce_slides(cls, v: Any) -> Any:
-        return [] if v is None else v
-
-    @field_validator("theme_preset", mode="before")
-    @classmethod
-    def _coerce_theme_preset(cls, v: Any) -> Any:
-        if v is None or (isinstance(v, str) and not v.strip()):
-            return "corporate"
-        return v
-
-
 class DocxSectionSpec(BaseModel):
     heading: str = ""
     level: int = Field(default=1, ge=1, le=4)

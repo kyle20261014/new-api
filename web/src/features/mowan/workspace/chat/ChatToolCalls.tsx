@@ -21,6 +21,7 @@ import {
   BarChart3,
   BookOpen,
   Brain,
+  Check,
   ChevronDown,
   Code2,
   FileAudio,
@@ -356,7 +357,9 @@ function resolveCompletedToolTitle(
     case 'render_mindmap':
       return t('workspace.chat.toolDoneMindmap')
     case 'generate_document':
-      return t('workspace.chat.toolDoneDocument')
+      return itemCount > 0
+        ? t('workspace.chat.toolDoneDocumentSlides', { count: itemCount })
+        : t('workspace.chat.toolDoneDocument')
     case 'generate_image':
       return itemCount > 1
         ? t('workspace.chat.toolDoneImageGenCount', { count: itemCount })
@@ -631,6 +634,59 @@ export function ChatToolCalls(props: {
                   })}
                 </div>
               ) : null}
+            </div>
+          )
+        }
+
+        // Stage-1 progressive disclosure pill (`已获取文档格式说明`, 1:1 with 雪狼AI)
+        const isDocSpecLoaded =
+          name === 'generate_document' && te.summary === 'spec_loaded'
+        if (isDocSpecLoaded) {
+          return (
+            <div
+              key={key}
+              data-testid='tool-event-generate_document-spec'
+              className='wangye-ka ws-tool-pill ws-tool-pill--done'
+            >
+              <Check
+                size={13}
+                className='ws-tool-icon ws-tool-icon--emerald'
+                aria-hidden='true'
+              />
+              <FileText
+                size={13}
+                className='ws-tool-icon ws-tool-icon--slate'
+                aria-hidden='true'
+              />
+              <span className='wangye-title'>
+                {t('workspace.chat.toolDoneDocSpec')}
+              </span>
+            </div>
+          )
+        }
+
+        // Skill activation pill (`已按技能「...」执行`, 1:1 with 雪狼AI)
+        if (name === 'load_skill') {
+          const skillTitle = detailRaw
+            ? t('workspace.chat.toolDoneSkillRun', { name: detailRaw })
+            : t('workspace.chat.toolDoneSkillLoad')
+          return (
+            <div
+              key={key}
+              data-testid={`tool-event-${name}`}
+              className='wangye-ka ws-tool-pill ws-tool-pill--done'
+            >
+              <Check
+                size={13}
+                className='ws-tool-icon ws-tool-icon--emerald'
+                aria-hidden='true'
+              />
+              <Sparkles
+                size={13}
+                className='ws-tool-icon ws-tool-icon--slate'
+                aria-hidden='true'
+              />
+              <span className='wangye-title'>{skillTitle}</span>
             </div>
           )
         }

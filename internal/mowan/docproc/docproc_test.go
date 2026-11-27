@@ -162,14 +162,76 @@ func TestGoFallbackXLSXRoundTripAndDOCXPPTXMarkdownCSVBasicPDF(t *testing.T) {
 	require.Len(t, parsedPPTX.Tables, 1)
 	assert.Equal(t, []string{"ARR", "$12M"}, parsedPPTX.Tables[0].Rows[0])
 
-	// 4. Offline master-template PPTX generation returns clear ErrSidecarRequired (never panics!)
-	_, err = eng.GenerateDocument(ctx, GenerateDocRequest{
+	// 4. Multi-page PPTX generation runs directly via PptxGenJS (zero Python sidecar required!)
+	pptxDoc, err := eng.GenerateDocument(ctx, GenerateDocRequest{
+		Format:      "pptx",
+		Filename:    "Demo演示_三页样张",
+		Title:       "四川辰海数科调研简报",
+		Subtitle:    "三页精简版",
+		ThemePreset: "navy_teal",
+		FooterText:  "Demo Deck · 3 Pages",
+		Slides: []PptxSlideSpec{
+			{
+				Layout:   "title",
+				Kicker:   "PRESENTATION",
+				Title:    "四川辰海数科调研简报",
+				Subtitle: "区域国资数字基建平台",
+				Notes:    "开场介绍。",
+			},
+			{
+				Layout: "cards-grid",
+				Title:  "四个数字看基本面",
+				Cards: []PptxCardSpec{
+					{Badge: "01", Tag: "成立", Title: "2022年成立", Description: "国资全资持股"},
+					{Badge: "02", Tag: "1亿", Title: "注册资本1亿元", Description: "九大核心部门"},
+					{Badge: "03", Tag: "4亿", Title: "2025营收4亿元", Description: "研发占比4.5%"},
+					{Badge: "04", Tag: "唯一", Title: "白酒算力节点", Description: "酒类制造唯一"},
+				},
+				Notes: "逐一解读四个数字。",
+			},
+			{
+				Layout:   "closing",
+				Title:    "谢谢",
+				Subtitle: "欢迎继续探讨",
+				Notes:    "致谢收尾。",
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, EnginePptxGenJS, pptxDoc.EngineUsed)
+	assert.Equal(t, "Demo演示_三页样张.pptx", pptxDoc.Filename)
+	assert.Equal(t, 3, pptxDoc.SlideCount)
+	assert.Greater(t, pptxDoc.SizeBytes, int64(5000))
+
+	// Verify generated PPTX has zero ZIP directory entries and re-parses cleanly to 3 slides
+	zr, err := zip.NewReader(bytes.NewReader(pptxDoc.Data), int64(len(pptxDoc.Data)))
+	require.NoError(t, err)
+	for _, f := range zr.File {
+		assert.False(t, strings.HasSuffix(f.Name, "/"), "ZIP should not contain directory entry %s", f.Name)
+	}
+	reparsedPPTX, err := eng.ParseDocument(ctx, pptxDoc.Filename, pptxDoc.Data, ParseOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 3, reparsedPPTX.PageCount)
+	assert.Contains(t, reparsedPPTX.Text, "四川辰海数科调研简报")
+	assert.Contains(t, reparsedPPTX.Text, "四个数字看基本面")
+	assert.Contains(t, reparsedPPTX.Text, "谢谢")
+
+	// 4b. Markdown plain_text fallback automatically produces multi-page PPTX
+	mdSlides := ParseMarkdownToSlides("季度复盘", "Q1-Q4", "# 季度复盘\n全面回顾\n---\n## 核心进展\n- 指标增长 42%\n- 延迟降低 31%\n---\n## 谢谢\n欢迎提问")
+	require.Len(t, mdSlides, 3)
+	assert.Equal(t, "title", mdSlides[0].Layout)
+	assert.Equal(t, "closing", mdSlides[2].Layout)
+
+	// 4c. When PptxGenJS runtime is explicitly unavailable, returns ErrPptxRendererUnavailable cleanly
+	noPptxEng := NewHybridEngine(nil, nil)
+	noPptxEng.PptxGen = &PptxGenJSClient{}
+	_, err = noPptxEng.GenerateDocument(ctx, GenerateDocRequest{
 		Format: "pptx",
 		Title:  "Master Deck",
 		Slides: []PptxSlideSpec{{Title: "Slide 1"}},
 	})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrSidecarRequired)
+	assert.ErrorIs(t, err, ErrPptxRendererUnavailable)
 
 	// 5. Markdown + CSV + Basic PDF fallback
 	parsedMD, err := eng.ParseDocument(ctx, "guide.md", []byte("# Intro\nHello\n## Details\nBody text\n"), ParseOptions{})
@@ -207,7 +269,7 @@ func TestSidecarOnlinePathOCRHookAndAutomaticFallbackOn5xx(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(SidecarHealthPayload{
 				Status:       "ok",
-				Capabilities: []string{"pdf_parse", "docx_parse", "pptx_parse", "pptx_generate", "docx_generate"},
+				Capabilities: []string{"pdf_parse", "docx_parse", "pptx_parse", "docx_generate"},
 				Versions:     map[string]string{"sidecar": "0.1.0"},
 			})
 			return
@@ -280,15 +342,16 @@ func TestSidecarOnlinePathOCRHookAndAutomaticFallbackOn5xx(t *testing.T) {
 	assert.Contains(t, parsed.Text, "OCR extracted scanned invoice total $9,800")
 	assert.True(t, parsed.Tables[0].Stitched)
 
-	// 3. Online PPTX generation succeeds
+	// 3. PPTX generation uses local PptxGenJS (never hits Python sidecar!)
 	pptxDoc, err := eng.GenerateDocument(ctx, GenerateDocRequest{
 		Format: "pptx",
 		Title:  "Investor Deck",
-		Slides: []PptxSlideSpec{{Title: "Intro"}},
+		Slides: []PptxSlideSpec{{Layout: "title", Title: "Intro"}, {Layout: "bullets", Title: "Agenda", Bullets: []string{"Growth", "Margins"}}},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, EngineSidecar, pptxDoc.EngineUsed)
-	assert.Equal(t, fakePPTX, pptxDoc.Data)
+	assert.Equal(t, EnginePptxGenJS, pptxDoc.EngineUsed)
+	assert.Equal(t, 2, pptxDoc.SlideCount)
+	assert.True(t, bytes.HasPrefix(pptxDoc.Data, []byte("PK\x03\x04")))
 
 	// 4. Sidecar suddenly returns 502 -> parse automatically falls back to pure-Go without error!
 	failMode = true
@@ -472,45 +535,7 @@ func TestSidecarClientJSONContractNoNullCollectionsAndFastAPI422DetailParsing(t 
 	assert.IsType(t, []any{}, tplMap["sections"], "sections must serialize as [] not null")
 	assert.NotContains(t, string(capturedTplDOCX), `"sections":null`)
 
-	// 3. Cover-only PPTX (nil Slides) AND Slide with nil TableSpec Headers/Rows
-	var capturedPPTXs [][]byte
-	srvPPTX := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		capturedPPTXs = append(capturedPPTXs, b)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(fakeZip)
-	}))
-	defer srvPPTX.Close()
-	cPPTX := NewSidecarClient(srvPPTX.URL, "", 5*time.Second)
-
-	_, err = cPPTX.GeneratePPTX(ctx, GenerateDocRequest{
-		Format: "pptx",
-		Title:  "Cover Only Deck",
-		Slides: nil,
-	})
-	require.NoError(t, err)
-	_, err = cPPTX.GeneratePPTX(ctx, GenerateDocRequest{
-		Format: "pptx",
-		Title:  "Sparse Table Deck",
-		Slides: []PptxSlideSpec{
-			{
-				Title: "Sparse Slide",
-				Table: &TableSpec{Headers: nil, Rows: nil},
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.Len(t, capturedPPTXs, 2)
-
-	var coverMap map[string]any
-	require.NoError(t, json.Unmarshal(capturedPPTXs[0], &coverMap))
-	assert.IsType(t, []any{}, coverMap["slides"], "slides must serialize as [] not null")
-	assert.NotContains(t, string(capturedPPTXs[0]), `"slides":null`)
-	assert.NotContains(t, string(capturedPPTXs[1]), `"headers":null`)
-	assert.NotContains(t, string(capturedPPTXs[1]), `"rows":null`)
-
-	// 4. FastAPI 422 validation array detail parsing (and string detail + fallback)
+	// 3. FastAPI 422 validation array detail parsing (and string detail + fallback)
 	arrayDetail := extractSidecarErrorDetail(
 		[]byte(`{"detail":[{"type":"list_type","loc":["body","slides"],"msg":"Input should be a valid list"}]}`),
 		http.StatusUnprocessableEntity,

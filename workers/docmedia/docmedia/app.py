@@ -12,8 +12,8 @@ import pptx as python_pptx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 
 from . import __version__
-from .generators import generate_docx_bytes, generate_pptx_bytes
-from .models import DocxGenerateRequest, HealthResponse, ParsedDocument, PptxGenerateRequest
+from .generators import generate_docx_bytes
+from .models import DocxGenerateRequest, HealthResponse, ParsedDocument
 from .parsers import parse_document_bytes
 
 DEFAULT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MiB
@@ -22,7 +22,6 @@ CAPABILITIES = [
     "pdf_parse",
     "docx_parse",
     "pptx_parse",
-    "pptx_generate",
     "docx_generate",
 ]
 
@@ -120,25 +119,6 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:  # pragma: no cover - defensive boundary
             raise HTTPException(status_code=422, detail=f"Failed to parse document: {exc}") from exc
-
-    @app.post("/v1/generate/pptx", dependencies=[Depends(_verify_auth)])
-    async def generate_pptx(req: PptxGenerateRequest) -> Response:
-        try:
-            payload = generate_pptx_bytes(req)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:  # pragma: no cover
-            raise HTTPException(status_code=500, detail=f"Failed to generate PPTX: {exc}") from exc
-
-        fname = _safe_filename(req.title, ".pptx")
-        return Response(
-            content=payload,
-            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            headers={
-                "Content-Disposition": _content_disposition(fname),
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
 
     @app.post("/v1/generate/docx", dependencies=[Depends(_verify_auth)])
     async def generate_docx(req: DocxGenerateRequest) -> Response:

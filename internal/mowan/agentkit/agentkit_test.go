@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/internal/mowan/docproc"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -1616,4 +1617,180 @@ func TestSanitizeToolErrorForUIStripsInternalModelInstructions(t *testing.T) {
 
 	rec := buildToolCallRecord("tc_err_1", "web_search", `{"query":"news"}`, `{"error":"..."}`, raw)
 	assert.Equal(t, cleaned, rec.Error)
+}
+
+func TestGenerateDocumentTwoStageSpecAndMultiPagePPTX(t *testing.T) {
+	if !docproc.DefaultEngine().PptxGen.Available() {
+		t.Skip("PptxGenJS renderer not available in this environment")
+	}
+
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 994, "pptx_stage_user", common.RoleCommonUser)
+	prevRelay := getToolChatRelayExecutor()
+	prevBlob := workspace.DefaultBlobStore()
+	testBlob, bErr := workspace.NewLocalFSBlobStore(t.TempDir())
+	require.NoError(t, bErr)
+	workspace.SetDefaultBlobStore(testBlob)
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		workspace.SetDefaultBlobStore(prevBlob)
+	})
+
+	stage2Args := map[string]any{
+		"format":       "pptx",
+		"filename":     "Demo演示_三页样张",
+		"title":        "魔丸 AI 网关能力演示",
+		"subtitle":     "多上游统一调度与智能工作台",
+		"theme_preset": "navy_teal",
+		"footer_text":  "Mowan AI Gateway · 3 Pages Demo",
+		"slides": []map[string]any{
+			{
+				"layout":   "title",
+				"kicker":   "DEMO DECK",
+				"title":    "魔丸 AI 网关能力演示",
+				"subtitle": "统一模型网关、实时计费与多模态智能工作台",
+				"meta":     "2026 · 产品演示",
+				"notes":    "开场介绍三页演示结构。",
+			},
+			{
+				"layout":   "cards-grid",
+				"kicker":   "CORE CAPABILITIES",
+				"title":    "四大核心能力一览",
+				"subtitle": "从协议适配到智能体编排的一体化底座",
+				"cards": []map[string]any{
+					{"badge": "01", "tag": "网关", "title": "多上游统一接入", "value": "30+", "description": "兼容 OpenAI / Claude / Gemini 协议与智能故障切换。"},
+					{"badge": "02", "tag": "计费", "title": "精准额度结算", "value": "100%", "description": "预扣、实时结算与自动退款闭环，保障账目准确。"},
+					{"badge": "03", "tag": "智能体", "title": "两阶段文档引擎", "value": "12版式", "description": "PptxGenJS 驱动，16:9 宽屏卡片、图表与演讲备注。"},
+					{"badge": "04", "tag": "记忆", "title": "混合检索与技能", "value": "RRF", "description": "BM25 + 向量混合召回，支持常驻与按需技能加载。"},
+				},
+				"notes": "重点讲解四张卡片对应的核心能力指标。",
+			},
+			{
+				"layout":   "closing",
+				"kicker":   "NEXT STEPS",
+				"title":    "谢谢观看",
+				"subtitle": "欢迎提出具体业务场景，快速定制专属演示文稿",
+				"bullets":  []string{"支持 6 套主题与 12 种语义版式", "自动生成每页演讲者备注"},
+				"notes":    "致谢并邀请听众提问。",
+			},
+		},
+	}
+	stage2ArgsRaw, err := common.Marshal(stage2Args)
+	require.NoError(t, err)
+
+	var step atomic.Int32
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		n := step.Add(1)
+		switch n {
+		case 1:
+			// Stage 1: model requests PPTX format manual only (progressive disclosure)
+			raw, _ := common.Marshal(map[string]any{
+				"choices": []map[string]any{{
+					"delta": map[string]any{
+						"tool_calls": []map[string]any{{
+							"index": 0,
+							"id":    "call_doc_spec",
+							"type":  "function",
+							"function": map[string]any{
+								"name":      "generate_document",
+								"arguments": `{"format":"pptx"}`,
+							},
+						}},
+					},
+				}},
+			})
+			require.NoError(t, req.OnRawSSELine(raw))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 100}, nil
+		case 2:
+			// Assert Stage 1 tool result returned spec_loaded + manual back to the model
+			var payload struct {
+				Messages []map[string]any `json:"messages"`
+			}
+			require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+			foundSpec := false
+			for _, m := range payload.Messages {
+				if m["role"] == "tool" && m["tool_call_id"] == "call_doc_spec" {
+					contentStr, _ := m["content"].(string)
+					if strings.Contains(contentStr, `"spec_loaded":true`) && strings.Contains(contentStr, "cards-grid") {
+						foundSpec = true
+					}
+				}
+			}
+			assert.True(t, foundSpec, "stage 1 must deliver PPTX format manual to the model")
+
+			// Stage 2: model submits complete 3-slide payload
+			raw, _ := common.Marshal(map[string]any{
+				"choices": []map[string]any{{
+					"delta": map[string]any{
+						"tool_calls": []map[string]any{{
+							"index": 0,
+							"id":    "call_doc_gen",
+							"type":  "function",
+							"function": map[string]any{
+								"name":      "generate_document",
+								"arguments": string(stage2ArgsRaw),
+							},
+						}},
+					},
+				}},
+			})
+			require.NoError(t, req.OnRawSSELine(raw))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":420,"completion_tokens":310,"total_tokens":730}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 300}, nil
+		default:
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"已为你生成 3 页演示稿 Demo演示_三页样张.pptx。"}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 150}, nil
+		}
+	})
+
+	s := DefaultUserAdvancedSettings(user.Id)
+	s.DocGen = true
+	eff := ComputeEffectiveSettings(s, false)
+
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:         user.Id,
+		ConversationID: "conv_pptx_two_stage",
+		AssistantMsgID: "msg_pptx_two_stage",
+		ModelName:      "gpt-6.1-sol",
+		Settings:       eff,
+		InitialMessages: []*schema.Message{
+			schema.UserMessage("编写一个3页的demo ppt"),
+		},
+		DB: db,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, int32(3), step.Load(), "must run stage-1 spec -> stage-2 generate -> final answer")
+
+	require.Len(t, res.ToolEvents, 2)
+	assert.Equal(t, "generate_document", res.ToolEvents[0].Name)
+	assert.Equal(t, "spec_loaded", res.ToolEvents[0].Summary)
+	assert.Equal(t, "PPTX", res.ToolEvents[0].DisplayArgs)
+
+	assert.Equal(t, "generate_document", res.ToolEvents[1].Name)
+	assert.Equal(t, "Demo演示_三页样张.pptx", res.ToolEvents[1].DisplayArgs)
+	assert.Equal(t, 3, res.ToolEvents[1].ItemCount)
+
+	require.Len(t, res.Artifacts, 1)
+	art := res.Artifacts[0]
+	assert.Equal(t, "document", art.Kind)
+	require.NotNil(t, art.File)
+	assert.Equal(t, "Demo演示_三页样张.pptx", art.File.Filename)
+	assert.Equal(t, "pptx", art.File.Format)
+	assert.Equal(t, 3, art.File.SlideCount)
+	assert.Greater(t, art.File.SizeBytes, int64(5000))
+	assert.NotEmpty(t, art.File.AssetID)
+	assert.NotEmpty(t, art.File.URL)
+
+	// Read saved asset from blob store and re-parse with docproc to confirm 3 real slides!
+	_, savedBytes, rErr := workspace.ReadAssetBytes(context.Background(), db, workspace.DefaultBlobStore(), user.Id, art.File.AssetID, 20*1024*1024)
+	require.NoError(t, rErr)
+	parsed, pErr := docproc.DefaultEngine().ParseDocument(context.Background(), art.File.Filename, savedBytes, docproc.ParseOptions{})
+	require.NoError(t, pErr)
+	assert.Equal(t, 3, parsed.PageCount)
+	assert.Contains(t, parsed.Text, "魔丸 AI 网关能力演示")
+	assert.Contains(t, parsed.Text, "四大核心能力一览")
+	assert.Contains(t, parsed.Text, "谢谢观看")
 }

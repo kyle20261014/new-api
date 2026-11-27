@@ -17,13 +17,17 @@ const (
 	MaxDocumentUploadBytes = 100 * 1024 * 1024
 
 	EngineSidecar    = "sidecar"
+	EnginePptxGenJS  = "pptxgenjs"
 	EngineGoFallback = "go_fallback"
 )
 
-// ErrSidecarRequired is returned when an operation (such as commercial master
-// PPTX generation or Jinja2 docxtpl template filling) requires the Python
-// DocMedia Sidecar while it is offline or unconfigured.
+// ErrSidecarRequired is returned when an operation (such as Jinja2 docxtpl
+// template filling) requires the Python DocMedia Sidecar while it is offline.
 var ErrSidecarRequired = errors.New("python docmedia sidecar is offline or unconfigured")
+
+// ErrPptxRendererUnavailable is returned when neither bun nor node (or the
+// workers/pptxgen renderer script) is available to build PPTX presentations.
+var ErrPptxRendererUnavailable = errors.New("pptxgenjs renderer runtime is unavailable")
 
 type OutlineItem struct {
 	Level int       `json:"level"`
@@ -82,16 +86,70 @@ type TableSpec struct {
 	Rows    [][]string `json:"rows,omitempty"`
 }
 
+type PptxCardSpec struct {
+	Badge       string `json:"badge,omitempty"`
+	Tag         string `json:"tag,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Value       string `json:"value,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Delta       string `json:"delta,omitempty"`
+	Description string `json:"description,omitempty"`
+	Accent      string `json:"accent,omitempty"` // primary | accent
+}
+
+type PptxColumnSpec struct {
+	Title     string   `json:"title,omitempty"`
+	Tag       string   `json:"tag,omitempty"`
+	Items     []string `json:"items,omitempty"`
+	Highlight bool     `json:"highlight,omitempty"`
+}
+
+type PptxStepSpec struct {
+	Step        string `json:"step,omitempty"`
+	Date        string `json:"date,omitempty"`
+	Stage       string `json:"stage,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type PptxChartSeriesSpec struct {
+	Name   string    `json:"name"`
+	Values []float64 `json:"values"`
+}
+
+type PptxChartSpec struct {
+	ChartType  string                `json:"chart_type"` // col | bar | line | pie | doughnut
+	Title      string                `json:"title,omitempty"`
+	Categories []string              `json:"categories,omitempty"`
+	Series     []PptxChartSeriesSpec `json:"series,omitempty"`
+	Takeaway   string                `json:"takeaway,omitempty"`
+}
+
+type PptxQuoteSpec struct {
+	Text   string `json:"text"`
+	Author string `json:"author,omitempty"`
+	Role   string `json:"role,omitempty"`
+}
+
 type PptxSlideSpec struct {
-	Title        string     `json:"title"`
-	Subtitle     string     `json:"subtitle,omitempty"`
-	Bullets      []string   `json:"bullets,omitempty"`
-	Paragraphs   []string   `json:"paragraphs,omitempty"`
-	Table        *TableSpec `json:"table,omitempty"`
-	Notes        string     `json:"notes,omitempty"`
-	Layout       string     `json:"layout,omitempty"`
-	ImageBase64  string     `json:"image_base64,omitempty"`
-	ImageCaption string     `json:"image_caption,omitempty"`
+	Layout       string           `json:"layout,omitempty"` // title | section | cards-grid | kpi-metrics | two-column | bullets | timeline | table | chart | image-text | quote | closing
+	Kicker       string           `json:"kicker,omitempty"`
+	Title        string           `json:"title"`
+	Subtitle     string           `json:"subtitle,omitempty"`
+	Meta         string           `json:"meta,omitempty"`
+	Bullets      []string         `json:"bullets,omitempty"`
+	Paragraphs   []string         `json:"paragraphs,omitempty"`
+	Cards        []PptxCardSpec   `json:"cards,omitempty"`
+	Metrics      []PptxCardSpec   `json:"metrics,omitempty"`
+	Columns      []PptxColumnSpec `json:"columns,omitempty"`
+	Steps        []PptxStepSpec   `json:"steps,omitempty"`
+	Table        *TableSpec       `json:"table,omitempty"`
+	Chart        *PptxChartSpec   `json:"chart,omitempty"`
+	Quote        *PptxQuoteSpec   `json:"quote,omitempty"`
+	Notes        string           `json:"notes,omitempty"`
+	ImageAssetID string           `json:"image_asset_id,omitempty"`
+	ImageBase64  string           `json:"image_base64,omitempty"`
+	ImageCaption string           `json:"image_caption,omitempty"`
 }
 
 type DocxSectionSpec struct {
@@ -109,15 +167,19 @@ type SpreadsheetSheetSpec struct {
 }
 
 type GenerateDocRequest struct {
-	Format          string                 `json:"format"` // xlsx | docx | pptx | txt | md
+	Action          string                 `json:"action,omitempty"` // get_spec | generate
+	Format          string                 `json:"format"`           // xlsx | docx | pptx | txt | md
+	Filename        string                 `json:"filename,omitempty"`
 	Title           string                 `json:"title"`
 	Subtitle        string                 `json:"subtitle,omitempty"`
 	Author          string                 `json:"author,omitempty"`
+	FooterText      string                 `json:"footer_text,omitempty"`
 	ThemePreset     string                 `json:"theme_preset,omitempty"`
 	StylePreset     string                 `json:"style_preset,omitempty"`
 	PrimaryColor    string                 `json:"primary_color,omitempty"`
 	AccentColor     string                 `json:"accent_color,omitempty"`
 	BackgroundColor string                 `json:"background_color,omitempty"`
+	AutoCover       bool                   `json:"auto_cover,omitempty"`
 	TemplateBase64  string                 `json:"template_base64,omitempty"`
 	TemplateContext map[string]any         `json:"template_context,omitempty"`
 	Sections        []DocxSectionSpec      `json:"sections,omitempty"`
@@ -132,6 +194,7 @@ type GeneratedDocument struct {
 	Format        string `json:"format"`
 	MimeType      string `json:"mime_type"`
 	SizeBytes     int64  `json:"size_bytes"`
+	SlideCount    int    `json:"slide_count,omitempty"`
 	Data          []byte `json:"-"`
 	EngineUsed    string `json:"engine_used"`
 	SavedAssetID  string `json:"saved_asset_id,omitempty"`

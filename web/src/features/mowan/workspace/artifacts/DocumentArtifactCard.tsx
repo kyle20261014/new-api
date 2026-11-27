@@ -16,13 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Download, FileText, FolderPlus } from 'lucide-react'
+import {
+  Check,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  FolderPlus,
+  Presentation,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { getFreshAuthHeaders } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -44,15 +50,68 @@ function base64ToBlob(b64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType || 'application/octet-stream' })
 }
 
+type DocVisualMeta = {
+  tone: 'pptx' | 'docx' | 'xlsx' | 'text'
+  labelKey: string
+  icon: typeof FileText
+}
+
+function resolveDocVisualMeta(format: string, filename: string): DocVisualMeta {
+  const ext = (format || filename.split('.').pop() || '').toLowerCase().trim()
+  if (ext === 'pptx' || ext === 'ppt') {
+    return {
+      tone: 'pptx',
+      labelKey: 'workspace.artifacts.docFormatPptx',
+      icon: Presentation,
+    }
+  }
+  if (ext === 'docx' || ext === 'doc') {
+    return {
+      tone: 'docx',
+      labelKey: 'workspace.artifacts.docFormatDocx',
+      icon: FileText,
+    }
+  }
+  if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
+    return {
+      tone: 'xlsx',
+      labelKey: 'workspace.artifacts.docFormatXlsx',
+      icon: FileSpreadsheet,
+    }
+  }
+  return {
+    tone: 'text',
+    labelKey: 'workspace.artifacts.docFormatText',
+    icon: FileCode2,
+  }
+}
+
 /**
- * Generated Office Document Card (.xlsx / .docx / .pptx / .txt / .md) (A19):
- * Shows filename, format badge, file size, Download button, and 1-click "转存至资产库".
+ * Generated Office Document Card (.pptx / .docx / .xlsx / .txt / .md) (A19):
+ * Sleek dark-workspace card aligned 1:1 with Xuelang AI `.wendang-ka` style,
+ * featuring format-tinted icon badge, filename, slide/size summary, 1-click download,
+ * and 1-click "转存至资产库".
  */
 export function DocumentArtifactCard(props: DocumentArtifactCardProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [savedAssetId, setSavedAssetId] = useState(props.file.asset_id || '')
   const [saving, setSaving] = useState(false)
+
+  const displayName = props.file.filename || props.title
+  const visual = resolveDocVisualMeta(props.file.format, displayName)
+  const FormatIcon = visual.icon
+
+  const metaParts: string[] = [t(visual.labelKey)]
+  if (typeof props.file.slide_count === 'number' && props.file.slide_count > 0) {
+    metaParts.push(
+      t('workspace.artifacts.docSlideCount', { count: props.file.slide_count })
+    )
+  }
+  if (props.file.size_bytes > 0) {
+    metaParts.push(formatAssetBytes(props.file.size_bytes, locale))
+  }
+  metaParts.push(t('workspace.artifacts.docReadyClickDownload'))
 
   const handleDownload = () => {
     if (props.file.url) {
@@ -117,61 +176,62 @@ export function DocumentArtifactCard(props: DocumentArtifactCardProps) {
   return (
     <section
       data-testid='document-artifact-card'
-      className='border-border bg-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs shadow-sm'
+      data-doc-format={visual.tone}
+      className='ws-doc-card'
     >
-      <div className='flex min-w-0 items-center gap-2.5'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300'>
-          <FileText className='size-4' aria-hidden='true' />
-        </div>
-        <div className='min-w-0'>
-          <div className='flex flex-wrap items-center gap-1.5'>
-            <span className='truncate font-semibold'>
-              {props.file.filename || props.title}
-            </span>
-            <Badge
-              variant='secondary'
-              className='px-1.5 py-0 text-[10px] uppercase'
-            >
-              {props.file.format || 'doc'}
-            </Badge>
-          </div>
-          <div className='text-muted-foreground text-[11px]'>
-            {formatAssetBytes(props.file.size_bytes, locale)}
-          </div>
-        </div>
-      </div>
+      <button
+        type='button'
+        onClick={handleDownload}
+        className='ws-doc-card-main'
+        title={t('workspace.artifacts.downloadDocBtn')}
+      >
+        <span
+          className={`ws-doc-card-icon ws-doc-card-icon--${visual.tone}`}
+          aria-hidden='true'
+        >
+          <FormatIcon size={18} />
+        </span>
+        <span className='ws-doc-card-meta'>
+          <span className='ws-doc-card-title'>{displayName}</span>
+          <span className='ws-doc-card-sub'>{metaParts.join(' · ')}</span>
+        </span>
+      </button>
 
-      <div className='flex flex-wrap items-center gap-1.5'>
-        <Button
+      <div className='ws-doc-card-actions'>
+        <button
           type='button'
-          size='sm'
-          variant='outline'
           data-testid='doc-artifact-save-asset-btn'
           disabled={Boolean(savedAssetId) || saving}
           onClick={() => void handleSaveToAssets()}
-          className='h-7 gap-1 text-[11px]'
+          className={`ws-doc-card-btn${savedAssetId ? ' is-saved' : ''}`}
+          title={
+            savedAssetId
+              ? t('workspace.artifacts.docAlreadyInAssets')
+              : t('workspace.artifacts.saveToAssetsBtn')
+          }
+          aria-label={
+            savedAssetId
+              ? t('workspace.artifacts.docAlreadyInAssets')
+              : t('workspace.artifacts.saveToAssetsBtn')
+          }
         >
           {savedAssetId ? (
-            <Check className='size-3 text-emerald-500' aria-hidden='true' />
+            <Check size={14} aria-hidden='true' />
           ) : (
-            <FolderPlus className='size-3' aria-hidden='true' />
+            <FolderPlus size={14} aria-hidden='true' />
           )}
-          <span>
-            {savedAssetId
-              ? t('workspace.artifacts.docAlreadyInAssets')
-              : t('workspace.artifacts.saveToAssetsBtn')}
-          </span>
-        </Button>
-        <Button
+        </button>
+
+        <button
           type='button'
-          size='sm'
           data-testid='doc-artifact-download-btn'
           onClick={handleDownload}
-          className='h-7 gap-1 text-[11px]'
+          className='ws-doc-card-btn ws-doc-card-btn--download'
+          title={t('workspace.artifacts.downloadDocBtn')}
+          aria-label={t('workspace.artifacts.downloadDocBtn')}
         >
-          <Download className='size-3' aria-hidden='true' />
-          <span>{t('workspace.artifacts.downloadDocBtn')}</span>
-        </Button>
+          <Download size={15} aria-hidden='true' />
+        </button>
       </div>
     </section>
   )

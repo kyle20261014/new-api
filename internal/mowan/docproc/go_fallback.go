@@ -119,7 +119,7 @@ func (g *GoFallbackEngine) GenerateDocument(_ context.Context, req GenerateDocRe
 			EngineUsed: EngineGoFallback,
 		}, nil
 	case "pptx":
-		return nil, fmt.Errorf("%w: %s", ErrSidecarRequired, "PPTX presentation generation requires the Python DocMedia Sidecar to be online; please start the sidecar or export as DOCX/XLSX/TXT")
+		return nil, fmt.Errorf("%w: PPTX presentation generation uses the PptxGenJS worker (bun/node)", ErrPptxRendererUnavailable)
 	case "txt", "md":
 		data := g.generatePlainText(req, format)
 		mime := "text/plain; charset=utf-8"

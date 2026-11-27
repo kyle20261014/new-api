@@ -11,11 +11,13 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
-// HybridEngine routes document parsing and office generation between the
-// pluggable Python DocMedia Sidecar and the built-in pure-Go fallback engine
-// (excelize/v2, pure-Go OOXML, CSV/Markdown/TXT, and basic PDF extraction).
+// HybridEngine routes document parsing and office generation across:
+// - PptxGenJS (Node/Bun) for multi-layout 16:9 .pptx presentations
+// - Pluggable Python DocMedia Sidecar for advanced PDF/DOCX/PPTX parsing & DOCX templates
+// - Built-in pure-Go fallback engine (excelize/v2, OOXML parsing, basic DOCX, CSV/MD/TXT)
 type HybridEngine struct {
 	Sidecar  *SidecarClient
+	PptxGen  *PptxGenJSClient
 	Fallback *GoFallbackEngine
 
 	mu        sync.RWMutex
@@ -26,6 +28,7 @@ type HybridEngine struct {
 func NewHybridEngine(sidecar *SidecarClient, ocr OCRFunc) *HybridEngine {
 	return &HybridEngine{
 		Sidecar:  sidecar,
+		PptxGen:  NewPptxGenJSClientFromEnv(),
 		Fallback: NewGoFallbackEngine(),
 		ocrFunc:  ocr,
 	}
@@ -59,26 +62,37 @@ func (e *HybridEngine) GetSaveAssetFunc() SaveAssetFunc {
 
 func (e *HybridEngine) Health(ctx context.Context) EngineHealth {
 	fallbackCaps := FallbackCapabilities()
+	baseCaps := append([]string(nil), fallbackCaps...)
+	versions := map[string]string{}
+	if e.PptxGen != nil && e.PptxGen.Available() {
+		baseCaps = append(baseCaps, "pptx_generate")
+		versions["pptxgenjs"] = e.PptxGen.RuntimeName()
+	}
 	if e.Sidecar == nil || !e.Sidecar.Configured() {
 		return EngineHealth{
 			SidecarConfigured:    false,
 			SidecarOnline:        false,
-			ActiveCapabilities:   fallbackCaps,
+			SidecarVersions:      versions,
+			ActiveCapabilities:   baseCaps,
 			FallbackCapabilities: fallbackCaps,
 		}
 	}
-	online, sidecarCaps, versions := e.Sidecar.CheckHealth(ctx, false)
+	online, sidecarCaps, sidecarVersions := e.Sidecar.CheckHealth(ctx, false)
 	if !online {
 		return EngineHealth{
 			SidecarConfigured:    true,
 			SidecarOnline:        false,
-			ActiveCapabilities:   fallbackCaps,
+			SidecarVersions:      versions,
+			ActiveCapabilities:   baseCaps,
 			FallbackCapabilities: fallbackCaps,
 		}
 	}
-	merged := make([]string, 0, len(sidecarCaps)+len(fallbackCaps))
+	for k, v := range sidecarVersions {
+		versions[k] = v
+	}
+	merged := make([]string, 0, len(sidecarCaps)+len(baseCaps))
 	seen := map[string]struct{}{}
-	for _, capName := range append(sidecarCaps, fallbackCaps...) {
+	for _, capName := range append(sidecarCaps, baseCaps...) {
 		if _, exists := seen[capName]; !exists {
 			seen[capName] = struct{}{}
 			merged = append(merged, capName)
@@ -193,38 +207,60 @@ func (e *HybridEngine) GenerateDocument(ctx context.Context, req GenerateDocRequ
 		return nil, common.NewMessage("Document output format is required")
 	}
 	if strings.TrimSpace(req.Title) == "" {
-		req.Title = "Untitled Document"
+		if strings.TrimSpace(req.Filename) != "" {
+			req.Title = strings.TrimSpace(req.Filename)
+		} else {
+			req.Title = "Untitled Document"
+		}
+	}
+	fileStem := strings.TrimSpace(req.Filename)
+	if fileStem == "" {
+		fileStem = req.Title
+	}
+	fileStem = strings.TrimSuffix(fileStem, "."+format)
+
+	// PPTX runs directly on the PptxGenJS multi-layout engine (no Python sidecar).
+	if format == "pptx" {
+		if e.PptxGen == nil || !e.PptxGen.Available() {
+			return nil, fmt.Errorf("%w: ensure bun or node is available and workers/pptxgen dependencies are installed", ErrPptxRendererUnavailable)
+		}
+		raw, slideCount, err := e.PptxGen.GeneratePPTX(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return &GeneratedDocument{
+			Filename:   SafeFilename(fileStem, ".pptx"),
+			Format:     "pptx",
+			MimeType:   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			SizeBytes:  int64(len(raw)),
+			SlideCount: slideCount,
+			Data:       raw,
+			EngineUsed: EnginePptxGenJS,
+		}, nil
 	}
 
 	// Excel & plain text/markdown always run natively in Go.
 	if format == "xlsx" || format == "txt" || format == "md" {
-		return e.Fallback.GenerateDocument(ctx, req)
+		doc, err := e.Fallback.GenerateDocument(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(req.Filename) != "" {
+			doc.Filename = SafeFilename(fileStem, "."+format)
+		}
+		return doc, nil
 	}
 
-	// DOCX and PPTX prefer the Python Sidecar when configured & healthy.
-	if (format == "pptx" || format == "docx") && e.Sidecar != nil && e.Sidecar.Configured() {
+	// DOCX prefers the Python Sidecar when configured & healthy (needed for docxtpl templates).
+	if format == "docx" && e.Sidecar != nil && e.Sidecar.Configured() {
 		online, _, _ := e.Sidecar.CheckHealth(ctx, false)
 		if online {
-			var (
-				raw  []byte
-				mime string
-				ext  string
-				err  error
-			)
-			if format == "pptx" {
-				raw, err = e.Sidecar.GeneratePPTX(ctx, req)
-				mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-				ext = ".pptx"
-			} else {
-				raw, err = e.Sidecar.GenerateDOCX(ctx, req)
-				mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-				ext = ".docx"
-			}
+			raw, err := e.Sidecar.GenerateDOCX(ctx, req)
 			if err == nil {
 				return &GeneratedDocument{
-					Filename:   SafeFilename(req.Title, ext),
-					Format:     format,
-					MimeType:   mime,
+					Filename:   SafeFilename(fileStem, ".docx"),
+					Format:     "docx",
+					MimeType:   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 					SizeBytes:  int64(len(raw)),
 					Data:       raw,
 					EngineUsed: EngineSidecar,
@@ -236,8 +272,15 @@ func (e *HybridEngine) GenerateDocument(ctx context.Context, req GenerateDocRequ
 		}
 	}
 
-	// Graceful fallback (succeeds for basic DOCX; returns ErrSidecarRequired for PPTX / docxtpl templates)
-	return e.Fallback.GenerateDocument(ctx, req)
+	// Graceful fallback (succeeds for basic DOCX; returns ErrSidecarRequired for docxtpl templates)
+	doc, err := e.Fallback.GenerateDocument(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Filename) != "" {
+		doc.Filename = SafeFilename(fileStem, "."+format)
+	}
+	return doc, nil
 }
 
 var (

@@ -41,7 +41,7 @@ func RegisterRoutes(api *gin.RouterGroup) {
 }
 
 func writeDocProcError(c *gin.Context, err error) {
-	if errors.Is(err, ErrSidecarRequired) {
+	if errors.Is(err, ErrSidecarRequired) || errors.Is(err, ErrPptxRendererUnavailable) {
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage(err.Error()))
 		return
 	}

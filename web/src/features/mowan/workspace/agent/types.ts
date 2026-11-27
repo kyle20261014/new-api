@@ -224,6 +224,7 @@ export interface ArtifactFileInfo {
   format: string
   mime_type: string
   size_bytes: number
+  slide_count?: number
   asset_id?: string
   url?: string
   data_base64?: string

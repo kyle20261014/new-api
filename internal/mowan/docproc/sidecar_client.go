@@ -252,20 +252,6 @@ func (c *SidecarClient) ParseDocument(ctx context.Context, filename string, data
 	return &parsed, nil
 }
 
-func (c *SidecarClient) GeneratePPTX(ctx context.Context, reqSpec GenerateDocRequest) ([]byte, error) {
-	payload := map[string]any{
-		"title":            reqSpec.Title,
-		"subtitle":         reqSpec.Subtitle,
-		"theme_preset":     defaultStr(reqSpec.ThemePreset, "corporate"),
-		"primary_color":    emptyToNil(reqSpec.PrimaryColor),
-		"accent_color":     emptyToNil(reqSpec.AccentColor),
-		"background_color": emptyToNil(reqSpec.BackgroundColor),
-		"template_base64":  emptyToNil(reqSpec.TemplateBase64),
-		"slides":           normalizeSlidesForSidecar(reqSpec.Slides),
-	}
-	return c.postJSONForBinary(ctx, "/v1/generate/pptx", payload)
-}
-
 func (c *SidecarClient) GenerateDOCX(ctx context.Context, reqSpec GenerateDocRequest) ([]byte, error) {
 	tplCtx := reqSpec.TemplateContext
 	if tplCtx == nil {
@@ -303,20 +289,6 @@ func normalizeTableForSidecar(tbl *TableSpec) *TableSpec {
 		Headers: headers,
 		Rows:    rows,
 	}
-}
-
-func normalizeSlidesForSidecar(slides []PptxSlideSpec) []PptxSlideSpec {
-	out := make([]PptxSlideSpec, len(slides))
-	for i, s := range slides {
-		s.Bullets = nonNilStrings(s.Bullets)
-		s.Paragraphs = nonNilStrings(s.Paragraphs)
-		s.Table = normalizeTableForSidecar(s.Table)
-		if strings.TrimSpace(s.Layout) == "" {
-			s.Layout = "content"
-		}
-		out[i] = s
-	}
-	return out
 }
 
 func normalizeSectionsForSidecar(sections []DocxSectionSpec) []DocxSectionSpec {
