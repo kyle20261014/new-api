@@ -96,10 +96,8 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const [transferSearch, setTransferSearch] = useState('')
 
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
-  const [mergeTargetModel, setMergeTargetModel] = useState(
-    props.activeModelName
-  )
   const [mergeTitle, setMergeTitle] = useState('')
+  const mergeInputRef = useRef<HTMLInputElement | null>(null)
 
   const [exportConv, setExportConv] =
     useState<WorkspaceConversationItem | null>(null)
@@ -269,11 +267,38 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     onError: (err) => handleServerError(err),
   })
 
+  const closeMergeDialog = () => {
+    setMergeModalOpen(false)
+    setMergeTitle('')
+  }
+
+  useEffect(() => {
+    if (!mergeModalOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const focusTimer = window.setTimeout(() => {
+      mergeInputRef.current?.focus()
+    }, 0)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMergeModalOpen(false)
+        setMergeTitle('')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.clearTimeout(focusTimer)
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [mergeModalOpen])
+
   const mergeMutation = useMutation({
     mutationFn: () =>
       mergeWorkspaceConversations({
         conversation_ids: selectedIds,
-        target_model_name: mergeTargetModel || props.activeModelName,
+        target_model_name: props.activeModelName || undefined,
         title: mergeTitle.trim() || undefined,
       }),
     onSuccess: (res) => {
@@ -409,7 +434,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               className='text-button'
               disabled={selectedIds.length < 2}
               onClick={() => {
-                setMergeTargetModel(props.activeModelName)
+                setMergeTitle('')
                 setMergeModalOpen(true)
               }}
             >
@@ -863,67 +888,94 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           )
         : null}
 
-      {/* Multi-Conversation Chronological Merge Dialog (A8) */}
-      <PrototypeDialog
-        open={mergeModalOpen}
-        onOpenChange={setMergeModalOpen}
-        title={t('workspace.history.mergeTitle')}
-        description={t('workspace.history.mergeDesc', {
-          count: formatNumber(selectedIds.length, locale),
-        })}
-        contentClassName='sm:max-w-md'
-        footer={
-          <>
-            <button
-              type='button'
-              className='secondary-button'
-              onClick={() => setMergeModalOpen(false)}
+      {/* Multi-Conversation Chronological Merge Dialog (A8, 1:1 aligned with 雪狼AI) */}
+      {mergeModalOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              data-testid='merge-dialog-backdrop'
+              className='ws-merge-backdrop'
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  closeMergeDialog()
+                }
+              }}
             >
-              {t('workspace.common.cancel')}
-            </button>
-            <button
-              type='button'
-              className='primary-button'
-              disabled={mergeMutation.isPending || selectedIds.length < 2}
-              onClick={() => mergeMutation.mutate()}
-            >
-              {t('workspace.history.mergeConfirmBtn')}
-            </button>
-          </>
-        }
-      >
-        <div className='space-y-3 text-xs'>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-merge-title'>
-              {t('workspace.history.mergeTitleLabel')}
-            </label>
-            <input
-              id='ws-merge-title'
-              className='form-input w-full'
-              value={mergeTitle}
-              onChange={(e) => setMergeTitle(e.target.value)}
-              placeholder={t('workspace.history.mergeTitlePlaceholder')}
-            />
-          </div>
-          <div className='space-y-1'>
-            <label className='font-medium' htmlFor='ws-merge-model'>
-              {t('workspace.history.targetModelLabel')}
-            </label>
-            <select
-              id='ws-merge-model'
-              value={mergeTargetModel}
-              onChange={(e) => setMergeTargetModel(e.target.value)}
-              className='filter-select h-9 w-full'
-            >
-              {props.chatModels.map((m) => (
-                <option key={m.model_name} value={m.model_name}>
-                  {m.display_name} ({m.model_name})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </PrototypeDialog>
+              <div
+                data-testid='merge-dialog'
+                className='ws-merge-dialog'
+                role='dialog'
+                aria-modal='true'
+                aria-labelledby='ws-merge-dialog-title'
+              >
+                <header className='ws-merge-header'>
+                  <h3 id='ws-merge-dialog-title' className='ws-merge-title'>
+                    {t('workspace.history.mergeTitle')}
+                  </h3>
+                  <button
+                    type='button'
+                    className='ws-merge-close'
+                    data-testid='merge-dialog-close-btn'
+                    aria-label={t('workspace.common.close')}
+                    onClick={closeMergeDialog}
+                  >
+                    <X size={15} strokeWidth={2} aria-hidden='true' />
+                  </button>
+                </header>
+
+                <div className='ws-merge-body'>
+                  <p className='ws-merge-desc' data-testid='merge-dialog-desc'>
+                    {t('workspace.history.mergeDesc', {
+                      count: formatNumber(selectedIds.length, locale),
+                    })}
+                  </p>
+
+                  <input
+                    ref={mergeInputRef}
+                    id='ws-merge-title'
+                    type='text'
+                    data-testid='merge-dialog-title-input'
+                    className='ws-merge-input'
+                    value={mergeTitle}
+                    onChange={(e) => setMergeTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !mergeMutation.isPending &&
+                        selectedIds.length >= 2
+                      ) {
+                        e.preventDefault()
+                        mergeMutation.mutate()
+                      }
+                    }}
+                    placeholder={t('workspace.history.mergeTitlePlaceholder')}
+                    aria-label={t('workspace.history.mergeTitlePlaceholder')}
+                  />
+                </div>
+
+                <footer className='ws-merge-footer'>
+                  <button
+                    type='button'
+                    className='ws-merge-btn-cancel'
+                    data-testid='merge-dialog-cancel-btn'
+                    onClick={closeMergeDialog}
+                  >
+                    {t('workspace.common.cancel')}
+                  </button>
+                  <button
+                    type='button'
+                    className='ws-merge-btn-confirm'
+                    data-testid='merge-dialog-confirm-btn'
+                    disabled={mergeMutation.isPending || selectedIds.length < 2}
+                    onClick={() => mergeMutation.mutate()}
+                  >
+                    {t('workspace.history.mergeConfirmBtn')}
+                  </button>
+                </footer>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* 4-Format Conversation Export Dialog (A8: MD / JSON / TXT / HTML) */}
       <PrototypeDialog

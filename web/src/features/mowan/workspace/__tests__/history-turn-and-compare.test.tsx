@@ -304,13 +304,17 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     fireEvent.click(screen.getByLabelText('Database Migration'))
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Merge Chronologically' })
-    )
+    expect(await screen.findByTestId('merge-dialog')).toBeInTheDocument()
+    const mergeTitleInput = screen.getByTestId('merge-dialog-title-input')
+    fireEvent.change(mergeTitleInput, {
+      target: { value: 'Merged: Architecture + DB' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     await waitFor(() => {
       expect(mergeSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           conversation_ids: ['conv_1', 'conv_2'],
+          title: 'Merged: Architecture + DB',
         })
       )
     })

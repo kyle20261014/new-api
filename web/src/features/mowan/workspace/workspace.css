@@ -2742,3 +2742,292 @@ html[data-theme='light'] .ws-transfer-btn-save:disabled {
     border-radius: 16px 16px 0 0;
   }
 }
+
+/* ==========================================================================
+   Merge Conversations Dialog (1:1 aligned with 雪狼AI)
+   ========================================================================== */
+.ws-merge-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: wsFullscreenBackdropIn 150ms ease-out;
+}
+
+.ws-merge-dialog {
+  position: relative;
+  width: min(476px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background:
+    radial-gradient(
+      ellipse 65% 40% at 50% 0%,
+      rgba(0, 212, 232, 0.09),
+      transparent 75%
+    ),
+    #14171d;
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.68);
+  animation: wsFullscreenDialogIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ws-merge-dialog::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(0, 216, 238, 0.72),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.ws-merge-header {
+  flex: none;
+  padding: 18px 24px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ws-merge-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  background: linear-gradient(90deg, #e8fdff 0%, #3fe2f6 52%, #00bed6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ws-merge-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(255, 255, 255, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ws-merge-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.ws-merge-close:focus-visible {
+  box-shadow: 0 0 0 2px rgba(0, 210, 232, 0.45);
+}
+
+.ws-merge-body {
+  padding: 22px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ws-merge-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.78;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.ws-merge-input {
+  width: min(240px, 100%);
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13px;
+  text-align: center;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.ws-merge-input::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.ws-merge-input:focus {
+  border-color: rgba(217, 169, 64, 0.68);
+  box-shadow: 0 0 0 1px rgba(217, 169, 64, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ws-merge-footer {
+  flex: none;
+  padding: 16px 24px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ws-merge-btn-cancel,
+.ws-merge-btn-confirm {
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    filter 150ms ease,
+    opacity 150ms ease;
+}
+
+.ws-merge-btn-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.88);
+  font-weight: 500;
+}
+
+.ws-merge-btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.ws-merge-btn-confirm {
+  border: 0;
+  background: linear-gradient(90deg, #00d2e6 0%, #0ec3d6 100%);
+  color: #081216;
+  font-weight: 600;
+}
+
+.ws-merge-btn-confirm:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.ws-merge-btn-confirm:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+html[data-theme='light'] .ws-merge-backdrop {
+  background: rgba(15, 23, 42, 0.42);
+}
+
+html[data-theme='light'] .ws-merge-dialog {
+  border-color: rgba(15, 23, 42, 0.12);
+  background:
+    radial-gradient(
+      ellipse 65% 40% at 50% 0%,
+      rgba(8, 145, 178, 0.08),
+      transparent 75%
+    ),
+    #ffffff;
+  color: #0f172a;
+  box-shadow: 0 24px 72px rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme='light'] .ws-merge-header {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .ws-merge-title {
+  background: linear-gradient(90deg, #0f172a 0%, #0891b2 65%, #06b6d4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-theme='light'] .ws-merge-close {
+  border-color: rgba(15, 23, 42, 0.1);
+  background: rgba(15, 23, 42, 0.04);
+  color: #475569;
+}
+
+html[data-theme='light'] .ws-merge-close:hover {
+  background: rgba(15, 23, 42, 0.09);
+  color: #0f172a;
+}
+
+html[data-theme='light'] .ws-merge-desc {
+  color: #475569;
+}
+
+html[data-theme='light'] .ws-merge-input {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+html[data-theme='light'] .ws-merge-input::placeholder {
+  color: #94a3b8;
+}
+
+html[data-theme='light'] .ws-merge-input:focus {
+  border-color: #d97706;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.2);
+  background: #ffffff;
+}
+
+html[data-theme='light'] .ws-merge-footer {
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .ws-merge-btn-cancel {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: #ffffff;
+  color: #334155;
+}
+
+html[data-theme='light'] .ws-merge-btn-cancel:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+@media (max-width: 640px) {
+  .ws-merge-header {
+    padding: 16px 18px 14px;
+  }
+
+  .ws-merge-body {
+    padding: 18px;
+  }
+
+  .ws-merge-input {
+    width: 100%;
+  }
+
+  .ws-merge-footer {
+    padding: 14px 18px 18px;
+  }
+}
