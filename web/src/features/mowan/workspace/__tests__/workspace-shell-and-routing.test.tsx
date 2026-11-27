@@ -31,6 +31,11 @@ import i18n, { resources } from '@/i18n/config'
 import { useAuthStore } from '@/stores/auth-store'
 
 import * as workspaceApi from '../api'
+import * as chatApi from '../chat/api'
+import {
+  WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
+  WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
+} from '../constants'
 import type { ModelRoutingView, UserPrefs, WorkspaceModelItem } from '../types'
 import { WorkspaceApp } from '../WorkspaceApp'
 
@@ -176,6 +181,7 @@ function createSampleRoutingView(): ModelRoutingView {
 }
 
 beforeEach(async () => {
+  window.sessionStorage.clear()
   i18n.addResourceBundle(
     'en',
     'translation',
@@ -209,6 +215,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  window.sessionStorage.clear()
   useAuthStore.getState().auth.reset()
 })
 
@@ -466,5 +473,172 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
         screen.queryByRole('button', { name: 'Balanced Optimal' })
       ).not.toBeInTheDocument()
     })
+  })
+
+  it('preserves selected multi-channel model and SmartRoutingPicker across page reload even after switching from a single-channel conversation', async () => {
+    const prefs: UserPrefs = {
+      user_id: 10,
+      theme_preset: 'dark',
+      custom_bg_color: '',
+      custom_bg_url: '',
+      locale: 'en',
+      sidebar_collapsed: false,
+      privacy_mode: false,
+      low_balance_alert: false,
+      pinned_models: [],
+      mine_models: [],
+      enter_to_send: true,
+      routing_strategy: 'balanced',
+      manual_channels: {},
+      channel_exclusions: {},
+      updated_at: 1,
+    }
+    const multiModelA = createSampleModels()[0]
+    const multiModelB: WorkspaceModelItem = {
+      ...multiModelA,
+      model_name: 'claude-sonnet-5-5',
+      display_name: 'Claude Sonnet 5.5',
+      vendor: 'Anthropic',
+      sort_order: 2,
+      selectable_channel_count: 3,
+    }
+    const singleModel: WorkspaceModelItem = {
+      ...multiModelA,
+      model_name: 'gpt-6.1-sol',
+      display_name: 'gpt-6.1-sol',
+      vendor: 'OpenAI',
+      sort_order: 3,
+      selectable_channel_count: 1,
+    }
+
+    vi.spyOn(workspaceApi, 'getWorkspaceBootstrap').mockResolvedValue({
+      prefs,
+      models: [multiModelA, multiModelB, singleModel],
+      vendors: [
+        { vendor: 'OpenAI', count: 2 },
+        { vendor: 'Anthropic', count: 1 },
+      ],
+      support: {
+        online_enabled: true,
+        hours: '09:30 - 22:00',
+        channels: [],
+        contact_wechat: '',
+        contact_email: '',
+        qr_url: '',
+        notice: '',
+      },
+      unread_message_count: 0,
+    })
+    const routingSpy = vi
+      .spyOn(workspaceApi, 'getWorkspaceRouting')
+      .mockImplementation(async (modelName) => ({
+        ...createSampleRoutingView(),
+        model: modelName,
+      }))
+    vi.spyOn(chatApi, 'listWorkspaceConversations').mockResolvedValue([])
+    vi.spyOn(chatApi, 'getWorkspaceConversation').mockResolvedValue({
+      conversation: {
+        id: 'conv_single_1',
+        user_id: 10,
+        model_name: 'gpt-6.1-sol',
+        title: 'Single channel conv',
+        pinned: false,
+        system_prompt: '',
+        speed_tier: '',
+        routing_strategy: 'balanced',
+        channel_id: 11,
+        meta: {},
+        last_message_at: 1700001000,
+        created_at: 1700001000,
+        updated_at: 1700001000,
+      },
+      messages: [
+        {
+          id: 'msg_single_1',
+          conversation_id: 'conv_single_1',
+          user_id: 10,
+          turn_index: 1,
+          role: 'assistant',
+          status: 'complete',
+          origin_message_id: 'msg_single_1',
+          model_name: 'gpt-6.1-sol',
+          content: 'Single channel answer',
+          reasoning_content: '',
+          attachments: [],
+          meta: {},
+          prompt_tokens: 10,
+          completion_tokens: 10,
+          reasoning_tokens: 0,
+          total_tokens: 20,
+          quota_cost: 0,
+          channel_id: 11,
+          channel_name: 'roi claude+gpt',
+          latency_ms: 100,
+          created_at: 1700001000,
+          updated_at: 1700001000,
+        },
+      ],
+      active_stream_ids: [],
+    })
+
+    // Seed sessionStorage as if user was previously viewing a single-channel gpt-6.1-sol conversation
+    window.sessionStorage.setItem(
+      WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
+      'conv_single_1'
+    )
+    window.sessionStorage.setItem(
+      WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
+      'gpt-6.1-sol'
+    )
+
+    const client1 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { unmount } = render(
+      <QueryClientProvider client={client1}>
+        <WorkspaceApp />
+      </QueryClientProvider>
+    )
+
+    // Restores directly into gpt-6.1-sol without flashing models[0]'s routing picker or querying routing for gpt-4o
+    expect(
+      await screen.findByText('Single channel answer')
+    ).toBeInTheDocument()
+    expect(routingSpy).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole('button', { name: 'Balanced Optimal' })
+    ).not.toBeInTheDocument()
+
+    // Now user switches to multi-channel model Claude Sonnet 5.5 in the sidebar
+    fireEvent.click(screen.getByText('Claude Sonnet 5.5'))
+    expect(
+      await screen.findByRole('button', { name: 'Balanced Optimal' })
+    ).toBeInTheDocument()
+    expect(
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    ).toBeNull()
+    expect(
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY)
+    ).toBe('claude-sonnet-5-5')
+
+    // Simulate full page reload (unmount + fresh QueryClient + mount)
+    unmount()
+    const client2 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client2}>
+        <WorkspaceApp />
+      </QueryClientProvider>
+    )
+
+    // After reload, workspace MUST stay on Claude Sonnet 5.5 with SmartRoutingPicker intact!
+    expect(
+      await screen.findByRole('button', { name: 'Balanced Optimal' })
+    ).toBeInTheDocument()
+    expect(screen.getByTitle('Claude Sonnet 5.5')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Single channel answer')
+    ).not.toBeInTheDocument()
   })
 })

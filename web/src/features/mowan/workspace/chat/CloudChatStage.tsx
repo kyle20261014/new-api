@@ -38,6 +38,7 @@ import { assetToAttachmentRef } from '../assets/api'
 import { AssetsDialog } from '../assets/AssetsDialog'
 import { ModelAvatar, resolveModelBrandIcon } from '../components/shared'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
+import { WORKSPACE_ACTIVE_CONV_STORAGE_KEY } from '../constants'
 import type { WorkspaceModelItem } from '../types'
 import {
   batchDeleteWorkspaceTurns,
@@ -59,7 +60,6 @@ import type {
   WorkspaceMessageItem,
 } from './types'
 
-const ACTIVE_CONV_STORAGE_KEY = 'mowan-workspace-active-conversation'
 const INTRO_SCOPE = { 'data-v-aef30e7d': '' } as const
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
 
@@ -229,6 +229,10 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const lastEpochRef = useRef(props.sessionEpoch)
   const hydratedConvRef = useRef(false)
   const prevModelNameRef = useRef(props.activeModel?.model_name ?? '')
+  const activeModelNameRef = useRef(props.activeModel?.model_name ?? '')
+  activeModelNameRef.current = props.activeModel?.model_name ?? ''
+  const pendingConversationModelRef = useRef<string | null>(null)
+  const convLoadSeqRef = useRef(0)
   const onSelectModelRef = useRef(props.onSelectModel)
   onSelectModelRef.current = props.onSelectModel
 
@@ -240,6 +244,25 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       nextModelName !== prevModelNameRef.current
     ) {
       setCompareOpen(false)
+      if (pendingConversationModelRef.current === nextModelName) {
+        pendingConversationModelRef.current = null
+      } else {
+        // User explicitly switched to another model: detach any conversation belonging to the old model
+        // so the stage resets cleanly and a page refresh stays on the newly selected model.
+        pendingConversationModelRef.current = null
+        convLoadSeqRef.current += 1
+        if (abortRef.current) {
+          abortRef.current.abort()
+          abortRef.current = null
+        }
+        setRecoveringRun(false)
+        setStreamingMsgId(null)
+        setConversation(null)
+        setMessages([])
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+        }
+      }
     }
     prevModelNameRef.current = nextModelName
   }, [props.activeModel?.model_name])
@@ -305,25 +328,35 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const persistActiveConversationId = (convId: string | null) => {
     if (typeof window === 'undefined') return
     if (convId) {
-      window.sessionStorage.setItem(ACTIVE_CONV_STORAGE_KEY, convId)
+      window.sessionStorage.setItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY, convId)
     } else {
-      window.sessionStorage.removeItem(ACTIVE_CONV_STORAGE_KEY)
+      window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
     }
   }
 
   // Refresh / Reconnect Recovery (A6): query server state ONLY — NEVER auto-resend a billable POST!
   const loadConversationFromServer = useCallback(
     async (convId: string, notifyError = false) => {
+      const seq = ++convLoadSeqRef.current
       try {
         const detail = await getWorkspaceConversation(convId)
+        if (seq !== convLoadSeqRef.current) return
         isPinnedToBottomRef.current = true
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
+        if (
+          detail.conversation.model_name &&
+          detail.conversation.model_name !== activeModelNameRef.current
+        ) {
+          pendingConversationModelRef.current = detail.conversation.model_name
+          onSelectModelRef.current?.(detail.conversation.model_name)
+        }
         const activeId = detail.active_stream_ids?.[0] ?? null
         setStreamingMsgId(activeId)
         setRecoveringRun(Boolean(activeId && !abortRef.current))
       } catch (err) {
+        if (seq !== convLoadSeqRef.current) return
         if (notifyError) {
           handleServerError(err)
         } else {
@@ -337,24 +370,27 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   useEffect(() => {
     if (hydratedConvRef.current || !model) return
     if (typeof window === 'undefined') return
-    const savedId = window.sessionStorage.getItem(ACTIVE_CONV_STORAGE_KEY)
+    const savedId = window.sessionStorage.getItem(
+      WORKSPACE_ACTIVE_CONV_STORAGE_KEY
+    )
     if (!savedId) {
       hydratedConvRef.current = true
       return
     }
     let cancelled = false
+    const seq = ++convLoadSeqRef.current
     void getWorkspaceConversation(savedId)
       .then((detail) => {
-        if (cancelled) return
+        if (cancelled || seq !== convLoadSeqRef.current) return
         hydratedConvRef.current = true
         isPinnedToBottomRef.current = true
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
-        if (
-          detail.conversation.model_name &&
-          detail.conversation.model_name !== model.model_name
-        ) {
+        if (detail.conversation.model_name) {
+          if (detail.conversation.model_name !== model.model_name) {
+            pendingConversationModelRef.current = detail.conversation.model_name
+          }
           onSelectModelRef.current?.(detail.conversation.model_name)
         }
         const activeId = detail.active_stream_ids?.[0] ?? null
@@ -362,7 +398,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         setRecoveringRun(Boolean(activeId && !abortRef.current))
       })
       .catch(() => {
-        if (cancelled) return
+        if (cancelled || seq !== convLoadSeqRef.current) return
         hydratedConvRef.current = true
         persistActiveConversationId(null)
       })
@@ -406,6 +442,8 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   useEffect(() => {
     if (props.sessionEpoch === lastEpochRef.current) return
     lastEpochRef.current = props.sessionEpoch
+    convLoadSeqRef.current += 1
+    pendingConversationModelRef.current = null
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
@@ -815,6 +853,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         setConversation(conv)
         setMessages([])
         persistActiveConversationId(conv.id)
+        onSelectModelRef.current?.(conv.model_name)
       } catch (err) {
         handleServerError(err)
         return
@@ -918,12 +957,17 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   const handleSelectConversation = (conv: WorkspaceConversationItem) => {
     if (conv.model_name !== model.model_name && props.onSelectModel) {
+      pendingConversationModelRef.current = conv.model_name
+      props.onSelectModel(conv.model_name)
+    } else if (conv.model_name && props.onSelectModel) {
       props.onSelectModel(conv.model_name)
     }
     void loadConversationFromServer(conv.id, true)
   }
 
   const handleNewConversation = () => {
+    convLoadSeqRef.current += 1
+    pendingConversationModelRef.current = null
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null

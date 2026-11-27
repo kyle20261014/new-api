@@ -17,7 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { BarChart3, Download, Maximize2 } from 'lucide-react'
-import { lazy, Suspense, useMemo, useRef, useState } from 'react'
+import {
+  Component,
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -30,6 +38,31 @@ import { buildVChartSpec, normalizeVChartType } from './vchart-spec'
 const LazyVChart = lazy(() =>
   import('@visactor/react-vchart').then((mod) => ({ default: mod.VChart }))
 )
+
+class VChartErrorBoundary extends Component<
+  { fallbackText: string; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          data-testid='vchart-render-fallback'
+          className='text-muted-foreground flex h-full w-full items-center justify-center p-4 text-center text-xs'
+        >
+          {this.props.fallbackText}
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export interface VChartCardProps {
   title: string
@@ -53,6 +86,13 @@ export function VChartCard(props: VChartCardProps) {
     () => buildVChartSpec(chartType, props.spec, props.title),
     [chartType, props.spec, props.title]
   )
+  const specResetKey = useMemo(() => {
+    try {
+      return `${chartType}:${JSON.stringify(spec)}`
+    } catch {
+      return `${chartType}:${props.title}`
+    }
+  }, [chartType, props.title, spec])
 
   const handleExportPng = () => {
     const canvas = containerRef.current?.querySelector('canvas')
@@ -128,9 +168,14 @@ export function VChartCard(props: VChartCardProps) {
           ref={containerRef}
           className='bg-background/70 h-72 w-full overflow-hidden rounded-xl border p-2'
         >
-          <Suspense fallback={null}>
-            <LazyVChart spec={spec as never} />
-          </Suspense>
+          <VChartErrorBoundary
+            key={specResetKey}
+            fallbackText={t('workspace.artifacts.exportPngFailed')}
+          >
+            <Suspense fallback={null}>
+              <LazyVChart spec={spec as never} />
+            </Suspense>
+          </VChartErrorBoundary>
         </div>
       </section>
 
@@ -142,9 +187,14 @@ export function VChartCard(props: VChartCardProps) {
         contentHeight='76vh'
       >
         <div className='h-[68vh] w-full'>
-          <Suspense fallback={null}>
-            <LazyVChart spec={spec as never} />
-          </Suspense>
+          <VChartErrorBoundary
+            key={specResetKey}
+            fallbackText={t('workspace.artifacts.exportPngFailed')}
+          >
+            <Suspense fallback={null}>
+              <LazyVChart spec={spec as never} />
+            </Suspense>
+          </VChartErrorBoundary>
         </div>
       </Dialog>
     </>

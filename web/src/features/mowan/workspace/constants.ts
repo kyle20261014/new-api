@@ -26,6 +26,10 @@ import type {
   WorkspaceThemePreset,
 } from './types'
 
+export const WORKSPACE_ACTIVE_MODEL_STORAGE_KEY = 'mowan-workspace-active-model'
+export const WORKSPACE_ACTIVE_CONV_STORAGE_KEY =
+  'mowan-workspace-active-conversation'
+
 /**
  * Strictly the 9 authorized items in the top-right 4-dot action menu (A4).
  * Excluded items (desktop pet, daily check-in, price query, API docs, global assets,

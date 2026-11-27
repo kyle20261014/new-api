@@ -48,7 +48,11 @@ import {
 import { TopMoreMenu } from './components/TopMoreMenu'
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
 import { WorkspaceStage } from './components/WorkspaceStage'
-import { storedLocaleToUiCode } from './constants'
+import {
+  WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
+  WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
+  storedLocaleToUiCode,
+} from './constants'
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
 import { resolveWorkspacePalette } from './lib/theme'
 import { MediaProcessorHost } from './media-tools'
@@ -114,6 +118,40 @@ const DEFAULT_SUPPORT: SupportConfig = {
   notice: '',
 }
 
+function readStoredActiveModel(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function persistActiveModel(modelName: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (modelName) {
+      window.sessionStorage.setItem(
+        WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
+        modelName
+      )
+    } else {
+      window.sessionStorage.removeItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY)
+    }
+  } catch {
+    // ignore restricted storage
+  }
+}
+
+function clearPersistedConversation(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+  } catch {
+    // ignore restricted storage
+  }
+}
+
 export interface WorkspaceAppProps {
   onNavigateToConsole?: () => void
 }
@@ -131,7 +169,9 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const [previousView, setPreviousView] =
     useState<Exclude<WorkspaceMainView, 'profile'>>('llm')
   const [categoryTab, setCategoryTab] = useState<WorkspaceCategoryTab>('all')
-  const [selectedModelName, setSelectedModelName] = useState('')
+  const [selectedModelName, setSelectedModelName] = useState(
+    readStoredActiveModel
+  )
   const [activeAgentId, setActiveAgentId] = useState('ppt')
   const [sessionEpoch, setSessionEpoch] = useState(1)
 
@@ -274,6 +314,19 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       activeCategory === 'video' ||
       activeCategory === 'audio')
 
+  const handleUserSelectModel = (modelName: string) => {
+    if (modelName !== activeModelName) {
+      clearPersistedConversation()
+    }
+    setSelectedModelName(modelName)
+    persistActiveModel(modelName)
+  }
+
+  const handleConversationSyncModel = (modelName: string) => {
+    setSelectedModelName(modelName)
+    persistActiveModel(modelName)
+  }
+
   // When switching category tabs in sidebar, auto-select the first available model of that category (matching prototype)
   const handleSelectCategoryTab = (tab: WorkspaceCategoryTab) => {
     setCategoryTab(tab)
@@ -285,7 +338,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     ) {
       if (activeModel?.category !== tab) {
         const first = models.find((m) => m.category === tab)
-        if (first) setSelectedModelName(first.model_name)
+        if (first) handleUserSelectModel(first.model_name)
       }
     }
   }
@@ -350,9 +403,13 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
 
   const handleNewChat = () => {
     handleSelectMainView('llm')
+    clearPersistedConversation()
     if (activeModel && activeModel.category !== 'chat') {
       const firstChat = models.find((m) => m.category === 'chat')
-      if (firstChat) setSelectedModelName(firstChat.model_name)
+      if (firstChat) {
+        setSelectedModelName(firstChat.model_name)
+        persistActiveModel(firstChat.model_name)
+      }
       if (categoryTab !== 'all' && categoryTab !== 'mine') {
         setCategoryTab('chat')
       }
@@ -531,7 +588,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         }}
         onSelectCategoryTab={handleSelectCategoryTab}
         onSelectModel={(modelName) => {
-          setSelectedModelName(modelName)
+          handleUserSelectModel(modelName)
           if (mainView !== 'llm') {
             handleSelectMainView('llm')
           }
@@ -690,7 +747,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               onToggleEnterToSend={(enterToSend) =>
                 handleUpdatePrefs({ enter_to_send: enterToSend })
               }
-              onSelectModel={(modelName) => setSelectedModelName(modelName)}
+              onSelectModel={handleConversationSyncModel}
             />
           ) : null}
         </div>
@@ -769,7 +826,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           models={models}
           privacyMode={prefs.privacy_mode}
           onSelectModel={(modelName) => {
-            setSelectedModelName(modelName)
+            handleUserSelectModel(modelName)
             setTaskPanelOpen(false)
           }}
         />
@@ -790,7 +847,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         mineModels={prefs.mine_models}
         onTogglePin={handleTogglePin}
         onToggleMine={handleToggleMine}
-        onSelectModel={setSelectedModelName}
+        onSelectModel={handleUserSelectModel}
       />
 
       <TopMenuDialogs

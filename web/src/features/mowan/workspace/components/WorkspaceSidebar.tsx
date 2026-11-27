@@ -252,7 +252,12 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     vendorFilter,
   ])
 
-  const visibleModels = filteredModels.slice(0, visibleCount)
+  const activeModelIndex = filteredModels.findIndex(
+    (item) => item.model_name === props.activeModelName
+  )
+  const effectiveVisibleCount =
+    activeModelIndex >= visibleCount ? activeModelIndex + 5 : visibleCount
+  const visibleModels = filteredModels.slice(0, effectiveVisibleCount)
   const categoryIndex = Math.max(
     0,
     WORKSPACE_CATEGORY_TABS.findIndex((item) => item.id === props.categoryTab)

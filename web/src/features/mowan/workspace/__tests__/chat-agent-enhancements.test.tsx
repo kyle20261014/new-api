@@ -1057,6 +1057,56 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
     )
     expect(groupedBar.legends).toBeTruthy()
 
+    // ECharts-style `{ x, series: [{ name, data }] }` emitted by LLMs must normalize into valid VChart data without invalid `series`
+    const echartsSingle = buildVChartSpec(
+      'bar',
+      {
+        x: ['Q1', 'Q2', 'Q3', 'Q4'],
+        series: [{ name: '研发投入', data: [120, 150, 180, 210] }],
+      },
+      '2025年各季度研发投入（万元）'
+    )
+    expect(echartsSingle.series).toBeUndefined()
+    expect(echartsSingle.x).toBeUndefined()
+    expect(echartsSingle.legends).toBeUndefined()
+    expect(echartsSingle.data).toEqual([
+      {
+        id: 'data',
+        values: [
+          { category: 'Q1', value: 120 },
+          { category: 'Q2', value: 150 },
+          { category: 'Q3', value: 180 },
+          { category: 'Q4', value: 210 },
+        ],
+      },
+    ])
+
+    const echartsMulti = buildVChartSpec(
+      'line',
+      {
+        x: ['Q1', 'Q2'],
+        series: [
+          { name: '2024', data: [100, 130] },
+          { name: '2025', data: [120, 150] },
+        ],
+      },
+      'YoY Comparison'
+    )
+    expect(echartsMulti.series).toBeUndefined()
+    expect(echartsMulti.seriesField).toBe('series')
+    expect(echartsMulti.legends).toBeTruthy()
+    expect(echartsMulti.data).toEqual([
+      {
+        id: 'data',
+        values: [
+          { x: 'Q1', y: 100, series: '2024' },
+          { x: 'Q2', y: 130, series: '2024' },
+          { x: 'Q1', y: 120, series: '2025' },
+          { x: 'Q2', y: 150, series: '2025' },
+        ],
+      },
+    ])
+
     render(
       <ChatToolCalls
         toolEvents={[

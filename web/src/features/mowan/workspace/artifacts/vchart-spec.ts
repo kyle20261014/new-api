@@ -67,6 +67,97 @@ export function buildVChartSpec(
     values = base.data
   }
 
+  // Normalize ECharts-style `{ x / categories / labels, series: [{ name?, data: [...] }] }`
+  // specs emitted by some LLMs so VChart never receives non-VChart `series` items and crashes.
+  const isVChartSeriesSpec = (item: unknown) =>
+    Boolean(
+      item &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).type === 'string'
+    )
+  if (
+    !values &&
+    !base.data &&
+    Array.isArray(base.series) &&
+    base.series.length > 0 &&
+    !base.series.some(isVChartSeriesSpec)
+  ) {
+    const xAxisObj =
+      base.xAxis && typeof base.xAxis === 'object'
+        ? (base.xAxis as Record<string, unknown>)
+        : null
+    let rawLabels: unknown[] = []
+    if (Array.isArray(base.x)) {
+      rawLabels = base.x
+    } else if (Array.isArray(base.categories)) {
+      rawLabels = base.categories
+    } else if (Array.isArray(base.labels)) {
+      rawLabels = base.labels
+    } else if (Array.isArray(xAxisObj?.data)) {
+      rawLabels = xAxisObj.data
+    }
+
+    const seriesEntries = base.series.filter(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry && typeof entry === 'object')
+    )
+    const flattened: Array<Record<string, unknown>> = []
+    const isLineLike = chartType === 'line' || chartType === 'scatter'
+    const labelKey = isLineLike ? 'x' : 'category'
+    const valueKey = isLineLike ? 'y' : 'value'
+
+    for (let sIdx = 0; sIdx < seriesEntries.length; sIdx += 1) {
+      const entry = seriesEntries[sIdx]
+      const seriesName =
+        typeof entry.name === 'string' && entry.name.trim()
+          ? entry.name.trim()
+          : `Series ${sIdx + 1}`
+      const points = Array.isArray(entry.data) ? entry.data : []
+      for (let i = 0; i < points.length; i += 1) {
+        const rawPoint = points[i]
+        const label =
+          i < rawLabels.length && rawLabels[i] !== undefined
+            ? String(rawLabels[i])
+            : String(i + 1)
+        const numVal =
+          rawPoint && typeof rawPoint === 'object'
+            ? Number((rawPoint as Record<string, unknown>).value ?? 0)
+            : Number(rawPoint ?? 0)
+        const row: Record<string, unknown> = {
+          [labelKey]: label,
+          [valueKey]: Number.isFinite(numVal) ? numVal : 0,
+        }
+        if (seriesEntries.length > 1) {
+          row.series = seriesName
+        }
+        flattened.push(row)
+      }
+    }
+
+    if (flattened.length > 0) {
+      values = flattened
+      if (seriesEntries.length > 1 && !base.seriesField) {
+        base.seriesField = 'series'
+      }
+      if (chartType === 'horizontal_bar') {
+        base.xField = base.xField ?? valueKey
+        base.yField = base.yField ?? labelKey
+      } else if (isLineLike) {
+        base.xField = base.xField ?? 'x'
+        base.yField = base.yField ?? 'y'
+      } else {
+        base.xField = base.xField ?? 'category'
+        base.yField = base.yField ?? 'value'
+      }
+    }
+    delete base.series
+    delete base.x
+    delete base.categories
+    delete base.labels
+    delete base.xAxis
+    delete base.yAxis
+  }
+
   if (!base.tooltip) {
     base.tooltip = { visible: true }
   }
