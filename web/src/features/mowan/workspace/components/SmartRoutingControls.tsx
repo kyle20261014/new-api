@@ -358,7 +358,9 @@ export interface SmartRoutingPickerProps {
 
 /**
  * Prototype-exact Toolbar ChannelPicker (`channel-source.css`) integrated with
- * `/api/mowan/workspace/routing` (A3). Automatically hides when `selectable_channel_count <= 1`.
+ * `/api/mowan/workspace/routing` (A3). Visible whenever at least 1 channel is
+ * available (`selectable_channel_count > 0`) so users can inspect channel
+ * health, latency, and pricing even on single-channel models; hides when 0.
  */
 export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
   const { t, i18n } = useTranslation()
@@ -371,7 +373,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
     useState<AutoRoutingStrategy | null>(null)
   const [side, setSide] = useState<'top' | 'bottom'>('top')
 
-  const selectable = props.model.selectable_channel_count > 1
+  const selectable = props.model.selectable_channel_count > 0
 
   const routingQuery = useQuery({
     queryKey: ['workspace', 'routing', props.model.model_name],

@@ -341,7 +341,7 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     })
   })
 
-  it('shows SmartRoutingPicker on multi-channel models, hides on single-channel models, and guards >= 1 participating channel', async () => {
+  it('shows SmartRoutingPicker on multi-channel and single-channel models, hides only when 0 channels exist, and guards >= 1 participating channel', async () => {
     const prefs: UserPrefs = {
       user_id: 10,
       theme_preset: 'dark',
@@ -360,12 +360,21 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       updated_at: 1,
     }
 
+    const baseModels = createSampleModels()
+    const zeroChannelModel: WorkspaceModelItem = {
+      ...baseModels[1],
+      model_name: 'offline-model',
+      display_name: 'Offline Model',
+      sort_order: 3,
+      selectable_channel_count: 0,
+    }
+
     vi.spyOn(workspaceApi, 'getWorkspaceBootstrap').mockResolvedValue({
       prefs,
-      models: createSampleModels(),
+      models: [...baseModels, zeroChannelModel],
       vendors: [
         { vendor: 'OpenAI', count: 1 },
-        { vendor: 'Black Forest Labs', count: 1 },
+        { vendor: 'Black Forest Labs', count: 2 },
       ],
       support: {
         online_enabled: true,
@@ -466,8 +475,14 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     expect(saveRoutingSpy).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    // Switch to single-channel model Flux Pro (selectable_channel_count: 1) -> SmartRoutingPicker automatically hides!
+    // Switch to single-channel model Flux Pro (selectable_channel_count: 1) -> SmartRoutingPicker remains visible!
     fireEvent.click(screen.getByText('Flux Pro Studio'))
+    expect(
+      await screen.findByRole('button', { name: 'Balanced Optimal' })
+    ).toBeInTheDocument()
+
+    // Switch to zero-channel model (selectable_channel_count: 0) -> SmartRoutingPicker hides!
+    fireEvent.click(screen.getByText('Offline Model'))
     await waitFor(() => {
       expect(
         screen.queryByRole('button', { name: 'Balanced Optimal' })
@@ -600,14 +615,15 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       </QueryClientProvider>
     )
 
-    // Restores directly into gpt-6.1-sol without flashing models[0]'s routing picker or querying routing for gpt-4o
+    // Restores directly into gpt-6.1-sol (shows SmartRoutingPicker for gpt-6.1-sol and NEVER queries models[0] gpt-4o)
     expect(
       await screen.findByText('Single channel answer')
     ).toBeInTheDocument()
-    expect(routingSpy).not.toHaveBeenCalled()
     expect(
-      screen.queryByRole('button', { name: 'Balanced Optimal' })
-    ).not.toBeInTheDocument()
+      await screen.findByRole('button', { name: 'Balanced Optimal' })
+    ).toBeInTheDocument()
+    expect(routingSpy).toHaveBeenCalledWith('gpt-6.1-sol', expect.anything())
+    expect(routingSpy).not.toHaveBeenCalledWith('gpt-4o', expect.anything())
 
     // Now user switches to multi-channel model Claude Sonnet 5.5 in the sidebar
     fireEvent.click(screen.getByText('Claude Sonnet 5.5'))
