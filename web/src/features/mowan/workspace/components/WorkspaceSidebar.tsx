@@ -202,6 +202,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const vendorBtnRef = useRef<HTMLButtonElement>(null)
   const vendorMenuRef = useRef<HTMLDivElement>(null)
   const modelListRef = useRef<HTMLDivElement>(null)
+  const agentListRef = useRef<HTMLDivElement>(null)
   const activeLayerRef = useRef<HTMLDivElement>(null)
   const spotlightRef = useRef<HTMLDivElement>(null)
 
@@ -296,6 +297,19 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     layer.style.height = `${rowRect.height}px`
     layer.classList.add('boli-fuceng-xianshi')
   }, [props.collapsed, sidebarMode])
+
+  // Reset list scroll position to top whenever category, vendor, search, or directory mode changes
+  useLayoutEffect(() => {
+    if (modelListRef.current) {
+      modelListRef.current.scrollTop = 0
+    }
+  }, [props.categoryTab, vendorFilter, searchQuery, sidebarMode])
+
+  useLayoutEffect(() => {
+    if (agentListRef.current) {
+      agentListRef.current.scrollTop = 0
+    }
+  }, [agentCat, agentSearch, sidebarMode])
 
   useLayoutEffect(() => {
     syncActiveLayer()
@@ -490,6 +504,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
               props.onSelectMainView('llm')
               props.onSelectCategoryTab('all')
               setVisibleCount(20)
+              if (modelListRef.current) {
+                modelListRef.current.scrollTop = 0
+              }
             }}
           >
             <span className='quick-tile-icon'>
@@ -580,6 +597,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                     aria-selected={props.categoryTab === tab.id}
                     className='category-tab'
                     onClick={() => {
+                      if (modelListRef.current) {
+                        modelListRef.current.scrollTop = 0
+                      }
                       props.onSelectCategoryTab(tab.id)
                       setVisibleCount(20)
                       setFlyout(null)
@@ -946,6 +966,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
               ) : null}
             </label>
             <div
+              ref={agentListRef}
               className='model-list'
               data-testid='workspace-agent-directory'
             >

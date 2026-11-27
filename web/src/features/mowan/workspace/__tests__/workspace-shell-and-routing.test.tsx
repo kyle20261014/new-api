@@ -397,6 +397,16 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     expect(onNavigateToConsole).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
+    // Switching category tabs resets the sidebar model-list scrollTop back to 0
+    const modelList = screen.getByRole('listbox')
+    modelList.scrollTop = 480
+    expect(modelList.scrollTop).toBe(480)
+    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    expect(modelList.scrollTop).toBe(0)
+    modelList.scrollTop = 320
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }))
+    expect(modelList.scrollTop).toBe(0)
+
     // Active model defaults to GPT-4o (selectable_channel_count: 2) -> Balanced Optimal picker button is visible
     const routingTrigger = await screen.findByRole('button', {
       name: 'Balanced Optimal',
