@@ -650,6 +650,18 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         </button>
       ) : null}
 
+      {/* Global viewport-pinned top-right 4-dot action menu (aligned 1:1 with 雪狼AI across all views & drawers) */}
+      <div className='topbar-right ws-global-action-menu'>
+        <TopMoreMenu
+          prefs={prefs}
+          privacyMode={prefs.privacy_mode}
+          unreadMessageCount={unreadCount}
+          onSelectMenuItem={handleTopMenuAction}
+          onUpdatePrefs={handleUpdatePrefs}
+          onChangeLocale={handleChangeLocale}
+        />
+      </div>
+
       {/* Main Column — matches prototype `<main className="main">` + `<header className="topbar">` + `<div className="stage">` */}
       <main className='main'>
         <header className='topbar' data-workspace={topbarWorkspaceMode}>
@@ -734,18 +746,6 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               <ArrowUpToLine size={15} strokeWidth={2.6} aria-hidden='true' />
             </button>
           ) : null}
-
-          {/* Strictly zero Demo Badge, zero Coverage button, zero excluded UI */}
-          <div className='topbar-right'>
-            <TopMoreMenu
-              prefs={prefs}
-              privacyMode={prefs.privacy_mode}
-              unreadMessageCount={unreadCount}
-              onSelectMenuItem={handleTopMenuAction}
-              onUpdatePrefs={handleUpdatePrefs}
-              onChangeLocale={handleChangeLocale}
-            />
-          </div>
         </header>
 
         <div className='stage'>

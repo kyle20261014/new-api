@@ -24,6 +24,22 @@ For commercial licensing, please contact support@quantumnous.com
   overflow: hidden;
 }
 
+/* Global top-right 4-dot menu button pinned 1:1 with 雪狼AI (1.25rem desktop / 0.75rem mobile) */
+.demo-shell.mowan-workspace-root > .topbar-right.ws-global-action-menu {
+  position: fixed;
+  top: 1.25rem;
+  right: 1.25rem;
+  z-index: 95;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .demo-shell.mowan-workspace-root > .topbar-right.ws-global-action-menu {
+    top: 0.75rem;
+    right: 0.75rem;
+  }
+}
+
 /* Custom background image support when user selects a preset or uploads a wallpaper */
 html[style*='--mowan-custom-bg-image'] .demo-shell .main {
   background-image: var(--mowan-custom-bg-image);
