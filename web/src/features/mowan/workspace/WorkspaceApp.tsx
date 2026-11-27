@@ -40,7 +40,6 @@ import { applySourceRemBase } from '../llm-demo/lib/source-rem'
 import { getWorkspaceBootstrap, updateWorkspacePrefs } from './api'
 import { ModelGuideDialog } from './components/ModelGuideDialog'
 import { ModelPickerDialog } from './components/ModelPickerDialog'
-import { OpenApiDialog } from './components/OpenApiDialog'
 import { ProfileCenterView } from './components/ProfileCenterView'
 import {
   TopMenuDialogs,
@@ -115,7 +114,11 @@ const DEFAULT_SUPPORT: SupportConfig = {
   notice: '',
 }
 
-export function WorkspaceApp() {
+export interface WorkspaceAppProps {
+  onNavigateToConsole?: () => void
+}
+
+export function WorkspaceApp(props?: WorkspaceAppProps) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const authUser = useAuthStore((s) => s.auth.user)
@@ -144,7 +147,6 @@ export function WorkspaceApp() {
 
   const [guideOpen, setGuideOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [openApiOpen, setOpenApiOpen] = useState(false)
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ActiveTopDialog>(null)
 
@@ -358,6 +360,18 @@ export function WorkspaceApp() {
     setSessionEpoch((e) => e + 1)
   }
 
+  const handleOpenConsole = () => {
+    setMobileDrawerOpen(false)
+    setMobileFabOpen(false)
+    if (props?.onNavigateToConsole) {
+      props.onNavigateToConsole()
+      return
+    }
+    if (typeof window !== 'undefined') {
+      window.location.assign('/dashboard')
+    }
+  }
+
   const palette = useMemo(
     () =>
       resolveWorkspacePalette({
@@ -507,7 +521,7 @@ export function WorkspaceApp() {
           }
         }}
         onSelectMainView={handleSelectMainView}
-        onOpenOpenApi={() => setOpenApiOpen(true)}
+        onOpenOpenApi={handleOpenConsole}
         onOpenProfile={() => {
           if (mainView !== 'profile') {
             setPreviousView(mainView)
@@ -728,10 +742,7 @@ export function WorkspaceApp() {
           <button
             type='button'
             role='menuitem'
-            onClick={() => {
-              setMobileFabOpen(false)
-              setOpenApiOpen(true)
-            }}
+            onClick={handleOpenConsole}
           >
             {t('workspace.tiles.openApi')}
           </button>
@@ -780,12 +791,6 @@ export function WorkspaceApp() {
         onTogglePin={handleTogglePin}
         onToggleMine={handleToggleMine}
         onSelectModel={setSelectedModelName}
-      />
-
-      <OpenApiDialog
-        open={openApiOpen}
-        onOpenChange={setOpenApiOpen}
-        activeModelName={activeModelName}
       />
 
       <TopMenuDialogs

@@ -16,11 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 
 import { WorkspaceApp } from '@/features/mowan/workspace'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
+
+function WorkspaceRoutePage() {
+  const navigate = useNavigate()
+  return (
+    <WorkspaceApp
+      onNavigateToConsole={() => {
+        void navigate({ to: '/dashboard' })
+      }}
+    />
+  )
+}
 
 export const Route = createFileRoute('/workspace/')({
   beforeLoad: async ({ location }) => {
@@ -33,5 +44,5 @@ export const Route = createFileRoute('/workspace/')({
       })
     }
   },
-  component: WorkspaceApp,
+  component: WorkspaceRoutePage,
 })

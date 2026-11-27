@@ -382,11 +382,20 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       defaultOptions: { queries: { retry: false } },
     })
 
+    const onNavigateToConsole = vi.fn()
     render(
       <QueryClientProvider client={client}>
-        <WorkspaceApp />
+        <WorkspaceApp onNavigateToConsole={onNavigateToConsole} />
       </QueryClientProvider>
     )
+
+    // Clicking the "Open API" quick tile navigates directly to the console (/dashboard)
+    const openApiTile = await screen.findByRole('button', {
+      name: /Open API/i,
+    })
+    fireEvent.click(openApiTile)
+    expect(onNavigateToConsole).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     // Active model defaults to GPT-4o (selectable_channel_count: 2) -> Balanced Optimal picker button is visible
     const routingTrigger = await screen.findByRole('button', {
