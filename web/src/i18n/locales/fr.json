@@ -9578,6 +9578,8 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.imageStudio.refCardShort": "Réf.",
+    "workspace.videoStudio.refCardShort": "Média"
   }
 }

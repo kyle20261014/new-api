@@ -652,7 +652,16 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                         </span>
                       </span>
                     </span>
-                    <span {...SCOPE_CARD} className='channel-price'>
+                    <span
+                      {...SCOPE_CARD}
+                      className='channel-price'
+                      title={formatWorkspaceQuoteInlineSummary(
+                        ch.quote,
+                        t,
+                        i18n.resolvedLanguage || i18n.language,
+                        t('workspace.routing.noData')
+                      )}
+                    >
                       ⚡{' '}
                       {formatWorkspaceQuoteInlineSummary(
                         ch.quote,

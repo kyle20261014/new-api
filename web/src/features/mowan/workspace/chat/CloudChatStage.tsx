@@ -247,18 +247,25 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   }
 
   // Refresh / Reconnect Recovery (A6): query server state ONLY — NEVER auto-resend a billable POST!
-  const loadConversationFromServer = useCallback(async (convId: string) => {
-    try {
-      const detail = await getWorkspaceConversation(convId)
-      setConversation(detail.conversation)
-      setMessages(detail.messages ?? [])
-      persistActiveConversationId(detail.conversation.id)
-      const activeId = detail.active_stream_ids?.[0] ?? null
-      setStreamingMsgId(activeId)
-    } catch {
-      persistActiveConversationId(null)
-    }
-  }, [])
+  const loadConversationFromServer = useCallback(
+    async (convId: string, notifyError = false) => {
+      try {
+        const detail = await getWorkspaceConversation(convId)
+        setConversation(detail.conversation)
+        setMessages(detail.messages ?? [])
+        persistActiveConversationId(detail.conversation.id)
+        const activeId = detail.active_stream_ids?.[0] ?? null
+        setStreamingMsgId(activeId)
+      } catch (err) {
+        if (notifyError) {
+          handleServerError(err)
+        } else {
+          persistActiveConversationId(null)
+        }
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     if (hydratedConvRef.current || !model) return
@@ -692,7 +699,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     if (conv.model_name !== model.model_name && props.onSelectModel) {
       props.onSelectModel(conv.model_name)
     }
-    void loadConversationFromServer(conv.id)
+    void loadConversationFromServer(conv.id, true)
   }
 
   const handleNewConversation = () => {

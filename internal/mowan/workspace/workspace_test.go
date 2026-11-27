@@ -258,9 +258,10 @@ func TestUserPrefsLocalesThemesAndIndependentPinnedVsMine(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	// Updating pinned_models alone must not overwrite mine_models.
+	// Updating pinned_models alone must not overwrite mine_models; enter_to_send=false must persist despite GORM default:true.
 	rec2 := performJSONRequest(t, engine, http.MethodPut, "/api/mowan/workspace/prefs", map[string]any{
 		"pinned_models": []string{"gpt-4o", "claude-sonnet-4"},
+		"enter_to_send": false,
 	})
 	require.Equal(t, http.StatusOK, rec2.Code)
 
@@ -269,6 +270,7 @@ func TestUserPrefsLocalesThemesAndIndependentPinnedVsMine(t *testing.T) {
 	assert.Equal(t, "mint", stored.ThemePreset)
 	assert.Equal(t, "#f7f1e1", stored.CustomBgColor)
 	assert.True(t, stored.PrivacyMode)
+	assert.False(t, stored.EnterToSend)
 	assert.Equal(t, JSONStringSlice{"gpt-4o", "claude-sonnet-4"}, stored.PinnedModels)
 	assert.Equal(t, JSONStringSlice{"deepseek-r1", "flux-pro"}, stored.MineModels)
 }

@@ -749,7 +749,7 @@ export function TopMoreMenu(props: TopMoreMenuProps) {
                 </span>
                 <span className='zhu-ti-xia-la-bj-text'>
                   <strong>{t('workspace.theme.bgImageSection')}</strong>
-                  <small>{t('workspace.menu.themeDesc')}</small>
+                  <small>{t('workspace.theme.bgSectionLabel')}</small>
                 </span>
                 <ChevronRight size={13} aria-hidden='true' />
               </button>

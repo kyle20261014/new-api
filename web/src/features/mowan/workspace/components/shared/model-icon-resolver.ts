@@ -103,3 +103,56 @@ export function resolveModelBrandIcon(
   }
   return null
 }
+
+/**
+ * Fallback `@lobehub/icons` key resolver for international providers (Anthropic/Claude,
+ * OpenAI/GPT, Google/Gemini, xAI/Grok, Meta/Llama, Mistral, etc.) so sidebar & hero
+ * avatars render crisp brand logos instead of plain initial-letter squares.
+ */
+export function resolveLobeIconKey(
+  displayName: string,
+  modelName?: string,
+  vendor?: string
+): string | null {
+  const hay = `${displayName} ${modelName ?? ''} ${vendor ?? ''}`.toLowerCase()
+  if (hay.includes('claude') || hay.includes('anthropic')) {
+    return 'Claude.Color'
+  }
+  if (
+    hay.includes('openai') ||
+    /\bgpt[\s-]/.test(hay) ||
+    hay.includes('chatgpt') ||
+    /\bo[134](-|\b)/.test(hay) ||
+    hay.includes('dall-e') ||
+    hay.includes('sora') ||
+    hay.includes('whisper') ||
+    hay.includes('tts-1')
+  ) {
+    return 'OpenAI'
+  }
+  if (
+    hay.includes('gemini') ||
+    hay.includes('google') ||
+    hay.includes('gemma') ||
+    hay.includes('imagen') ||
+    hay.includes('veo')
+  ) {
+    return 'Gemini.Color'
+  }
+  if (hay.includes('grok') || hay.includes('xai')) {
+    return 'Grok'
+  }
+  if (hay.includes('llama') || hay.includes('meta')) {
+    return 'Meta.Color'
+  }
+  if (hay.includes('mistral') || hay.includes('mixtral') || hay.includes('codestral')) {
+    return 'Mistral.Color'
+  }
+  if (hay.includes('perplexity') || hay.includes('sonar')) {
+    return 'Perplexity.Color'
+  }
+  if (hay.includes('cohere') || hay.includes('command-r')) {
+    return 'Cohere.Color'
+  }
+  return null
+}

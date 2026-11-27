@@ -1393,7 +1393,14 @@ func finalizeHookExecution(
 			gen.ErrorMessage = strings.TrimSpace(res.ErrorMessage)
 		}
 	}
-	if execErr != nil {
+	isUserStop := errors.Is(execErr, context.Canceled) ||
+		(c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled)) ||
+		strings.Contains(strings.ToLower(gen.ErrorMessage), "context canceled") ||
+		(execErr != nil && strings.Contains(strings.ToLower(execErr.Error()), "context canceled"))
+	if isUserStop {
+		asstMsg.Status = "interrupted"
+		gen.ErrorMessage = ""
+	} else if execErr != nil {
 		if asstMsg.Content != "" || asstMsg.ReasoningContent != "" {
 			asstMsg.Status = "interrupted"
 		} else {

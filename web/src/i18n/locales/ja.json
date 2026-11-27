@@ -9578,6 +9578,8 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "workspace.imageStudio.refCardShort": "参考画像",
+    "workspace.videoStudio.refCardShort": "素材"
   }
 }

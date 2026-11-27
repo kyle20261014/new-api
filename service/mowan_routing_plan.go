@@ -496,7 +496,7 @@ func BeginRoutingSend(c *gin.Context) error {
 		}
 		keys := ch.GetKeys()
 		if !ch.ChannelInfo.IsMultiKey {
-			keys = []string{ch.Key}
+			keys = []string{strings.TrimSpace(ch.Key)}
 		}
 		keyIndex := common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
 		status, known := ch.ChannelInfo.MultiKeyStatusList[keyIndex]

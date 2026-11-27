@@ -18,9 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState } from 'react'
 
+import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import { resolveModelBrandIcon } from './model-icon-resolver'
+import {
+  resolveLobeIconKey,
+  resolveModelBrandIcon,
+} from './model-icon-resolver'
 
 function vendorHue(seed: string): number {
   let hash = 0
@@ -65,12 +69,33 @@ export function ModelAvatar(props: ModelAvatarProps) {
     resolveModelBrandIcon(props.displayName, props.modelName, props.vendor) ||
     ''
   const showImage = Boolean(inferredUrl) && failedUrl !== inferredUrl
+  const lobeKey = showImage
+    ? null
+    : resolveLobeIconKey(props.displayName, props.modelName, props.vendor)
   const initial = props.displayName.trim().slice(0, 1).toUpperCase() || '?'
   const hue = vendorHue(props.vendor || props.displayName)
   const sizeClass = resolveAvatarSizeClass(props.size)
+  let lobePx = 20
+  if (props.size === 'tiny') lobePx = 14
+  else if (props.size === 'small') lobePx = 16
+  else if (props.size === 'hero') lobePx = 64
   let dataSize: string | undefined
   if (props.size === 'small' || props.size === 'tiny') {
     dataSize = props.size
+  }
+
+  let iconContent = <span aria-hidden='true'>{initial}</span>
+  if (showImage) {
+    iconContent = (
+      <img
+        src={inferredUrl}
+        alt={props.displayName}
+        onError={() => setFailedUrl(inferredUrl)}
+        className='model-icon-img size-full object-cover'
+      />
+    )
+  } else if (lobeKey) {
+    iconContent = <>{getLobeIcon(lobeKey, lobePx)}</>
   }
 
   return (
@@ -78,7 +103,7 @@ export function ModelAvatar(props: ModelAvatarProps) {
       data-slot='workspace-model-avatar'
       data-size={dataSize}
       style={
-        showImage
+        showImage || lobeKey
           ? undefined
           : {
               background: `linear-gradient(145deg, hsl(${hue}, 58%, 34%), hsl(${(hue + 28) % 360}, 62%, 22%))`,
@@ -92,16 +117,7 @@ export function ModelAvatar(props: ModelAvatarProps) {
         props.className
       )}
     >
-      {showImage ? (
-        <img
-          src={inferredUrl}
-          alt={props.displayName}
-          onError={() => setFailedUrl(inferredUrl)}
-          className='model-icon-img size-full object-cover'
-        />
-      ) : (
-        <span aria-hidden='true'>{initial}</span>
-      )}
+      {iconContent}
       {props.badgeNew ? (
         <span className='model-new-badge'>NEW</span>
       ) : null}

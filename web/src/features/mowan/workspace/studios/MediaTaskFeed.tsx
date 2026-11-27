@@ -36,7 +36,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { ModelAvatar } from '../components/shared'
+import { ModelAvatar, PrototypeDialog } from '../components/shared'
 import { openMediaProcessor } from '../media-tools'
 import type { WorkspaceModelItem } from '../types'
 import {
@@ -63,15 +63,26 @@ function triggerDownload(url: string, filename: string) {
   a.remove()
 }
 
-function renderTaskOutputElement(out: StudioTaskOutput, fallbackAlt: string) {
+function renderTaskOutputElement(
+  out: StudioTaskOutput,
+  fallbackAlt: string,
+  onPreviewImage?: (url: string, title: string) => void
+) {
   if (out.kind === 'image') {
-    return (
-      <img
-        src={out.url}
-        alt={out.title || fallbackAlt}
-        loading='lazy'
-      />
-    )
+    const label = out.title || fallbackAlt
+    if (onPreviewImage && out.url) {
+      return (
+        <button
+          type='button'
+          className='block cursor-zoom-in border-0 bg-transparent p-0'
+          aria-label={label}
+          onClick={() => onPreviewImage(out.url, label)}
+        >
+          <img src={out.url} alt={label} loading='lazy' />
+        </button>
+      )
+    }
+    return <img src={out.url} alt={label} loading='lazy' />
   }
   if (out.kind === 'video') {
     return <video src={out.url} controls preload='metadata' />
@@ -126,6 +137,7 @@ export interface StudioTaskCardProps {
   onRegenerate: () => void
   onSaveAsset: (outputIndex: number, name?: string) => void
   onDelete: () => void
+  onPreviewImage?: (url: string, title: string) => void
 }
 
 export function StudioTaskCard(props: StudioTaskCardProps) {
@@ -259,7 +271,11 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
               key={`${task.id}-${out.asset_id || out.url || out.title || idx}`}
               style={{ display: 'block' }}
             >
-              {renderTaskOutputElement(out, task.model_name)}
+              {renderTaskOutputElement(
+                out,
+                task.model_name,
+                props.onPreviewImage
+              )}
             </span>
           ))}
         </div>
@@ -399,6 +415,10 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
   const [guideOpen, setGuideOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false)
+  const [previewImg, setPreviewImg] = useState<{
+    url: string
+    title: string
+  } | null>(null)
 
   // Listen for actions dispatched from the floating Topbar TaskPanel modal
   const callbacksRef = useRef({
@@ -619,6 +639,7 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
                   })
                 }
                 onDelete={() => batchDeleteMutation.mutate([task.id])}
+                onPreviewImage={(url, title) => setPreviewImg({ url, title })}
               />
             ))}
           </div>
@@ -671,6 +692,48 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
           </button>
         </div>
       ) : null}
+
+      <PrototypeDialog
+        open={previewImg !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewImg(null)
+        }}
+        title={previewImg?.title || props.model.display_name}
+        contentClassName='sm:max-w-4xl'
+        footer={
+          previewImg ? (
+            <>
+              <button
+                type='button'
+                className='secondary-button'
+                onClick={() => setPreviewImg(null)}
+              >
+                {t('workspace.common.close')}
+              </button>
+              <button
+                type='button'
+                className='primary-button'
+                onClick={() =>
+                  triggerDownload(previewImg.url, previewImg.title)
+                }
+              >
+                <Download size={13} aria-hidden='true' />{' '}
+                {t('workspace.common.download')}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {previewImg ? (
+          <div className='flex max-h-[72vh] items-center justify-center overflow-auto'>
+            <img
+              src={previewImg.url}
+              alt={previewImg.title}
+              className='max-h-[70vh] max-w-full rounded-xl object-contain'
+            />
+          </div>
+        ) : null}
+      </PrototypeDialog>
 
       <ConfirmDialog
         open={confirmBatchDelete}

@@ -456,6 +456,19 @@ export function ChatComposer(props: ChatComposerProps) {
     <>
       <div className='composer-wrap'>
         {/* Outer Left Asset Library Rail Button (matches prototype `.composer-asset-rail`) */}
+        {props.canCompare ? (
+          <button
+            type='button'
+            data-testid='composer-compare-btn'
+            className='rail-button composer-compare-rail'
+            aria-label={t('workspace.compare.openBtn')}
+            title={t('workspace.compare.openBtn')}
+            onClick={props.onOpenCompare}
+          >
+            <Users size={14} aria-hidden='true' />
+          </button>
+        ) : null}
+
         <button
           type='button'
           className='rail-button composer-asset-rail mode-action-button ext-asset-btn'
@@ -783,7 +796,7 @@ export function ChatComposer(props: ChatComposerProps) {
             ))}
 
             {props.draft.text && !overTokenLimit ? (
-              <span className='mowan-workspace-muted ml-auto text-[11px]'>
+              <span className='mowan-workspace-muted ws-draft-token-count'>
                 ~{formatNumber(estimatedTokens, locale)} tokens
               </span>
             ) : null}

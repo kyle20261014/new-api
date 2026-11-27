@@ -30,7 +30,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -102,12 +103,25 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const [exportConv, setExportConv] =
     useState<WorkspaceConversationItem | null>(null)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const [isSheet, setIsSheet] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 900 : false
+  )
+  const panelRef = useRef<HTMLElement | null>(null)
+  const railRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onResize = () => setIsSheet(window.innerWidth <= 900)
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const convsQuery = useQuery({
     queryKey: ['workspace', 'conversations', search.trim()],
     queryFn: ({ signal }) =>
       listWorkspaceConversations({ q: search.trim() || undefined }, signal),
-    enabled: props.open,
+    enabled: props.open || search.trim() === '',
   })
 
   const items = useMemo(() => convsQuery.data ?? [], [convsQuery.data])
@@ -118,22 +132,37 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
 
   useEffect(() => {
     if (!props.open) return
+    const hasSubDialog = Boolean(
+      transferTarget || mergeModalOpen || exportConv || batchDeleteOpen
+    )
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !transferTarget &&
-        !mergeModalOpen &&
-        !exportConv &&
-        !batchDeleteOpen
-      ) {
+      if (event.key === 'Escape' && !hasSubDialog) {
         props.onOpenChange(false)
       }
     }
+    const onPointerDown = (event: PointerEvent) => {
+      if (isSheet || hasSubDialog) return
+      const target = event.target as Element | null
+      if (!target) return
+      if (
+        panelRef.current?.contains(target) ||
+        railRef.current?.contains(target) ||
+        target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+      ) {
+        return
+      }
+      props.onOpenChange(false)
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
   }, [
     batchDeleteOpen,
     exportConv,
+    isSheet,
     mergeModalOpen,
     props,
     transferTarget,
@@ -239,10 +268,351 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     )
   }
 
+  const panelNode = props.open ? (
+    <div className='celan-layer' {...CELAN_SCOPE}>
+      {isSheet ? (
+        <div
+          className='celan-backdrop'
+          {...CELAN_SCOPE}
+          style={{ opacity: 1, visibility: 'visible' }}
+          onClick={() => props.onOpenChange(false)}
+        />
+      ) : null}
+      <aside
+        ref={panelRef}
+        className={`chat-side-panel celan-panel ${isSheet ? 'celan-panel--sheet' : 'celan-panel--overlay'} is-open`}
+        {...CELAN_SCOPE}
+        aria-label={t('workspace.history.drawerTitle')}
+      >
+        {isSheet ? (
+          <div className='celan-sheet-grip' {...CELAN_SCOPE}>
+            <span className='celan-sheet-grip__bar' {...CELAN_SCOPE} />
+          </div>
+        ) : null}
+        <div className='side-panel-head celan-panel__header' {...CELAN_SCOPE}>
+          <span className='celan-panel__heading' {...CELAN_SCOPE}>
+            <History size={15} strokeWidth={2} aria-hidden='true' />
+            <strong className='celan-panel__title' {...CELAN_SCOPE}>
+              {t('workspace.history.drawerTitle')}
+            </strong>
+            <span
+              className='celan-panel__count side-panel-count'
+              {...CELAN_SCOPE}
+            >
+              {formatNumber(items.length, locale)}
+            </span>
+          </span>
+          <button
+            type='button'
+            className='icon-button celan-icon-btn'
+            {...CELAN_SCOPE}
+            aria-label={t('workspace.common.close')}
+            onClick={() => props.onOpenChange(false)}
+          >
+            <X size={16} strokeWidth={2} aria-hidden='true' />
+          </button>
+        </div>
+
+        <div className='celan-panel__actions' {...CELAN_SCOPE}>
+          <button
+            type='button'
+            className='history-new-chat celan-new-btn'
+            {...CELAN_SCOPE}
+            onClick={() => {
+              props.onNewConversation()
+              props.onOpenChange(false)
+            }}
+          >
+            <Plus size={13} aria-hidden='true' />
+            <span>{t('workspace.topbar.newChat')}</span>
+          </button>
+        </div>
+
+        <label className='celan-panel__search' {...CELAN_SCOPE}>
+          <Search size={13} aria-hidden='true' />
+          <input
+            {...CELAN_SCOPE}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('workspace.history.searchPlaceholder')}
+            aria-label={t('workspace.history.searchPlaceholder')}
+          />
+          {search ? (
+            <button
+              type='button'
+              className='celan-search-clear'
+              {...CELAN_SCOPE}
+              aria-label={t('workspace.common.close')}
+              onClick={() => setSearch('')}
+            >
+              <X size={11} aria-hidden='true' />
+            </button>
+          ) : null}
+        </label>
+
+        {/* Batch tools toolbar */}
+        {items.length > 0 ? (
+          <div className='thread-tools'>
+            <label className='inline-flex cursor-pointer items-center gap-1'>
+              <input
+                type='checkbox'
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className='size-3.5 rounded accent-sky-500'
+              />
+              <span>{t('workspace.history.selectAll')}</span>
+            </label>
+            <button
+              type='button'
+              className='text-button'
+              disabled={selectedIds.length < 2}
+              onClick={() => {
+                setMergeTargetModel(props.activeModelName)
+                setMergeModalOpen(true)
+              }}
+            >
+              <GitMerge size={11} aria-hidden='true' />
+              <span>{t('workspace.history.mergeBtn')}</span>
+            </button>
+            <button
+              type='button'
+              className='text-button'
+              disabled={selectedIds.length === 0}
+              onClick={() => setBatchDeleteOpen(true)}
+            >
+              <Trash2 size={11} aria-hidden='true' />
+              <span>
+                {t('workspace.history.batchDeleteBtn', {
+                  count: formatNumber(selectedIds.length, locale),
+                })}
+              </span>
+            </button>
+          </div>
+        ) : null}
+
+        <div className='thread-list'>
+          {items.length === 0 ? (
+            <p className='settings-footer-note' style={{ padding: 12 }}>
+              {t('workspace.history.emptyTitle')}
+            </p>
+          ) : (
+            items.map((conv) => {
+              const isActive = conv.id === props.activeConversationId
+              const isSelected = selectedIds.includes(conv.id)
+              const isRenaming = renamingId === conv.id
+              const m = modelMap.get(conv.model_name)
+              const ts =
+                conv.updated_at > 1e12 ? conv.updated_at : conv.updated_at * 1000
+              const timeStr = ts
+                ? new Intl.DateTimeFormat(locale ?? 'zh-CN', {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  }).format(ts)
+                : ''
+              return (
+                <div
+                  key={conv.id}
+                  data-testid={`history-item-${conv.id}`}
+                  className='thread-row'
+                  data-active={isActive}
+                  role='button'
+                  tabIndex={0}
+                  onClick={() => {
+                    if (isRenaming) return
+                    props.onSelectConversation(conv)
+                    props.onOpenChange(false)
+                  }}
+                  onKeyDown={(event) => {
+                    if (isRenaming || event.target !== event.currentTarget) {
+                      return
+                    }
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      props.onSelectConversation(conv)
+                      props.onOpenChange(false)
+                    }
+                  }}
+                >
+                  <input
+                    type='checkbox'
+                    className='thread-check'
+                    checked={isSelected}
+                    aria-label={conv.title || conv.model_name}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleSelect(conv.id)}
+                  />
+
+                  <span className='thread-avatar'>
+                    <ModelAvatar
+                      iconUrl={m?.icon_url}
+                      displayName={m?.display_name || conv.model_name}
+                      modelName={conv.model_name}
+                      vendor={m?.vendor}
+                      size='tiny'
+                    />
+                  </span>
+
+                  <span className='thread-body'>
+                    <span className='thread-head'>
+                      {isRenaming ? (
+                        <span
+                          className='flex flex-1 items-center gap-1'
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            className='thread-rename'
+                            value={renameDraft}
+                            autoFocus
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              e.stopPropagation()
+                              if (e.key === 'Enter' && renameDraft.trim()) {
+                                updateMutation.mutate({
+                                  id: conv.id,
+                                  patch: { title: renameDraft.trim() },
+                                })
+                              }
+                              if (e.key === 'Escape') setRenamingId(null)
+                            }}
+                          />
+                          <button
+                            type='button'
+                            className='thread-icon'
+                            aria-label={t('workspace.common.save')}
+                            onClick={() => {
+                              if (!renameDraft.trim()) return
+                              updateMutation.mutate({
+                                id: conv.id,
+                                patch: { title: renameDraft.trim() },
+                              })
+                            }}
+                          >
+                            <Check size={12} className='text-emerald-400' />
+                          </button>
+                          <button
+                            type='button'
+                            className='thread-icon'
+                            aria-label={t('workspace.common.cancel')}
+                            onClick={() => setRenamingId(null)}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ) : (
+                        <span className='inline-flex min-w-0 items-center gap-1'>
+                          {conv.pinned ? (
+                            <Pin
+                              size={10}
+                              className='shrink-0 text-amber-400'
+                              aria-hidden='true'
+                            />
+                          ) : null}
+                          <span className='thread-title'>
+                            {conv.title || conv.model_name}
+                          </span>
+                        </span>
+                      )}
+                    </span>
+
+                    <span className='thread-foot'>
+                      <span className='thread-meta'>
+                        {conv.model_name}
+                        {conv.message_count
+                          ? ` · ${t('workspace.history.msgCount', {
+                              count: formatNumber(conv.message_count, locale),
+                            })}`
+                          : ''}
+                      </span>
+                      {timeStr ? (
+                        <span className='thread-time'>{timeStr}</span>
+                      ) : null}
+                    </span>
+                  </span>
+
+                  {!isRenaming ? (
+                    <span
+                      className='thread-actions'
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type='button'
+                        className='thread-icon is-pin'
+                        data-active={conv.pinned}
+                        aria-label={
+                          conv.pinned
+                            ? t('workspace.history.unpinBtn')
+                            : t('workspace.history.pinBtn')
+                        }
+                        onClick={() =>
+                          updateMutation.mutate({
+                            id: conv.id,
+                            patch: { pinned: !conv.pinned },
+                          })
+                        }
+                      >
+                        <Pin size={12} aria-hidden='true' />
+                      </button>
+                      <button
+                        type='button'
+                        className='thread-icon is-rename'
+                        aria-label={t('workspace.history.renameBtn')}
+                        onClick={() => {
+                          setRenamingId(conv.id)
+                          setRenameDraft(conv.title || conv.model_name)
+                        }}
+                      >
+                        <Pencil size={12} aria-hidden='true' />
+                      </button>
+                      <button
+                        type='button'
+                        className='thread-icon is-transfer'
+                        aria-label={t('workspace.history.transferBtn')}
+                        onClick={() => {
+                          setTransferTarget(conv)
+                          const alt =
+                            props.chatModels.find(
+                              (item) => item.model_name !== conv.model_name
+                            )?.model_name ?? conv.model_name
+                          setTransferModel(alt)
+                        }}
+                      >
+                        <ArrowLeftRight size={12} aria-hidden='true' />
+                      </button>
+                      <button
+                        type='button'
+                        className='thread-icon is-export'
+                        aria-label={t('workspace.history.exportBtn')}
+                        onClick={() => setExportConv(conv)}
+                      >
+                        <Download size={12} aria-hidden='true' />
+                      </button>
+                      <button
+                        type='button'
+                        className='thread-icon is-delete'
+                        aria-label={t('workspace.history.deleteBtn')}
+                        onClick={() => deleteOneMutation.mutate(conv.id)}
+                      >
+                        <Trash2 size={12} aria-hidden='true' />
+                      </button>
+                    </span>
+                  ) : null}
+                </div>
+              )
+            })
+          )}
+        </div>
+      </aside>
+    </div>
+  ) : null
+
   return (
     <div className='celan-root' {...CELAN_SCOPE}>
       {/* Prototype Left-Edge Vertical Pull Handle (`对话历史`, A8) */}
       <button
+        ref={railRef}
         type='button'
         data-testid='history-drawer-handle'
         className='celan-rail'
@@ -272,331 +642,10 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         ) : null}
       </button>
 
-      {/* Prototype Frosted Overlay Panel */}
-      {props.open ? (
-        <div className='celan-layer' {...CELAN_SCOPE}>
-          <div
-            className='celan-backdrop'
-            {...CELAN_SCOPE}
-            style={{ opacity: 1, visibility: 'visible' }}
-            onClick={() => props.onOpenChange(false)}
-          />
-          <aside
-            className='chat-side-panel celan-panel celan-panel--overlay is-open'
-            {...CELAN_SCOPE}
-            aria-label={t('workspace.history.drawerTitle')}
-          >
-            <div className='side-panel-head celan-panel__header' {...CELAN_SCOPE}>
-              <span className='celan-panel__heading' {...CELAN_SCOPE}>
-                <History size={15} strokeWidth={2} aria-hidden='true' />
-                <strong className='celan-panel__title' {...CELAN_SCOPE}>
-                  {t('workspace.history.drawerTitle')}
-                </strong>
-                <span
-                  className='celan-panel__count side-panel-count'
-                  {...CELAN_SCOPE}
-                >
-                  {formatNumber(items.length, locale)}
-                </span>
-              </span>
-              <button
-                type='button'
-                className='icon-button celan-icon-btn'
-                {...CELAN_SCOPE}
-                aria-label={t('workspace.common.close')}
-                onClick={() => props.onOpenChange(false)}
-              >
-                <X size={16} strokeWidth={2} aria-hidden='true' />
-              </button>
-            </div>
-
-            <div className='celan-panel__actions' {...CELAN_SCOPE}>
-              <button
-                type='button'
-                className='history-new-chat celan-new-btn'
-                {...CELAN_SCOPE}
-                onClick={() => {
-                  props.onNewConversation()
-                  props.onOpenChange(false)
-                }}
-              >
-                <Plus size={13} aria-hidden='true' />
-                <span>{t('workspace.topbar.newChat')}</span>
-              </button>
-            </div>
-
-            <label className='celan-panel__search' {...CELAN_SCOPE}>
-              <Search size={13} aria-hidden='true' />
-              <input
-                {...CELAN_SCOPE}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('workspace.history.searchPlaceholder')}
-                aria-label={t('workspace.history.searchPlaceholder')}
-              />
-              {search ? (
-                <button
-                  type='button'
-                  className='celan-search-clear'
-                  {...CELAN_SCOPE}
-                  aria-label={t('workspace.common.close')}
-                  onClick={() => setSearch('')}
-                >
-                  <X size={11} aria-hidden='true' />
-                </button>
-              ) : null}
-            </label>
-
-            {/* Batch tools toolbar */}
-            {items.length > 0 ? (
-              <div className='thread-tools'>
-                <label className='inline-flex cursor-pointer items-center gap-1'>
-                  <input
-                    type='checkbox'
-                    checked={allSelected}
-                    onChange={toggleSelectAll}
-                    className='size-3.5 rounded accent-sky-500'
-                  />
-                  <span>{t('workspace.history.selectAll')}</span>
-                </label>
-                <button
-                  type='button'
-                  className='text-button'
-                  disabled={selectedIds.length < 2}
-                  onClick={() => {
-                    setMergeTargetModel(props.activeModelName)
-                    setMergeModalOpen(true)
-                  }}
-                >
-                  <GitMerge size={11} aria-hidden='true' />
-                  <span>{t('workspace.history.mergeBtn')}</span>
-                </button>
-                <button
-                  type='button'
-                  className='text-button'
-                  disabled={selectedIds.length === 0}
-                  onClick={() => setBatchDeleteOpen(true)}
-                >
-                  <Trash2 size={11} aria-hidden='true' />
-                  <span>
-                    {t('workspace.history.batchDeleteBtn', {
-                      count: formatNumber(selectedIds.length, locale),
-                    })}
-                  </span>
-                </button>
-              </div>
-            ) : null}
-
-            <div className='thread-list'>
-              {items.length === 0 ? (
-                <p className='settings-footer-note' style={{ padding: 12 }}>
-                  {t('workspace.history.emptyTitle')}
-                </p>
-              ) : (
-                items.map((conv) => {
-                  const isActive = conv.id === props.activeConversationId
-                  const isSelected = selectedIds.includes(conv.id)
-                  const isRenaming = renamingId === conv.id
-                  const m = modelMap.get(conv.model_name)
-                  const ts =
-                    conv.updated_at > 1e12
-                      ? conv.updated_at
-                      : conv.updated_at * 1000
-                  const timeStr = ts
-                    ? new Intl.DateTimeFormat(locale ?? 'zh-CN', {
-                        month: '2-digit',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false,
-                      }).format(ts)
-                    : ''
-                  return (
-                    <div
-                      key={conv.id}
-                      data-testid={`history-item-${conv.id}`}
-                      className='thread-row'
-                      data-active={isActive}
-                      onClick={() => {
-                        if (isRenaming) return
-                        props.onSelectConversation(conv)
-                        props.onOpenChange(false)
-                      }}
-                    >
-                      <input
-                        type='checkbox'
-                        className='thread-check'
-                        checked={isSelected}
-                        aria-label={conv.title || conv.model_name}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={() => toggleSelect(conv.id)}
-                      />
-
-                      <span className='thread-avatar'>
-                        <ModelAvatar
-                          iconUrl={m?.icon_url}
-                          displayName={m?.display_name || conv.model_name}
-                          modelName={conv.model_name}
-                          vendor={m?.vendor}
-                          size='tiny'
-                        />
-                      </span>
-
-                      <span className='thread-body'>
-                        <span className='thread-head'>
-                          {isRenaming ? (
-                            <span
-                              className='flex flex-1 items-center gap-1'
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <input
-                                className='thread-rename'
-                                value={renameDraft}
-                                autoFocus
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  e.stopPropagation()
-                                  if (e.key === 'Enter' && renameDraft.trim()) {
-                                    updateMutation.mutate({
-                                      id: conv.id,
-                                      patch: { title: renameDraft.trim() },
-                                    })
-                                  }
-                                  if (e.key === 'Escape') setRenamingId(null)
-                                }}
-                              />
-                              <button
-                                type='button'
-                                className='thread-icon'
-                                aria-label={t('workspace.common.save')}
-                                onClick={() => {
-                                  if (!renameDraft.trim()) return
-                                  updateMutation.mutate({
-                                    id: conv.id,
-                                    patch: { title: renameDraft.trim() },
-                                  })
-                                }}
-                              >
-                                <Check size={12} className='text-emerald-400' />
-                              </button>
-                              <button
-                                type='button'
-                                className='thread-icon'
-                                aria-label={t('workspace.common.cancel')}
-                                onClick={() => setRenamingId(null)}
-                              >
-                                <X size={12} />
-                              </button>
-                            </span>
-                          ) : (
-                            <span className='inline-flex min-w-0 items-center gap-1'>
-                              {conv.pinned ? (
-                                <Pin
-                                  size={10}
-                                  className='shrink-0 text-amber-400'
-                                  aria-hidden='true'
-                                />
-                              ) : null}
-                              <span className='thread-title'>
-                                {conv.title || conv.model_name}
-                              </span>
-                            </span>
-                          )}
-                        </span>
-
-                        <span className='thread-foot'>
-                          <span className='thread-meta'>
-                            {conv.model_name}
-                            {conv.message_count
-                              ? ` · ${t('workspace.history.msgCount', {
-                                  count: formatNumber(
-                                    conv.message_count,
-                                    locale
-                                  ),
-                                })}`
-                              : ''}
-                          </span>
-                          {timeStr ? (
-                            <span className='thread-time'>{timeStr}</span>
-                          ) : null}
-                        </span>
-                      </span>
-
-                      {!isRenaming ? (
-                        <span
-                          className='thread-actions'
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type='button'
-                            className='thread-icon is-pin'
-                            data-active={conv.pinned}
-                            aria-label={
-                              conv.pinned
-                                ? t('workspace.history.unpinBtn')
-                                : t('workspace.history.pinBtn')
-                            }
-                            onClick={() =>
-                              updateMutation.mutate({
-                                id: conv.id,
-                                patch: { pinned: !conv.pinned },
-                              })
-                            }
-                          >
-                            <Pin size={12} aria-hidden='true' />
-                          </button>
-                          <button
-                            type='button'
-                            className='thread-icon is-rename'
-                            aria-label={t('workspace.history.renameBtn')}
-                            onClick={() => {
-                              setRenamingId(conv.id)
-                              setRenameDraft(conv.title || conv.model_name)
-                            }}
-                          >
-                            <Pencil size={12} aria-hidden='true' />
-                          </button>
-                          <button
-                            type='button'
-                            className='thread-icon is-transfer'
-                            aria-label={t('workspace.history.transferBtn')}
-                            onClick={() => {
-                              setTransferTarget(conv)
-                              const alt =
-                                props.chatModels.find(
-                                  (item) => item.model_name !== conv.model_name
-                                )?.model_name ?? conv.model_name
-                              setTransferModel(alt)
-                            }}
-                          >
-                            <ArrowLeftRight size={12} aria-hidden='true' />
-                          </button>
-                          <button
-                            type='button'
-                            className='thread-icon is-export'
-                            aria-label={t('workspace.history.exportBtn')}
-                            onClick={() => setExportConv(conv)}
-                          >
-                            <Download size={12} aria-hidden='true' />
-                          </button>
-                          <button
-                            type='button'
-                            className='thread-icon is-delete'
-                            aria-label={t('workspace.history.deleteBtn')}
-                            onClick={() => deleteOneMutation.mutate(conv.id)}
-                          >
-                            <Trash2 size={12} aria-hidden='true' />
-                          </button>
-                        </span>
-                      ) : null}
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </aside>
-        </div>
-      ) : null}
+      {/* Prototype Frosted Overlay Panel (Portaled only in mobile sheet mode so backdrop never occludes panel) */}
+      {isSheet && typeof document !== 'undefined'
+        ? createPortal(panelNode, document.body)
+        : panelNode}
 
       {/* Cross-Model Transfer Dialog (A8) */}
       <PrototypeDialog

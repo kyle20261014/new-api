@@ -359,10 +359,11 @@ function ImageStudioStageInner(
                 className='mobile-ref-card'
                 disabled={refs.length >= caps.referenceMax}
                 aria-label={t('workspace.imageStudio.pickRefBtn')}
+                title={t('workspace.imageStudio.pickRefBtn')}
                 onClick={() => setRefPickerOpen(true)}
               >
                 <span className='mobile-ref-plus'>+</span>
-                <span>{t('workspace.imageStudio.pickRefBtn')}</span>
+                <span>{t('workspace.imageStudio.refCardShort')}</span>
                 <span>
                   {formatNumber(refs.length, locale)}/
                   {formatNumber(caps.referenceMax, locale)}

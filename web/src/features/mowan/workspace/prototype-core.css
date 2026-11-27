@@ -1759,44 +1759,44 @@ body:has(.demo-shell) {
   overflow: hidden;
 }
 
-body:has(.demo-shell) button,
-body:has(.demo-shell) input,
-body:has(.demo-shell) textarea,
-body:has(.demo-shell) select {
+:where(body:has(.demo-shell)) button,
+:where(body:has(.demo-shell)) input,
+:where(body:has(.demo-shell)) textarea,
+:where(body:has(.demo-shell)) select {
   font: inherit;
   color: inherit;
 }
 
-body:has(.demo-shell) button {
+:where(body:has(.demo-shell)) button {
   cursor: pointer;
 }
 
-body:has(.demo-shell) button:disabled {
+:where(body:has(.demo-shell)) button:disabled {
   cursor: not-allowed;
 }
 
-body:has(.demo-shell) ::selection {
+:where(body:has(.demo-shell)) ::selection {
   background: color-mix(in srgb, var(--demo-cyan) 28%, transparent);
 }
 
-body:has(.demo-shell) :focus-visible {
+:where(body:has(.demo-shell)) :focus-visible {
   outline: 2px solid var(--demo-cyan);
   outline-offset: 2px;
 }
 
-body:has(.demo-shell) ::-webkit-scrollbar {
+:where(body:has(.demo-shell)) ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
-body:has(.demo-shell) ::-webkit-scrollbar-thumb {
+:where(body:has(.demo-shell)) ::-webkit-scrollbar-thumb {
   background: #232c37;
   border: 3px solid transparent;
   background-clip: padding-box;
   border-radius: 999px;
 }
 
-body:has(.demo-shell) ::-webkit-scrollbar-track {
+:where(body:has(.demo-shell)) ::-webkit-scrollbar-track {
   background: transparent;
 }
 

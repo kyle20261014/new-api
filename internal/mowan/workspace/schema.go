@@ -148,7 +148,24 @@ func SaveUserPrefs(db *gorm.DB, prefs *UserPrefs) error {
 	if prefs.ChannelExclusions == nil {
 		prefs.ChannelExclusions = JSONIntSliceMap{}
 	}
-	return db.Clauses(clause.OnConflict{
+	row := map[string]any{
+		"user_id":                 prefs.UserID,
+		"theme_preset":            prefs.ThemePreset,
+		"custom_bg_color":         prefs.CustomBgColor,
+		"custom_bg_url":           prefs.CustomBgURL,
+		"locale":                  prefs.Locale,
+		"sidebar_collapsed":       prefs.SidebarCollapsed,
+		"privacy_mode":            prefs.PrivacyMode,
+		"low_balance_alert":       prefs.LowBalanceAlert,
+		"pinned_models_json":      prefs.PinnedModels,
+		"mine_models_json":        prefs.MineModels,
+		"enter_to_send":           prefs.EnterToSend,
+		"routing_strategy":        prefs.RoutingStrategy,
+		"manual_channels_json":    prefs.ManualChannels,
+		"channel_exclusions_json": prefs.ChannelExclusions,
+		"updated_at":              prefs.UpdatedAt,
+	}
+	return db.Model(&UserPrefs{}).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "user_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"theme_preset",
@@ -166,7 +183,7 @@ func SaveUserPrefs(db *gorm.DB, prefs *UserPrefs) error {
 			"channel_exclusions_json",
 			"updated_at",
 		}),
-	}).Create(prefs).Error
+	}).Create(row).Error
 }
 
 type ModelWorkspaceMeta struct {

@@ -390,10 +390,11 @@ function VideoStudioStageInner(
               type='button'
               className='mobile-ref-card media-ref-video'
               aria-label={t('workspace.videoStudio.pickSlotAssetBtn')}
+              title={t('workspace.videoStudio.pickSlotAssetBtn')}
               onClick={openFirstSlot}
             >
               <span className='mobile-ref-plus'>+</span>
-              <span>{t('workspace.videoStudio.pickSlotAssetBtn')}</span>
+              <span>{t('workspace.videoStudio.refCardShort')}</span>
               <span>{formatNumber(flattenedRefs.length, locale)}</span>
             </button>
 
