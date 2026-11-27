@@ -620,6 +620,10 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                         active_tool: {
                           id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
                           name: typeof d.name === 'string' ? d.name : 'tool',
+                          display_args:
+                            typeof d.display_args === 'string'
+                              ? d.display_args
+                              : undefined,
                           status: 'running',
                         },
                       },
@@ -698,6 +702,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                         id: d.tool_id,
                         name: d.name,
                         summary: d.summary,
+                        display_args: d.display_args,
+                        item_count: d.item_count,
+                        sources: d.sources,
                         error: d.error,
                       },
                     ],

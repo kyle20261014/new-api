@@ -1451,7 +1451,7 @@ func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
 	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
 		callNum++
 		if callNum == 1 {
-			largeBody := strings.Repeat("<circle cx=\\\"10\\\" cy=\\\"10\\\" r=\\\"5\\\"/>", 40)
+			largeBody := strings.Repeat("<circle cx='10' cy='10' r='5'/>", 40)
 			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_web_1","type":"function","function":{"name":"render_webpage","arguments":"{\"title\":\"Pelican\",\"html\":\"<!DOCTYPE html><html><body><svg>"}}]}}]}`)))
 			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"`+largeBody+`"}}]}}]}`)))
 			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"</svg></body></html>\"}"}}]}}]}`)))
@@ -1519,6 +1519,22 @@ func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
 	assert.GreaterOrEqual(t, progressIdx, 0, "must emit tool_call_progress during tool argument streaming")
 	assert.Greater(t, toolCallIdx, progressIdx, "tool_call_progress must arrive before tool_call execution")
 	assert.Greater(t, maxProgressBytes, 512, "tool_call_progress must track growing argument bytes")
+	require.Len(t, res.ToolEvents, 1)
+	assert.Equal(t, "Pelican", res.ToolEvents[0].DisplayArgs, "render_webpage must populate human-readable DisplayArgs title")
+	assert.Empty(t, res.ToolEvents[0].Summary, "render_webpage must not expose raw JSON summary")
+
+	searchRec := buildToolCallRecord(
+		"call_ws_parse",
+		"web_search",
+		`{"query":"魔丸AI 网关"}`,
+		`{"results":[{"title":"魔丸AI 官网","url":"https://www.mowan.ai/docs","snippet":"多上游统一 AI 网关"},{"title":"GitHub Repo","url":"https://github.com/example/mowan","snippet":"开源网关"}]}`,
+		"",
+	)
+	assert.Equal(t, "魔丸AI 网关", searchRec.DisplayArgs)
+	assert.Equal(t, 2, searchRec.ItemCount)
+	require.Len(t, searchRec.Sources, 2)
+	assert.Equal(t, "mowan.ai", searchRec.Sources[0].Domain)
+	assert.Equal(t, "魔丸AI 官网", searchRec.Sources[0].Title)
 
 	// 2. Clean [GraphRunError] stripping + no usage race when canceled mid-stream while settlement runs!
 	assert.Equal(t, "context has been canceled: context canceled", cleanAgentRunError(errors.New("[GraphRunError] context has been canceled: context canceled")))

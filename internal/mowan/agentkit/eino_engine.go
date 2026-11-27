@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -231,12 +232,22 @@ type ArtifactFile struct {
 	DataBase64 string `json:"data_base64,omitempty"`
 }
 
+type ToolCallSource struct {
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Snippet string `json:"snippet,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+}
+
 type ToolCallRecord struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	ArgsJSON string `json:"args_json"`
-	Summary  string `json:"summary"`
-	Error    string `json:"error,omitempty"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	ArgsJSON    string           `json:"args_json,omitempty"`
+	Summary     string           `json:"summary,omitempty"`
+	Error       string           `json:"error,omitempty"`
+	DisplayArgs string           `json:"display_args,omitempty"`
+	ItemCount   int              `json:"item_count,omitempty"`
+	Sources     []ToolCallSource `json:"sources,omitempty"`
 }
 
 // SharedMessageQuotas tracks per-user-message shared counters across all tool calls in
@@ -707,14 +718,16 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			if argsJSON == "" {
 				argsJSON = "{}"
 			}
+			displayArgs := extractToolDisplayArgs(name, argsJSON)
 			emit(workspace.ChatSSEEvent{
 				Event: "tool_call",
 				Data: map[string]any{
-					"message_id": in.AssistantMsgID,
-					"tool_id":    tc.ID,
-					"name":       name,
-					"arguments":  argsJSON,
-					"loop":       st.toolLoopsUsed,
+					"message_id":   in.AssistantMsgID,
+					"tool_id":      tc.ID,
+					"name":         name,
+					"arguments":    argsJSON,
+					"display_args": displayArgs,
+					"loop":         st.toolLoopsUsed,
 				},
 			})
 
@@ -733,6 +746,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					resultStr = out
 				}
 			}
+			rawResultStr := resultStr
 
 			// Target #4 Smart Context Optimization: chunk oversized tool payloads automatically (A17)!
 			if in.Settings.SmartContextOpt && in.DB != nil {
@@ -756,23 +770,20 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				}
 			}
 
-			rec := ToolCallRecord{
-				ID:       tc.ID,
-				Name:     name,
-				ArgsJSON: truncateRunesClean(argsJSON, 400),
-				Summary:  truncateRunesClean(resultStr, 300),
-				Error:    toolErrStr,
-			}
+			rec := buildToolCallRecord(tc.ID, name, argsJSON, rawResultStr, toolErrStr)
 			st.addToolEvent(rec)
 
 			emit(workspace.ChatSSEEvent{
 				Event: "tool_result",
 				Data: map[string]any{
-					"message_id": in.AssistantMsgID,
-					"tool_id":    tc.ID,
-					"name":       name,
-					"summary":    rec.Summary,
-					"error":      toolErrStr,
+					"message_id":   in.AssistantMsgID,
+					"tool_id":      tc.ID,
+					"name":         name,
+					"summary":      rec.Summary,
+					"display_args": rec.DisplayArgs,
+					"item_count":   rec.ItemCount,
+					"sources":      rec.Sources,
+					"error":        toolErrStr,
 				},
 			})
 
@@ -2082,6 +2093,226 @@ func cleanAgentRunError(err error) string {
 		return strings.TrimSpace(err.Error())
 	}
 	return msg
+}
+
+func extractHostFromURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return truncateRunesClean(trimmed, 48)
+	}
+	return strings.TrimPrefix(strings.ToLower(parsed.Host), "www.")
+}
+
+func extractToolDisplayArgs(name, argsJSON string) string {
+	var args map[string]any
+	if err := common.UnmarshalJsonStr(argsJSON, &args); err != nil || len(args) == 0 {
+		return ""
+	}
+	strArg := func(keys ...string) string {
+		for _, k := range keys {
+			if v, ok := args[k].(string); ok {
+				if s := strings.TrimSpace(v); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	switch name {
+	case "web_search", "search_long_term_memory", "search_conversation_history", "search_cross_conversation_history":
+		return truncateRunesClean(strArg("query"), 48)
+	case "web_fetch":
+		return truncateRunesClean(strArg("url"), 80)
+	case "render_webpage", "render_chart", "render_mindmap":
+		return truncateRunesClean(strArg("title"), 48)
+	case "generate_document":
+		title := strArg("title")
+		format := strings.ToUpper(strArg("format"))
+		if title != "" && format != "" {
+			return truncateRunesClean(title+" · "+format, 52)
+		}
+		return truncateRunesClean(title, 48)
+	case "generate_image", "generate_video", "generate_audio":
+		return truncateRunesClean(strArg("prompt"), 48)
+	case "process_media":
+		return truncateRunesClean(strArg("operation"), 32)
+	case "save_long_term_memory":
+		return truncateRunesClean(strArg("content"), 48)
+	case "load_skill":
+		return truncateRunesClean(strArg("skill_id", "name"), 48)
+	case "fetch_memory_chunk":
+		return truncateRunesClean(strArg("source_id"), 48)
+	default:
+		return truncateRunesClean(strArg("title", "query", "url", "name", "prompt"), 48)
+	}
+}
+
+func parseWebSearchSources(rawResult string) []ToolCallSource {
+	var parsed any
+	if err := common.UnmarshalJsonStr(rawResult, &parsed); err != nil || parsed == nil {
+		return nil
+	}
+	var rawList []any
+	switch v := parsed.(type) {
+	case []any:
+		rawList = v
+	case map[string]any:
+		for _, key := range []string{"results", "items", "organic", "webPages", "data"} {
+			if arr, ok := v[key].([]any); ok && len(arr) > 0 {
+				rawList = arr
+				break
+			}
+			if nested, ok := v[key].(map[string]any); ok {
+				for _, subKey := range []string{"value", "results", "items"} {
+					if arr, ok := nested[subKey].([]any); ok && len(arr) > 0 {
+						rawList = arr
+						break
+					}
+				}
+			}
+			if len(rawList) > 0 {
+				break
+			}
+		}
+	}
+	if len(rawList) == 0 {
+		return nil
+	}
+	out := make([]ToolCallSource, 0, min(len(rawList), 10))
+	for _, entry := range rawList {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		getStr := func(keys ...string) string {
+			for _, k := range keys {
+				if s, ok := m[k].(string); ok {
+					if trimmed := strings.TrimSpace(s); trimmed != "" {
+						return trimmed
+					}
+				}
+			}
+			return ""
+		}
+		link := getStr("url", "link", "href")
+		title := getStr("title", "name")
+		snippet := getStr("snippet", "description", "content", "summary")
+		domain := getStr("domain", "site", "source")
+		if domain == "" && link != "" {
+			domain = extractHostFromURL(link)
+		}
+		if title == "" && link == "" {
+			continue
+		}
+		if title == "" {
+			title = domain
+		}
+		out = append(out, ToolCallSource{
+			Title:   truncateRunesClean(title, 80),
+			URL:     link,
+			Snippet: truncateRunesClean(snippet, 120),
+			Domain:  truncateRunesClean(domain, 40),
+		})
+		if len(out) >= 10 {
+			break
+		}
+	}
+	return out
+}
+
+func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) ToolCallRecord {
+	rec := ToolCallRecord{
+		ID:          id,
+		Name:        name,
+		ArgsJSON:    truncateRunesClean(argsJSON, 400),
+		Error:       toolErrStr,
+		DisplayArgs: extractToolDisplayArgs(name, argsJSON),
+	}
+	if toolErrStr != "" {
+		return rec
+	}
+
+	var resMap map[string]any
+	isJSONResult := common.UnmarshalJsonStr(rawResultStr, &resMap) == nil && resMap != nil
+
+	switch name {
+	case "web_search":
+		sources := parseWebSearchSources(rawResultStr)
+		rec.Sources = sources
+		rec.ItemCount = len(sources)
+	case "web_fetch":
+		rawURL := rec.DisplayArgs
+		title := ""
+		if strings.HasPrefix(rawResultStr, "Title:") {
+			firstLine, _, _ := strings.Cut(rawResultStr, "\n")
+			title = strings.TrimSpace(strings.TrimPrefix(firstLine, "Title:"))
+		}
+		domain := extractHostFromURL(rawURL)
+		if title != "" {
+			rec.DisplayArgs = truncateRunesClean(title, 60)
+		} else if domain != "" {
+			rec.DisplayArgs = domain
+		}
+		if rawURL != "" || title != "" {
+			rec.Sources = []ToolCallSource{{
+				Title:  truncateRunesClean(title, 80),
+				URL:    rawURL,
+				Domain: domain,
+			}}
+			rec.ItemCount = 1
+		}
+	case "render_webpage", "render_chart", "render_mindmap":
+		// Title is already extracted cleanly into DisplayArgs; avoid dumping raw {"rendered":true} JSON.
+	case "generate_document":
+		if isJSONResult {
+			if fn, ok := resMap["filename"].(string); ok && strings.TrimSpace(fn) != "" {
+				rec.DisplayArgs = truncateRunesClean(strings.TrimSpace(fn), 60)
+			}
+		}
+	case "generate_image", "generate_video", "generate_audio":
+		if isJSONResult {
+			if cnt, ok := resMap["granted_count"].(float64); ok && int(cnt) > 0 {
+				rec.ItemCount = int(cnt)
+			}
+		}
+	case "process_media":
+		if isJSONResult {
+			if job, ok := resMap["job"].(map[string]any); ok {
+				if fn, ok := job["output_filename"].(string); ok && strings.TrimSpace(fn) != "" {
+					rec.DisplayArgs = truncateRunesClean(strings.TrimSpace(fn), 60)
+				}
+			}
+		}
+	case "search_long_term_memory":
+		if isJSONResult {
+			if items, ok := resMap["memories"].([]any); ok {
+				rec.ItemCount = len(items)
+			}
+		}
+	case "save_long_term_memory":
+		rec.ItemCount = 1
+	case "search_conversation_history", "search_cross_conversation_history":
+		if isJSONResult {
+			if hits, ok := resMap["hits"].([]any); ok {
+				rec.ItemCount = len(hits)
+			}
+		}
+	case "load_skill":
+		if isJSONResult {
+			if sk, ok := resMap["name"].(string); ok && strings.TrimSpace(sk) != "" {
+				rec.DisplayArgs = truncateRunesClean(strings.TrimSpace(sk), 48)
+			}
+		}
+	default:
+		if !isJSONResult {
+			rec.Summary = truncateRunesClean(rawResultStr, 120)
+		}
+	}
+	return rec
 }
 
 func afterTurnCompleteHook(ctx context.Context, hctx *workspace.ChatHookContext, _ *workspace.WorkspaceMessage) error {

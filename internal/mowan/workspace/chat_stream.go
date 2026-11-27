@@ -1175,19 +1175,23 @@ func SendMessageStream(c *gin.Context) {
 						checkpointHookDB(false)
 					case "tool_call":
 						hookLiveTool = map[string]any{
-							"id":     ev.Data["tool_id"],
-							"name":   ev.Data["name"],
-							"status": "running",
+							"id":           ev.Data["tool_id"],
+							"name":         ev.Data["name"],
+							"display_args": ev.Data["display_args"],
+							"status":       "running",
 						}
 						hookDirtyMeta = true
 						checkpointHookDB(true)
 					case "tool_result":
 						hookLiveTool = nil
 						hookToolEvents = append(hookToolEvents, map[string]any{
-							"id":      ev.Data["tool_id"],
-							"name":    ev.Data["name"],
-							"summary": ev.Data["summary"],
-							"error":   ev.Data["error"],
+							"id":           ev.Data["tool_id"],
+							"name":         ev.Data["name"],
+							"summary":      ev.Data["summary"],
+							"display_args": ev.Data["display_args"],
+							"item_count":   ev.Data["item_count"],
+							"sources":      ev.Data["sources"],
+							"error":        ev.Data["error"],
 						})
 						hookDirtyMeta = true
 						checkpointHookDB(true)

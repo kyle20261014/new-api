@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Download, Film, Sparkles, Wrench } from 'lucide-react'
+import { Download, Film, Sparkles } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -59,44 +59,15 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
     [props.message]
   )
 
-  const toolEvents = useMemo(() => {
-    const raw = props.message.meta?.tool_events
-    if (!Array.isArray(raw)) return []
-    return raw.filter(
-      (item): item is { id?: string; name?: string; error?: string } =>
-        Boolean(item && typeof item === 'object')
-    )
-  }, [props.message.meta?.tool_events])
-
   const budgetWrapUp = Boolean(props.message.meta?.budget_wrapup)
   const mediaReady = hasMediaToolsHandler()
 
-  if (artifacts.length === 0 && toolEvents.length === 0 && !budgetWrapUp) {
+  if (artifacts.length === 0 && !budgetWrapUp) {
     return null
   }
 
   return (
     <div data-testid='message-artifacts-container' className='space-y-2.5'>
-      {toolEvents.length > 0 ? (
-        <div
-          data-testid='message-tool-events'
-          className='flex flex-wrap items-center gap-1.5 text-[11px]'
-        >
-          <span className='text-muted-foreground inline-flex items-center gap-1'>
-            <Wrench className='size-3' aria-hidden='true' />
-          </span>
-          {toolEvents.map((ev, idx) => (
-            <Badge
-              key={ev.id || `${ev.name}-${idx}`}
-              variant={ev.error ? 'destructive' : 'secondary'}
-              className='px-1.5 py-0 text-[10px]'
-            >
-              {ev.name || 'tool'}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
-
       {budgetWrapUp ? (
         <div
           data-testid='message-budget-wrapup-badge'

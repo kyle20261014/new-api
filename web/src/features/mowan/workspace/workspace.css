@@ -806,6 +806,87 @@ html[data-theme='light'] .ws-zcxzq-ret-perm {
   transition: width 0.15s ease;
 }
 
+/* Human-readable tool-call pills (aligned with prototype .sousuo-ka / .wangye-ka) */
+.ws-tool-calls-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+  max-width: 100%;
+}
+
+.ws-tool-icon {
+  flex-shrink: 0;
+}
+
+.ws-tool-icon--sky {
+  color: #38bdf8;
+}
+
+.ws-tool-icon--amber {
+  color: rgba(255, 200, 0, 0.85);
+}
+
+.ws-tool-icon--emerald {
+  color: rgba(110, 200, 165, 0.9);
+}
+
+.ws-tool-icon--purple {
+  color: #c084fc;
+}
+
+.ws-tool-icon--slate {
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.ws-tool-icon--rose {
+  color: #f87171;
+}
+
+.ws-tool-pill--error {
+  border-color: rgba(248, 113, 113, 0.32) !important;
+  background: rgba(248, 113, 113, 0.08) !important;
+}
+
+.ws-tool-link {
+  text-decoration: none;
+}
+
+.ws-tool-link:hover {
+  text-decoration: underline;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+html[data-theme='light'] .ws-tool-icon--sky {
+  color: #0284c7;
+}
+
+html[data-theme='light'] .ws-tool-icon--amber {
+  color: #d97706;
+}
+
+html[data-theme='light'] .ws-tool-icon--emerald {
+  color: #059669;
+}
+
+html[data-theme='light'] .ws-tool-icon--purple {
+  color: #9333ea;
+}
+
+html[data-theme='light'] .ws-tool-icon--slate {
+  color: #64748b;
+}
+
+html[data-theme='light'] .ws-tool-pill--error {
+  border-color: rgba(220, 38, 38, 0.25) !important;
+  background: rgba(254, 226, 226, 0.55) !important;
+}
+
+html[data-theme='light'] .ws-tool-link:hover {
+  color: #0f172a;
+}
+
 /* Mobile (<= 760px) responsive polish: drawer width, hero spacing, toolbar wrapping */
 @media (max-width: 760px) {
   body.sidebar-open .demo-shell .sidebar {

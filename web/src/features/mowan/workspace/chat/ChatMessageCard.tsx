@@ -25,13 +25,10 @@ import {
   FileText,
   FileVideo,
   Film,
-  Globe,
   Image as ImageIcon,
-  Loader2,
   Pencil,
   Quote,
   RotateCcw,
-  Search,
   Trash2,
 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -49,54 +46,18 @@ import type { AssetKind } from '../assets/types'
 import { ModelAvatar } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import {
+  type ActiveToolMeta,
+  ChatActiveToolPill,
+  ChatToolCalls,
+  type ToolEventMeta,
+} from './ChatToolCalls'
+import {
   getChatMessageActions,
   getChatMessageArtifactRendererEntries,
   hasMediaToolsHandler,
   openMediaTools,
 } from './extensions'
 import type { WorkspaceMessageItem } from './types'
-
-interface ToolEventMeta {
-  id?: string
-  name?: string
-  summary?: string
-  error?: string
-}
-
-interface ActiveToolMeta {
-  id?: string
-  name?: string
-  bytes?: number
-  status?: string
-}
-
-function resolveToolLabel(
-  name: string,
-  t: (key: string) => string
-): string {
-  switch (name) {
-    case 'render_webpage':
-      return t('workspace.chat.toolLabelWebpage')
-    case 'render_chart':
-      return t('workspace.chat.toolLabelChart')
-    case 'render_mindmap':
-      return t('workspace.chat.toolLabelMindmap')
-    case 'generate_document':
-      return t('workspace.chat.toolLabelDocument')
-    case 'web_search':
-      return t('workspace.chat.toolLabelWebSearch')
-    case 'web_fetch':
-      return t('workspace.chat.toolLabelWebFetch')
-    case 'generate_image':
-    case 'generate_video':
-    case 'generate_audio':
-      return t('workspace.chat.toolLabelMediaGen')
-    case 'process_media':
-      return t('workspace.chat.toolLabelMediaProcess')
-    default:
-      return name
-  }
-}
 
 function renderAttachmentKindIcon(kind: AssetKind) {
   switch (kind) {
@@ -184,14 +145,9 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
     msg.meta?.active_tool && typeof msg.meta.active_tool === 'object'
       ? (msg.meta.active_tool as ActiveToolMeta)
       : null
-  let activeToolStatusText = t('workspace.chat.generatingPlaceholder')
-  if (activeTool?.status === 'running') {
-    activeToolStatusText = t('workspace.chat.toolExecutingStatus')
-  } else if (typeof activeTool?.bytes === 'number' && activeTool.bytes > 0) {
-    activeToolStatusText = t('workspace.chat.toolStreamingStatus', {
-      size: formatAssetBytes(activeTool.bytes, locale),
-    })
-  }
+  const artifactsList = Array.isArray(msg.meta?.artifacts)
+    ? (msg.meta.artifacts as unknown[])
+    : undefined
 
   const customActions = getChatMessageActions()
   const artifactRendererEntries = getChatMessageArtifactRendererEntries()
@@ -496,45 +452,8 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
               </div>
             ) : null}
 
-            {/* Real Agent Tool Execution Cards (`.sousuo-ka` / `.wangye-ka`) */}
-            {toolEvents.map((te, idx) => {
-              const name = te.name ?? 'tool'
-              const isWebFetch =
-                name.includes('fetch') || name.includes('browse')
-              if (isWebFetch) {
-                return (
-                  <div key={te.id || `${name}-${idx}`} className='wangye-ka'>
-                    <Globe
-                      size={13}
-                      className='wangye-icon'
-                      aria-hidden='true'
-                    />
-                    <span className='wangye-title'>{name}</span>
-                    <span className='wangye-detail'>
-                      {te.error || te.summary || ''}
-                    </span>
-                  </div>
-                )
-              }
-              return (
-                <div
-                  key={te.id || `${name}-${idx}`}
-                  className='sousuo-ka sousuo-searched'
-                >
-                  <div className='sousuo-header'>
-                    <Search
-                      size={13}
-                      className='sousuo-icon'
-                      aria-hidden='true'
-                    />
-                    <span className='sousuo-title'>{name}</span>
-                    <span className='sousuo-query'>
-                      {te.error || te.summary || ''}
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
+            {/* Human-Readable Prototype Tool Execution Cards (`.sousuo-ka` / `.wangye-ka`) */}
+            <ChatToolCalls toolEvents={toolEvents} artifacts={artifactsList} />
 
             {/* Attachments */}
             {msg.attachments && msg.attachments.length > 0 ? (
@@ -584,22 +503,11 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
 
             {/* Live Tool Generation / Execution Progress Pill */}
             {isActivelyStreaming && activeTool?.name ? (
-              <div
-                data-testid={`active-tool-progress-${msg.id}`}
-                className='sousuo-ka'
-              >
-                <div className='sousuo-header'>
-                  <Loader2
-                    size={13}
-                    className='sousuo-icon animate-spin'
-                    aria-hidden='true'
-                  />
-                  <span className='sousuo-title'>
-                    {resolveToolLabel(activeTool.name, t)}
-                  </span>
-                  <span className='sousuo-query'>{activeToolStatusText}</span>
-                </div>
-              </div>
+              <ChatActiveToolPill
+                messageId={msg.id}
+                activeTool={activeTool}
+                locale={locale}
+              />
             ) : null}
 
             {/* Markdown Streamed Content */}

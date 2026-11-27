@@ -1012,4 +1012,111 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       streamCtrl.finish?.()
     })
   })
+
+  it('renders human-readable prototype tool call cards (never raw tool names or JSON) and expandable search sources', async () => {
+    render(
+      <ChatMessageCard
+        message={{
+          id: 'msg_tools_human',
+          conversation_id: 'conv_tools_1',
+          user_id: 10,
+          turn_index: 1,
+          role: 'assistant',
+          status: 'complete',
+          origin_message_id: 'msg_tools_human',
+          model_name: MODEL_A.model_name,
+          content: 'Created interactive pelican animation.',
+          reasoning_content: '',
+          attachments: [],
+          meta: {
+            artifacts: [
+              {
+                id: 'art_web_1',
+                kind: 'html_sandbox',
+                title: 'Pelican Ride SVG',
+                html: '<html><body><svg></svg></body></html>',
+              },
+            ],
+            tool_events: [
+              {
+                id: 'call_legacy_web',
+                name: 'render_webpage',
+                summary: '{"rendered":true,"kind":"html_sandbox"}',
+              },
+              {
+                id: 'call_ws_1',
+                name: 'web_search',
+                display_args: 'Mowan AI Gateway',
+                item_count: 2,
+                sources: [
+                  {
+                    title: 'Mowan AI Docs',
+                    url: 'https://docs.mowan.ai/guide',
+                    snippet: 'Multi-upstream gateway guide.',
+                    domain: 'docs.mowan.ai',
+                  },
+                  {
+                    title: 'GitHub Releases',
+                    url: 'https://github.com/example/mowan',
+                    snippet: 'Latest release notes.',
+                    domain: 'github.com',
+                  },
+                ],
+              },
+              {
+                id: 'call_err_1',
+                name: 'web_fetch',
+                error: 'upstream timeout',
+              },
+            ],
+          },
+          prompt_tokens: 100,
+          completion_tokens: 200,
+          reasoning_tokens: 0,
+          total_tokens: 300,
+          quota_cost: 500,
+          channel_id: 11,
+          channel_name: 'Primary',
+          latency_ms: 800,
+          created_at: 1700001001,
+          updated_at: 1700001002,
+        }}
+        model={MODEL_A}
+        privacyMode={false}
+        isStreaming={false}
+        isLatestAssistant
+        onQuote={vi.fn()}
+        onEditResend={vi.fn()}
+        onRegenerate={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+
+    // 1. Legacy render_webpage renders human-readable label + artifact title, NEVER raw JSON or snake_case name!
+    const webPill = screen.getByTestId('tool-event-render_webpage')
+    expect(webPill).toHaveTextContent('Generated interactive webpage')
+    expect(webPill).toHaveTextContent('「Pelican Ride SVG」')
+    expect(webPill.textContent).not.toContain('render_webpage')
+    expect(webPill.textContent).not.toContain('html_sandbox')
+
+    // 2. Duplicate raw Wrench badge container in ArtifactRenderer is gone
+    expect(screen.queryByTestId('message-tool-events')).not.toBeInTheDocument()
+
+    // 3. web_search renders prototype collapsible `.sousuo-ka` and expands clickable sources
+    const searchCard = screen.getByTestId('tool-event-web_search')
+    expect(searchCard).toHaveTextContent('Searched 2 web pages')
+    expect(searchCard).toHaveTextContent('「Mowan AI Gateway」')
+    const expandBtn = searchCard.querySelector('button.sousuo-header')
+    expect(expandBtn).not.toBeNull()
+    if (expandBtn) {
+      fireEvent.click(expandBtn)
+    }
+    expect(screen.getByText('Mowan AI Docs')).toBeInTheDocument()
+    expect(screen.getByText('docs.mowan.ai')).toBeInTheDocument()
+
+    // 4. Failed tool shows clean human-readable failure title + reason
+    const errPill = screen.getByTestId('tool-event-web_fetch')
+    expect(errPill).toHaveTextContent('Reading Webpage failed')
+    expect(errPill).toHaveTextContent('upstream timeout')
+  })
 })
