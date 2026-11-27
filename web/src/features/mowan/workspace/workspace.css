@@ -924,3 +924,141 @@ html[data-theme='light'] .ws-tool-link:hover {
     padding-inline: 8px;
   }
 }
+
+/* Skills Plaza (.source-skills-portal) prototype editor & detail polish */
+.source-skills-portal .jngc-header .demo-dialog-header-actions {
+  margin-inline-end: 0;
+}
+
+.source-skills-portal .jngc-field input::placeholder,
+.source-skills-portal .jngc-field textarea::placeholder {
+  color: #ffffff40;
+}
+
+.source-skills-portal .jngc-field input:focus,
+.source-skills-portal .jngc-field input:focus-visible,
+.source-skills-portal .jngc-field textarea:focus,
+.source-skills-portal .jngc-field textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-field input::placeholder,
+html[data-theme='light']
+  .source-skills-portal
+  .jngc-field
+  textarea::placeholder {
+  color: #969eaf;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-field-hint {
+  color: #788296;
+}
+
+html[data-theme='light']
+  .source-skills-portal
+  .jngc-field
+  textarea::-webkit-scrollbar-thumb {
+  background: #00000024;
+}
+
+.source-skills-portal .jngc-form.is-drag-over {
+  border-radius: 0.75rem;
+  outline: 1.5px dashed rgba(6, 182, 212, 0.55);
+  outline-offset: -2px;
+  background: rgba(6, 182, 212, 0.05);
+}
+
+.source-skills-portal .jngc-avatar-box .jngc-avatar-mask {
+  opacity: 0;
+  color: #fff;
+  transition: opacity 0.16s ease;
+}
+
+.source-skills-portal .jngc-avatar-box:hover .jngc-avatar-mask,
+.source-skills-portal .jngc-avatar-box .jngc-avatar-mask.is-visible {
+  opacity: 1;
+}
+
+.source-skills-portal .jngc-avatar-emoji {
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.source-skills-portal .jngc-switch-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.source-skills-portal .jngc-switch-stack .jngc-switch-row {
+  margin-bottom: 0;
+}
+
+.source-skills-portal .jngc-card-name {
+  cursor: pointer;
+}
+
+.source-skills-portal .jngc-card-name:hover {
+  color: #06b6d4f2;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-card-name:hover {
+  color: #0891b2;
+}
+
+.source-skills-portal .jngc-sort-control.is-active {
+  color: #06b6d4f2;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-sort-control {
+  color: #6e788c;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-sort-control.is-active {
+  color: #0891b2;
+}
+
+.source-skills-portal .jngc-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.source-skills-portal .jngc-detail-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 0.6875rem;
+}
+
+.source-skills-portal .jngc-detail-desc {
+  margin: 0.45rem 0 0;
+  font-size: 0.74rem;
+  line-height: 1.6;
+  color: #ffffff8c;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-detail-desc {
+  color: #505564;
+}
+
+.source-skills-portal .jngc-detail-footer {
+  flex-wrap: wrap;
+}
+
+.source-skills-portal .jngc-detail-footer .jngc-cancel {
+  flex: 0 0 auto;
+  padding-inline: 1rem;
+}
+
+.source-skills-portal .jngc-detail-action {
+  height: 2.375rem;
+  padding: 0 0.85rem;
+  border-radius: 0.625rem;
+  font-size: 0.75rem;
+}
+
+html[data-theme='light'] .source-skills-portal .jngc-cat-fee {
+  color: #d97706;
+}

@@ -661,8 +661,65 @@ describe('SkillsDialog — free vs $ paid dependency split, AI Polish Undo, ffla
     )
     expect(openedAdvRows).toContain('image_gen')
 
-    // 3. Create Skill -> AI Polish + 1-click Undo restores exact pre-polish text!
+    // 3. Click skill title -> opens in-place Detail view inside .jngc-panel, Back returns to list
+    fireEvent.click(screen.getByTestId('skill-detail-btn-skl_paid'))
+    await screen.findByTestId('skill-detail-view')
+    expect(screen.getByText('Design posters.')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('skill-detail-back-btn'))
+    await screen.findByTestId('skill-card-skl_paid')
+
+    // 4. Create Skill -> opens in-place .jngc-form inside .jngc-panel (no stacked modal),
+    // mode switcher updates 50k <-> 30k limit, public switch reveals check_only switch,
+    // AI Polish + 1-click Undo restores exact pre-polish text, and avatar upload stores asset URL!
+    const avatarUploadSpy = vi
+      .spyOn(assetsApi, 'uploadWorkspaceAsset')
+      .mockResolvedValue({
+        id: 'ast_avatar_1',
+        user_id: 1,
+        kind: 'image',
+        semantic_tag: '',
+        name: 'avatar.png',
+        description: '',
+        mime_type: 'image/png',
+        file_ext: '.png',
+        size_bytes: 128,
+        url: '/api/mowan/workspace/assets/ast_avatar_1/content',
+        meta: {},
+        pinned: false,
+        locked: false,
+        permanent: false,
+        expires_at: null,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      })
+
     fireEvent.click(screen.getByTestId('skills-create-btn'))
+    await screen.findByTestId('skill-editor-form')
+    expect(screen.getByTestId('skill-editor-char-count')).toHaveTextContent(
+      '50,000'
+    )
+    fireEvent.click(screen.getByTestId('skill-mode-resident'))
+    expect(screen.getByTestId('skill-editor-char-count')).toHaveTextContent(
+      '30,000'
+    )
+    fireEvent.click(screen.getByTestId('skill-mode-on-demand'))
+
+    expect(
+      screen.queryByTestId('skill-editor-check-only')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('skill-editor-public'))
+    expect(screen.getByTestId('skill-editor-check-only')).toBeInTheDocument()
+
+    const avatarInput = screen.getByTestId('skill-editor-avatar-input')
+    fireEvent.change(avatarInput, {
+      target: {
+        files: [new File(['png'], 'avatar.png', { type: 'image/png' })],
+      },
+    })
+    await waitFor(() => {
+      expect(avatarUploadSpy).toHaveBeenCalledTimes(1)
+    })
+
     const contentArea = await screen.findByTestId('skill-editor-content')
     fireEvent.change(contentArea, {
       target: { value: 'Raw unpolished instructions' },
@@ -675,7 +732,10 @@ describe('SkillsDialog — free vs $ paid dependency split, AI Polish Undo, ffla
     fireEvent.click(undoBtn)
     expect(contentArea).toHaveValue('Raw unpolished instructions')
 
-    // 4. Real fflate .zip extraction + zip-slip rejection
+    fireEvent.click(screen.getByTestId('skill-editor-back-btn'))
+    await screen.findByTestId('skill-card-skl_free')
+
+    // 5. Real fflate .zip extraction + zip-slip rejection
     const validZipBytes = zipSync({
       'folder/skill.md': strToU8('---\nname: Zip Skill\n---\nHello from zip'),
     })

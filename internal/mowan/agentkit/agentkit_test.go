@@ -1597,3 +1597,13 @@ func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
 	assert.Equal(t, 11, hookRes.ChannelID)
 	assert.Equal(t, "roi claude+gpt", hookRes.ChannelName)
 }
+
+func TestSanitizeSkillAvatarPreservesAssetURLsAndBlocksUnsafeSchemes(t *testing.T) {
+	assetURL := "/api/mowan/workspace/assets/ast_0123456789abcdef0123456789abcdef/content"
+	assert.Equal(t, assetURL, sanitizeSkillAvatar(assetURL))
+	assert.Equal(t, "https://cdn.example.com/icon.png", sanitizeSkillAvatar("https://cdn.example.com/icon.png"))
+	assert.Equal(t, "✨", sanitizeSkillAvatar(""))
+	assert.Equal(t, "✨", sanitizeSkillAvatar("javascript:alert(1)"))
+	assert.Equal(t, "✨", sanitizeSkillAvatar("data:image/svg+xml;base64,PHN2Zz4="))
+	assert.Equal(t, "🎨", sanitizeSkillAvatar("🎨"))
+}

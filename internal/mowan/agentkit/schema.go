@@ -163,7 +163,7 @@ type WorkspaceSkill struct {
 	Source        string                    `gorm:"type:varchar(24);index;not null;default:'user'" json:"source"` // official | user | community
 	Category      string                    `gorm:"type:varchar(32);index;not null;default:'writing'" json:"category"`
 	Name          string                    `gorm:"type:varchar(120);not null" json:"name"`
-	Avatar        string                    `gorm:"type:varchar(64);not null;default:'✨'" json:"avatar"`
+	Avatar        string                    `gorm:"type:varchar(512);not null;default:'✨'" json:"avatar"`
 	Description   string                    `gorm:"type:text" json:"description"`
 	Content       string                    `gorm:"type:text" json:"content"`
 	RequiredTools workspace.JSONStringSlice `gorm:"column:required_tools_json;type:text" json:"required_tools"`

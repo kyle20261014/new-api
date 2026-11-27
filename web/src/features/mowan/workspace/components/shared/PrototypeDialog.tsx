@@ -38,6 +38,7 @@ export type PrototypeDialogProps = React.ComponentProps<typeof DialogRoot> & {
   children: React.ReactNode
   trigger?: React.ReactElement
   footer?: React.ReactNode
+  headerLeading?: React.ReactNode
   headerIcon?: React.ReactNode
   headerActions?: React.ReactNode
   headingClassName?: string
@@ -70,6 +71,7 @@ export function PrototypeDialog(props: PrototypeDialogProps) {
     children,
     trigger,
     footer,
+    headerLeading,
     headerIcon,
     headerActions,
     headingClassName,
@@ -130,16 +132,20 @@ export function PrototypeDialog(props: PrototypeDialogProps) {
         <DialogHeader
           className={cn(
             'flex-shrink-0 text-start',
-            (headerIcon || headerActions) && 'demo-dialog-flow-header',
+            (headerLeading || headerIcon || headerActions) &&
+              'demo-dialog-flow-header',
             headerClassName
           )}
         >
+          {headerLeading ? (
+            <div className='demo-dialog-header-icon'>{headerLeading}</div>
+          ) : null}
           {headerIcon ? (
             <div className='demo-dialog-header-icon' aria-hidden='true'>
               {headerIcon}
             </div>
           ) : null}
-          {headerIcon || headerActions || headingClassName ? (
+          {headerLeading || headerIcon || headerActions || headingClassName ? (
             <div className={cn('demo-dialog-heading', headingClassName)}>
               {heading}
             </div>

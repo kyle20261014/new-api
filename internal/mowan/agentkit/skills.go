@@ -27,7 +27,23 @@ const (
 	MaxOnDemandSkillRunes = 50_000
 	MaxSkillNameRunes     = 80
 	MaxSkillDescRunes     = 300
+	MaxSkillAvatarRunes   = 512
 )
+
+func sanitizeSkillAvatar(raw string) string {
+	avatar := strings.TrimSpace(raw)
+	if avatar == "" {
+		return "✨"
+	}
+	lower := strings.ToLower(avatar)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
+		return "✨"
+	}
+	if strings.HasPrefix(avatar, "/") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return truncateRunesClean(avatar, MaxSkillAvatarRunes)
+	}
+	return truncateRunesClean(avatar, 16)
+}
 
 var (
 	AllowedSkillCategories = []string{
@@ -406,10 +422,7 @@ func CreateUserSkill(ctx context.Context, db *gorm.DB, userID int, authorName st
 	if !slices.Contains(AllowedSkillCategories, category) {
 		category = "writing"
 	}
-	avatar := strings.TrimSpace(in.Avatar)
-	if avatar == "" {
-		avatar = "✨"
-	}
+	avatar := sanitizeSkillAvatar(in.Avatar)
 	desc := truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes)
 	source := "user"
 	if in.IsPublic {
@@ -423,7 +436,7 @@ func CreateUserSkill(ctx context.Context, db *gorm.DB, userID int, authorName st
 		Source:        source,
 		Category:      category,
 		Name:          name,
-		Avatar:        truncateRunesClean(avatar, 16),
+		Avatar:        avatar,
 		Description:   desc,
 		Content:       content,
 		RequiredTools: sanitizeRequiredTools(in.RequiredTools),
@@ -465,7 +478,7 @@ func UpdateUserSkill(ctx context.Context, db *gorm.DB, userID int, skillID strin
 	}
 	skill.Name = name
 	if avatar := strings.TrimSpace(in.Avatar); avatar != "" {
-		skill.Avatar = truncateRunesClean(avatar, 16)
+		skill.Avatar = sanitizeSkillAvatar(avatar)
 	}
 	skill.Category = category
 	skill.Description = truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes)
@@ -716,7 +729,7 @@ func ParseSkillImportText(filename, rawText, targetMode string) SkillImportParse
 						res.Category = v
 					}
 				case "avatar", "icon":
-					res.Avatar = truncateRunesClean(v, 16)
+					res.Avatar = sanitizeSkillAvatar(v)
 				case "required_tools", "tools":
 					cleaned := strings.Trim(v, "[]")
 					parts := strings.Split(cleaned, ",")
@@ -1012,10 +1025,7 @@ func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in 
 	if !slices.Contains(AllowedSkillCategories, category) {
 		category = "writing"
 	}
-	avatar := strings.TrimSpace(in.Avatar)
-	if avatar == "" {
-		avatar = "✨"
-	}
+	avatar := sanitizeSkillAvatar(in.Avatar)
 	authorName := strings.TrimSpace(in.AuthorName)
 	if authorName == "" {
 		authorName = "魔丸官方"
@@ -1045,7 +1055,7 @@ func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in 
 		Source:        "official",
 		Category:      category,
 		Name:          name,
-		Avatar:        truncateRunesClean(avatar, 16),
+		Avatar:        avatar,
 		Description:   truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes),
 		Content:       content,
 		RequiredTools: sanitizeRequiredTools(in.RequiredTools),
@@ -1088,7 +1098,7 @@ func AdminUpdateSkill(ctx context.Context, db *gorm.DB, skillID string, in Admin
 	}
 	skill.Name = name
 	if avatar := strings.TrimSpace(in.Avatar); avatar != "" {
-		skill.Avatar = truncateRunesClean(avatar, 16)
+		skill.Avatar = sanitizeSkillAvatar(avatar)
 	}
 	if author := strings.TrimSpace(in.AuthorName); author != "" {
 		skill.AuthorName = truncateRunesClean(author, 120)
