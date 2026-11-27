@@ -207,6 +207,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     useState<WorkspaceConversationItem | null>(null)
   const [messages, setMessages] = useState<WorkspaceMessageItem[]>([])
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null)
+  const [recoveringRun, setRecoveringRun] = useState(false)
 
   // Per-model independent unsent drafts (A7)
   const [draftsByModel, setDraftsByModel] = useState<
@@ -222,6 +223,8 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const lastEpochRef = useRef(props.sessionEpoch)
   const hydratedConvRef = useRef(false)
+  const onSelectModelRef = useRef(props.onSelectModel)
+  onSelectModelRef.current = props.onSelectModel
 
   const activeModelName = model?.model_name ?? ''
   const currentDraft = draftsByModel[activeModelName] ?? createEmptyDraft()
@@ -256,6 +259,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         persistActiveConversationId(detail.conversation.id)
         const activeId = detail.active_stream_ids?.[0] ?? null
         setStreamingMsgId(activeId)
+        setRecoveringRun(Boolean(activeId && !abortRef.current))
       } catch (err) {
         if (notifyError) {
           handleServerError(err)
@@ -269,28 +273,70 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   useEffect(() => {
     if (hydratedConvRef.current || !model) return
-    hydratedConvRef.current = true
     if (typeof window === 'undefined') return
     const savedId = window.sessionStorage.getItem(ACTIVE_CONV_STORAGE_KEY)
-    if (!savedId) return
+    if (!savedId) {
+      hydratedConvRef.current = true
+      return
+    }
     let cancelled = false
     void getWorkspaceConversation(savedId)
       .then((detail) => {
         if (cancelled) return
+        hydratedConvRef.current = true
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
+        if (
+          detail.conversation.model_name &&
+          detail.conversation.model_name !== model.model_name
+        ) {
+          onSelectModelRef.current?.(detail.conversation.model_name)
+        }
         const activeId = detail.active_stream_ids?.[0] ?? null
         setStreamingMsgId(activeId)
+        setRecoveringRun(Boolean(activeId && !abortRef.current))
       })
       .catch(() => {
         if (cancelled) return
+        hydratedConvRef.current = true
         persistActiveConversationId(null)
       })
     return () => {
       cancelled = true
     }
   }, [model])
+
+  // Poll live server state when recovering an in-flight background generation after reload or transient disconnect.
+  useEffect(() => {
+    if (!recoveringRun || !conversation?.id) return
+    const convId = conversation.id
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      if (cancelled || abortRef.current) return
+      void getWorkspaceConversation(convId)
+        .then((detail) => {
+          if (cancelled || abortRef.current) return
+          setConversation(detail.conversation)
+          setMessages(detail.messages ?? [])
+          const activeId = detail.active_stream_ids?.[0] ?? null
+          setStreamingMsgId(activeId)
+          if (!activeId) {
+            setRecoveringRun(false)
+            void queryClient.invalidateQueries({
+              queryKey: ['workspace', 'conversations'],
+            })
+          }
+        })
+        .catch(() => {
+          // keep polling transiently until reload/stop settles
+        })
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [recoveringRun, conversation?.id, queryClient])
 
   // Topbar "+ New Chat" increments sessionEpoch -> reset active conversation cleanly.
   useEffect(() => {
@@ -300,6 +346,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       abortRef.current.abort()
       abortRef.current = null
     }
+    setRecoveringRun(false)
     setStreamingMsgId(null)
     setConversation(null)
     setMessages([])
@@ -367,8 +414,10 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     const clientMsgId = generateClientMessageId()
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    setRecoveringRun(false)
 
     let liveAsstId = ''
+    let transitionedToRecovery = false
 
     try {
       await streamConversationMessage(
@@ -445,8 +494,61 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             const id = String(d.message_id || liveAsstId)
             const delta = typeof d.delta === 'string' ? d.delta : ''
             setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== id) return m
+                const nextMeta = m.meta?.active_tool
+                  ? { ...m.meta, active_tool: undefined }
+                  : m.meta
+                return {
+                  ...m,
+                  content: (m.content || '') + delta,
+                  meta: nextMeta,
+                }
+              })
+            )
+            return
+          }
+
+          if (ev.event === 'tool_call_progress') {
+            const id = String(d.message_id || liveAsstId)
+            setMessages((prev) =>
               prev.map((m) =>
-                m.id === id ? { ...m, content: (m.content || '') + delta } : m
+                m.id === id
+                  ? {
+                      ...m,
+                      meta: {
+                        ...m.meta,
+                        active_tool: {
+                          id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
+                          name: typeof d.name === 'string' ? d.name : 'tool',
+                          bytes: Number(d.bytes ?? 0),
+                          status: 'generating',
+                        },
+                      },
+                    }
+                  : m
+              )
+            )
+            return
+          }
+
+          if (ev.event === 'tool_call') {
+            const id = String(d.message_id || liveAsstId)
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === id
+                  ? {
+                      ...m,
+                      meta: {
+                        ...m.meta,
+                        active_tool: {
+                          id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
+                          name: typeof d.name === 'string' ? d.name : 'tool',
+                          status: 'running',
+                        },
+                      },
+                    }
+                  : m
               )
             )
             return
@@ -513,6 +615,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   ...m,
                   meta: {
                     ...m.meta,
+                    active_tool: undefined,
                     tool_events: [
                       ...existing,
                       {
@@ -572,13 +675,33 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           )
         }
       } else {
-        handleServerError(err)
+        // Transient network/proxy drop: check if the detached server run is still completing cleanly!
+        try {
+          const detail = await getWorkspaceConversation(options.convId)
+          setConversation(detail.conversation)
+          setMessages(detail.messages ?? [])
+          const activeId = detail.active_stream_ids?.[0] ?? null
+          if (activeId) {
+            transitionedToRecovery = true
+            setStreamingMsgId(activeId)
+            setRecoveringRun(true)
+          } else {
+            const latest = detail.messages?.find((m) => m.id === liveAsstId)
+            if (!latest || latest.status === 'error') {
+              handleServerError(err)
+            }
+          }
+        } catch {
+          handleServerError(err)
+        }
       }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null
       }
-      setStreamingMsgId(null)
+      if (!transitionedToRecovery) {
+        setStreamingMsgId(null)
+      }
     }
   }
 
@@ -628,6 +751,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       abortRef.current.abort()
       abortRef.current = null
     }
+    setRecoveringRun(false)
     setStreamingMsgId(null)
     if (convId && activeId) {
       await stopWorkspaceMessageStream(convId, activeId).catch(() => {
@@ -707,6 +831,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       abortRef.current.abort()
       abortRef.current = null
     }
+    setRecoveringRun(false)
     setStreamingMsgId(null)
     setConversation(null)
     setMessages([])
@@ -715,6 +840,14 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   const activeModelObj: WorkspaceModelItem =
     chatModels.find((m) => m.model_name === conversation?.model_name) ?? model
+
+  let latestAssistantMsgId: string | null = null
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant') {
+      latestAssistantMsgId = messages[i].id
+      break
+    }
+  }
 
   return (
     <div
@@ -781,6 +914,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   model={activeModelObj}
                   privacyMode={props.prefs.privacy_mode}
                   isStreaming={streamingMsgId === msg.id}
+                  isLatestAssistant={msg.id === latestAssistantMsgId}
                   onQuote={(target) =>
                     updateCurrentDraft((prev) => ({
                       ...prev,

@@ -465,14 +465,18 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 	}
 
 	baseChatModel := in.ChatModel
+	var gwModel *GatewayChatModel
 	if baseChatModel == nil {
-		baseChatModel = NewGatewayChatModel(GatewayChatModelConfig{
+		gwModel = NewGatewayChatModel(GatewayChatModelConfig{
 			UserID:       in.UserID,
 			ModelName:    in.ModelName,
 			SpeedTier:    in.SpeedTier,
 			Routing:      in.Routing,
 			OnUsageEvent: state.recordUsage,
 		})
+		baseChatModel = gwModel
+	} else if gm, ok := baseChatModel.(*GatewayChatModel); ok {
+		gwModel = gm
 	}
 	modelWithTools := baseChatModel
 	if len(toolInfos) > 0 {
@@ -553,10 +557,16 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 		}
 		defer sr.Close()
 
+		type toolProgressTrack struct {
+			emitted       bool
+			lastEmitAt    time.Time
+			lastEmitBytes int
+		}
 		var (
 			turnContent   strings.Builder
 			turnReasoning strings.Builder
 			toolByIdx     = map[int]*schema.ToolCall{}
+			toolProgress  = map[int]*toolProgressTrack{}
 			turnUsage     *schema.TokenUsage
 		)
 		for {
@@ -611,6 +621,35 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				}
 				if tc.Function.Arguments != "" {
 					cur.Function.Arguments += tc.Function.Arguments
+				}
+				toolName := strings.TrimSpace(cur.Function.Name)
+				if toolName != "" {
+					tr := toolProgress[idx]
+					if tr == nil {
+						tr = &toolProgressTrack{}
+						toolProgress[idx] = tr
+					}
+					argBytes := len(cur.Function.Arguments)
+					now := time.Now()
+					if !tr.emitted || argBytes-tr.lastEmitBytes >= 512 || now.Sub(tr.lastEmitAt) >= 600*time.Millisecond {
+						toolID := cur.ID
+						if toolID == "" {
+							toolID = fmt.Sprintf("call_%d_%d", st.toolLoopsUsed+1, idx+1)
+						}
+						emit(workspace.ChatSSEEvent{
+							Event: "tool_call_progress",
+							Data: map[string]any{
+								"message_id": in.AssistantMsgID,
+								"tool_id":    toolID,
+								"name":       toolName,
+								"bytes":      argBytes,
+								"status":     "generating",
+							},
+						})
+						tr.emitted = true
+						tr.lastEmitAt = now
+						tr.lastEmitBytes = argBytes
+					}
 				}
 			}
 			if chunk.ResponseMeta != nil && chunk.ResponseMeta.Usage != nil {
@@ -804,6 +843,11 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 	}
 	res, err := runnable.Invoke(ctx, state)
 	if err != nil {
+		// Wait briefly for in-flight GatewayChatModel stream goroutines to complete settlement
+		// and record billed tokens/quota before snapshotting partial results.
+		if gwModel != nil {
+			gwModel.WaitInFlight(5 * time.Second)
+		}
 		// Always return accumulated partial result (tokens, quota, channel, tool_events,
 		// artifacts, partial content) so later-turn failures never drop prior-turn usage or diagnostics.
 		return state.snapshotResult(), err
@@ -1978,19 +2022,21 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 	}
 
 	status := "complete"
-	if ctx.Err() != nil {
+	isCanceled := errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
+	errMsg := ""
+	var retErr error
+	if isCanceled {
 		status = "interrupted"
+		errMsg = ""
+		retErr = nil
 	} else if err != nil {
 		if res.Content != "" || res.ReasoningContent != "" {
 			status = "interrupted"
 		} else {
 			status = "error"
 		}
-	}
-
-	errMsg := ""
-	if err != nil {
 		errMsg = cleanAgentRunError(err)
+		retErr = err
 	}
 
 	return &workspace.ChatHookResult{
@@ -2006,10 +2052,10 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		Status:           status,
 		ErrorMessage:     errMsg,
 		ExtraMeta:        extraMeta,
-	}, true, err
+	}, true, retErr
 }
 
-// cleanAgentRunError strips Eino internal graph node path wrappers (e.g. "[NodeRunError] ... \n---\nnode path: [model]")
+// cleanAgentRunError strips Eino internal graph/node wrappers (e.g. "[GraphRunError]", "[NodeRunError] ... \n---\nnode path: [model]")
 // into a concise user-facing error message while retaining the underlying error and request id.
 func cleanAgentRunError(err error) string {
 	if err == nil {
@@ -2019,8 +2065,19 @@ func cleanAgentRunError(err error) string {
 	if idx := strings.Index(msg, "\n------------------------\n"); idx >= 0 {
 		msg = strings.TrimSpace(msg[:idx])
 	}
-	msg = strings.TrimPrefix(msg, "[NodeRunError]")
-	msg = strings.TrimSpace(msg)
+	for {
+		trimmed := strings.TrimSpace(msg)
+		if strings.HasPrefix(trimmed, "[GraphRunError]") {
+			msg = strings.TrimSpace(strings.TrimPrefix(trimmed, "[GraphRunError]"))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[NodeRunError]") {
+			msg = strings.TrimSpace(strings.TrimPrefix(trimmed, "[NodeRunError]"))
+			continue
+		}
+		msg = trimmed
+		break
+	}
 	if msg == "" {
 		return strings.TrimSpace(err.Error())
 	}

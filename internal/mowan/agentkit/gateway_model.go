@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
@@ -232,8 +233,9 @@ type GatewayCallUsage struct {
 }
 
 type GatewayChatModel struct {
-	cfg   GatewayChatModelConfig
-	tools []*schema.ToolInfo
+	cfg        GatewayChatModelConfig
+	tools      []*schema.ToolInfo
+	inFlightWG *sync.WaitGroup
 }
 
 var _ einomodel.ToolCallingChatModel = (*GatewayChatModel)(nil)
@@ -242,16 +244,41 @@ func NewGatewayChatModel(cfg GatewayChatModelConfig) *GatewayChatModel {
 	if cfg.RelayFunc == nil {
 		cfg.RelayFunc = getToolChatRelayExecutor()
 	}
-	return &GatewayChatModel{cfg: cfg}
+	return &GatewayChatModel{
+		cfg:        cfg,
+		inFlightWG: &sync.WaitGroup{},
+	}
 }
 
 func (m *GatewayChatModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
 	cloned := make([]*schema.ToolInfo, len(tools))
 	copy(cloned, tools)
 	return &GatewayChatModel{
-		cfg:   m.cfg,
-		tools: cloned,
+		cfg:        m.cfg,
+		tools:      cloned,
+		inFlightWG: m.inFlightWG,
 	}, nil
+}
+
+// WaitInFlight waits up to timeout for any in-flight relay goroutines started by Stream
+// to finish billing settlement and invoke OnUsageEvent before callers snapshot usage.
+func (m *GatewayChatModel) WaitInFlight(timeout time.Duration) {
+	if m == nil || m.inFlightWG == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		m.inFlightWG.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		<-done
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
 }
 
 func (m *GatewayChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
@@ -393,7 +420,13 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	}
 
 	sr, sw := schema.Pipe[*schema.Message](32)
+	if m.inFlightWG != nil {
+		m.inFlightWG.Add(1)
+	}
 	go func() {
+		if m.inFlightWG != nil {
+			defer m.inFlightWG.Done()
+		}
 		defer sw.Close()
 
 		var (

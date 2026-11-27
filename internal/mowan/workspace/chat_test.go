@@ -600,3 +600,108 @@ func TestFinalizeHookExecutionPersistsErrorMessageAndUsage(t *testing.T) {
 	assert.Equal(t, int64(0), persisted2.QuotaCost)
 	assert.Equal(t, "upstream unreachable", persisted2.Meta["error_message"])
 }
+
+func TestSendMessageStreamSurvivesClientDisconnectAndStopCancels(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	convRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations", map[string]any{
+		"model_name": "gpt-4o",
+	})
+	require.Equal(t, http.StatusOK, convRec.Code)
+	var convResp struct {
+		Data WorkspaceConversation `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(convRec.Body.Bytes(), &convResp))
+	convID := convResp.Data.ID
+
+	chatHooksMu.Lock()
+	prevHooks := append([]ChatExecutionHooks(nil), chatHooks...)
+	chatHooks = nil
+	chatHooksMu.Unlock()
+	t.Cleanup(func() {
+		chatHooksMu.Lock()
+		chatHooks = prevHooks
+		chatHooksMu.Unlock()
+	})
+
+	// Case 1: Client disconnects (browser reload / HMR) WITHOUT clicking /stop -> run MUST finish in background and persist!
+	firstChunkSent := make(chan struct{}, 1)
+	bgCompleted := make(chan struct{}, 1)
+	RegisterChatExecutionHooks(ChatExecutionHooks{
+		Name: "test-disconnect-resilience",
+		CustomStreamExecutor: func(ctx context.Context, hctx *ChatHookContext, emit func(ChatSSEEvent) error) (*ChatHookResult, bool, error) {
+			_ = emit(ChatSSEEvent{Event: "content_delta", Data: map[string]any{"message_id": hctx.AssistantMessage.ID, "delta": "Part 1 "}})
+			select {
+			case firstChunkSent <- struct{}{}:
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				return &ChatHookResult{
+					Content: "Part 1 ",
+					Status:  "interrupted",
+				}, true, ctx.Err()
+			case <-time.After(120 * time.Millisecond):
+			}
+			_ = emit(ChatSSEEvent{Event: "content_delta", Data: map[string]any{"message_id": hctx.AssistantMessage.ID, "delta": "Part 2 complete!"}})
+			close(bgCompleted)
+			return &ChatHookResult{
+				Content:          "Part 1 Part 2 complete!",
+				PromptTokens:     100,
+				CompletionTokens: 200,
+				TotalTokens:      300,
+				QuotaCost:        999,
+				ChannelID:        501,
+				ChannelName:      "Primary Chat Channel",
+				Status:           "complete",
+			}, true, nil
+		},
+	})
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	reqBody := `{"prompt":"Generate long SVG animation","client_message_id":"disconnect-survive-001"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/conversations/"+convID+"/messages/stream", strings.NewReader(reqBody)).WithContext(reqCtx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	handlerDone := make(chan struct{})
+	go func() {
+		defer close(handlerDone)
+		engine.ServeHTTP(rec, req)
+	}()
+
+	select {
+	case <-firstChunkSent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first chunk")
+	}
+
+	// Simulate browser F5 reload closing the HTTP connection WITHOUT calling /stop
+	cancelReq()
+
+	select {
+	case <-handlerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("HTTP handler should return cleanly after client disconnect")
+	}
+
+	select {
+	case <-bgCompleted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background generation should NOT have been canceled by client disconnect")
+	}
+
+	// Poll DB / GET endpoint until background goroutine finishes saving final state and clears active_stream_ids
+	var persisted WorkspaceMessage
+	require.Eventually(t, func() bool {
+		err := db.Where("conversation_id = ? AND role = ?", convID, "assistant").Order("created_at desc").First(&persisted).Error
+		return err == nil && persisted.Status == "complete" && len(listActiveRunIDsForConversation(convID, user.Id)) == 0
+	}, 2*time.Second, 20*time.Millisecond, "disconnected generation must finish and persist status=complete, got status=%q error=%v", persisted.Status, persisted.Meta["error_message"])
+	assert.Equal(t, "Part 1 Part 2 complete!", persisted.Content)
+	assert.Equal(t, 300, persisted.TotalTokens)
+	assert.Equal(t, int64(999), persisted.QuotaCost)
+	assert.Empty(t, persisted.Meta["error_message"])
+	assert.Empty(t, listActiveRunIDsForConversation(convID, user.Id))
+}

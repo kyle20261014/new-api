@@ -9598,6 +9598,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.toolStreamingStatus": "Генерация содержимого ({{size}})...",
+    "workspace.chat.toolExecutingStatus": "Выполнение инструмента...",
+    "workspace.chat.toolLabelWebpage": "Создание интерактивной страницы",
+    "workspace.chat.toolLabelChart": "Создание диаграммы",
+    "workspace.chat.toolLabelMindmap": "Создание интеллект-карты",
+    "workspace.chat.toolLabelDocument": "Создание документа",
+    "workspace.chat.toolLabelWebSearch": "Поиск в сети",
+    "workspace.chat.toolLabelWebFetch": "Чтение веб-страницы",
+    "workspace.chat.toolLabelMediaGen": "Генерация медиа",
+    "workspace.chat.toolLabelMediaProcess": "Обработка медиа"
   }
 }

@@ -9598,6 +9598,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.toolStreamingStatus": "Génération en cours ({{size}})...",
+    "workspace.chat.toolExecutingStatus": "Exécution de l’outil...",
+    "workspace.chat.toolLabelWebpage": "Création d’une page interactive",
+    "workspace.chat.toolLabelChart": "Génération de graphique",
+    "workspace.chat.toolLabelMindmap": "Génération de carte mentale",
+    "workspace.chat.toolLabelDocument": "Génération de document",
+    "workspace.chat.toolLabelWebSearch": "Recherche web",
+    "workspace.chat.toolLabelWebFetch": "Lecture de page web",
+    "workspace.chat.toolLabelMediaGen": "Génération multimédia",
+    "workspace.chat.toolLabelMediaProcess": "Traitement multimédia"
   }
 }

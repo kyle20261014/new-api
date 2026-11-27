@@ -573,6 +573,48 @@ func writeSSEEvent(w gin.ResponseWriter, event string, data map[string]any) erro
 	return nil
 }
 
+// sseStreamBridge serializes SSE writes and detaches cleanly when the HTTP client disconnects,
+// allowing in-flight paid generations to finish persisting to DB without touching a closed ResponseWriter.
+type sseStreamBridge struct {
+	mu       sync.Mutex
+	w        gin.ResponseWriter
+	detached bool
+}
+
+func (b *sseStreamBridge) detach() {
+	b.mu.Lock()
+	b.detached = true
+	b.mu.Unlock()
+}
+
+func (b *sseStreamBridge) writeEvent(event string, data map[string]any) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.detached || b.w == nil {
+		return nil
+	}
+	return writeSSEEvent(b.w, event, data)
+}
+
+func (b *sseStreamBridge) writeComment(comment string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.detached || b.w == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintf(b.w, ": %s\n\n", comment); err != nil {
+		return err
+	}
+	b.w.Flush()
+	return nil
+}
+
+const (
+	chatRunMaxDuration     = 15 * time.Minute
+	sseKeepAliveInterval   = 12 * time.Second
+	streamCheckpointPeriod = 500 * time.Millisecond
+)
+
 func setupSSEHeaders(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream; charset=utf-8")
 	c.Header("Cache-Control", "no-cache, no-transform")
@@ -997,16 +1039,15 @@ func SendMessageStream(c *gin.Context) {
 	conv.UpdatedAt = now
 	_ = db.Save(&conv).Error
 
-	// Prepare streaming context + register cancel func for /stop endpoint.
-	runCtx, cancelRun := context.WithCancel(ctx)
+	// Detach execution context from the HTTP request so browser reloads, HMR, or transient
+	// proxy disconnects NEVER kill an in-flight paid generation; ONLY explicit /stop or the
+	// 15-minute ceiling cancels runCtx.
+	runCtx, cancelRun := context.WithTimeout(context.Background(), chatRunMaxDuration)
 	registerActiveRun(asstMsg.ID, userID, conv.ID, cancelRun)
-	defer func() {
-		unregisterActiveRun(asstMsg.ID)
-		cancelRun()
-	}()
 
 	setupSSEHeaders(c)
-	_ = writeSSEEvent(c.Writer, "turn_started", map[string]any{
+	bridge := &sseStreamBridge{w: c.Writer}
+	_ = bridge.writeEvent("turn_started", map[string]any{
 		"conversation_id":      conv.ID,
 		"conversation_title":   conv.Title,
 		"user_message":         userMsg,
@@ -1032,297 +1073,406 @@ func SendMessageStream(c *gin.Context) {
 		ExtraParams:      req.ExtraParams,
 	}
 	hooks := snapshotChatHooks()
-	for _, h := range hooks {
-		if h.BeforePromptBuild != nil {
-			if hookErr := h.BeforePromptBuild(runCtx, hookCtx); hookErr != nil {
-				persistAssistantError(&asstMsg, &gen, hookErr.Error(), time.Since(time.Unix(now, 0)))
-				_ = writeSSEEvent(c.Writer, "error", map[string]any{
-					"message_id": asstMsg.ID,
-					"error":      hookErr.Error(),
-					"message":    asstMsg,
-				})
-				return
-			}
-		}
-	}
-
 	startedAt := time.Now()
+	execDone := make(chan struct{})
 
-	// Allow Wave 3 custom stream executor (e.g. eino agentkit) to take over execution if registered.
-	for _, h := range hooks {
-		if h.CustomStreamExecutor != nil {
-			res, handled, execErr := h.CustomStreamExecutor(runCtx, hookCtx, func(ev ChatSSEEvent) error {
-				return writeSSEEvent(c.Writer, ev.Event, ev.Data)
+	go func() {
+		defer close(execDone)
+		defer func() {
+			unregisterActiveRun(asstMsg.ID)
+			cancelRun()
+		}()
+
+		for _, h := range hooks {
+			if h.BeforePromptBuild != nil {
+				if hookErr := h.BeforePromptBuild(runCtx, hookCtx); hookErr != nil {
+					persistAssistantError(&asstMsg, &gen, hookErr.Error(), time.Since(time.Unix(now, 0)))
+					_ = bridge.writeEvent("error", map[string]any{
+						"message_id": asstMsg.ID,
+						"error":      hookErr.Error(),
+						"message":    asstMsg,
+					})
+					return
+				}
+			}
+		}
+
+		// Allow Wave 3 custom stream executor (e.g. eino agentkit) to take over execution if registered.
+		for _, h := range hooks {
+			if h.CustomStreamExecutor != nil {
+				var (
+					hookContentBuf   strings.Builder
+					hookReasoningBuf strings.Builder
+					hookLiveTool     map[string]any
+					hookArtifacts    []any
+					hookToolEvents   []map[string]any
+					hookLastSavedAt  = time.Now()
+					hookLastSavedLen = 0
+					hookDirtyMeta    = false
+				)
+				checkpointHookDB := func(force bool) {
+					curLen := hookContentBuf.Len() + hookReasoningBuf.Len()
+					if !force && !hookDirtyMeta && curLen-hookLastSavedLen < 2048 && time.Since(hookLastSavedAt) < streamCheckpointPeriod {
+						return
+					}
+					if !force && time.Since(hookLastSavedAt) < streamCheckpointPeriod && curLen-hookLastSavedLen < 2048 {
+						return
+					}
+					metaCopy := JSONAnyMap{}
+					for k, v := range asstMsg.Meta {
+						metaCopy[k] = v
+					}
+					if hookLiveTool != nil {
+						metaCopy["active_tool"] = hookLiveTool
+					} else {
+						delete(metaCopy, "active_tool")
+					}
+					if len(hookArtifacts) > 0 {
+						metaCopy["artifacts"] = hookArtifacts
+					}
+					if len(hookToolEvents) > 0 {
+						metaCopy["tool_events"] = hookToolEvents
+					}
+					metaRaw, _ := metaCopy.Value()
+					saveCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					if db != nil {
+						_ = db.WithContext(saveCtx).Model(&WorkspaceMessage{}).
+							Where("id = ?", asstMsg.ID).
+							Updates(map[string]any{
+								"content":           hookContentBuf.String(),
+								"reasoning_content": hookReasoningBuf.String(),
+								"meta":              metaRaw,
+								"updated_at":        time.Now().Unix(),
+							}).Error
+					}
+					hookLastSavedAt = time.Now()
+					hookLastSavedLen = curLen
+					hookDirtyMeta = false
+				}
+
+				res, handled, execErr := h.CustomStreamExecutor(runCtx, hookCtx, func(ev ChatSSEEvent) error {
+					switch ev.Event {
+					case "content_delta":
+						if delta, ok := ev.Data["delta"].(string); ok && delta != "" {
+							hookContentBuf.WriteString(delta)
+							hookLiveTool = nil
+							checkpointHookDB(false)
+						}
+					case "reasoning_delta":
+						if delta, ok := ev.Data["delta"].(string); ok && delta != "" {
+							hookReasoningBuf.WriteString(delta)
+							checkpointHookDB(false)
+						}
+					case "tool_call_progress":
+						hookLiveTool = map[string]any{
+							"id":     ev.Data["tool_id"],
+							"name":   ev.Data["name"],
+							"bytes":  ev.Data["bytes"],
+							"status": "generating",
+						}
+						hookDirtyMeta = true
+						checkpointHookDB(false)
+					case "tool_call":
+						hookLiveTool = map[string]any{
+							"id":     ev.Data["tool_id"],
+							"name":   ev.Data["name"],
+							"status": "running",
+						}
+						hookDirtyMeta = true
+						checkpointHookDB(true)
+					case "tool_result":
+						hookLiveTool = nil
+						hookToolEvents = append(hookToolEvents, map[string]any{
+							"id":      ev.Data["tool_id"],
+							"name":    ev.Data["name"],
+							"summary": ev.Data["summary"],
+							"error":   ev.Data["error"],
+						})
+						hookDirtyMeta = true
+						checkpointHookDB(true)
+					case "artifact":
+						if art, ok := ev.Data["artifact"]; ok && art != nil {
+							hookArtifacts = append(hookArtifacts, art)
+							hookDirtyMeta = true
+							checkpointHookDB(true)
+						}
+					}
+					return bridge.writeEvent(ev.Event, ev.Data)
+				})
+				if handled {
+					finalizeHookExecution(db, runCtx, bridge, &asstMsg, &gen, res, execErr, startedAt, hooks, hookCtx)
+					return
+				}
+			}
+		}
+
+		executor := getChatRelayExecutor()
+		if executor == nil {
+			msg := "Gateway chat relay executor is not initialized"
+			persistAssistantError(&asstMsg, &gen, msg, time.Since(startedAt))
+			_ = bridge.writeEvent("error", map[string]any{
+				"message_id": asstMsg.ID,
+				"error":      msg,
+				"message":    asstMsg,
 			})
-			if handled {
-				finalizeHookExecution(c, &asstMsg, &gen, res, execErr, startedAt, hooks, hookCtx)
+			return
+		}
+
+		// Build real OpenAI chat completions payload.
+		payloadMap := map[string]any{
+			"model":    conv.ModelName,
+			"messages": hookCtx.OpenAIMessages,
+			"stream":   true,
+			"stream_options": map[string]any{
+				"include_usage": true,
+			},
+		}
+		if conv.SpeedTier != "" {
+			if conv.SpeedTier == "turbo" || conv.SpeedTier == "fast" || conv.SpeedTier == "priority" {
+				payloadMap["service_tier"] = "priority"
+			} else if conv.SpeedTier == "flex" {
+				payloadMap["service_tier"] = "flex"
+			}
+		}
+		payloadBytes, err := common.Marshal(payloadMap)
+		if err != nil {
+			persistAssistantError(&asstMsg, &gen, "Failed to encode upstream payload", time.Since(startedAt))
+			_ = bridge.writeEvent("error", map[string]any{"message_id": asstMsg.ID, "error": "Failed to encode upstream payload"})
+			return
+		}
+
+		var (
+			contentBuf   strings.Builder
+			reasoningBuf strings.Builder
+			splitter     ThinkTagSplitter
+			lastSavedAt  = time.Now()
+			lastSavedLen = 0
+			promptTok    = estimatedInputTokens
+			compTok      = 0
+			reasonTok    = 0
+			totalTok     = 0
+			streamErrMsg = ""
+		)
+
+		checkpointDB := func() {
+			saveCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if db != nil {
+				_ = db.WithContext(saveCtx).Model(&WorkspaceMessage{}).
+					Where("id = ?", asstMsg.ID).
+					Updates(map[string]any{
+						"content":           contentBuf.String(),
+						"reasoning_content": reasoningBuf.String(),
+						"updated_at":        time.Now().Unix(),
+					}).Error
+			}
+			lastSavedAt = time.Now()
+			lastSavedLen = contentBuf.Len() + reasoningBuf.Len()
+		}
+
+		emitReasoning := func(delta string) {
+			if delta == "" {
 				return
 			}
+			reasoningBuf.WriteString(delta)
+			_ = bridge.writeEvent("reasoning_delta", map[string]any{
+				"message_id": asstMsg.ID,
+				"delta":      delta,
+			})
 		}
-	}
-
-	executor := getChatRelayExecutor()
-	if executor == nil {
-		msg := "Gateway chat relay executor is not initialized"
-		persistAssistantError(&asstMsg, &gen, msg, time.Since(startedAt))
-		_ = writeSSEEvent(c.Writer, "error", map[string]any{
-			"message_id": asstMsg.ID,
-			"error":      msg,
-			"message":    asstMsg,
-		})
-		return
-	}
-
-	// Build real OpenAI chat completions payload.
-	payloadMap := map[string]any{
-		"model":    conv.ModelName,
-		"messages": hookCtx.OpenAIMessages,
-		"stream":   true,
-		"stream_options": map[string]any{
-			"include_usage": true,
-		},
-	}
-	if conv.SpeedTier != "" {
-		if conv.SpeedTier == "turbo" || conv.SpeedTier == "fast" || conv.SpeedTier == "priority" {
-			payloadMap["service_tier"] = "priority"
-		} else if conv.SpeedTier == "flex" {
-			payloadMap["service_tier"] = "flex"
+		emitContent := func(delta string) {
+			if delta == "" {
+				return
+			}
+			contentBuf.WriteString(delta)
+			_ = bridge.writeEvent("content_delta", map[string]any{
+				"message_id": asstMsg.ID,
+				"delta":      delta,
+			})
 		}
-	}
-	payloadBytes, err := common.Marshal(payloadMap)
-	if err != nil {
-		persistAssistantError(&asstMsg, &gen, "Failed to encode upstream payload", time.Since(startedAt))
-		_ = writeSSEEvent(c.Writer, "error", map[string]any{"message_id": asstMsg.ID, "error": "Failed to encode upstream payload"})
-		return
-	}
 
-	var (
-		contentBuf   strings.Builder
-		reasoningBuf strings.Builder
-		splitter     ThinkTagSplitter
-		lastSavedAt  = time.Now()
-		lastSavedLen = 0
-		promptTok    = estimatedInputTokens
-		compTok      = 0
-		reasonTok    = 0
-		totalTok     = 0
-		streamErrMsg = ""
-	)
-
-	checkpointDB := func() {
-		saveCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = model.DB.WithContext(saveCtx).Model(&WorkspaceMessage{}).
-			Where("id = ?", asstMsg.ID).
-			Updates(map[string]any{
-				"content":           contentBuf.String(),
-				"reasoning_content": reasoningBuf.String(),
-				"updated_at":        time.Now().Unix(),
-			}).Error
-		lastSavedAt = time.Now()
-		lastSavedLen = contentBuf.Len() + reasoningBuf.Len()
-	}
-
-	emitReasoning := func(delta string) {
-		if delta == "" {
-			return
-		}
-		reasoningBuf.WriteString(delta)
-		_ = writeSSEEvent(c.Writer, "reasoning_delta", map[string]any{
-			"message_id": asstMsg.ID,
-			"delta":      delta,
-		})
-	}
-	emitContent := func(delta string) {
-		if delta == "" {
-			return
-		}
-		contentBuf.WriteString(delta)
-		_ = writeSSEEvent(c.Writer, "content_delta", map[string]any{
-			"message_id": asstMsg.ID,
-			"delta":      delta,
-		})
-	}
-
-	relayResult, relayErr := executor(runCtx, InternalChatRelayRequest{
-		UserID:           userID,
-		ModelName:        conv.ModelName,
-		RoutingStrategy:  routing.Strategy,
-		ManualChannelID:  routing.ManualChannelID,
-		ParticipatingIDs: routing.ParticipatingChannels,
-		OrderedGroups:    routing.OrderedCandidateGroups,
-		SpeedTier:        conv.SpeedTier,
-		PayloadJSON:      payloadBytes,
-		OnRawSSELine: func(rawLine []byte) error {
-			trimmed := bytes.TrimSpace(rawLine)
-			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
-				return nil
-			}
-			var chunk openAIStreamChunk
-			if uErr := common.Unmarshal(trimmed, &chunk); uErr != nil {
-				return nil
-			}
-			if chunk.Error != nil && chunk.Error.Message != "" {
-				streamErrMsg = chunk.Error.Message
-				return nil
-			}
-			if chunk.Usage != nil {
-				if chunk.Usage.PromptTokens > 0 {
-					promptTok = chunk.Usage.PromptTokens
+		relayResult, relayErr := executor(runCtx, InternalChatRelayRequest{
+			UserID:           userID,
+			ModelName:        conv.ModelName,
+			RoutingStrategy:  routing.Strategy,
+			ManualChannelID:  routing.ManualChannelID,
+			ParticipatingIDs: routing.ParticipatingChannels,
+			OrderedGroups:    routing.OrderedCandidateGroups,
+			SpeedTier:        conv.SpeedTier,
+			PayloadJSON:      payloadBytes,
+			OnRawSSELine: func(rawLine []byte) error {
+				trimmed := bytes.TrimSpace(rawLine)
+				if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
+					return nil
 				}
-				if chunk.Usage.CompletionTokens > 0 {
-					compTok = chunk.Usage.CompletionTokens
+				var chunk openAIStreamChunk
+				if uErr := common.Unmarshal(trimmed, &chunk); uErr != nil {
+					return nil
 				}
-				if chunk.Usage.TotalTokens > 0 {
-					totalTok = chunk.Usage.TotalTokens
+				if chunk.Error != nil && chunk.Error.Message != "" {
+					streamErrMsg = chunk.Error.Message
+					return nil
 				}
-				if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > 0 {
-					reasonTok = chunk.Usage.CompletionTokensDetails.ReasoningTokens
-				}
-			}
-			for _, choice := range chunk.Choices {
-				if choice.Delta.ReasoningContent != "" {
-					emitReasoning(choice.Delta.ReasoningContent)
-				} else if choice.Delta.Reasoning != "" {
-					emitReasoning(choice.Delta.Reasoning)
-				}
-				if choice.Delta.Content != "" {
-					rDelta, cDelta := splitter.Feed(choice.Delta.Content)
-					emitReasoning(rDelta)
-					emitContent(cDelta)
-				} else if choice.Message.Content != "" || choice.Message.ReasoningContent != "" {
-					// Non-streaming fallback response from upstream
-					if choice.Message.ReasoningContent != "" {
-						emitReasoning(choice.Message.ReasoningContent)
+				if chunk.Usage != nil {
+					if chunk.Usage.PromptTokens > 0 {
+						promptTok = chunk.Usage.PromptTokens
 					}
-					if choice.Message.Content != "" {
-						rDelta, cDelta := splitter.Feed(choice.Message.Content)
+					if chunk.Usage.CompletionTokens > 0 {
+						compTok = chunk.Usage.CompletionTokens
+					}
+					if chunk.Usage.TotalTokens > 0 {
+						totalTok = chunk.Usage.TotalTokens
+					}
+					if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > 0 {
+						reasonTok = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+					}
+				}
+				for _, choice := range chunk.Choices {
+					if choice.Delta.ReasoningContent != "" {
+						emitReasoning(choice.Delta.ReasoningContent)
+					} else if choice.Delta.Reasoning != "" {
+						emitReasoning(choice.Delta.Reasoning)
+					}
+					if choice.Delta.Content != "" {
+						rDelta, cDelta := splitter.Feed(choice.Delta.Content)
 						emitReasoning(rDelta)
 						emitContent(cDelta)
+					} else if choice.Message.Content != "" || choice.Message.ReasoningContent != "" {
+						// Non-streaming fallback response from upstream
+						if choice.Message.ReasoningContent != "" {
+							emitReasoning(choice.Message.ReasoningContent)
+						}
+						if choice.Message.Content != "" {
+							rDelta, cDelta := splitter.Feed(choice.Message.Content)
+							emitReasoning(rDelta)
+							emitContent(cDelta)
+						}
 					}
 				}
+				curLen := contentBuf.Len() + reasoningBuf.Len()
+				if curLen-lastSavedLen >= 2048 || time.Since(lastSavedAt) >= 400*time.Millisecond {
+					checkpointDB()
+				}
+				return nil
+			},
+		})
+
+		// Flush any partial <think> fragment.
+		remR, remC := splitter.Flush()
+		emitReasoning(remR)
+		emitContent(remC)
+
+		latencyMS := time.Since(startedAt).Milliseconds()
+		asstMsg.Content = contentBuf.String()
+		asstMsg.ReasoningContent = reasoningBuf.String()
+		asstMsg.LatencyMS = latencyMS
+
+		if relayResult != nil {
+			if relayResult.ChannelID > 0 {
+				asstMsg.ChannelID = relayResult.ChannelID
+				gen.ChannelID = relayResult.ChannelID
 			}
-			curLen := contentBuf.Len() + reasoningBuf.Len()
-			if curLen-lastSavedLen >= 2048 || time.Since(lastSavedAt) >= 400*time.Millisecond {
-				checkpointDB()
+			if relayResult.ChannelName != "" {
+				asstMsg.ChannelName = relayResult.ChannelName
 			}
-			return nil
-		},
-	})
+			if relayResult.PromptTokens > 0 {
+				promptTok = relayResult.PromptTokens
+			}
+			if relayResult.CompletionTokens > 0 {
+				compTok = relayResult.CompletionTokens
+			}
+			if relayResult.ReasoningTokens > 0 {
+				reasonTok = relayResult.ReasoningTokens
+			}
+			if relayResult.TotalTokens > 0 {
+				totalTok = relayResult.TotalTokens
+			}
+			if relayResult.QuotaCost > 0 {
+				asstMsg.QuotaCost = relayResult.QuotaCost
+				gen.QuotaCost = relayResult.QuotaCost
+			}
+			if streamErrMsg == "" && relayResult.ErrorMessage != "" {
+				streamErrMsg = relayResult.ErrorMessage
+			}
+		}
 
-	// Flush any partial <think> fragment.
-	remR, remC := splitter.Flush()
-	emitReasoning(remR)
-	emitContent(remC)
+		// Estimate completion/reasoning tokens locally only when upstream did not report them.
+		if compTok == 0 && (asstMsg.Content != "" || asstMsg.ReasoningContent != "") {
+			compTok = tokenkit.Count(conv.ModelName, asstMsg.Content+asstMsg.ReasoningContent)
+		}
+		if reasonTok == 0 && asstMsg.ReasoningContent != "" {
+			reasonTok = tokenkit.Count(conv.ModelName, asstMsg.ReasoningContent)
+		}
+		if totalTok == 0 {
+			totalTok = promptTok + compTok
+		}
 
-	latencyMS := time.Since(startedAt).Milliseconds()
-	asstMsg.Content = contentBuf.String()
-	asstMsg.ReasoningContent = reasoningBuf.String()
-	asstMsg.LatencyMS = latencyMS
+		asstMsg.PromptTokens = promptTok
+		asstMsg.CompletionTokens = compTok
+		asstMsg.ReasoningTokens = reasonTok
+		asstMsg.TotalTokens = totalTok
+		asstMsg.UpdatedAt = time.Now().Unix()
 
-	if relayResult != nil {
-		if relayResult.ChannelID > 0 {
-			asstMsg.ChannelID = relayResult.ChannelID
-			gen.ChannelID = relayResult.ChannelID
-		}
-		if relayResult.ChannelName != "" {
-			asstMsg.ChannelName = relayResult.ChannelName
-		}
-		if relayResult.PromptTokens > 0 {
-			promptTok = relayResult.PromptTokens
-		}
-		if relayResult.CompletionTokens > 0 {
-			compTok = relayResult.CompletionTokens
-		}
-		if relayResult.ReasoningTokens > 0 {
-			reasonTok = relayResult.ReasoningTokens
-		}
-		if relayResult.TotalTokens > 0 {
-			totalTok = relayResult.TotalTokens
-		}
-		if relayResult.QuotaCost > 0 {
-			asstMsg.QuotaCost = relayResult.QuotaCost
-			gen.QuotaCost = relayResult.QuotaCost
-		}
-		if streamErrMsg == "" && relayResult.ErrorMessage != "" {
-			streamErrMsg = relayResult.ErrorMessage
-		}
-	}
+		gen.PromptTokens = promptTok
+		gen.CompletionTokens = compTok
+		gen.TotalTokens = totalTok
+		gen.FinishedAt = time.Now().Unix()
 
-	// Estimate completion/reasoning tokens locally only when upstream did not report them.
-	if compTok == 0 && (asstMsg.Content != "" || asstMsg.ReasoningContent != "") {
-		compTok = tokenkit.Count(conv.ModelName, asstMsg.Content+asstMsg.ReasoningContent)
-	}
-	if reasonTok == 0 && asstMsg.ReasoningContent != "" {
-		reasonTok = tokenkit.Count(conv.ModelName, asstMsg.ReasoningContent)
-	}
-	if totalTok == 0 {
-		totalTok = promptTok + compTok
-	}
-
-	asstMsg.PromptTokens = promptTok
-	asstMsg.CompletionTokens = compTok
-	asstMsg.ReasoningTokens = reasonTok
-	asstMsg.TotalTokens = totalTok
-	asstMsg.UpdatedAt = time.Now().Unix()
-
-	gen.PromptTokens = promptTok
-	gen.CompletionTokens = compTok
-	gen.TotalTokens = totalTok
-	gen.FinishedAt = time.Now().Unix()
-
-	wasCancelled := runCtx.Err() != nil || errors.Is(relayErr, context.Canceled) || errors.Is(relayErr, context.DeadlineExceeded)
-	terminalEvent := "done"
-	switch {
-	case wasCancelled:
-		asstMsg.Status = "interrupted"
-		gen.Status = "interrupted"
-		terminalEvent = "interrupted"
-	case relayErr != nil || streamErrMsg != "":
-		errText := streamErrMsg
-		if errText == "" && relayErr != nil {
-			errText = relayErr.Error()
-		}
-		if asstMsg.Content != "" || asstMsg.ReasoningContent != "" {
+		wasCancelled := runCtx.Err() != nil || errors.Is(relayErr, context.Canceled) || errors.Is(relayErr, context.DeadlineExceeded)
+		terminalEvent := "done"
+		switch {
+		case wasCancelled:
 			asstMsg.Status = "interrupted"
 			gen.Status = "interrupted"
 			terminalEvent = "interrupted"
-		} else {
-			asstMsg.Status = "error"
-			gen.Status = "error"
-			terminalEvent = "error"
+		case relayErr != nil || streamErrMsg != "":
+			errText := streamErrMsg
+			if errText == "" && relayErr != nil {
+				errText = relayErr.Error()
+			}
+			if asstMsg.Content != "" || asstMsg.ReasoningContent != "" {
+				asstMsg.Status = "interrupted"
+				gen.Status = "interrupted"
+				terminalEvent = "interrupted"
+			} else {
+				asstMsg.Status = "error"
+				gen.Status = "error"
+				terminalEvent = "error"
+			}
+			if asstMsg.Meta == nil {
+				asstMsg.Meta = JSONAnyMap{}
+			}
+			asstMsg.Meta["error_message"] = errText
+			gen.ErrorMessage = errText
+		default:
+			asstMsg.Status = "complete"
+			gen.Status = "complete"
+			terminalEvent = "done"
 		}
-		if asstMsg.Meta == nil {
-			asstMsg.Meta = JSONAnyMap{}
+
+		// Always persist final state with a fresh background context so stop/disconnect NEVER drops generated text!
+		saveCtx, cancelSave := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelSave()
+		if db != nil {
+			_ = db.WithContext(saveCtx).Save(&gen).Error
+			_ = db.WithContext(saveCtx).Model(&WorkspaceConversation{}).
+				Where("id = ?", conv.ID).
+				Updates(map[string]any{
+					"last_message_at": time.Now().Unix(),
+					"updated_at":      time.Now().Unix(),
+				}).Error
+			_ = db.WithContext(saveCtx).Save(&asstMsg).Error
 		}
-		asstMsg.Meta["error_message"] = errText
-		gen.ErrorMessage = errText
-	default:
-		asstMsg.Status = "complete"
-		gen.Status = "complete"
-		terminalEvent = "done"
-	}
+		unregisterActiveRun(asstMsg.ID)
 
-	// Always persist final state with a fresh background context so stop/disconnect NEVER drops generated text!
-	saveCtx, cancelSave := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelSave()
-	_ = model.DB.WithContext(saveCtx).Save(&asstMsg).Error
-	_ = model.DB.WithContext(saveCtx).Save(&gen).Error
-	_ = model.DB.WithContext(saveCtx).Model(&WorkspaceConversation{}).
-		Where("id = ?", conv.ID).
-		Updates(map[string]any{
-			"last_message_at": time.Now().Unix(),
-			"updated_at":      time.Now().Unix(),
-		}).Error
-
-	for _, h := range hooks {
-		if h.AfterTurnComplete != nil {
-			_ = h.AfterTurnComplete(saveCtx, hookCtx, &asstMsg)
+		for _, h := range hooks {
+			if h.AfterTurnComplete != nil {
+				_ = h.AfterTurnComplete(saveCtx, hookCtx, &asstMsg)
+			}
 		}
-	}
 
-	if c.Request.Context().Err() == nil {
-		_ = writeSSEEvent(c.Writer, "usage", map[string]any{
+		_ = bridge.writeEvent("usage", map[string]any{
 			"message_id":        asstMsg.ID,
 			"prompt_tokens":     asstMsg.PromptTokens,
 			"completion_tokens": asstMsg.CompletionTokens,
@@ -1340,12 +1490,35 @@ func SendMessageStream(c *gin.Context) {
 		if gen.ErrorMessage != "" {
 			payload["error"] = gen.ErrorMessage
 		}
-		_ = writeSSEEvent(c.Writer, terminalEvent, payload)
+		_ = bridge.writeEvent(terminalEvent, payload)
+	}()
+
+	// Stream keep-alive heartbeats while the client stays connected; if the client disconnects,
+	// detach the writer immediately and let the paid generation finish persisting in the background.
+	keepAlive := time.NewTicker(sseKeepAliveInterval)
+	defer keepAlive.Stop()
+	defer bridge.detach()
+	reqDone := c.Request.Context().Done()
+	for {
+		select {
+		case <-execDone:
+			return
+		case <-reqDone:
+			bridge.detach()
+			return
+		case <-keepAlive.C:
+			if err := bridge.writeComment("keep-alive"); err != nil {
+				bridge.detach()
+				return
+			}
+		}
 	}
 }
 
 func finalizeHookExecution(
-	c *gin.Context,
+	db *gorm.DB,
+	runCtx context.Context,
+	bridge *sseStreamBridge,
 	asstMsg *WorkspaceMessage,
 	gen *WorkspaceGeneration,
 	res *ChatHookResult,
@@ -1355,6 +1528,9 @@ func finalizeHookExecution(
 	hookCtx *ChatHookContext,
 ) {
 	asstMsg.LatencyMS = time.Since(startedAt).Milliseconds()
+	if asstMsg.Meta != nil {
+		delete(asstMsg.Meta, "active_tool")
+	}
 	hasUpstreamUsage := false
 	if res != nil {
 		asstMsg.Content = res.Content
@@ -1394,7 +1570,7 @@ func finalizeHookExecution(
 		}
 	}
 	isUserStop := errors.Is(execErr, context.Canceled) ||
-		(c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled)) ||
+		(runCtx != nil && errors.Is(runCtx.Err(), context.Canceled)) ||
 		strings.Contains(strings.ToLower(gen.ErrorMessage), "context canceled") ||
 		(execErr != nil && strings.Contains(strings.ToLower(execErr.Error()), "context canceled"))
 	if isUserStop {
@@ -1438,22 +1614,28 @@ func finalizeHookExecution(
 
 	saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = model.DB.WithContext(saveCtx).Save(asstMsg).Error
-	_ = model.DB.WithContext(saveCtx).Save(gen).Error
-	_ = model.DB.WithContext(saveCtx).Model(&WorkspaceConversation{}).
-		Where("id = ?", asstMsg.ConversationID).
-		Updates(map[string]any{
-			"last_message_at": gen.FinishedAt,
-			"updated_at":      gen.FinishedAt,
-		}).Error
+	if db == nil {
+		db = model.DB
+	}
+	if db != nil {
+		_ = db.WithContext(saveCtx).Save(gen).Error
+		_ = db.WithContext(saveCtx).Model(&WorkspaceConversation{}).
+			Where("id = ?", asstMsg.ConversationID).
+			Updates(map[string]any{
+				"last_message_at": gen.FinishedAt,
+				"updated_at":      gen.FinishedAt,
+			}).Error
+		_ = db.WithContext(saveCtx).Save(asstMsg).Error
+	}
+	unregisterActiveRun(asstMsg.ID)
 
 	for _, h := range hooks {
 		if h.AfterTurnComplete != nil {
 			_ = h.AfterTurnComplete(saveCtx, hookCtx, asstMsg)
 		}
 	}
-	if c.Request.Context().Err() == nil {
-		_ = writeSSEEvent(c.Writer, "usage", map[string]any{
+	if bridge != nil {
+		_ = bridge.writeEvent("usage", map[string]any{
 			"message_id":        asstMsg.ID,
 			"prompt_tokens":     asstMsg.PromptTokens,
 			"completion_tokens": asstMsg.CompletionTokens,
@@ -1477,7 +1659,7 @@ func finalizeHookExecution(
 		if gen.ErrorMessage != "" {
 			payload["error"] = gen.ErrorMessage
 		}
-		_ = writeSSEEvent(c.Writer, ev, payload)
+		_ = bridge.writeEvent(ev, payload)
 	}
 }
 

@@ -9598,6 +9598,16 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "workspace.chat.toolStreamingStatus": "正在生成内容（已输出 {{size}}）...",
+    "workspace.chat.toolExecutingStatus": "正在执行工具...",
+    "workspace.chat.toolLabelWebpage": "生成交互网页",
+    "workspace.chat.toolLabelChart": "生成数据图表",
+    "workspace.chat.toolLabelMindmap": "生成思维导图",
+    "workspace.chat.toolLabelDocument": "生成文档",
+    "workspace.chat.toolLabelWebSearch": "联网搜索",
+    "workspace.chat.toolLabelWebFetch": "读取网页内容",
+    "workspace.chat.toolLabelMediaGen": "生成多媒体内容",
+    "workspace.chat.toolLabelMediaProcess": "处理音视频媒体"
   }
 }

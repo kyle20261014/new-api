@@ -244,6 +244,18 @@ func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRe
 			res.ChannelName = c.GetString("channel_name")
 			res.UsingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			res.QuotaCost = int64(c.GetInt("mowan_settled_quota"))
+			if v := c.GetInt("mowan_settled_prompt_tokens"); v > 0 {
+				res.PromptTokens = v
+			}
+			if v := c.GetInt("mowan_settled_completion_tokens"); v > 0 {
+				res.CompletionTokens = v
+			}
+			if v := c.GetInt("mowan_settled_total_tokens"); v > 0 {
+				res.TotalTokens = v
+			}
+			if v := c.GetInt("mowan_settled_reasoning_tokens"); v > 0 {
+				res.ReasoningTokens = v
+			}
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.RoutingModelRequestRateLimit(),

@@ -24,12 +24,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
 
 import * as assetsApi from '../assets/api'
 import * as chatApi from '../chat/api'
+import { ChatMessageCard } from '../chat/ChatMessageCard'
 import { CloudChatStage } from '../chat/CloudChatStage'
 import type { UserPrefs, WorkspaceModelItem } from '../types'
 
@@ -654,5 +656,192 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     expect(
       screen.queryByRole('button', { name: /Remove Trailer\.mp4/i })
     ).not.toBeInTheDocument()
+  })
+
+  it('expands latest assistant card by default, renders live active_tool progress, and restores conversation under StrictMode reload', async () => {
+    // 1. Default-expanded latest assistant message vs collapsed older assistant message
+    const origScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'scrollHeight'
+    )
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 600,
+    })
+    try {
+      const baseMsg = {
+        conversation_id: 'conv_exp_1',
+        user_id: 10,
+        role: 'assistant' as const,
+        status: 'complete' as const,
+        origin_message_id: 'msg_1',
+        model_name: 'deepseek-r1',
+        content: 'Long generated answer with interactive HTML artifact.',
+        reasoning_content: '',
+        attachments: [],
+        meta: {},
+        prompt_tokens: 100,
+        completion_tokens: 200,
+        reasoning_tokens: 0,
+        total_tokens: 300,
+        quota_cost: 500,
+        channel_id: 1,
+        channel_name: 'Primary',
+        latency_ms: 400,
+        created_at: 1700000000,
+        updated_at: 1700000001,
+      }
+      render(
+        <div>
+          <ChatMessageCard
+            message={{ ...baseMsg, id: 'msg_old', turn_index: 1 }}
+            model={MODEL_A}
+            privacyMode={false}
+            isStreaming={false}
+            isLatestAssistant={false}
+            onQuote={vi.fn()}
+            onEditResend={vi.fn()}
+            onRegenerate={vi.fn()}
+            onDelete={vi.fn()}
+          />
+          <ChatMessageCard
+            message={{ ...baseMsg, id: 'msg_latest', turn_index: 2 }}
+            model={MODEL_A}
+            privacyMode={false}
+            isStreaming={false}
+            isLatestAssistant
+            onQuote={vi.fn()}
+            onEditResend={vi.fn()}
+            onRegenerate={vi.fn()}
+            onDelete={vi.fn()}
+          />
+          <ChatMessageCard
+            message={{
+              ...baseMsg,
+              id: 'msg_streaming_tool',
+              turn_index: 3,
+              status: 'streaming',
+              content: '',
+              meta: {
+                active_tool: {
+                  id: 'call_1',
+                  name: 'render_webpage',
+                  bytes: 2048,
+                  status: 'generating',
+                },
+              },
+            }}
+            model={MODEL_A}
+            privacyMode={false}
+            isStreaming
+            isLatestAssistant
+            onQuote={vi.fn()}
+            onEditResend={vi.fn()}
+            onRegenerate={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </div>
+      )
+
+      const oldBubble = screen
+        .getByTestId('chat-message-msg_old')
+        .querySelector('.qipao')
+      const latestBubble = screen
+        .getByTestId('chat-message-msg_latest')
+        .querySelector('.qipao')
+      expect(oldBubble).toHaveClass('needs-collapse')
+      expect(latestBubble).not.toHaveClass('needs-collapse')
+
+      // Live tool progress pill shows friendly label & byte count
+      const toolProgress = screen.getByTestId(
+        'active-tool-progress-msg_streaming_tool'
+      )
+      expect(toolProgress).toHaveTextContent('Building Interactive Webpage')
+      expect(toolProgress).toHaveTextContent('2 KB')
+    } finally {
+      if (origScrollHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'scrollHeight',
+          origScrollHeight
+        )
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: unknown })
+          .scrollHeight
+      }
+      cleanup()
+    }
+
+    // 2. StrictMode double-effect reload auto-restores active conversation AND syncs model selection!
+    window.sessionStorage.setItem(
+      'mowan-workspace-active-conversation',
+      'conv_strict_reload'
+    )
+    const onSelectModel = vi.fn()
+    vi.spyOn(chatApi, 'getWorkspaceConversation').mockResolvedValue({
+      conversation: {
+        id: 'conv_strict_reload',
+        user_id: 10,
+        model_name: MODEL_B.model_name,
+        title: 'StrictMode Recovery',
+        pinned: false,
+        system_prompt: '',
+        speed_tier: '',
+        routing_strategy: 'balanced',
+        channel_id: 11,
+        meta: {},
+        last_message_at: 1700001002,
+        created_at: 1700001000,
+        updated_at: 1700001002,
+      },
+      messages: [
+        {
+          id: 'msg_rec_1',
+          conversation_id: 'conv_strict_reload',
+          user_id: 10,
+          turn_index: 1,
+          role: 'assistant',
+          status: 'complete',
+          origin_message_id: 'msg_rec_1',
+          model_name: MODEL_B.model_name,
+          content: 'StrictMode recovered message',
+          reasoning_content: '',
+          attachments: [],
+          meta: {},
+          prompt_tokens: 10,
+          completion_tokens: 20,
+          reasoning_tokens: 0,
+          total_tokens: 30,
+          quota_cost: 100,
+          channel_id: 11,
+          channel_name: 'Primary',
+          latency_ms: 120,
+          created_at: 1700001001,
+          updated_at: 1700001002,
+        },
+      ],
+      active_stream_ids: [],
+    })
+
+    render(
+      <StrictMode>
+        <QueryClientProvider client={createQueryClient()}>
+          <CloudChatStage
+            activeModel={MODEL_A}
+            models={[MODEL_A, MODEL_B]}
+            prefs={DEFAULT_PREFS}
+            sessionEpoch={1}
+            onOpenGuide={vi.fn()}
+            onToggleEnterToSend={vi.fn()}
+            onSelectModel={onSelectModel}
+          />
+        </QueryClientProvider>
+      </StrictMode>
+    )
+
+    expect(
+      await screen.findByText('StrictMode recovered message')
+    ).toBeInTheDocument()
+    expect(onSelectModel).toHaveBeenCalledWith(MODEL_B.model_name)
   })
 })

@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
@@ -1434,4 +1436,148 @@ func TestBeforePromptBuildSkipsFailedEmptyPriorTurns(t *testing.T) {
 	assert.Contains(t, joined, "你好")
 	assert.Contains(t, joined, "你有哪些skill")
 	assert.NotContains(t, joined, "搜索一下四川青霆科技有限公司", "unanswered user prompt from a failed empty turn must not pollute later turns")
+}
+
+func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 993, "tool_progress_user", common.RoleCommonUser)
+	prevRelay := getToolChatRelayExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+	})
+
+	// 1. Streaming a large render_webpage tool call must emit live tool_call_progress events BEFORE tool_call executes!
+	callNum := 0
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		callNum++
+		if callNum == 1 {
+			largeBody := strings.Repeat("<circle cx=\\\"10\\\" cy=\\\"10\\\" r=\\\"5\\\"/>", 40)
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_web_1","type":"function","function":{"name":"render_webpage","arguments":"{\"title\":\"Pelican\",\"html\":\"<!DOCTYPE html><html><body><svg>"}}]}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"`+largeBody+`"}}]}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"</svg></body></html>\"}"}}]}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":1057,"completion_tokens":2334,"total_tokens":3391}}`)))
+			return &InternalToolChatRelayResult{
+				ChannelID:        11,
+				ChannelName:      "roi claude+gpt",
+				PromptTokens:     1057,
+				CompletionTokens: 2334,
+				TotalTokens:      3391,
+				QuotaCost:        12727,
+			}, nil
+		}
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"已生成交互动画。"}}]}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":30,"total_tokens":1230}}`)))
+		return &InternalToolChatRelayResult{ChannelID: 11, ChannelName: "roi claude+gpt", QuotaCost: 500}, nil
+	})
+
+	saved := DefaultUserAdvancedSettings(user.Id)
+	saved.Webpage = true
+	eff := ComputeEffectiveSettings(saved, false)
+
+	var (
+		eventsMu sync.Mutex
+		events   []workspace.ChatSSEEvent
+	)
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:         user.Id,
+		ConversationID: "conv_tool_progress",
+		AssistantMsgID: "msg_tool_progress",
+		ModelName:      "gpt-6.1-sol",
+		Settings:       eff,
+		InitialMessages: []*schema.Message{
+			schema.UserMessage("创建一个HTML，内容是SVG绘制一个鹈鹕骑自行车的2D动画"),
+		},
+		EmitSSE: func(ev workspace.ChatSSEEvent) error {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+			return nil
+		},
+		DB: db,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, "已生成交互动画。", res.Content)
+
+	progressIdx := -1
+	toolCallIdx := -1
+	var maxProgressBytes int
+	for i, ev := range events {
+		if ev.Event == "tool_call_progress" {
+			if progressIdx < 0 {
+				progressIdx = i
+			}
+			assert.Equal(t, "render_webpage", ev.Data["name"])
+			if b, ok := ev.Data["bytes"].(int); ok && b > maxProgressBytes {
+				maxProgressBytes = b
+			}
+		}
+		if ev.Event == "tool_call" && toolCallIdx < 0 {
+			toolCallIdx = i
+		}
+	}
+	assert.GreaterOrEqual(t, progressIdx, 0, "must emit tool_call_progress during tool argument streaming")
+	assert.Greater(t, toolCallIdx, progressIdx, "tool_call_progress must arrive before tool_call execution")
+	assert.Greater(t, maxProgressBytes, 512, "tool_call_progress must track growing argument bytes")
+
+	// 2. Clean [GraphRunError] stripping + no usage race when canceled mid-stream while settlement runs!
+	assert.Equal(t, "context has been canceled: context canceled", cleanAgentRunError(errors.New("[GraphRunError] context has been canceled: context canceled")))
+
+	startedCh := make(chan struct{}, 1)
+	SetToolChatRelayExecutor(func(ctx context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		_ = req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_web_2","type":"function","function":{"name":"render_webpage","arguments":"{\"title\":\"Pelican\""}}]}}]}`))
+		select {
+		case startedCh <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		// Simulate PostTextConsumeQuota settling locally counted tokens shortly after context cancellation
+		time.Sleep(45 * time.Millisecond)
+		return &InternalToolChatRelayResult{
+			ChannelID:        11,
+			ChannelName:      "roi claude+gpt",
+			PromptTokens:     1057,
+			CompletionTokens: 2334,
+			TotalTokens:      3391,
+			QuotaCost:        12727,
+		}, ctx.Err()
+	})
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-startedCh
+		cancel()
+	}()
+
+	hctx := &workspace.ChatHookContext{
+		UserID: user.Id,
+		Conversation: &workspace.WorkspaceConversation{
+			ID:        "conv_cancel_race",
+			ModelName: "gpt-6.1-sol",
+		},
+		UserMessage: &workspace.WorkspaceMessage{
+			ID:      "msg_u_cancel",
+			Role:    "user",
+			Content: "画一个SVG动画",
+		},
+		AssistantMessage: &workspace.WorkspaceMessage{
+			ID:   "msg_a_cancel",
+			Role: "assistant",
+		},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": "画一个SVG动画"},
+		},
+	}
+	hookRes, handled, hookErr := customStreamExecutorHook(cancelCtx, hctx, func(workspace.ChatSSEEvent) error { return nil })
+	require.True(t, handled)
+	require.NoError(t, hookErr, "clean cancellation must not return an error from customStreamExecutorHook")
+	require.NotNil(t, hookRes)
+	assert.Equal(t, "interrupted", hookRes.Status)
+	assert.Empty(t, hookRes.ErrorMessage, "clean cancellation must not populate [GraphRunError] error_message")
+	assert.Equal(t, 1057, hookRes.PromptTokens, "settled prompt_tokens must be preserved without goroutine race")
+	assert.Equal(t, 2334, hookRes.CompletionTokens, "settled completion_tokens must be preserved without goroutine race")
+	assert.Equal(t, 3391, hookRes.TotalTokens, "settled total_tokens must be preserved without goroutine race")
+	assert.Equal(t, int64(12727), hookRes.QuotaCost, "settled quota_cost must be preserved without goroutine race")
+	assert.Equal(t, 11, hookRes.ChannelID)
+	assert.Equal(t, "roi claude+gpt", hookRes.ChannelName)
 }

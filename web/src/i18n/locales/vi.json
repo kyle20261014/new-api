@@ -9598,6 +9598,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.toolStreamingStatus": "Đang tạo nội dung ({{size}})...",
+    "workspace.chat.toolExecutingStatus": "Đang chạy công cụ...",
+    "workspace.chat.toolLabelWebpage": "Tạo trang web tương tác",
+    "workspace.chat.toolLabelChart": "Tạo biểu đồ dữ liệu",
+    "workspace.chat.toolLabelMindmap": "Tạo sơ đồ tư duy",
+    "workspace.chat.toolLabelDocument": "Tạo tài liệu",
+    "workspace.chat.toolLabelWebSearch": "Tìm kiếm web",
+    "workspace.chat.toolLabelWebFetch": "Đọc trang web",
+    "workspace.chat.toolLabelMediaGen": "Tạo nội dung đa phương tiện",
+    "workspace.chat.toolLabelMediaProcess": "Xử lý đa phương tiện"
   }
 }

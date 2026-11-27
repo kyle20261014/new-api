@@ -27,6 +27,7 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
+  Loader2,
   Pencil,
   Quote,
   RotateCcw,
@@ -60,6 +61,41 @@ interface ToolEventMeta {
   name?: string
   summary?: string
   error?: string
+}
+
+interface ActiveToolMeta {
+  id?: string
+  name?: string
+  bytes?: number
+  status?: string
+}
+
+function resolveToolLabel(
+  name: string,
+  t: (key: string) => string
+): string {
+  switch (name) {
+    case 'render_webpage':
+      return t('workspace.chat.toolLabelWebpage')
+    case 'render_chart':
+      return t('workspace.chat.toolLabelChart')
+    case 'render_mindmap':
+      return t('workspace.chat.toolLabelMindmap')
+    case 'generate_document':
+      return t('workspace.chat.toolLabelDocument')
+    case 'web_search':
+      return t('workspace.chat.toolLabelWebSearch')
+    case 'web_fetch':
+      return t('workspace.chat.toolLabelWebFetch')
+    case 'generate_image':
+    case 'generate_video':
+    case 'generate_audio':
+      return t('workspace.chat.toolLabelMediaGen')
+    case 'process_media':
+      return t('workspace.chat.toolLabelMediaProcess')
+    default:
+      return name
+  }
 }
 
 function renderAttachmentKindIcon(kind: AssetKind) {
@@ -99,6 +135,7 @@ export interface ChatMessageCardProps {
   model: WorkspaceModelItem
   privacyMode: boolean
   isStreaming: boolean
+  isLatestAssistant?: boolean
   onQuote: (message: WorkspaceMessageItem) => void
   onEditResend: (message: WorkspaceMessageItem, newPrompt: string) => void
   onRegenerate: (message: WorkspaceMessageItem) => void
@@ -121,7 +158,10 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
 
   const [reasoningOpen, setReasoningOpen] = useState(isActivelyStreaming)
   const [usageOpen, setUsageOpen] = useState(false)
-  const [cardExpanded, setCardExpanded] = useState(false)
+  const [cardExpandOverride, setCardExpandOverride] = useState<boolean | null>(
+    null
+  )
+  const cardExpanded = cardExpandOverride ?? Boolean(props.isLatestAssistant)
   const [needsCollapse, setNeedsCollapse] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editDraft, setEditDraft] = useState(msg.content)
@@ -140,6 +180,18 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
   const toolEvents: ToolEventMeta[] = Array.isArray(msg.meta?.tool_events)
     ? (msg.meta.tool_events as ToolEventMeta[])
     : []
+  const activeTool: ActiveToolMeta | null =
+    msg.meta?.active_tool && typeof msg.meta.active_tool === 'object'
+      ? (msg.meta.active_tool as ActiveToolMeta)
+      : null
+  let activeToolStatusText = t('workspace.chat.generatingPlaceholder')
+  if (activeTool?.status === 'running') {
+    activeToolStatusText = t('workspace.chat.toolExecutingStatus')
+  } else if (typeof activeTool?.bytes === 'number' && activeTool.bytes > 0) {
+    activeToolStatusText = t('workspace.chat.toolStreamingStatus', {
+      size: formatAssetBytes(activeTool.bytes, locale),
+    })
+  }
 
   const customActions = getChatMessageActions()
   const artifactRendererEntries = getChatMessageArtifactRendererEntries()
@@ -530,6 +582,26 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
               </div>
             ) : null}
 
+            {/* Live Tool Generation / Execution Progress Pill */}
+            {isActivelyStreaming && activeTool?.name ? (
+              <div
+                data-testid={`active-tool-progress-${msg.id}`}
+                className='sousuo-ka'
+              >
+                <div className='sousuo-header'>
+                  <Loader2
+                    size={13}
+                    className='sousuo-icon animate-spin'
+                    aria-hidden='true'
+                  />
+                  <span className='sousuo-title'>
+                    {resolveToolLabel(activeTool.name, t)}
+                  </span>
+                  <span className='sousuo-query'>{activeToolStatusText}</span>
+                </div>
+              </div>
+            ) : null}
+
             {/* Markdown Streamed Content */}
             <div className='message-content'>
               <div className='prose prose-sm dark:prose-invert max-w-none break-words'>
@@ -538,7 +610,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                     {msg.content}
                   </Response>
                 ) : null}
-                {!msg.content && isActivelyStreaming ? (
+                {!msg.content && isActivelyStreaming && !activeTool?.name ? (
                   <span className='mowan-workspace-muted animate-pulse text-xs'>
                     {t('workspace.chat.generatingPlaceholder')}
                   </span>
@@ -593,7 +665,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
               type='button'
               className='collapse-btn'
               aria-expanded={cardExpanded}
-              onClick={() => setCardExpanded((v) => !v)}
+              onClick={() => setCardExpandOverride(!cardExpanded)}
             >
               <span>
                 {cardExpanded

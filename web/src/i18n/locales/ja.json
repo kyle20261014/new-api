@@ -9598,6 +9598,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "workspace.chat.toolStreamingStatus": "コンテンツ生成中（{{size}}）...",
+    "workspace.chat.toolExecutingStatus": "ツールを実行中...",
+    "workspace.chat.toolLabelWebpage": "インタラクティブHTML生成",
+    "workspace.chat.toolLabelChart": "チャート生成",
+    "workspace.chat.toolLabelMindmap": "マインドマップ生成",
+    "workspace.chat.toolLabelDocument": "ドキュメント生成",
+    "workspace.chat.toolLabelWebSearch": "Web検索",
+    "workspace.chat.toolLabelWebFetch": "Webページ取得",
+    "workspace.chat.toolLabelMediaGen": "メディア生成",
+    "workspace.chat.toolLabelMediaProcess": "メディア処理"
   }
 }
