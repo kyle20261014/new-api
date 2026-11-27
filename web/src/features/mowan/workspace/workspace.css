@@ -1758,6 +1758,12 @@ html[data-theme='light']
   .ws-merge-dialog,
   .ws-export-popover,
   .ws-turn-export-popover,
+  .celan-root[data-v-6ad33da3],
+  .celan-panel[data-v-6ad33da3],
+  .celan-rail[data-v-6ad33da3],
+  .celan-backdrop[data-v-6ad33da3],
+  .main:has(> .stage > .chat-container[data-v-45502dfd]) > .topbar,
+  .demo-shell .sidebar-floating-collapse-btn,
   .chat-layout > .chat-side-panel.messages-panel.task-dialog-panel.msg-quick-dialog {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
@@ -3785,4 +3791,85 @@ html[data-theme='light'] .ws-turn-export-close {
 html[data-theme='light'] .ws-turn-export-close:hover {
   background: #f1f5f9;
   color: #0f172a;
+}
+
+/* ==========================================================================
+   History Drawer Dock (Push) & Smooth Open/Close Motion (1:1 with 雪狼AI)
+   ========================================================================== */
+.celan-root[data-v-6ad33da3] {
+  will-change: width;
+}
+
+.celan-panel--dock[data-v-6ad33da3].chat-side-panel {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 17.5rem;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  background: #12151b;
+  clip-path: inset(0 0 0 0);
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    clip-path 0.3s cubic-bezier(0.32, 0.72, 0.24, 1),
+    transform 0.3s cubic-bezier(0.32, 0.72, 0.24, 1),
+    opacity 0.22s ease 0.04s,
+    visibility 0s linear 0s;
+}
+
+.celan-panel--dock[data-v-6ad33da3].chat-side-panel:not(.is-open) {
+  clip-path: inset(0 100% 0 0);
+  transform: translate3d(-12px, 0, 0);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    clip-path 0.3s cubic-bezier(0.32, 0.72, 0.24, 1),
+    transform 0.28s cubic-bezier(0.32, 0.72, 0.24, 1),
+    opacity 0.16s ease,
+    visibility 0s linear 0.3s;
+}
+
+html[data-theme='light'] .celan-panel--dock[data-v-6ad33da3].chat-side-panel {
+  border-right-color: rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+}
+
+.celan-backdrop[data-v-6ad33da3] {
+  transition:
+    opacity 0.26s ease,
+    visibility 0.26s ease;
+}
+
+/* Glide topbar and floating sidebar expand button in lockstep with dock push */
+.main:has(> .stage > .chat-container[data-v-45502dfd]) > .topbar {
+  transition: left 0.3s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+
+.demo-shell .sidebar-floating-collapse-btn {
+  transition:
+    left 0.3s cubic-bezier(0.32, 0.72, 0.24, 1),
+    opacity 0.2s ease,
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+/* Avoid duplicate "+ 新建对话" & history orb in topbar when docked history drawer is open */
+.main:has(> .stage > .chat-container[data-v-45502dfd] .celan-root.is-dock-open)
+  > .topbar
+  > .new-chat:not([data-media='true']),
+.main:has(> .stage > .chat-container[data-v-45502dfd] .celan-root.is-dock-open)
+  > .topbar
+  > .topbar-orb-clock {
+  display: none;
+}
+
+.demo-shell[data-compact='true']
+  .main:has(> .stage > .chat-container[data-v-45502dfd] .celan-root.is-dock-open)
+  > .topbar
+  > .topbar-orb-bulb {
+  margin-left: 3.4rem;
 }

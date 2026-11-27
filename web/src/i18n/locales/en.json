@@ -9763,6 +9763,7 @@
     "workspace.history.turnExportSelectedCount": "{{count}} message(s) selected",
     "workspace.history.turnExportTooltip": "Export selected ({{count}})",
     "workspace.history.turnDeleteTooltip": "Delete selected ({{count}})",
-    "workspace.history.turnSearchEmpty": "No matching messages"
+    "workspace.history.turnSearchEmpty": "No matching messages",
+    "workspace.history.collapseSidebarAria": "Collapse sidebar"
   }
 }

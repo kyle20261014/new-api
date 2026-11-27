@@ -375,6 +375,72 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     expect(txtExport.content).toContain('[Turn 1 - ASSISTANT]')
   })
 
+  it('keeps HistoryDrawer mounted for smooth transitions and uses dock push mode on wide containers (>=1200px)', async () => {
+    vi.spyOn(chatApi, 'listWorkspaceConversations').mockResolvedValue(
+      SAMPLE_CONVS
+    )
+    const prevInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1600,
+    })
+
+    try {
+      const qc = createQueryClient()
+      const { rerender } = render(
+        <QueryClientProvider client={qc}>
+          <HistoryDrawer
+            open={false}
+            onOpenChange={vi.fn()}
+            activeConversationId='conv_1'
+            activeModelName='gpt-4o'
+            chatModels={CHAT_MODELS}
+            onSelectConversation={vi.fn()}
+            onNewConversation={vi.fn()}
+            onConversationDeleted={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      const root = screen.getByTestId('history-drawer-root')
+      const panel = screen.getByTestId('history-drawer-panel')
+      expect(root).toHaveAttribute('data-mode', 'dock')
+      expect(root).not.toHaveClass('is-dock-open')
+      expect(panel).toHaveClass('celan-panel--dock')
+      expect(panel).not.toHaveClass('is-open')
+      expect(panel).toHaveAttribute('aria-hidden', 'true')
+
+      rerender(
+        <QueryClientProvider client={qc}>
+          <HistoryDrawer
+            open
+            onOpenChange={vi.fn()}
+            activeConversationId='conv_1'
+            activeModelName='gpt-4o'
+            chatModels={CHAT_MODELS}
+            onSelectConversation={vi.fn()}
+            onNewConversation={vi.fn()}
+            onConversationDeleted={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      expect(root).toHaveClass('is-dock-open')
+      expect(panel).toHaveClass('celan-panel--dock', 'is-open')
+      expect(panel).toHaveAttribute('aria-hidden', 'false')
+      expect(
+        within(panel).getByRole('button', { name: 'Collapse sidebar' })
+      ).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: prevInnerWidth,
+      })
+    }
+  })
+
   it('filters turns in TurnNavigator, opens inline export popover, and triggers batch delete on selected turns', async () => {
     const onJump = vi.fn()
     const onBatchDelete = vi.fn().mockResolvedValue(undefined)

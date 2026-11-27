@@ -23,6 +23,7 @@ import {
   Download,
   GitMerge,
   History,
+  PanelLeftClose,
   Pencil,
   Pin,
   Plus,
@@ -30,7 +31,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -119,16 +120,70 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const [isSheet, setIsSheet] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 900 : false
   )
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  )
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
   const railRef = useRef<HTMLButtonElement | null>(null)
+  const wasOpenRef = useRef(props.open)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const onResize = () => setIsSheet(window.innerWidth <= 900)
-    onResize()
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    const parent = rootRef.current?.parentElement ?? null
+    const readWidth = () => {
+      const measured =
+        parent?.clientWidth ||
+        parent?.getBoundingClientRect().width ||
+        window.innerWidth
+      setContainerWidth(measured)
+      setIsSheet(window.innerWidth <= 900)
+    }
+    readWidth()
+    const observer =
+      typeof ResizeObserver === 'undefined' || !parent
+        ? null
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              const nextW =
+                entry.contentRect.width ||
+                parent.clientWidth ||
+                window.innerWidth
+              setContainerWidth(nextW)
+            }
+          })
+    if (parent) observer?.observe(parent)
+    window.addEventListener('resize', readWidth)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', readWidth)
+    }
   }, [])
+
+  let mode: 'sheet' | 'dock' | 'overlay' = 'overlay'
+  if (isSheet) {
+    mode = 'sheet'
+  } else if (containerWidth >= 1200) {
+    mode = 'dock'
+  }
+  const isDock = mode === 'dock'
+  const isDockOpen = isDock && props.open
+  const panelModeClass = `celan-panel--${mode}`
+
+  useLayoutEffect(() => {
+    if (
+      wasOpenRef.current &&
+      !props.open &&
+      panelRef.current?.contains(document.activeElement)
+    ) {
+      if (!isSheet) {
+        railRef.current?.focus()
+      } else if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
+    }
+    wasOpenRef.current = props.open
+  }, [isSheet, props.open])
 
   const convsQuery = useQuery({
     queryKey: ['workspace', 'conversations', search.trim()],
@@ -421,21 +476,29 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     )
   }
 
-  const panelNode = props.open ? (
+  const panelNode = (
     <div className='celan-layer' {...CELAN_SCOPE}>
       {isSheet ? (
         <div
           className='celan-backdrop'
           {...CELAN_SCOPE}
-          style={{ opacity: 1, visibility: 'visible' }}
+          style={{
+            opacity: props.open ? 1 : 0,
+            visibility: props.open ? 'visible' : 'hidden',
+            pointerEvents: props.open ? 'auto' : 'none',
+          }}
           onClick={() => props.onOpenChange(false)}
         />
       ) : null}
       <aside
         ref={panelRef}
-        className={`chat-side-panel celan-panel ${isSheet ? 'celan-panel--sheet' : 'celan-panel--overlay'} is-open`}
+        data-testid='history-drawer-panel'
+        data-mode={mode}
+        className={`chat-side-panel celan-panel ${panelModeClass} ${props.open ? 'is-open' : ''}`}
         {...CELAN_SCOPE}
         aria-label={t('workspace.history.drawerTitle')}
+        aria-hidden={!props.open}
+        inert={!props.open}
       >
         {isSheet ? (
           <div className='celan-sheet-grip' {...CELAN_SCOPE}>
@@ -459,10 +522,23 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
             type='button'
             className='icon-button celan-icon-btn'
             {...CELAN_SCOPE}
-            aria-label={t('workspace.common.close')}
+            aria-label={
+              isDock
+                ? t('workspace.history.collapseSidebarAria')
+                : t('workspace.common.close')
+            }
+            title={
+              isDock
+                ? t('workspace.history.collapseSidebarAria')
+                : t('workspace.common.close')
+            }
             onClick={() => props.onOpenChange(false)}
           >
-            <X size={16} strokeWidth={2} aria-hidden='true' />
+            {isDock ? (
+              <PanelLeftClose size={16} strokeWidth={2} aria-hidden='true' />
+            ) : (
+              <X size={16} strokeWidth={2} aria-hidden='true' />
+            )}
           </button>
         </div>
 
@@ -473,7 +549,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
             {...CELAN_SCOPE}
             onClick={() => {
               props.onNewConversation()
-              props.onOpenChange(false)
+              if (!isDock) {
+                props.onOpenChange(false)
+              }
             }}
           >
             <Plus size={13} aria-hidden='true' />
@@ -579,7 +657,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                   onClick={() => {
                     if (isRenaming) return
                     props.onSelectConversation(conv)
-                    props.onOpenChange(false)
+                    if (!isDock) {
+                      props.onOpenChange(false)
+                    }
                   }}
                   onKeyDown={(event) => {
                     if (isRenaming || event.target !== event.currentTarget) {
@@ -588,7 +668,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
                       props.onSelectConversation(conv)
-                      props.onOpenChange(false)
+                      if (!isDock) {
+                        props.onOpenChange(false)
+                      }
                     }
                   }}
                 >
@@ -792,10 +874,16 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         </div>
       </aside>
     </div>
-  ) : null
+  )
 
   return (
-    <div className='celan-root' {...CELAN_SCOPE}>
+    <div
+      ref={rootRef}
+      data-testid='history-drawer-root'
+      data-mode={mode}
+      className={`celan-root ${isDockOpen ? 'is-dock-open' : ''}`}
+      {...CELAN_SCOPE}
+    >
       {/* Prototype Left-Edge Vertical Pull Handle (`对话历史`, A8) */}
       <button
         ref={railRef}
@@ -806,9 +894,11 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         aria-label={t('workspace.history.drawerTitle')}
         title={t('workspace.history.drawerTitle')}
         aria-expanded={props.open}
+        aria-hidden={props.open || isSheet}
+        tabIndex={props.open || isSheet ? -1 : 0}
         style={{
-          opacity: props.open ? 0 : 1,
-          pointerEvents: props.open ? 'none' : 'auto',
+          opacity: props.open || isSheet ? 0 : 1,
+          pointerEvents: props.open || isSheet ? 'none' : 'auto',
         }}
         onClick={() => props.onOpenChange(true)}
       >

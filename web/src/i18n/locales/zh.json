@@ -9763,6 +9763,7 @@
     "workspace.history.turnExportSelectedCount": "已选择 {{count}} 条消息",
     "workspace.history.turnExportTooltip": "导出已选({{count}})",
     "workspace.history.turnDeleteTooltip": "删除已选({{count}})",
-    "workspace.history.turnSearchEmpty": "未找到匹配的消息"
+    "workspace.history.turnSearchEmpty": "未找到匹配的消息",
+    "workspace.history.collapseSidebarAria": "收起侧栏"
   }
 }

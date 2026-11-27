@@ -9763,6 +9763,7 @@
     "workspace.history.turnExportSelectedCount": "Выбрано сообщений: {{count}}",
     "workspace.history.turnExportTooltip": "Экспортировать выбранные ({{count}})",
     "workspace.history.turnDeleteTooltip": "Удалить выбранные ({{count}})",
-    "workspace.history.turnSearchEmpty": "Совпадающих сообщений не найдено"
+    "workspace.history.turnSearchEmpty": "Совпадающих сообщений не найдено",
+    "workspace.history.collapseSidebarAria": "Свернуть боковую панель"
   }
 }

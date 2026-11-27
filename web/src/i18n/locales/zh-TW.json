@@ -9763,6 +9763,7 @@
     "workspace.history.turnExportSelectedCount": "已選擇 {{count}} 則訊息",
     "workspace.history.turnExportTooltip": "匯出已選({{count}})",
     "workspace.history.turnDeleteTooltip": "刪除已選({{count}})",
-    "workspace.history.turnSearchEmpty": "找不到相符的訊息"
+    "workspace.history.turnSearchEmpty": "找不到相符的訊息",
+    "workspace.history.collapseSidebarAria": "收合側欄"
   }
 }

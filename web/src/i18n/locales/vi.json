@@ -9763,6 +9763,7 @@
     "workspace.history.turnExportSelectedCount": "Đã chọn {{count}} tin nhắn",
     "workspace.history.turnExportTooltip": "Xuất đã chọn ({{count}})",
     "workspace.history.turnDeleteTooltip": "Xóa đã chọn ({{count}})",
-    "workspace.history.turnSearchEmpty": "Không tìm thấy tin nhắn phù hợp"
+    "workspace.history.turnSearchEmpty": "Không tìm thấy tin nhắn phù hợp",
+    "workspace.history.collapseSidebarAria": "Thu gọn thanh bên"
   }
 }
