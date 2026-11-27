@@ -60,8 +60,9 @@ import {
 import { ReferenceAssetPickerDialog } from '../assets/ReferenceAssetPickerDialog'
 import { TextAssetPickerDialog } from '../assets/TextAssetPickerDialog'
 import type { AssetKind, MessageAttachmentRef } from '../assets/types'
-import { BillingRuleModal, PrototypeDialog } from '../components/shared'
+import { BillingRuleModal } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
+import { FullscreenPromptDialog } from '../studios/FullscreenPromptDialog'
 import type { WorkspaceModelItem } from '../types'
 import { transcribeWorkspaceAudio } from './api'
 import {
@@ -131,9 +132,8 @@ export function ChatComposer(props: ChatComposerProps) {
   const [textPickerOpen, setTextPickerOpen] = useState(false)
   const [uploadingFile, setUploadingFile] = useState(false)
 
-  // Fullscreen editor state — Esc/Cancel discards modal edits without mutating original draft (A7)!
+  // Fullscreen editor state — Esc discards edits; × or Ctrl/Cmd+Enter saves & closes (matches 雪狼AI)!
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
-  const [fullscreenDraft, setFullscreenDraft] = useState('')
 
   // Long-press voice recording state (A7) with explicit intent guard against async getUserMedia races
   type VoiceIntent = 'idle' | 'holding' | 'cancelled' | 'released'
@@ -444,7 +444,6 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   const openFullscreen = () => {
-    setFullscreenDraft(props.draft.text)
     setFullscreenOpen(true)
   }
 
@@ -977,55 +976,20 @@ export function ChatComposer(props: ChatComposerProps) {
         />
       </div>
 
-      {/* Fullscreen Prompt Editor Modal (Esc/Cancel discards without mutating draft!) */}
-      <PrototypeDialog
+      {/* Fullscreen Prompt Editor Modal (1:1 aligned with 雪狼AI: × / Ctrl+Enter saves, Esc discards) */}
+      <FullscreenPromptDialog
         open={fullscreenOpen}
         onOpenChange={setFullscreenOpen}
         title={t('workspace.chat.fullscreenTitle')}
-        description={t('workspace.chat.fullscreenStats', {
-          chars: formatNumber(fullscreenDraft.length, locale),
-          tokens: formatNumber(estimateDraftTokens(fullscreenDraft), locale),
-        })}
-        contentClassName='sm:max-w-3xl'
-        footer={
-          <>
-            <button
-              type='button'
-              className='secondary-button'
-              onClick={() => setFullscreenOpen(false)}
-            >
-              {t('workspace.common.cancel')}
-            </button>
-            <button
-              type='button'
-              className='primary-button'
-              onClick={() => {
-                props.onDraftChange((prev) => ({
-                  ...prev,
-                  text: fullscreenDraft,
-                }))
-                setFullscreenOpen(false)
-              }}
-            >
-              {t('workspace.chat.fullscreenSaveBtn')}
-            </button>
-          </>
+        value={props.draft.text}
+        placeholder={placeholderText}
+        onApply={(nextText) =>
+          props.onDraftChange((prev) => ({
+            ...prev,
+            text: nextText,
+          }))
         }
-      >
-        <textarea
-          data-testid='fullscreen-editor-textarea'
-          className='form-textarea min-h-[340px] w-full text-sm leading-relaxed'
-          value={fullscreenDraft}
-          onChange={(e) => setFullscreenDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation()
-              setFullscreenOpen(false)
-            }
-          }}
-          placeholder={placeholderText}
-        />
-      </PrototypeDialog>
+      />
 
       {/* Reference Asset Picker */}
       <ReferenceAssetPickerDialog

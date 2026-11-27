@@ -413,15 +413,50 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     })
     expect(createConvSpy).not.toHaveBeenCalled()
 
-    // 4. Fullscreen editor Esc discards edits without mutating original draft!
+    // 4. Fullscreen editor: Esc discards edits, Clear All empties draft, Ctrl+Enter and × save & close!
     fireEvent.click(
       screen.getByRole('button', { name: 'Open fullscreen prompt editor' })
     )
     const fsArea = await screen.findByTestId('fullscreen-editor-textarea')
+    expect(fsArea).toHaveFocus()
     fireEvent.change(fsArea, {
       target: { value: 'Unsaved fullscreen modification' },
     })
     fireEvent.keyDown(fsArea, { key: 'Escape' })
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('fullscreen-editor-textarea')
+      ).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Draft for Model A'
+    )
+
+    // Re-open -> Clear all empties fullscreen draft -> Ctrl+Enter saves new prompt & closes
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open fullscreen prompt editor' })
+    )
+    const fsArea2 = await screen.findByTestId('fullscreen-editor-textarea')
+    fireEvent.click(screen.getByTestId('fullscreen-editor-clear-btn'))
+    expect(fsArea2).toHaveValue('')
+    fireEvent.change(fsArea2, { target: { value: 'Saved via Ctrl+Enter' } })
+    fireEvent.keyDown(fsArea2, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('fullscreen-editor-textarea')
+      ).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Saved via Ctrl+Enter'
+    )
+
+    // Re-open -> click × saves & closes back to original 'Draft for Model A'
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open fullscreen prompt editor' })
+    )
+    const fsArea3 = await screen.findByTestId('fullscreen-editor-textarea')
+    fireEvent.change(fsArea3, { target: { value: 'Draft for Model A' } })
+    fireEvent.click(screen.getByTestId('fullscreen-editor-save-close-btn'))
     await waitFor(() => {
       expect(
         screen.queryByTestId('fullscreen-editor-textarea')
