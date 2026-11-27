@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "Đã chuyển cuộc trò chuyện",
     "workspace.history.transferTitle": "Chuyển cuộc trò chuyện",
     "workspace.history.turnCheckboxAria": "Chọn lượt {{index}}",
-    "workspace.history.turnNavTitle": "Mục lục lượt",
+    "workspace.history.turnNavTitle": "Danh sách tin nhắn",
     "workspace.history.turnsDeletedToast": "Đã xóa các lượt đã chọn",
-    "workspace.history.turnSearchPlaceholder": "Lọc theo câu hỏi...",
+    "workspace.history.turnSearchPlaceholder": "Tìm nội dung đã gửi",
     "workspace.history.unpinBtn": "Bỏ ghim",
     "workspace.history.untitledTurn": "(Lượt đính kèm tệp)",
     "workspace.imageStudio.adaptive": "Tự động",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "Tìm tên mô hình...",
     "workspace.history.transferEmptyModels": "Không tìm thấy mô hình trò chuyện phù hợp",
     "workspace.history.exportConfirmBtn": "Xác nhận",
-    "workspace.history.exportedToast": "Đã xuất cuộc trò chuyện"
+    "workspace.history.exportedToast": "Đã xuất cuộc trò chuyện",
+    "workspace.history.turnShownCount": "Đang hiển thị {{count}}",
+    "workspace.history.turnExportSelectedTitle": "Xuất tin nhắn",
+    "workspace.history.turnExportSelectedCount": "Đã chọn {{count}} tin nhắn",
+    "workspace.history.turnExportTooltip": "Xuất đã chọn ({{count}})",
+    "workspace.history.turnDeleteTooltip": "Xóa đã chọn ({{count}})",
+    "workspace.history.turnSearchEmpty": "Không tìm thấy tin nhắn phù hợp"
   }
 }

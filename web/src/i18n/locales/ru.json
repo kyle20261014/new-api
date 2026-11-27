@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "Диалог перенесён",
     "workspace.history.transferTitle": "Перенос диалога",
     "workspace.history.turnCheckboxAria": "Выбрать раунд {{index}}",
-    "workspace.history.turnNavTitle": "Раунды",
+    "workspace.history.turnNavTitle": "Список сообщений",
     "workspace.history.turnsDeletedToast": "Выбранные раунды удалены",
-    "workspace.history.turnSearchPlaceholder": "Фильтр раундов...",
+    "workspace.history.turnSearchPlaceholder": "Поиск по сообщениям",
     "workspace.history.unpinBtn": "Открепить",
     "workspace.history.untitledTurn": "(Сообщение с вложением)",
     "workspace.imageStudio.adaptive": "Адаптивно",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "Поиск модели...",
     "workspace.history.transferEmptyModels": "Подходящие чат-модели не найдены",
     "workspace.history.exportConfirmBtn": "Подтвердить",
-    "workspace.history.exportedToast": "Диалог экспортирован"
+    "workspace.history.exportedToast": "Диалог экспортирован",
+    "workspace.history.turnShownCount": "Показано: {{count}}",
+    "workspace.history.turnExportSelectedTitle": "Экспорт сообщений",
+    "workspace.history.turnExportSelectedCount": "Выбрано сообщений: {{count}}",
+    "workspace.history.turnExportTooltip": "Экспортировать выбранные ({{count}})",
+    "workspace.history.turnDeleteTooltip": "Удалить выбранные ({{count}})",
+    "workspace.history.turnSearchEmpty": "Совпадающих сообщений не найдено"
   }
 }

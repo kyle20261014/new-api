@@ -1756,7 +1756,9 @@ html[data-theme='light']
   .ws-transfer-dialog,
   .ws-merge-backdrop,
   .ws-merge-dialog,
-  .ws-export-popover {
+  .ws-export-popover,
+  .ws-turn-export-popover,
+  .chat-layout > .chat-side-panel.messages-panel.task-dialog-panel.msg-quick-dialog {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     animation-duration: 0.01ms !important;
@@ -3307,6 +3309,480 @@ html[data-theme='light'] .ws-export-popover-cancel {
 }
 
 html[data-theme='light'] .ws-export-popover-cancel:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* ==========================================================================
+   Right-Side Message List Panel (.msg-quick-dialog, 1:1 aligned with 雪狼AI)
+   ========================================================================== */
+@keyframes wsMsgQuickIn {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.chat-layout
+  > .chat-side-panel.messages-panel.task-dialog-panel.msg-quick-dialog {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(19, 21, 27, 0.95);
+  box-shadow: -8px 10px 36px rgba(0, 0, 0, 0.56);
+  animation: wsMsgQuickIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.msg-quick-dialog .task-dialog-header {
+  height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.msg-quick-dialog .task-dialog-title {
+  margin: 0;
+  color: #f5c04a;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.msg-quick-dialog .task-dialog-close {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.msg-quick-dialog .task-dialog-close:hover {
+  border-color: rgba(255, 215, 0, 0.32);
+  background: rgba(255, 215, 0, 0.14);
+  color: #ffd700;
+}
+
+.msg-quick-dialog .task-dialog-toolbar {
+  padding: 10px 14px 6px;
+}
+
+.msg-quick-dialog .task-search-box {
+  height: 30px;
+  margin: 0;
+  padding: 0 9px;
+  gap: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  color: rgba(255, 255, 255, 0.44);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.msg-quick-dialog .task-search-box:focus-within {
+  border-color: rgba(245, 192, 74, 0.42);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.msg-quick-dialog .task-search-box input {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.msg-quick-dialog .task-search-box input::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.msg-quick-dialog .task-search-clear {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.msg-quick-dialog .task-search-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.msg-quick-dialog .task-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 14px 6px;
+  border-bottom: 0;
+}
+
+.msg-quick-dialog .task-list-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+}
+
+.msg-quick-dialog .task-list-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 3.5px;
+  background: rgba(255, 255, 255, 0.03);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.msg-quick-dialog .task-list-checkbox:hover {
+  border-color: rgba(245, 192, 74, 0.65);
+}
+
+.msg-quick-dialog .task-list-checkbox:checked {
+  border-color: #f5c04a;
+  background: #f5c04a;
+}
+
+.msg-quick-dialog .task-list-checkbox:checked::after {
+  content: '';
+  width: 4px;
+  height: 7.5px;
+  margin-bottom: 1.5px;
+  border-right: 1.8px solid #181204;
+  border-bottom: 1.8px solid #181204;
+  transform: rotate(42deg);
+}
+
+.msg-quick-dialog .task-list-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.msg-quick-dialog .task-list-tool {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.msg-quick-dialog .task-list-tool.is-export {
+  border: 1px solid rgba(245, 185, 59, 0.34);
+  background: rgba(245, 185, 59, 0.12);
+  color: #f5c04a;
+}
+
+.msg-quick-dialog .task-list-tool.is-export:hover:not(:disabled) {
+  border-color: rgba(245, 185, 59, 0.65);
+  background: rgba(245, 185, 59, 0.22);
+  color: #fde047;
+}
+
+.msg-quick-dialog .task-list-tool.is-danger {
+  border: 1px solid rgba(239, 68, 68, 0.34);
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+}
+
+.msg-quick-dialog .task-list-tool.is-danger:hover:not(:disabled) {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.msg-quick-dialog .task-list-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.msg-quick-dialog .task-list-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 14px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.msg-quick-dialog .task-list-caption__title {
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.msg-quick-dialog .task-list-caption__count {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-quick-dialog .task-list.message-index {
+  padding: 6px 10px 12px;
+  gap: 2px;
+}
+
+.msg-quick-dialog .task-list-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.msg-quick-dialog .task-list-option.message-index-row {
+  min-height: 35px;
+  height: 35px;
+  padding: 0 9px;
+  gap: 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12.5px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.msg-quick-dialog .task-list-option.message-index-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+}
+
+.msg-quick-dialog .task-list-option.message-index-row.is-checked {
+  border-color: rgba(245, 192, 74, 0.24);
+  background: rgba(245, 192, 74, 0.08);
+}
+
+.msg-quick-dialog .task-list-option.message-index-row.is-current {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.075);
+  color: #f5c04a;
+}
+
+.msg-quick-dialog .task-list-option__title.message-index-jump {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.msg-quick-dialog .task-list-option__time {
+  color: rgba(255, 255, 255, 0.44);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.msg-quick-dialog .task-list-option.is-current .task-list-option__time {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+/* Inline Turn Batch Export Popover inside Message List Panel */
+.ws-turn-export-popover {
+  position: absolute;
+  top: 122px;
+  right: 12px;
+  z-index: 20;
+  width: 248px;
+  padding: 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: #181a20;
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: wsFullscreenDialogIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ws-turn-export-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.ws-turn-export-copy {
+  min-width: 0;
+}
+
+.ws-turn-export-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ws-turn-export-subtitle {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.ws-turn-export-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.52);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.ws-turn-export-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+/* Light Theme overrides for Message List Panel */
+html[data-theme='light']
+  .chat-layout
+  > .chat-side-panel.messages-panel.task-dialog-panel.msg-quick-dialog {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: -8px 10px 32px rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-dialog-title {
+  color: #b45309;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-dialog-close {
+  border-color: rgba(15, 23, 42, 0.1);
+  background: rgba(15, 23, 42, 0.04);
+  color: #475569;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-search-box {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  color: #64748b;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-search-box input {
+  color: #0f172a;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-search-box input::placeholder {
+  color: #94a3b8;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-checkbox {
+  border-color: rgba(15, 23, 42, 0.25);
+  background: #ffffff;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-checkbox:checked {
+  border-color: #d97706;
+  background: #f59e0b;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-tool.is-export {
+  border-color: rgba(217, 119, 6, 0.34);
+  background: #fef3c7;
+  color: #b45309;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-tool.is-danger {
+  border-color: rgba(220, 38, 38, 0.3);
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-caption {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-caption__title {
+  color: #0f172a;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-caption__count {
+  color: #64748b;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-empty {
+  color: #64748b;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-option.message-index-row {
+  color: #1e293b;
+}
+
+html[data-theme='light']
+  .msg-quick-dialog
+  .task-list-option.message-index-row:hover {
+  background: rgba(15, 23, 42, 0.05);
+  color: #0f172a;
+}
+
+html[data-theme='light']
+  .msg-quick-dialog
+  .task-list-option.message-index-row.is-checked {
+  border-color: rgba(217, 119, 6, 0.28);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+html[data-theme='light']
+  .msg-quick-dialog
+  .task-list-option.message-index-row.is-current {
+  border-color: rgba(217, 119, 6, 0.25);
+  background: #fffbeb;
+  color: #b45309;
+}
+
+html[data-theme='light'] .msg-quick-dialog .task-list-option__time {
+  color: #64748b;
+}
+
+html[data-theme='light'] .ws-turn-export-popover {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme='light'] .ws-turn-export-title {
+  color: #0f172a;
+}
+
+html[data-theme='light'] .ws-turn-export-subtitle {
+  color: #64748b;
+}
+
+html[data-theme='light'] .ws-turn-export-close {
+  color: #64748b;
+}
+
+html[data-theme='light'] .ws-turn-export-close:hover {
   background: #f1f5f9;
   color: #0f172a;
 }

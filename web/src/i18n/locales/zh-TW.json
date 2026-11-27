@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "對話已轉移至目標模型",
     "workspace.history.transferTitle": "對話轉移",
     "workspace.history.turnCheckboxAria": "選擇第 {{index}} 輪",
-    "workspace.history.turnNavTitle": "輪次導覽",
+    "workspace.history.turnNavTitle": "訊息列表",
     "workspace.history.turnsDeletedToast": "已刪除選取輪次",
-    "workspace.history.turnSearchPlaceholder": "檢索提問內容...",
+    "workspace.history.turnSearchPlaceholder": "搜尋使用者輸入",
     "workspace.history.unpinBtn": "取消置頂",
     "workspace.history.untitledTurn": "（附件提問）",
     "workspace.imageStudio.adaptive": "自適應",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "搜尋模型名稱...",
     "workspace.history.transferEmptyModels": "找不到相符的聊天模型",
     "workspace.history.exportConfirmBtn": "確定",
-    "workspace.history.exportedToast": "對話已匯出"
+    "workspace.history.exportedToast": "對話已匯出",
+    "workspace.history.turnShownCount": "已顯示 {{count}} 則",
+    "workspace.history.turnExportSelectedTitle": "匯出訊息",
+    "workspace.history.turnExportSelectedCount": "已選擇 {{count}} 則訊息",
+    "workspace.history.turnExportTooltip": "匯出已選({{count}})",
+    "workspace.history.turnDeleteTooltip": "刪除已選({{count}})",
+    "workspace.history.turnSearchEmpty": "找不到相符的訊息"
   }
 }

@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "Conversation transferred",
     "workspace.history.transferTitle": "Transfer Conversation",
     "workspace.history.turnCheckboxAria": "Select turn {{index}}",
-    "workspace.history.turnNavTitle": "Turns",
+    "workspace.history.turnNavTitle": "Messages",
     "workspace.history.turnsDeletedToast": "Selected turns deleted",
-    "workspace.history.turnSearchPlaceholder": "Filter turns...",
+    "workspace.history.turnSearchPlaceholder": "Search user input",
     "workspace.history.unpinBtn": "Unpin conversation",
     "workspace.history.untitledTurn": "(Attachment turn)",
     "workspace.imageStudio.adaptive": "Adaptive",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "Search model name...",
     "workspace.history.transferEmptyModels": "No matching chat models found",
     "workspace.history.exportConfirmBtn": "Confirm",
-    "workspace.history.exportedToast": "Conversation exported"
+    "workspace.history.exportedToast": "Conversation exported",
+    "workspace.history.turnShownCount": "Showing {{count}}",
+    "workspace.history.turnExportSelectedTitle": "Export Messages",
+    "workspace.history.turnExportSelectedCount": "{{count}} message(s) selected",
+    "workspace.history.turnExportTooltip": "Export selected ({{count}})",
+    "workspace.history.turnDeleteTooltip": "Delete selected ({{count}})",
+    "workspace.history.turnSearchEmpty": "No matching messages"
   }
 }

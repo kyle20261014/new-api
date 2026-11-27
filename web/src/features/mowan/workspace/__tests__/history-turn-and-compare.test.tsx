@@ -375,7 +375,7 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     expect(txtExport.content).toContain('[Turn 1 - ASSISTANT]')
   })
 
-  it('filters turns in TurnNavigator and triggers batch delete on selected turns', async () => {
+  it('filters turns in TurnNavigator, opens inline export popover, and triggers batch delete on selected turns', async () => {
     const onJump = vi.fn()
     const onBatchDelete = vi.fn().mockResolvedValue(undefined)
 
@@ -389,22 +389,46 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     )
 
     expect(screen.getByTestId('turn-navigator-panel')).toBeInTheDocument()
-    expect(screen.getByText('Q1')).toBeInTheDocument()
-    expect(screen.getByText('Q2')).toBeInTheDocument()
+    expect(screen.getByTestId('turn-item-1')).toBeInTheDocument()
+    expect(screen.getByTestId('turn-item-2')).toBeInTheDocument()
+    expect(
+      screen.getByText('How does PostgreSQL simple protocol handle JSON?')
+    ).toBeInTheDocument()
 
     // Filter turns by keyword
-    fireEvent.change(screen.getByLabelText('Filter turns...'), {
+    fireEvent.change(screen.getByLabelText('Search user input'), {
       target: { value: 'PostgreSQL' },
     })
-    expect(screen.queryByText('Q1')).not.toBeInTheDocument()
-    expect(screen.getByText('Q2')).toBeInTheDocument()
+    expect(screen.queryByTestId('turn-item-1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('turn-item-2')).toBeInTheDocument()
 
-    // Click turn to jump
-    fireEvent.click(screen.getByText('Q2'))
+    // Click turn to jump and mark row active
+    fireEvent.click(
+      screen.getByText('How does PostgreSQL simple protocol handle JSON?')
+    )
     expect(onJump).toHaveBeenCalledWith(2)
+    expect(screen.getByTestId('turn-item-2')).toHaveAttribute(
+      'data-current',
+      'true'
+    )
 
-    // Select turn 2 and batch delete
+    // Select turn 2 -> open inline export popover (no inline <select> dropdown)
     fireEvent.click(screen.getByLabelText('Select turn 2'))
+    fireEvent.click(screen.getByTestId('turn-export-btn'))
+    expect(screen.getByTestId('turn-export-popover')).toBeInTheDocument()
+    expect(screen.getByTestId('turn-export-format-md')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    fireEvent.click(screen.getByTestId('turn-export-format-json'))
+    expect(screen.getByTestId('turn-export-format-json')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    fireEvent.click(screen.getByTestId('turn-export-cancel-btn'))
+    expect(screen.queryByTestId('turn-export-popover')).not.toBeInTheDocument()
+
+    // Batch delete selected turn 2
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete Selected Turns' })
     )

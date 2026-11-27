@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "Conversation transférée",
     "workspace.history.transferTitle": "Transférer la conversation",
     "workspace.history.turnCheckboxAria": "Sélectionner le tour {{index}}",
-    "workspace.history.turnNavTitle": "Tours",
+    "workspace.history.turnNavTitle": "Liste des messages",
     "workspace.history.turnsDeletedToast": "Tours sélectionnés supprimés",
-    "workspace.history.turnSearchPlaceholder": "Filtrer les tours...",
+    "workspace.history.turnSearchPlaceholder": "Rechercher un message",
     "workspace.history.unpinBtn": "Désépingler",
     "workspace.history.untitledTurn": "(Tour avec pièce jointe)",
     "workspace.imageStudio.adaptive": "Adaptatif",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "Rechercher un modèle...",
     "workspace.history.transferEmptyModels": "Aucun modèle de discussion correspondant",
     "workspace.history.exportConfirmBtn": "Confirmer",
-    "workspace.history.exportedToast": "Conversation exportée"
+    "workspace.history.exportedToast": "Conversation exportée",
+    "workspace.history.turnShownCount": "{{count}} affiché(s)",
+    "workspace.history.turnExportSelectedTitle": "Exporter les messages",
+    "workspace.history.turnExportSelectedCount": "{{count}} message(s) sélectionné(s)",
+    "workspace.history.turnExportTooltip": "Exporter la sélection ({{count}})",
+    "workspace.history.turnDeleteTooltip": "Supprimer la sélection ({{count}})",
+    "workspace.history.turnSearchEmpty": "Aucun message correspondant"
   }
 }

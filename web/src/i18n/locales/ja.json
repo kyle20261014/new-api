@@ -8923,9 +8923,9 @@
     "workspace.history.transferredToast": "会話を移行しました",
     "workspace.history.transferTitle": "会話を移行",
     "workspace.history.turnCheckboxAria": "ターン {{index}} を選択",
-    "workspace.history.turnNavTitle": "ターン一覧",
+    "workspace.history.turnNavTitle": "メッセージ一覧",
     "workspace.history.turnsDeletedToast": "選択したターンを削除しました",
-    "workspace.history.turnSearchPlaceholder": "質問を検索...",
+    "workspace.history.turnSearchPlaceholder": "ユーザー入力を検索",
     "workspace.history.unpinBtn": "ピン解除",
     "workspace.history.untitledTurn": "（添付メッセージ）",
     "workspace.imageStudio.adaptive": "自動調整",
@@ -9757,6 +9757,12 @@
     "workspace.history.transferSearchPlaceholder": "モデル名を検索...",
     "workspace.history.transferEmptyModels": "一致するチャットモデルが見つかりません",
     "workspace.history.exportConfirmBtn": "確定",
-    "workspace.history.exportedToast": "会話をエクスポートしました"
+    "workspace.history.exportedToast": "会話をエクスポートしました",
+    "workspace.history.turnShownCount": "{{count}} 件表示中",
+    "workspace.history.turnExportSelectedTitle": "メッセージをエクスポート",
+    "workspace.history.turnExportSelectedCount": "{{count}} 件のメッセージを選択中",
+    "workspace.history.turnExportTooltip": "選択項目をエクスポート ({{count}})",
+    "workspace.history.turnDeleteTooltip": "選択項目を削除 ({{count}})",
+    "workspace.history.turnSearchEmpty": "一致するメッセージがありません"
   }
 }

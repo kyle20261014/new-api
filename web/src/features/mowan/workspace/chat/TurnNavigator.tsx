@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Download, MessagesSquare, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { toIntlLocale } from '@/i18n/languages'
@@ -54,15 +55,23 @@ interface TurnSummary {
 
 const EXPORT_FORMATS: readonly ConversationExportFormat[] = [
   'md',
-  'json',
   'txt',
+  'json',
   'html',
 ]
 
+const EXPORT_FORMAT_LABELS: Record<ConversationExportFormat, string> = {
+  md: 'Markdown',
+  txt: 'TXT',
+  json: 'JSON',
+  html: 'HTML',
+}
+
 /**
- * Prototype-exact Right-Edge Vertical Tab (`.floating-tabs.msg-quick`) + Frosted
- * Floating Turn Navigator Panel (`.msg-quick-dialog`) with search, jump, 4-format export,
- * and batch turn deletion (A8).
+ * Right-Edge Vertical Tab (`.floating-tabs.msg-quick`) + Floating Message List
+ * Panel (`.msg-quick-dialog`) aligned 1:1 with 雪狼AI: live search, single-line
+ * prompt + timestamp rows, active jump highlight, inline multi-format export
+ * popover, and batch turn deletion (A8).
  */
 export function TurnNavigator(props: TurnNavigatorProps) {
   const { t, i18n } = useTranslation()
@@ -71,6 +80,8 @@ export function TurnNavigator(props: TurnNavigatorProps) {
   const [open, setOpen] = useState(props.defaultOpen ?? true)
   const [search, setSearch] = useState('')
   const [selectedTurns, setSelectedTurns] = useState<number[]>([])
+  const [activeTurnIndex, setActiveTurnIndex] = useState<number | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const [exportFormat, setExportFormat] =
     useState<ConversationExportFormat>('md')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -78,22 +89,31 @@ export function TurnNavigator(props: TurnNavigatorProps) {
 
   const panelRef = useRef<HTMLElement>(null)
   const railRef = useRef<HTMLButtonElement>(null)
+  const exportPopoverRef = useRef<HTMLDivElement>(null)
 
   const turns = useMemo<TurnSummary[]>(() => {
     const map = new Map<number, TurnSummary>()
     for (const msg of props.messages) {
+      const normalized =
+        msg.role === 'user' ? msg.content.replaceAll(/\s+/g, ' ').trim() : ''
       const existing = map.get(msg.turn_index)
       if (!existing) {
         map.set(msg.turn_index, {
           turnIndex: msg.turn_index,
-          userPrompt: msg.role === 'user' ? msg.content : '',
+          userPrompt: normalized,
           messageCount: 1,
           createdAt: msg.created_at,
         })
       } else {
         existing.messageCount++
-        if (msg.role === 'user' && !existing.userPrompt) {
-          existing.userPrompt = msg.content
+        if (msg.role === 'user' && !existing.userPrompt && normalized) {
+          existing.userPrompt = normalized
+        }
+        if (
+          msg.created_at &&
+          (!existing.createdAt || msg.created_at < existing.createdAt)
+        ) {
+          existing.createdAt = msg.created_at
         }
       }
     }
@@ -111,6 +131,39 @@ export function TurnNavigator(props: TurnNavigatorProps) {
   }, [search, turns])
 
   useEffect(() => {
+    if (selectedTurns.length === 0 && exportOpen) {
+      setExportOpen(false)
+    }
+  }, [exportOpen, selectedTurns.length])
+
+  useEffect(() => {
+    if (!exportOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target) return
+      if (
+        exportPopoverRef.current?.contains(target) ||
+        target.closest('.task-list-tool.is-export')
+      ) {
+        return
+      }
+      setExportOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setExportOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportOpen])
+
+  useEffect(() => {
     if (!open || props.defaultOpen !== false) return
     const closeFromOutside = (event: PointerEvent) => {
       const target = event.target as Element | null
@@ -122,10 +175,11 @@ export function TurnNavigator(props: TurnNavigatorProps) {
       ) {
         return
       }
+      setExportOpen(false)
       setOpen(false)
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !deleteOpen) {
+      if (event.key === 'Escape' && !deleteOpen && !exportOpen) {
         setOpen(false)
         railRef.current?.focus()
       }
@@ -136,7 +190,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
       document.removeEventListener('pointerdown', closeFromOutside)
       window.removeEventListener('keydown', closeOnEscape)
     }
-  }, [deleteOpen, open, props.defaultOpen])
+  }, [deleteOpen, exportOpen, open, props.defaultOpen])
 
   if (turns.length === 0) {
     return null
@@ -173,6 +227,8 @@ export function TurnNavigator(props: TurnNavigatorProps) {
       built.mimeType,
       built.content
     )
+    setExportOpen(false)
+    toast.success(t('workspace.history.exportedToast'))
   }
 
   const handleConfirmBatchDelete = async () => {
@@ -187,6 +243,14 @@ export function TurnNavigator(props: TurnNavigatorProps) {
     }
   }
 
+  const selectedCountFormatted = formatNumber(selectedTurns.length, locale)
+  const exportTooltip = t('workspace.history.turnExportTooltip', {
+    count: selectedCountFormatted,
+  })
+  const deleteTooltip = t('workspace.history.turnDeleteTooltip', {
+    count: selectedCountFormatted,
+  })
+
   return (
     <>
       {/* Prototype Right-Edge Vertical Tab (`消息列表`) */}
@@ -194,6 +258,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         <button
           ref={railRef}
           type='button'
+          data-testid='turn-navigator-rail'
           className='floating-tab msg-quick__rail'
           {...RAIL_SCOPE}
           data-active={open}
@@ -215,7 +280,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         </button>
       </div>
 
-      {/* Prototype Frosted Floating Panel (`.msg-quick-dialog`) */}
+      {/* Floating Message List Panel (`.msg-quick-dialog`, 1:1 aligned with 雪狼AI) */}
       {open ? (
         <aside
           ref={panelRef}
@@ -225,32 +290,46 @@ export function TurnNavigator(props: TurnNavigatorProps) {
           aria-label={t('workspace.history.turnNavTitle')}
         >
           <div className='task-dialog-header' {...PANEL_SCOPE}>
-            <strong className='task-dialog-title' {...PANEL_SCOPE}>
+            <h2 className='task-dialog-title' {...PANEL_SCOPE}>
               {t('workspace.history.turnNavTitle')}
-            </strong>
+            </h2>
             <button
               type='button'
               className='task-dialog-close'
               {...PANEL_SCOPE}
               aria-label={t('workspace.history.collapseTurnNav')}
               onClick={() => {
+                setExportOpen(false)
                 setOpen(false)
                 railRef.current?.focus()
               }}
             >
-              <X size={16} strokeWidth={2} aria-hidden='true' />
+              <X size={15} strokeWidth={2} aria-hidden='true' />
             </button>
           </div>
 
-          <label className='task-search-box' {...PANEL_SCOPE}>
-            <Search size={13} aria-hidden='true' />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('workspace.history.turnSearchPlaceholder')}
-              aria-label={t('workspace.history.turnSearchPlaceholder')}
-            />
-          </label>
+          <div className='task-dialog-toolbar' {...PANEL_SCOPE}>
+            <label className='task-search-box' {...PANEL_SCOPE}>
+              <Search size={14} aria-hidden='true' />
+              <input
+                type='text'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('workspace.history.turnSearchPlaceholder')}
+                aria-label={t('workspace.history.turnSearchPlaceholder')}
+              />
+              {search ? (
+                <button
+                  type='button'
+                  className='task-search-clear'
+                  aria-label={t('workspace.common.close')}
+                  onClick={() => setSearch('')}
+                >
+                  <X size={11} aria-hidden='true' />
+                </button>
+              ) : null}
+            </label>
+          </div>
 
           <div className='task-list-toolbar' {...PANEL_SCOPE}>
             <label className='task-list-check-all' {...PANEL_SCOPE}>
@@ -269,91 +348,191 @@ export function TurnNavigator(props: TurnNavigatorProps) {
               <span>{t('workspace.history.selectAll')}</span>
             </label>
 
-            <span className='task-list-toolbar__selected' {...PANEL_SCOPE}>
-              {formatNumber(selectedTurns.length, locale)}/
-              {formatNumber(turns.length, locale)}
-            </span>
+            <div className='task-list-toolbar-actions' {...PANEL_SCOPE}>
+              <button
+                type='button'
+                data-testid='turn-export-btn'
+                className='task-list-tool is-export'
+                {...PANEL_SCOPE}
+                title={exportTooltip}
+                aria-label={t('workspace.history.batchExportTurnsBtn')}
+                aria-expanded={exportOpen}
+                aria-haspopup='dialog'
+                disabled={selectedTurns.length === 0}
+                onClick={() => {
+                  setExportFormat('md')
+                  setExportOpen((prev) => !prev)
+                }}
+              >
+                <Download size={12.5} aria-hidden='true' />
+              </button>
 
-            <select
-              value={exportFormat}
-              aria-label={t('workspace.history.exportFormatAria')}
-              onChange={(e) =>
-                setExportFormat(e.target.value as ConversationExportFormat)
-              }
-              className='border-border bg-transparent h-6 rounded border px-1 text-[10px] uppercase'
-            >
-              {EXPORT_FORMATS.map((fmt) => (
-                <option key={fmt} value={fmt}>
-                  .{fmt}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type='button'
-              className='task-list-tool'
-              {...PANEL_SCOPE}
-              data-tip={t('workspace.history.batchExportTurnsBtn')}
-              aria-label={t('workspace.history.batchExportTurnsBtn')}
-              disabled={selectedTurns.length === 0}
-              onClick={handleExportSelected}
-            >
-              <Download size={13} aria-hidden='true' />
-            </button>
-
-            <button
-              type='button'
-              className='task-list-tool is-danger'
-              {...PANEL_SCOPE}
-              data-tip={t('workspace.history.batchDeleteTurnsBtn')}
-              aria-label={t('workspace.history.batchDeleteTurnsBtn')}
-              disabled={selectedTurns.length === 0}
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 size={13} aria-hidden='true' />
-            </button>
+              <button
+                type='button'
+                data-testid='turn-delete-btn'
+                className='task-list-tool is-danger'
+                {...PANEL_SCOPE}
+                title={deleteTooltip}
+                aria-label={t('workspace.history.batchDeleteTurnsBtn')}
+                disabled={selectedTurns.length === 0}
+                onClick={() => {
+                  setExportOpen(false)
+                  setDeleteOpen(true)
+                }}
+              >
+                <Trash2 size={12.5} aria-hidden='true' />
+              </button>
+            </div>
           </div>
 
+          {exportOpen && selectedTurns.length > 0 ? (
+            <div
+              ref={exportPopoverRef}
+              data-testid='turn-export-popover'
+              className='ws-turn-export-popover'
+              role='dialog'
+              aria-label={t('workspace.history.turnExportSelectedTitle')}
+            >
+              <div className='ws-turn-export-header'>
+                <div className='ws-turn-export-copy'>
+                  <h3 className='ws-turn-export-title'>
+                    {t('workspace.history.turnExportSelectedTitle')}
+                  </h3>
+                  <p className='ws-turn-export-subtitle'>
+                    {t('workspace.history.turnExportSelectedCount', {
+                      count: selectedCountFormatted,
+                    })}
+                  </p>
+                </div>
+                <button
+                  type='button'
+                  className='ws-turn-export-close'
+                  aria-label={t('workspace.common.close')}
+                  onClick={() => setExportOpen(false)}
+                >
+                  <X size={13} aria-hidden='true' />
+                </button>
+              </div>
+
+              <div
+                className='ws-export-popover-types'
+                role='radiogroup'
+                aria-label={t('workspace.history.exportFormatAria')}
+              >
+                {EXPORT_FORMATS.map((fmt) => {
+                  const active = exportFormat === fmt
+                  return (
+                    <button
+                      key={fmt}
+                      type='button'
+                      role='radio'
+                      aria-checked={active}
+                      data-active={active ? 'true' : 'false'}
+                      data-testid={`turn-export-format-${fmt}`}
+                      className='ws-export-popover-type'
+                      onClick={() => setExportFormat(fmt)}
+                    >
+                      {EXPORT_FORMAT_LABELS[fmt]}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className='ws-export-popover-actions'>
+                <button
+                  type='button'
+                  data-testid='turn-export-cancel-btn'
+                  className='ws-export-popover-cancel'
+                  onClick={() => setExportOpen(false)}
+                >
+                  {t('workspace.common.cancel')}
+                </button>
+                <button
+                  type='button'
+                  data-testid='turn-export-confirm-btn'
+                  className='ws-export-popover-confirm'
+                  onClick={handleExportSelected}
+                >
+                  {t('workspace.history.exportConfirmBtn')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className='task-list-caption' {...PANEL_SCOPE}>
-            <span>{t('workspace.history.turnNavTitle')}</span>
-            <span>{formatNumber(filteredTurns.length, locale)}</span>
+            <span className='task-list-caption__title'>
+              {t('workspace.history.turnNavTitle')}
+            </span>
+            <span className='task-list-caption__count'>
+              {t('workspace.history.turnShownCount', {
+                count: formatNumber(filteredTurns.length, locale),
+              })}
+            </span>
           </div>
 
           <div className='message-index task-list' {...PANEL_SCOPE}>
-            {filteredTurns.map((turn) => {
-              const checked = selectedTurns.includes(turn.turnIndex)
-              return (
-                <div
-                  key={turn.turnIndex}
-                  className={`task-list-option message-index-row ${checked ? 'is-active' : ''}`}
-                  {...PANEL_SCOPE}
-                >
-                  <input
-                    type='checkbox'
-                    className='task-list-checkbox'
-                    checked={checked}
-                    onChange={() => toggleTurn(turn.turnIndex)}
-                    aria-label={t('workspace.history.turnCheckboxAria', {
-                      index: formatNumber(turn.turnIndex, locale),
-                    })}
-                  />
-                  <button
-                    type='button'
-                    className='task-list-option__title message-index-jump'
+            {filteredTurns.length === 0 ? (
+              <div className='task-list-empty'>
+                {t('workspace.history.turnSearchEmpty')}
+              </div>
+            ) : (
+              filteredTurns.map((turn) => {
+                const checked = selectedTurns.includes(turn.turnIndex)
+                const isCurrent = activeTurnIndex === turn.turnIndex
+                const ts =
+                  turn.createdAt > 1e12
+                    ? turn.createdAt
+                    : turn.createdAt * 1000
+                const timeStr = ts
+                  ? new Intl.DateTimeFormat(locale ?? 'zh-CN', {
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    }).format(ts)
+                  : ''
+                const label =
+                  turn.userPrompt || t('workspace.history.untitledTurn')
+                return (
+                  <div
+                    key={turn.turnIndex}
+                    data-testid={`turn-item-${turn.turnIndex}`}
+                    data-checked={checked ? 'true' : 'false'}
+                    data-current={isCurrent ? 'true' : 'false'}
+                    className={`task-list-option message-index-row ${isCurrent ? 'is-current' : ''} ${checked ? 'is-checked' : ''}`}
                     {...PANEL_SCOPE}
-                    title={turn.userPrompt || t('workspace.history.untitledTurn')}
-                    onClick={() => props.onJumpToTurn(turn.turnIndex)}
                   >
-                    <strong className='mr-1'>
-                      Q{formatNumber(turn.turnIndex, locale)}
-                    </strong>
-                    <span>
-                      {turn.userPrompt || t('workspace.history.untitledTurn')}
-                    </span>
-                  </button>
-                </div>
-              )
-            })}
+                    <input
+                      type='checkbox'
+                      className='task-list-checkbox'
+                      checked={checked}
+                      onChange={() => toggleTurn(turn.turnIndex)}
+                      aria-label={t('workspace.history.turnCheckboxAria', {
+                        index: formatNumber(turn.turnIndex, locale),
+                      })}
+                    />
+                    <button
+                      type='button'
+                      className='task-list-option__title message-index-jump'
+                      {...PANEL_SCOPE}
+                      title={label}
+                      onClick={() => {
+                        setActiveTurnIndex(turn.turnIndex)
+                        props.onJumpToTurn(turn.turnIndex)
+                      }}
+                    >
+                      {label}
+                    </button>
+                    {timeStr ? (
+                      <span className='task-list-option__time' {...PANEL_SCOPE}>
+                        {timeStr}
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              })
+            )}
           </div>
         </aside>
       ) : null}
@@ -365,7 +544,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         isLoading={deleting}
         title={t('workspace.history.batchDeleteTurnsConfirmTitle')}
         desc={t('workspace.history.batchDeleteTurnsConfirmDesc', {
-          count: formatNumber(selectedTurns.length, locale),
+          count: selectedCountFormatted,
         })}
         handleConfirm={() => void handleConfirmBatchDelete()}
       />
