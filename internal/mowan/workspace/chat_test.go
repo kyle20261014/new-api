@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -509,4 +510,93 @@ func TestMultiModelCompareConcurrentStreamsAndChannelFilterConstraint(t *testing
 	require.Equal(t, http.StatusOK, hookRec.Code)
 	assert.True(t, hookFired)
 	assert.Contains(t, hookRec.Body.String(), "from-eino-hook")
+}
+
+func TestFinalizeHookExecutionPersistsErrorMessageAndUsage(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	convRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations", map[string]any{
+		"model_name": "gpt-4o",
+	})
+	require.Equal(t, http.StatusOK, convRec.Code)
+	var convResp struct {
+		Data WorkspaceConversation `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(convRec.Body.Bytes(), &convResp))
+
+	// Case 1: Mid-loop error after Turn 1 consumed tokens & emitted tool_events
+	RegisterChatExecutionHooks(ChatExecutionHooks{
+		Name: "test-hook-partial-error",
+		CustomStreamExecutor: func(_ context.Context, _ *ChatHookContext, _ func(ChatSSEEvent) error) (*ChatHookResult, bool, error) {
+			return &ChatHookResult{
+				PromptTokens:     2044,
+				CompletionTokens: 144,
+				TotalTokens:      2188,
+				QuotaCost:        1310,
+				ChannelID:        10,
+				ChannelName:      "xrtc deepseek",
+				Status:           "error",
+				ErrorMessage:     "upstream error: do request failed (request id: req-1)",
+				ExtraMeta: map[string]any{
+					"tool_events": []map[string]any{{"id": "tc1", "name": "web_search", "error": "no search channel"}},
+				},
+			}, true, errors.New("[NodeRunError] upstream error: do request failed (request id: req-1)")
+		},
+	})
+	t.Cleanup(func() {
+		chatHooksMu.Lock()
+		filtered := chatHooks[:0]
+		for _, h := range chatHooks {
+			if h.Name != "test-hook-partial-error" && h.Name != "test-hook-zero-error" {
+				filtered = append(filtered, h)
+			}
+		}
+		chatHooks = filtered
+		chatHooksMu.Unlock()
+	})
+
+	rec1 := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/"+convResp.Data.ID+"/messages/stream", map[string]any{
+		"prompt": "Trigger mid-loop failure",
+	})
+	require.Equal(t, http.StatusOK, rec1.Code)
+	body1 := rec1.Body.String()
+	assert.Contains(t, body1, "event: error")
+	assert.Contains(t, body1, `"error_message":"upstream error: do request failed (request id: req-1)"`)
+
+	var persisted1 WorkspaceMessage
+	require.NoError(t, db.Where("conversation_id = ? AND role = ?", convResp.Data.ID, "assistant").Order("created_at desc").First(&persisted1).Error)
+	assert.Equal(t, "error", persisted1.Status)
+	assert.Equal(t, 2044, persisted1.PromptTokens)
+	assert.Equal(t, 144, persisted1.CompletionTokens)
+	assert.Equal(t, 2188, persisted1.TotalTokens)
+	assert.Equal(t, int64(1310), persisted1.QuotaCost)
+	assert.Equal(t, 10, persisted1.ChannelID)
+	assert.Equal(t, "xrtc deepseek", persisted1.ChannelName)
+	assert.Equal(t, "upstream error: do request failed (request id: req-1)", persisted1.Meta["error_message"])
+	assert.NotNil(t, persisted1.Meta["tool_events"])
+
+	// Case 2: First-turn error before any upstream call (nil result) -> clears pre-call prompt estimate & records error_message
+	chatHooksMu.Lock()
+	chatHooks = chatHooks[:0]
+	chatHooksMu.Unlock()
+	RegisterChatExecutionHooks(ChatExecutionHooks{
+		Name: "test-hook-zero-error",
+		CustomStreamExecutor: func(_ context.Context, _ *ChatHookContext, _ func(ChatSSEEvent) error) (*ChatHookResult, bool, error) {
+			return nil, true, errors.New("upstream unreachable")
+		},
+	})
+
+	rec2 := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/"+convResp.Data.ID+"/messages/stream", map[string]any{
+		"prompt": "Trigger immediate failure",
+	})
+	require.Equal(t, http.StatusOK, rec2.Code)
+	var persisted2 WorkspaceMessage
+	require.NoError(t, db.Where("conversation_id = ? AND role = ? AND id <> ?", convResp.Data.ID, "assistant", persisted1.ID).Order("created_at desc").First(&persisted2).Error)
+	assert.Equal(t, "error", persisted2.Status)
+	assert.Equal(t, 0, persisted2.PromptTokens)
+	assert.Equal(t, 0, persisted2.TotalTokens)
+	assert.Equal(t, int64(0), persisted2.QuotaCost)
+	assert.Equal(t, "upstream unreachable", persisted2.Meta["error_message"])
 }

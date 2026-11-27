@@ -1355,16 +1355,29 @@ func finalizeHookExecution(
 	hookCtx *ChatHookContext,
 ) {
 	asstMsg.LatencyMS = time.Since(startedAt).Milliseconds()
+	hasUpstreamUsage := false
 	if res != nil {
 		asstMsg.Content = res.Content
 		asstMsg.ReasoningContent = res.ReasoningContent
-		asstMsg.PromptTokens = res.PromptTokens
-		asstMsg.CompletionTokens = res.CompletionTokens
-		asstMsg.ReasoningTokens = res.ReasoningTokens
-		asstMsg.TotalTokens = res.TotalTokens
-		asstMsg.QuotaCost = res.QuotaCost
-		asstMsg.ChannelID = res.ChannelID
-		asstMsg.ChannelName = res.ChannelName
+		if res.PromptTokens > 0 || res.CompletionTokens > 0 || res.ReasoningTokens > 0 || res.TotalTokens > 0 || res.QuotaCost > 0 {
+			hasUpstreamUsage = true
+			asstMsg.PromptTokens = res.PromptTokens
+			asstMsg.CompletionTokens = res.CompletionTokens
+			asstMsg.ReasoningTokens = res.ReasoningTokens
+			totalTok := res.TotalTokens
+			if totalTok == 0 {
+				totalTok = res.PromptTokens + res.CompletionTokens
+			}
+			asstMsg.TotalTokens = totalTok
+			asstMsg.QuotaCost = res.QuotaCost
+		}
+		if res.ChannelID > 0 {
+			asstMsg.ChannelID = res.ChannelID
+			gen.ChannelID = res.ChannelID
+		}
+		if res.ChannelName != "" {
+			asstMsg.ChannelName = res.ChannelName
+		}
 		if res.Status != "" {
 			asstMsg.Status = res.Status
 		} else {
@@ -1376,12 +1389,9 @@ func finalizeHookExecution(
 			}
 			asstMsg.Meta[k] = v
 		}
-		gen.ChannelID = res.ChannelID
-		gen.PromptTokens = res.PromptTokens
-		gen.CompletionTokens = res.CompletionTokens
-		gen.TotalTokens = res.TotalTokens
-		gen.QuotaCost = res.QuotaCost
-		gen.ErrorMessage = res.ErrorMessage
+		if res.ErrorMessage != "" {
+			gen.ErrorMessage = strings.TrimSpace(res.ErrorMessage)
+		}
 	}
 	if execErr != nil {
 		if asstMsg.Content != "" || asstMsg.ReasoningContent != "" {
@@ -1389,8 +1399,32 @@ func finalizeHookExecution(
 		} else {
 			asstMsg.Status = "error"
 		}
-		gen.ErrorMessage = execErr.Error()
+		if gen.ErrorMessage == "" {
+			gen.ErrorMessage = strings.TrimSpace(execErr.Error())
+		}
 	}
+	if !hasUpstreamUsage && asstMsg.Status == "error" && asstMsg.Content == "" && asstMsg.ReasoningContent == "" {
+		// No upstream request succeeded or billed tokens; clear pre-call prompt estimate
+		// so total_tokens and prompt_tokens stay consistent (both 0).
+		asstMsg.PromptTokens = 0
+		asstMsg.CompletionTokens = 0
+		asstMsg.ReasoningTokens = 0
+		asstMsg.TotalTokens = 0
+		asstMsg.QuotaCost = 0
+	} else if asstMsg.TotalTokens == 0 && (asstMsg.PromptTokens > 0 || asstMsg.CompletionTokens > 0) {
+		asstMsg.TotalTokens = asstMsg.PromptTokens + asstMsg.CompletionTokens
+	}
+	if gen.ErrorMessage != "" {
+		if asstMsg.Meta == nil {
+			asstMsg.Meta = JSONAnyMap{}
+		}
+		asstMsg.Meta["error_message"] = gen.ErrorMessage
+	}
+
+	gen.PromptTokens = asstMsg.PromptTokens
+	gen.CompletionTokens = asstMsg.CompletionTokens
+	gen.TotalTokens = asstMsg.TotalTokens
+	gen.QuotaCost = asstMsg.QuotaCost
 	gen.Status = asstMsg.Status
 	gen.FinishedAt = time.Now().Unix()
 	asstMsg.UpdatedAt = gen.FinishedAt
@@ -1399,6 +1433,12 @@ func finalizeHookExecution(
 	defer cancel()
 	_ = model.DB.WithContext(saveCtx).Save(asstMsg).Error
 	_ = model.DB.WithContext(saveCtx).Save(gen).Error
+	_ = model.DB.WithContext(saveCtx).Model(&WorkspaceConversation{}).
+		Where("id = ?", asstMsg.ConversationID).
+		Updates(map[string]any{
+			"last_message_at": gen.FinishedAt,
+			"updated_at":      gen.FinishedAt,
+		}).Error
 
 	for _, h := range hooks {
 		if h.AfterTurnComplete != nil {
@@ -1406,17 +1446,31 @@ func finalizeHookExecution(
 		}
 	}
 	if c.Request.Context().Err() == nil {
+		_ = writeSSEEvent(c.Writer, "usage", map[string]any{
+			"message_id":        asstMsg.ID,
+			"prompt_tokens":     asstMsg.PromptTokens,
+			"completion_tokens": asstMsg.CompletionTokens,
+			"reasoning_tokens":  asstMsg.ReasoningTokens,
+			"total_tokens":      asstMsg.TotalTokens,
+			"quota_cost":        asstMsg.QuotaCost,
+			"channel_id":        asstMsg.ChannelID,
+			"channel_name":      asstMsg.ChannelName,
+			"latency_ms":        asstMsg.LatencyMS,
+		})
 		ev := "done"
 		if asstMsg.Status == "interrupted" {
 			ev = "interrupted"
 		} else if asstMsg.Status == "error" {
 			ev = "error"
 		}
-		_ = writeSSEEvent(c.Writer, ev, map[string]any{
+		payload := map[string]any{
 			"conversation_id": asstMsg.ConversationID,
 			"message":         asstMsg,
-			"error":           gen.ErrorMessage,
-		})
+		}
+		if gen.ErrorMessage != "" {
+			payload["error"] = gen.ErrorMessage
+		}
+		_ = writeSSEEvent(c.Writer, ev, payload)
 	}
 }
 

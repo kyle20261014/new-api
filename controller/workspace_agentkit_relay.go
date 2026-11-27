@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -80,12 +82,30 @@ func executeInternalGatewayRoute(
 	body []byte,
 	routeHandlers ...gin.HandlerFunc,
 ) (respBody []byte, statusCode int, quotaCost int64, channelID int, err error) {
+	return executeInternalGatewayRouteWithGroup(ctx, userID, "", tokenName, path, overrideModel, body, routeHandlers...)
+}
+
+func executeInternalGatewayRouteWithGroup(
+	ctx context.Context,
+	userID int,
+	usingGroupOverride string,
+	tokenName string,
+	path string,
+	overrideModel string,
+	body []byte,
+	routeHandlers ...gin.HandlerFunc,
+) (respBody []byte, statusCode int, quotaCost int64, channelID int, err error) {
 	user, uErr := model.GetUserById(userID, false)
 	if uErr != nil {
 		return nil, http.StatusUnauthorized, 0, 0, fmt.Errorf("load workspace user: %w", uErr)
 	}
 	if user.Status != common.UserStatusEnabled {
 		return nil, http.StatusForbidden, 0, 0, errors.New("user account is disabled")
+	}
+
+	effectiveGroup := strings.TrimSpace(usingGroupOverride)
+	if effectiveGroup == "" {
+		effectiveGroup = user.Group
 	}
 
 	httpReq, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
@@ -111,12 +131,12 @@ func executeInternalGatewayRoute(
 			_ = middleware.SetupContextForToken(c, &model.Token{
 				UserId:         user.Id,
 				Name:           tokenName,
-				Group:          user.Group,
+				Group:          effectiveGroup,
 				Status:         common.TokenStatusEnabled,
 				ExpiredTime:    -1,
 				UnlimitedQuota: true,
 			})
-			common.SetContextKey(c, constant.ContextKeyUsingGroup, user.Group)
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, effectiveGroup)
 			if overrideModel != "" {
 				common.SetContextKey(c, constant.ContextKeyOriginalModel, overrideModel)
 			}
@@ -134,6 +154,55 @@ func executeInternalGatewayRoute(
 		return raw, rec.status, quotaCost, channelID, errors.New(extractRelayErrorMessage(raw, rec.status))
 	}
 	return raw, rec.status, quotaCost, channelID, nil
+}
+
+func resolveUsableGroupForToolModel(ctx context.Context, userGroup, modelName string) string {
+	if model.DB == nil {
+		return strings.TrimSpace(userGroup)
+	}
+	usable := service.GetUserUsableGroups(userGroup)
+	ordered := make([]string, 0, len(usable)+2)
+	seen := map[string]bool{}
+	add := func(g string) {
+		g = strings.TrimSpace(g)
+		if g != "" && !seen[g] {
+			seen[g] = true
+			ordered = append(ordered, g)
+		}
+	}
+	add(userGroup)
+	add("default")
+	extra := make([]string, 0, len(usable))
+	for g := range usable {
+		if !seen[strings.TrimSpace(g)] {
+			extra = append(extra, strings.TrimSpace(g))
+		}
+	}
+	sort.Strings(extra)
+	for _, g := range extra {
+		add(g)
+	}
+	if len(ordered) == 0 {
+		return ""
+	}
+	var abilities []model.Ability
+	groupCol := model.DB.Statement.Quote("group")
+	if err := model.DB.WithContext(ctx).Model(&model.Ability{}).
+		Select(groupCol).
+		Where("enabled = ? AND model = ? AND "+groupCol+" IN ?", true, modelName, ordered).
+		Find(&abilities).Error; err != nil || len(abilities) == 0 {
+		return ""
+	}
+	avail := make(map[string]bool, len(abilities))
+	for _, a := range abilities {
+		avail[strings.TrimSpace(a.Group)] = true
+	}
+	for _, g := range ordered {
+		if avail[g] {
+			return g
+		}
+	}
+	return ""
 }
 
 func executeInternalGatewayPost(
@@ -249,6 +318,14 @@ func executeAgentKitEmbedding(ctx context.Context, userID int, texts []string) (
 }
 
 func executeAgentKitWebSearch(ctx context.Context, req agentkit.WebSearchRequest) (*agentkit.WebSearchResult, error) {
+	user, err := model.GetUserById(req.UserID, false)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace user: %w", err)
+	}
+	group := resolveUsableGroupForToolModel(ctx, user.Group, constant.DeepSeekSearchModel)
+	if group == "" {
+		return nil, fmt.Errorf("web_search is currently unavailable: no enabled channel provides %s in accessible groups; answer directly using available context and active skills without retrying web_search", constant.DeepSeekSearchModel)
+	}
 	count := req.Count
 	if count <= 0 || count > 10 {
 		count = 5
@@ -260,9 +337,15 @@ func executeAgentKitWebSearch(ctx context.Context, req agentkit.WebSearchRequest
 	if err != nil {
 		return nil, err
 	}
-	raw, _, quota, _, err := executeInternalGatewayPost(
-		ctx, req.UserID, "workspace-agent-search",
-		"/v1/tools/search", types.RelayFormatDeepSeekTools, constant.DeepSeekSearchModel, payload,
+	raw, _, quota, _, err := executeInternalGatewayRouteWithGroup(
+		ctx, req.UserID, group, "workspace-agent-search",
+		"/v1/tools/search", constant.DeepSeekSearchModel, payload,
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, types.RelayFormatDeepSeekTools)
+		},
 	)
 	if err != nil {
 		return nil, err
@@ -274,15 +357,29 @@ func executeAgentKitWebSearch(ctx context.Context, req agentkit.WebSearchRequest
 }
 
 func executeAgentKitWebFetch(ctx context.Context, req agentkit.WebFetchRequest) (*agentkit.WebFetchResult, error) {
+	user, err := model.GetUserById(req.UserID, false)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace user: %w", err)
+	}
+	group := resolveUsableGroupForToolModel(ctx, user.Group, constant.DeepSeekFetchModel)
+	if group == "" {
+		return nil, fmt.Errorf("web_fetch is currently unavailable: no enabled channel provides %s in accessible groups; answer directly using available context without retrying web_fetch", constant.DeepSeekFetchModel)
+	}
 	payload, err := common.Marshal(map[string]any{
 		"url": req.URL,
 	})
 	if err != nil {
 		return nil, err
 	}
-	raw, _, quota, _, err := executeInternalGatewayPost(
-		ctx, req.UserID, "workspace-agent-fetch",
-		"/v1/tools/fetch", types.RelayFormatDeepSeekTools, constant.DeepSeekFetchModel, payload,
+	raw, _, quota, _, err := executeInternalGatewayRouteWithGroup(
+		ctx, req.UserID, group, "workspace-agent-fetch",
+		"/v1/tools/fetch", constant.DeepSeekFetchModel, payload,
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, types.RelayFormatDeepSeekTools)
+		},
 	)
 	if err != nil {
 		return nil, err

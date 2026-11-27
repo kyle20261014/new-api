@@ -1332,3 +1332,106 @@ func TestAdminOfficialSkillsCRUDAndCasbinEnforcement(t *testing.T) {
 	assert.Equal(t, int64(0), remainingBindings)
 	assert.Equal(t, int64(0), remainingReports)
 }
+
+func TestRunAgentReActGraphPreservesPartialUsageAndToolEventsOnLaterTurnError(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 991, "partial_err_user", common.RoleCommonUser)
+	prevRelay := getToolChatRelayExecutor()
+	prevSearch := getWebSearchExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetWebSearchExecutor(prevSearch)
+	})
+
+	callNum := 0
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		callNum++
+		if callNum == 1 {
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_ws_1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"test\"}"}}]}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":2044,"completion_tokens":144,"total_tokens":2188}}`)))
+			return &InternalToolChatRelayResult{
+				ChannelID:   10,
+				ChannelName: "xrtc deepseek",
+				QuotaCost:   1310,
+			}, nil
+		}
+		return &InternalToolChatRelayResult{
+			StatusCode:   http.StatusInternalServerError,
+			ErrorMessage: "upstream error: do request failed (request id: req-turn-2)",
+		}, errors.New("upstream error: do request failed (request id: req-turn-2)")
+	})
+	SetWebSearchExecutor(func(_ context.Context, _ WebSearchRequest) (*WebSearchResult, error) {
+		return nil, errors.New("web_search unavailable")
+	})
+
+	saved := DefaultUserAdvancedSettings(user.Id)
+	saved.WebSearch = true
+	eff := ComputeEffectiveSettings(saved, false)
+
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:         user.Id,
+		ConversationID: "conv_partial_err",
+		AssistantMsgID: "msg_partial_err",
+		ModelName:      "DeepSeek-V4.1-Flash",
+		Settings:       eff,
+		InitialMessages: []*schema.Message{
+			schema.UserMessage("hello"),
+		},
+		DB: db,
+	})
+	require.Error(t, err)
+	require.NotNil(t, res, "partial state must be preserved when a later turn fails")
+	assert.Equal(t, 2044, res.PromptTokens)
+	assert.Equal(t, 144, res.CompletionTokens)
+	assert.Equal(t, 2188, res.TotalTokens)
+	assert.Equal(t, int64(1310), res.QuotaCost)
+	assert.Equal(t, 10, res.ChannelID)
+	assert.Equal(t, "xrtc deepseek", res.ChannelName)
+	require.Len(t, res.ToolEvents, 1)
+	assert.Equal(t, "web_search", res.ToolEvents[0].Name)
+	assert.Contains(t, res.ToolEvents[0].Error, "web_search unavailable")
+
+	cleaned := cleanAgentRunError(err)
+	assert.Equal(t, "upstream error: do request failed (request id: req-turn-2)", cleaned)
+	assert.NotContains(t, cleaned, "[NodeRunError]")
+	assert.NotContains(t, cleaned, "node path:")
+}
+
+func TestBeforePromptBuildSkipsFailedEmptyPriorTurns(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 992, "skip_failed_user", common.RoleCommonUser)
+	hctx := &workspace.ChatHookContext{
+		UserID: user.Id,
+		Conversation: &workspace.WorkspaceConversation{
+			ID:        "conv_skip_failed",
+			ModelName: "DeepSeek-V4.1-Flash",
+		},
+		UserMessage: &workspace.WorkspaceMessage{
+			ID:        "msg_u3",
+			Role:      "user",
+			TurnIndex: 3,
+			Content:   "你有哪些skill",
+		},
+		HistoryMessages: []workspace.WorkspaceMessage{
+			{ID: "msg_u1", Role: "user", TurnIndex: 1, Status: "complete", Content: "你好"},
+			{ID: "msg_a1", Role: "assistant", TurnIndex: 1, Status: "complete", Content: "你好！"},
+			{ID: "msg_u2", Role: "user", TurnIndex: 2, Status: "complete", Content: "搜索一下四川青霆科技有限公司"},
+			{ID: "msg_a2", Role: "assistant", TurnIndex: 2, Status: "error", Content: ""},
+		},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": "你有哪些skill"},
+		},
+	}
+
+	require.NoError(t, beforePromptBuildHook(context.Background(), hctx))
+	var contents []string
+	for _, m := range hctx.OpenAIMessages {
+		if s, ok := m["content"].(string); ok {
+			contents = append(contents, s)
+		}
+	}
+	joined := strings.Join(contents, "\n---\n")
+	assert.Contains(t, joined, "你好")
+	assert.Contains(t, joined, "你有哪些skill")
+	assert.NotContains(t, joined, "搜索一下四川青霆科技有限公司", "unanswered user prompt from a failed empty turn must not pollute later turns")
+}

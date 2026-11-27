@@ -116,3 +116,20 @@ func TestGetNextEnabledKeyFreshChannelAdvancesCachedPollingIndex(t *testing.T) {
 		require.Equal(t, expected, key)
 	}
 }
+
+func TestGetNextEnabledKeyTrimsWhitespaceAndNewlines(t *testing.T) {
+	single := &Channel{
+		Key:         "  sk-single-key-123\n",
+		ChannelInfo: ChannelInfo{IsMultiKey: false},
+	}
+	gotSingle, idx, apiErr := single.GetNextEnabledKey()
+	require.Nil(t, apiErr)
+	assert.Equal(t, 0, idx)
+	assert.Equal(t, "sk-single-key-123", gotSingle)
+
+	multi := &Channel{
+		Key:         "sk-key-a\r\n sk-key-b \r\n",
+		ChannelInfo: ChannelInfo{IsMultiKey: true},
+	}
+	assert.Equal(t, []string{"sk-key-a", "sk-key-b"}, multi.GetKeys())
+}

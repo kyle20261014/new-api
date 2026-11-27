@@ -205,14 +205,18 @@ func (channel *Channel) GetKeys() []string {
 		}
 	}
 	// Otherwise, fall back to splitting by newline
-	keys := strings.Split(strings.Trim(channel.Key, "\n"), "\n")
+	keys := strings.Split(strings.Trim(channel.Key, "\r\n"), "\n")
+	for i := range keys {
+		keys[i] = strings.TrimSpace(keys[i])
+	}
 	return keys
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
-	// If not in multi-key mode, return the original key string directly.
+	// If not in multi-key mode, return the trimmed key string directly so accidental
+	// trailing newlines/whitespace in DB config never break HTTP Authorization headers.
 	if !channel.ChannelInfo.IsMultiKey {
-		return channel.Key, 0, nil
+		return strings.TrimSpace(channel.Key), 0, nil
 	}
 
 	// Obtain all keys (split by \n)

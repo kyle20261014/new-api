@@ -413,6 +413,26 @@ func (st *reactGraphState) addToolEvent(ev ToolCallRecord) {
 	st.toolEvents = append(st.toolEvents, ev)
 }
 
+func (st *reactGraphState) snapshotResult() *AgentRunResult {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return &AgentRunResult{
+		Content:          st.contentBuf.String(),
+		ReasoningContent: st.reasoningBuf.String(),
+		PromptTokens:     st.promptTokens,
+		CompletionTokens: st.completionTokens,
+		ReasoningTokens:  st.reasoningTokens,
+		TotalTokens:      st.totalTokens,
+		QuotaCost:        st.quotaCost,
+		ChannelID:        st.channelID,
+		ChannelName:      st.channelName,
+		ToolLoopsUsed:    st.toolLoopsUsed,
+		BudgetWrapUp:     st.budgetExhausted,
+		Artifacts:        append([]StructuredArtifact(nil), st.artifacts...),
+		ToolEvents:       append([]ToolCallRecord(nil), st.toolEvents...),
+	}
+}
+
 // RunAgentReActGraph compiles and executes a strongly-typed cloudwego/eino compose Graph
 // driving the controllable ReAct tool loop, 3-layer token budget enforcement, shared
 // generation quotas, 4-target smart chunking, and graceful task_token_budget wrap-up (A16-A19).
@@ -728,23 +748,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 	})
 
 	finalizeNode := compose.InvokableLambda(func(ctx context.Context, st *reactGraphState) (*AgentRunResult, error) {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return &AgentRunResult{
-			Content:          st.contentBuf.String(),
-			ReasoningContent: st.reasoningBuf.String(),
-			PromptTokens:     st.promptTokens,
-			CompletionTokens: st.completionTokens,
-			ReasoningTokens:  st.reasoningTokens,
-			TotalTokens:      st.totalTokens,
-			QuotaCost:        st.quotaCost,
-			ChannelID:        st.channelID,
-			ChannelName:      st.channelName,
-			ToolLoopsUsed:    st.toolLoopsUsed,
-			BudgetWrapUp:     st.budgetExhausted,
-			Artifacts:        append([]StructuredArtifact(nil), st.artifacts...),
-			ToolEvents:       append([]ToolCallRecord(nil), st.toolEvents...),
-		}, nil
+		return st.snapshotResult(), nil
 	})
 
 	if err := g.AddLambdaNode("prepare", prepareNode); err != nil {
@@ -798,7 +802,13 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 	if err != nil {
 		return nil, fmt.Errorf("compile eino agent graph: %w", err)
 	}
-	return runnable.Invoke(ctx, state)
+	res, err := runnable.Invoke(ctx, state)
+	if err != nil {
+		// Always return accumulated partial result (tokens, quota, channel, tool_events,
+		// artifacts, partial content) so later-turn failures never drop prior-turn usage or diagnostics.
+		return state.snapshotResult(), err
+	}
+	return res, nil
 }
 
 // ============================================================================
@@ -1456,13 +1466,20 @@ func buildCapabilityDirectives(eff EffectiveSettings, resident *WorkspaceSkill, 
 		b.WriteString("[Capability Rule]: Interactive webpage rendering is OFF — output HTML/CSS/JS strictly as standard fenced source code blocks.\n")
 	}
 	if resident != nil {
-		b.WriteString(fmt.Sprintf("\n[Resident Skill: %s]\n%s\n", resident.Name, truncateRunesClean(resident.Content, MaxResidentSkillRunes)))
+		if strings.TrimSpace(resident.Description) != "" {
+			b.WriteString(fmt.Sprintf("\n[Resident Skill: %s — %s]\n%s\n", resident.Name, strings.TrimSpace(resident.Description), truncateRunesClean(resident.Content, MaxResidentSkillRunes)))
+		} else {
+			b.WriteString(fmt.Sprintf("\n[Resident Skill: %s]\n%s\n", resident.Name, truncateRunesClean(resident.Content, MaxResidentSkillRunes)))
+		}
 	}
 	if len(onDemand) > 0 {
 		b.WriteString("\n[Available On-Demand Skills — call `load_skill` when the user's request matches]:\n")
 		for _, sk := range onDemand {
 			b.WriteString(fmt.Sprintf("- id=%q name=%q: %s\n", sk.ID, sk.Name, sk.Description))
 		}
+	}
+	if resident != nil || len(onDemand) > 0 {
+		b.WriteString("\n[Skill Self-Awareness]: When the user asks which skills are currently enabled or available, answer directly from the Resident and On-Demand Skills listed above without calling web_search.\n")
 	}
 	if strings.TrimSpace(recalledMemoryText) != "" {
 		b.WriteString("\n")
@@ -1598,7 +1615,18 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	if sysCombined != "" {
 		rebuilt = append(rebuilt, map[string]any{"role": "system", "content": sysCombined})
 	}
+	// Exclude prior turns whose assistant response failed with empty output so stale unanswered
+	// prompts do not bleed into subsequent unrelated turns.
+	failedEmptyTurns := map[int]bool{}
 	for _, hm := range selectedHistory {
+		if hm.Role == "assistant" && hm.Status == "error" && strings.TrimSpace(hm.Content) == "" && strings.TrimSpace(hm.ReasoningContent) == "" {
+			failedEmptyTurns[hm.TurnIndex] = true
+		}
+	}
+	for _, hm := range selectedHistory {
+		if failedEmptyTurns[hm.TurnIndex] {
+			continue
+		}
 		text := hm.Content
 		// History media rule: NEVER auto-resend historical media binaries; provide reference IDs only.
 		if len(hm.Attachments) > 0 {
@@ -1932,8 +1960,8 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		EmitSSE:           emit,
 		DB:                model.DB,
 	})
-	if res == nil && err != nil {
-		return nil, true, err
+	if res == nil {
+		res = &AgentRunResult{}
 	}
 	extraMeta := map[string]any{}
 	if len(res.Artifacts) > 0 {
@@ -1960,20 +1988,10 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		}
 	}
 
-	// Emit usage event right before finalizeHookExecution emits terminal event.
-	_ = emit(workspace.ChatSSEEvent{
-		Event: "usage",
-		Data: map[string]any{
-			"message_id":        asstID,
-			"prompt_tokens":     res.PromptTokens,
-			"completion_tokens": res.CompletionTokens,
-			"reasoning_tokens":  res.ReasoningTokens,
-			"total_tokens":      res.TotalTokens,
-			"quota_cost":        res.QuotaCost,
-			"channel_id":        res.ChannelID,
-			"channel_name":      res.ChannelName,
-		},
-	})
+	errMsg := ""
+	if err != nil {
+		errMsg = cleanAgentRunError(err)
+	}
 
 	return &workspace.ChatHookResult{
 		Content:          res.Content,
@@ -1986,8 +2004,27 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		ChannelID:        res.ChannelID,
 		ChannelName:      res.ChannelName,
 		Status:           status,
+		ErrorMessage:     errMsg,
 		ExtraMeta:        extraMeta,
 	}, true, err
+}
+
+// cleanAgentRunError strips Eino internal graph node path wrappers (e.g. "[NodeRunError] ... \n---\nnode path: [model]")
+// into a concise user-facing error message while retaining the underlying error and request id.
+func cleanAgentRunError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	if idx := strings.Index(msg, "\n------------------------\n"); idx >= 0 {
+		msg = strings.TrimSpace(msg[:idx])
+	}
+	msg = strings.TrimPrefix(msg, "[NodeRunError]")
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return strings.TrimSpace(err.Error())
+	}
+	return msg
 }
 
 func afterTurnCompleteHook(ctx context.Context, hctx *workspace.ChatHookContext, _ *workspace.WorkspaceMessage) error {
