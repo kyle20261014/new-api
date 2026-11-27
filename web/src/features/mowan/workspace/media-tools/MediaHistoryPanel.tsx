@@ -133,7 +133,9 @@ export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
                     </span>
                   </Button>
                   <a
-                    href={getMediaJobOutputUrl(job.id, true)}
+                    href={
+                      job.download_url || getMediaJobOutputUrl(job.id, true)
+                    }
                     download={job.output_filename || undefined}
                     aria-label={t('workspace.mediaTools.actions.download')}
                     className='border-border hover:bg-accent inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px]'

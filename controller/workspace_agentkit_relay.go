@@ -402,6 +402,14 @@ func executeAgentKitWebFetch(ctx context.Context, req agentkit.WebFetchRequest) 
 // artifacts into the user's asset library & task table so they sync into the Task Center.
 func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGenerationRequest) (*agentkit.MediaGenerationResult, error) {
 	now := time.Now().Unix()
+	user, err := model.GetUserById(req.UserID, false)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace user: %w", err)
+	}
+	resolvedGroup := resolveUsableGroupForToolModel(ctx, user.Group, req.ModelName)
+	if resolvedGroup == "" {
+		resolvedGroup = user.Group
+	}
 	switch req.Kind {
 	case "image":
 		n := req.Count
@@ -416,14 +424,25 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			"prompt": req.Prompt,
 			"n":      n,
 		}
-		if strings.TrimSpace(req.Size) != "" {
-			bodyMap["size"] = strings.TrimSpace(req.Size)
+		if isSeedreamModel(req.ModelName) && n > 1 {
+			bodyMap["n"] = 1
+			bodyMap["sequential_image_generation"] = "auto"
+			bodyMap["sequential_image_generation_options"] = map[string]any{
+				"max_images": n,
+			}
+		}
+		sizeVal := strings.TrimSpace(req.Size)
+		if sizeVal != "" {
+			if isOpenAIGPTImageModel(req.ModelName) {
+				sizeVal = normalizeOpenAIGPTImageSize(sizeVal, sizeVal)
+			}
+			bodyMap["size"] = sizeVal
 		}
 		payload, _ := common.Marshal(bodyMap)
 		// Match router/task-plugin-protocol-router.go openai_image.generate chain so both
 		// task-plugin-claimed image models (e.g. Wan/Qwen-Image) and native OpenAI image channels work!
-		raw, _, quota, chID, err := executeInternalGatewayRoute(
-			ctx, req.UserID, "workspace-agent-image",
+		raw, _, quota, chID, err := executeInternalGatewayRouteWithGroup(
+			ctx, req.UserID, resolvedGroup, "workspace-agent-image",
 			"/v1/images/generations", req.ModelName, payload,
 			middleware.SystemPerformanceCheck(),
 			middleware.RoutingModelRequestRateLimit(),
@@ -469,7 +488,7 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 						Data:                rawImg,
 					}); sErr == nil && saved != nil {
 						item.AssetID = saved.ID
-						item.URL = workspace.AssetContentURL(saved.ID)
+						item.URL = workspace.SignedAssetContentURL(saved.ID, req.UserID)
 					}
 				}
 			}
@@ -532,9 +551,15 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 			"voice":           voice,
 			"response_format": "mp3",
 		})
-		raw, _, quota, chID, err := executeInternalGatewayPost(
-			ctx, req.UserID, "workspace-agent-audio",
-			"/v1/audio/speech", types.RelayFormatOpenAIAudio, req.ModelName, payload,
+		raw, _, quota, chID, err := executeInternalGatewayRouteWithGroup(
+			ctx, req.UserID, resolvedGroup, "workspace-agent-audio",
+			"/v1/audio/speech", req.ModelName, payload,
+			middleware.SystemPerformanceCheck(),
+			middleware.RoutingModelRequestRateLimit(),
+			middleware.Distribute(),
+			func(c *gin.Context) {
+				Relay(c, types.RelayFormatOpenAIAudio)
+			},
 		)
 		if err != nil {
 			return nil, err
@@ -556,7 +581,7 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 				Data:                raw,
 			}); sErr == nil && saved != nil {
 				item.AssetID = saved.ID
-				item.URL = workspace.AssetContentURL(saved.ID)
+				item.URL = workspace.SignedAssetContentURL(saved.ID, req.UserID)
 			}
 		}
 		items := []agentkit.MediaGenerationItem{item}
@@ -615,8 +640,8 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 		})
 		// Match router/video-router.go /v1/video/generations chain using RelayTaskPluginEndpoint(..., RelayTask)
 		// (never Relay(c, RelayFormatTask), which rejects task format with HTTP 400).
-		raw, _, quota, chID, err := executeInternalGatewayRoute(
-			ctx, req.UserID, "workspace-agent-video",
+		raw, _, quota, chID, err := executeInternalGatewayRouteWithGroup(
+			ctx, req.UserID, resolvedGroup, "workspace-agent-video",
 			"/v1/video/generations", req.ModelName, payload,
 			middleware.SystemPerformanceCheck(),
 			middleware.PinTaskPluginEndpoint(),

@@ -552,7 +552,7 @@ func (w *Worker) SaveJobToAssets(ctx context.Context, db *gorm.DB, userID int, j
 	}
 	if job.SavedAssetID != "" {
 		if strings.HasPrefix(job.SavedAssetID, "ast_") {
-			return job.SavedAssetID, workspace.AssetContentURL(job.SavedAssetID), nil
+			return job.SavedAssetID, workspace.SignedAssetContentURL(job.SavedAssetID, userID), nil
 		}
 		return job.SavedAssetID, "/api/mowan/workspace/media/jobs/" + job.ID + "/output", nil
 	}

@@ -345,6 +345,137 @@ func normalizeOpenAIGPTImageSize(size, ratio string) string {
 	}
 }
 
+func isSeedreamModel(modelName string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelName)), "seedream")
+}
+
+func isMultipartImageEditRejected(status int, msg string) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity, http.StatusNotImplemented:
+	default:
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	for _, needle := range []string{
+		"reference image uploads are not supported",
+		"uploads are not supported",
+		"unsupported media type",
+		"multipart",
+		"not supported by this gateway",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildStudioImageEditJSONPayload(req studios.ImageSubmitRequest, fileRefs []resolvedStudioImageRef, urlRefs []string) ([]byte, error) {
+	isGPTImage := isOpenAIGPTImageModel(req.ModelName)
+	payload := map[string]any{
+		"model":  req.ModelName,
+		"prompt": req.Prompt,
+	}
+	if req.Count > 0 {
+		if isSeedreamModel(req.ModelName) && req.Count > 1 {
+			payload["n"] = 1
+			payload["sequential_image_generation"] = "auto"
+			payload["sequential_image_generation_options"] = map[string]any{
+				"max_images": req.Count,
+			}
+		} else {
+			payload["n"] = req.Count
+		}
+	}
+	if req.Size != "" {
+		if isGPTImage {
+			payload["size"] = normalizeOpenAIGPTImageSize(req.Size, req.Ratio)
+		} else {
+			payload["size"] = req.Size
+		}
+	}
+	if req.Quality != "" {
+		if isGPTImage {
+			payload["quality"] = normalizeOpenAIGPTImageQuality(req.Quality)
+		} else {
+			payload["quality"] = req.Quality
+		}
+	}
+	if req.OutputFormat != "" {
+		payload["output_format"] = strings.ToLower(req.OutputFormat)
+	}
+	if req.Transparent {
+		payload["background"] = "transparent"
+	}
+
+	imageObjs := make([]map[string]any, 0, len(fileRefs)+len(urlRefs))
+	seen := make(map[string]bool, len(fileRefs)+len(urlRefs))
+	for _, ref := range fileRefs {
+		u := firstNonEmptyStr(ref.DataURI, ref.ExternalURL)
+		if u != "" && !seen[u] {
+			seen[u] = true
+			imageObjs = append(imageObjs, map[string]any{"image_url": u})
+		}
+	}
+	for _, u := range urlRefs {
+		u = strings.TrimSpace(u)
+		if u != "" && !seen[u] {
+			seen[u] = true
+			imageObjs = append(imageObjs, map[string]any{"image_url": u})
+		}
+	}
+	if len(imageObjs) > 0 {
+		payload["images"] = imageObjs
+	}
+	return common.Marshal(payload)
+}
+
+func dispatchStudioImageRelay(
+	ctx context.Context,
+	user *model.User,
+	req studios.ImageSubmitRequest,
+	path string,
+	contentType string,
+	bodyBytes []byte,
+	res *studios.StudioExecutionResult,
+) ([]byte, int, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, 0, err
+	}
+	httpReq.RequestURI = path
+	httpReq.Header.Set("Content-Type", contentType)
+	httpReq.RemoteAddr = "127.0.0.1:0"
+
+	rec := newStreamingRelayWriter(nil)
+	engine := gin.New()
+	engine.POST(path,
+		middleware.BodyStorageCleanup(),
+		func(c *gin.Context) {
+			attachStudioContext(c, user, "workspace-studio-image", req.ModelName, req.Routing)
+			c.Next()
+			res.ChannelID = c.GetInt("channel_id")
+			res.ChannelName = c.GetString("channel_name")
+			if settled := c.GetInt("mowan_settled_quota"); settled > 0 {
+				res.SettledQuota = int64(settled)
+				res.GatewayBilled = true
+			}
+		},
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.RouteTaskPluginEndpoint(),
+		middleware.PrepareTaskPluginEndpoint(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			RelayTaskPluginEndpoint(c, func(c *gin.Context) {
+				Relay(c, types.RelayFormatOpenAIImage)
+			})
+		},
+	)
+	engine.ServeHTTP(rec, httpReq)
+	return rec.jsonBuf.Bytes(), rec.status, nil
+}
+
 func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*studios.StudioExecutionResult, error) {
 	user, err := loadEnabledStudioUser(req.UserID)
 	if err != nil {
@@ -374,7 +505,7 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 
 	var (
 		path        string
-		httpReq     *http.Request
+		bodyBytes   []byte
 		contentType string
 	)
 	if len(fileRefs) > 0 {
@@ -387,7 +518,13 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 		_ = writer.WriteField("model", req.ModelName)
 		_ = writer.WriteField("prompt", req.Prompt)
 		if req.Count > 0 {
-			_ = writer.WriteField("n", strconv.Itoa(req.Count))
+			if isSeedreamModel(req.ModelName) && req.Count > 1 {
+				_ = writer.WriteField("n", "1")
+				_ = writer.WriteField("sequential_image_generation", "auto")
+				_ = writer.WriteField("sequential_image_generation_options", fmt.Sprintf(`{"max_images":%d}`, req.Count))
+			} else {
+				_ = writer.WriteField("n", strconv.Itoa(req.Count))
+			}
 		}
 		if req.Size != "" {
 			if isOpenAIGPTImageModel(req.ModelName) {
@@ -429,16 +566,20 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			return nil, err
 		}
 		contentType = writer.FormDataContentType()
-		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(bodyBuf.Bytes()))
-		if err != nil {
-			return nil, err
-		}
+		bodyBytes = bodyBuf.Bytes()
 	} else {
 		path = "/v1/images/generations"
 		payload := map[string]any{
 			"model":  req.ModelName,
 			"prompt": req.Prompt,
 			"n":      req.Count,
+		}
+		if isSeedreamModel(req.ModelName) && req.Count > 1 {
+			payload["n"] = 1
+			payload["sequential_image_generation"] = "auto"
+			payload["sequential_image_generation_options"] = map[string]any{
+				"max_images": req.Count,
+			}
 		}
 		isGPTImage := isOpenAIGPTImageModel(req.ModelName)
 		if req.Size != "" {
@@ -487,55 +628,49 @@ func executeStudioImage(ctx context.Context, req studios.ImageSubmitRequest) (*s
 			return nil, mErr
 		}
 		contentType = "application/json"
-		httpReq, err = http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(rawBody))
-		if err != nil {
-			return nil, err
-		}
+		bodyBytes = rawBody
 	}
-
-	httpReq.RequestURI = path
-	httpReq.Header.Set("Content-Type", contentType)
-	httpReq.RemoteAddr = "127.0.0.1:0"
 
 	res := &studios.StudioExecutionResult{
 		Protocol: "openai_images",
 		Status:   studios.TaskStatusSucceeded,
 		Progress: 100,
 	}
-	rec := newStreamingRelayWriter(nil)
 
-	engine := gin.New()
-	engine.POST(path,
-		middleware.BodyStorageCleanup(),
-		func(c *gin.Context) {
-			attachStudioContext(c, user, "workspace-studio-image", req.ModelName, req.Routing)
-			c.Next()
-			res.ChannelID = c.GetInt("channel_id")
-			res.ChannelName = c.GetString("channel_name")
-			if settled := c.GetInt("mowan_settled_quota"); settled > 0 {
-				res.SettledQuota = int64(settled)
-				res.GatewayBilled = true
+	rawResp, statusCode, err := dispatchStudioImageRelay(ctx, user, req, path, contentType, bodyBytes, res)
+	if err != nil {
+		return nil, err
+	}
+	if statusCode >= 400 {
+		msg := extractRelayErrorMessage(rawResp, statusCode)
+		// Upstream gateways (such as New API relays for gpt-image-*) may reject multipart
+		// file uploads on /v1/images/edits while supporting OpenAI's JSON images[] format.
+		if len(fileRefs) > 0 && isMultipartImageEditRejected(statusCode, msg) {
+			if jsonBody, jErr := buildStudioImageEditJSONPayload(req, fileRefs, urlRefs); jErr == nil {
+				res.SettledQuota = 0
+				res.GatewayBilled = false
+				res.Status = studios.TaskStatusSucceeded
+				res.UpstreamError = ""
+				rawResp, statusCode, err = dispatchStudioImageRelay(ctx, user, req, "/v1/images/edits", "application/json", jsonBody, res)
+				if err != nil {
+					return nil, err
+				}
+				if statusCode >= 400 {
+					msg = extractRelayErrorMessage(rawResp, statusCode)
+					res.Status = studios.TaskStatusFailed
+					res.UpstreamError = msg
+					return res, errors.New(msg)
+				}
+			} else {
+				res.Status = studios.TaskStatusFailed
+				res.UpstreamError = msg
+				return res, errors.New(msg)
 			}
-		},
-		middleware.SystemPerformanceCheck(),
-		middleware.RoutingModelRequestRateLimit(),
-		middleware.RouteTaskPluginEndpoint(),
-		middleware.PrepareTaskPluginEndpoint(),
-		middleware.Distribute(),
-		func(c *gin.Context) {
-			RelayTaskPluginEndpoint(c, func(c *gin.Context) {
-				Relay(c, types.RelayFormatOpenAIImage)
-			})
-		},
-	)
-
-	engine.ServeHTTP(rec, httpReq)
-	rawResp := rec.jsonBuf.Bytes()
-	if rec.status >= 400 {
-		msg := extractRelayErrorMessage(rawResp, rec.status)
-		res.Status = studios.TaskStatusFailed
-		res.UpstreamError = msg
-		return res, errors.New(msg)
+		} else {
+			res.Status = studios.TaskStatusFailed
+			res.UpstreamError = msg
+			return res, errors.New(msg)
+		}
 	}
 
 	var parsed struct {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -635,4 +636,118 @@ func TestStudioTaskSyncCheckedDurationParsing(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hugeRes.Found)
 	assert.Equal(t, int(studios.MaxVideoSlotDurationSec), hugeRes.ActualDurationSec)
+}
+
+func TestStudioImageRelayFallsBackToJSONEditWhenGatewayRejectsMultipartUploads(t *testing.T) {
+	db := setupStudioRelayTestEnv(t)
+
+	prevStore := workspace.DefaultBlobStore()
+	tmpStore, err := workspace.NewLocalFSBlobStore(t.TempDir())
+	require.NoError(t, err)
+	workspace.SetDefaultBlobStore(tmpStore)
+	t.Cleanup(func() { workspace.SetDefaultBlobStore(prevStore) })
+
+	var (
+		mu             sync.Mutex
+		attempts       int
+		gotContentType string
+		gotJSONBody    map[string]any
+	)
+	imgUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		ct := r.Header.Get("Content-Type")
+		mu.Unlock()
+
+		if strings.Contains(ct, "multipart/form-data") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"reference image uploads are not supported by this gateway","type":"invalid_request_error"}}`)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+
+		mu.Lock()
+		gotContentType = ct
+		gotJSONBody = body
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"created":1700000000,"data":[{"url":"https://cdn.example.com/json-edited-out.png"}]}`)
+	}))
+	defer imgUpstream.Close()
+
+	user := model.User{
+		Id:       815,
+		Username: "studio_image_json_fallback",
+		AffCode:  "SIMG815",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+		Quota:    5_000_000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	pngBytes := makeTestPNGBytes(t)
+	savedAsset, err := workspace.SaveAssetRecord(context.Background(), db, tmpStore, workspace.SaveAssetInput{
+		UserID:              user.Id,
+		Filename:            "cat-ref.png",
+		DeclaredContentType: "image/png",
+		Name:                "Cat Ref",
+		Data:                pngBytes,
+	})
+	require.NoError(t, err)
+
+	imgURL := imgUpstream.URL
+	chImg := model.Channel{
+		Id:       942,
+		Name:     "newapi-json-edit-only",
+		Type:     constant.ChannelTypeNewAPI,
+		Key:      "sk-test-img-json",
+		BaseURL:  &imgURL,
+		Status:   common.ChannelStatusEnabled,
+		Models:   "gpt-image-2.5-flare",
+		Group:    "default",
+		Priority: common.GetPointer(int64(10)),
+		Weight:   common.GetPointer(uint(1)),
+	}
+	require.NoError(t, db.Create(&chImg).Error)
+	require.NoError(t, chImg.AddAbilities(db))
+	model.InitChannelCache()
+
+	res, err := executeStudioImage(context.Background(), studios.ImageSubmitRequest{
+		UserID:       user.Id,
+		ModelName:    "gpt-image-2.5-flare",
+		Prompt:       "Change background to sunset beach",
+		Count:        1,
+		Size:         "1024x1024",
+		OutputFormat: "PNG",
+		ReferenceAssets: []studios.StudioRefAsset{{
+			AssetID: savedAsset.ID,
+			URL:     "/api/mowan/workspace/assets/" + savedAsset.ID + "/content",
+			Kind:    "image",
+			Slot:    "reference",
+		}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, studios.TaskStatusSucceeded, res.Status)
+	require.Len(t, res.Outputs, 1)
+	assert.Equal(t, "https://cdn.example.com/json-edited-out.png", res.Outputs[0].URL)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, attempts, "must retry once with JSON /v1/images/edits after multipart upload rejection")
+	assert.Contains(t, gotContentType, "application/json")
+	assert.Equal(t, "gpt-image-2.5-flare", gotJSONBody["model"])
+	imagesList, ok := gotJSONBody["images"].([]any)
+	require.True(t, ok, "JSON edit payload must carry images array")
+	require.Len(t, imagesList, 1)
+	firstImg, ok := imagesList[0].(map[string]any)
+	require.True(t, ok)
+	imgURLVal, _ := firstImg["image_url"].(string)
+	assert.True(t, strings.HasPrefix(imgURLVal, "data:image/png;base64,"), "JSON edit images[0].image_url must contain base64 data URI")
 }

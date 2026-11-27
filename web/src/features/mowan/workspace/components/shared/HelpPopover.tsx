@@ -130,6 +130,7 @@ export function HelpPopover(props: HelpPopoverProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const hoverCloseTimer = useRef<number | null>(null)
+  const pinnedByClickRef = useRef(false)
 
   const clearHoverTimer = () => {
     if (hoverCloseTimer.current !== null) {
@@ -138,13 +139,17 @@ export function HelpPopover(props: HelpPopoverProps) {
     }
   }
 
-  const openThis = () => {
+  const openThis = (pin = false) => {
     clearHoverTimer()
+    if (pin) {
+      pinnedByClickRef.current = true
+    }
     setGlobalOpenPopover(instanceId)
   }
 
   const closeThis = () => {
     clearHoverTimer()
+    pinnedByClickRef.current = false
     if (currentOpenPopoverId === instanceId) {
       setGlobalOpenPopover(null)
     } else {
@@ -153,9 +158,10 @@ export function HelpPopover(props: HelpPopoverProps) {
   }
 
   const scheduleHoverClose = () => {
+    if (pinnedByClickRef.current) return
     clearHoverTimer()
     hoverCloseTimer.current = window.setTimeout(() => {
-      if (currentOpenPopoverId === instanceId) {
+      if (!pinnedByClickRef.current && currentOpenPopoverId === instanceId) {
         setGlobalOpenPopover(null)
       }
     }, 150)
@@ -163,7 +169,11 @@ export function HelpPopover(props: HelpPopoverProps) {
 
   useEffect(() => {
     const onActiveChange: HelpPopoverListener = (activeId) => {
-      setOpen(activeId === instanceId)
+      const nextOpen = activeId === instanceId
+      if (!nextOpen) {
+        pinnedByClickRef.current = false
+      }
+      setOpen(nextOpen)
     }
     listeners.add(onActiveChange)
     return () => {
@@ -223,15 +233,19 @@ export function HelpPopover(props: HelpPopoverProps) {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        pinnedByClickRef.current = false
         setGlobalOpenPopover(null)
         triggerRef.current?.focus()
       }
     }
     document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, true)
     }
   }, [open])
 
@@ -243,7 +257,8 @@ export function HelpPopover(props: HelpPopoverProps) {
       popoverWidth,
       typeof window === 'undefined' ? popoverWidth : window.innerWidth - 24
     ),
-    zIndex: 80,
+    zIndex: 420,
+    pointerEvents: 'auto',
   }
 
   return (
@@ -258,14 +273,20 @@ export function HelpPopover(props: HelpPopoverProps) {
           'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none',
           props.triggerClassName
         )}
-        onMouseEnter={openThis}
+        onMouseEnter={() => {
+          if (open) {
+            clearHoverTimer()
+          } else {
+            openThis(false)
+          }
+        }}
         onMouseLeave={scheduleHoverClose}
         onClick={(event) => {
           event.stopPropagation()
-          if (open) {
+          if (open && pinnedByClickRef.current) {
             closeThis()
           } else {
-            openThis()
+            openThis(true)
           }
         }}
       >
@@ -286,6 +307,8 @@ export function HelpPopover(props: HelpPopoverProps) {
                 'rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-xl',
                 props.className
               )}
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
               onMouseEnter={clearHoverTimer}
               onMouseLeave={scheduleHoverClose}
             >

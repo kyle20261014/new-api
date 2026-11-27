@@ -8702,6 +8702,7 @@
     "workspace.chat.statusError": "Lỗi",
     "workspace.chat.statusInterrupted": "Đã dừng",
     "workspace.chat.stopBtn": "Dừng tạo",
+    "workspace.chat.toolChannelUnavailable": "Chưa cấu hình kênh khả dụng cho {{model}}",
     "workspace.chat.toolDoneAudioGen": "Đã tạo âm thanh",
     "workspace.chat.toolDoneAudioGenCount": "Đã tạo {{count}} đoạn âm thanh",
     "workspace.chat.toolDoneChart": "Đã tạo biểu đồ dữ liệu",

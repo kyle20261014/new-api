@@ -1607,3 +1607,13 @@ func TestSanitizeSkillAvatarPreservesAssetURLsAndBlocksUnsafeSchemes(t *testing.
 	assert.Equal(t, "✨", sanitizeSkillAvatar("data:image/svg+xml;base64,PHN2Zz4="))
 	assert.Equal(t, "🎨", sanitizeSkillAvatar("🎨"))
 }
+
+func TestSanitizeToolErrorForUIStripsInternalModelInstructions(t *testing.T) {
+	raw := "web_search is currently unavailable: no enabled channel provides deepseek-search in accessible groups; answer directly using available context and active skills without retrying web_search"
+	cleaned := sanitizeToolErrorForUI(raw)
+	assert.Equal(t, "web_search is currently unavailable: no enabled channel provides deepseek-search in accessible groups", cleaned)
+	assert.NotContains(t, cleaned, "answer directly")
+
+	rec := buildToolCallRecord("tc_err_1", "web_search", `{"query":"news"}`, `{"error":"..."}`, raw)
+	assert.Equal(t, cleaned, rec.Error)
+}

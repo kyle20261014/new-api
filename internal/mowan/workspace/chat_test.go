@@ -705,3 +705,51 @@ func TestSendMessageStreamSurvivesClientDisconnectAndStopCancels(t *testing.T) {
 	assert.Empty(t, persisted.Meta["error_message"])
 	assert.Empty(t, listActiveRunIDsForConversation(convID, user.Id))
 }
+
+func TestSignMessageMediaURLsSignsArtifactAndAttachmentURLs(t *testing.T) {
+	msg := WorkspaceMessage{
+		ID:     "msg_sign_1",
+		UserID: 42,
+		Attachments: JSONAssetRefSlice{
+			{AssetID: "ast_att1", URL: "/api/mowan/workspace/assets/ast_att1/content"},
+		},
+		Meta: JSONAnyMap{
+			"artifacts": []any{
+				map[string]any{
+					"kind": "media",
+					"items": []any{
+						map[string]any{
+							"asset_id": "ast_img1",
+							"url":      "/api/mowan/workspace/assets/ast_img1/content",
+						},
+					},
+				},
+				map[string]any{
+					"kind": "document",
+					"file": map[string]any{
+						"asset_id": "ast_doc1",
+						"url":      "/api/mowan/workspace/assets/ast_doc1/content",
+					},
+				},
+			},
+		},
+	}
+
+	SignMessageMediaURLs(&msg, 42)
+	assert.Contains(t, msg.Attachments[0].URL, "wssig=")
+	assert.Contains(t, msg.Attachments[0].URL, "wsuid=42")
+
+	arts, ok := msg.Meta["artifacts"].([]any)
+	require.True(t, ok)
+	require.Len(t, arts, 2)
+	mediaArt := arts[0].(map[string]any)
+	items := mediaArt["items"].([]any)
+	imgURL := items[0].(map[string]any)["url"].(string)
+	assert.Contains(t, imgURL, "wssig=")
+	assert.Contains(t, imgURL, "wsuid=42")
+
+	docArt := arts[1].(map[string]any)
+	docURL := docArt["file"].(map[string]any)["url"].(string)
+	assert.Contains(t, docURL, "wssig=")
+	assert.Contains(t, docURL, "wsuid=42")
+}

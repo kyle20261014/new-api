@@ -419,6 +419,11 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
     url: string
     title: string
   } | null>(null)
+  const [lastPreviewImg, setLastPreviewImg] = useState<{
+    url: string
+    title: string
+  } | null>(null)
+  const activePreviewImg = previewImg ?? lastPreviewImg
 
   // Listen for actions dispatched from the floating Topbar TaskPanel modal
   const callbacksRef = useRef({
@@ -639,7 +644,11 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
                   })
                 }
                 onDelete={() => batchDeleteMutation.mutate([task.id])}
-                onPreviewImage={(url, title) => setPreviewImg({ url, title })}
+                onPreviewImage={(url, title) => {
+                  const next = { url, title }
+                  setLastPreviewImg(next)
+                  setPreviewImg(next)
+                }}
               />
             ))}
           </div>
@@ -698,10 +707,10 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
         onOpenChange={(open) => {
           if (!open) setPreviewImg(null)
         }}
-        title={previewImg?.title || props.model.display_name}
+        title={activePreviewImg?.title || props.model.display_name}
         contentClassName='sm:max-w-4xl'
         footer={
-          previewImg ? (
+          activePreviewImg ? (
             <>
               <button
                 type='button'
@@ -714,7 +723,10 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
                 type='button'
                 className='primary-button'
                 onClick={() =>
-                  triggerDownload(previewImg.url, previewImg.title)
+                  triggerDownload(
+                    activePreviewImg.url,
+                    activePreviewImg.title
+                  )
                 }
               >
                 <Download size={13} aria-hidden='true' />{' '}
@@ -724,11 +736,11 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
           ) : null
         }
       >
-        {previewImg ? (
+        {activePreviewImg ? (
           <div className='flex max-h-[72vh] items-center justify-center overflow-auto'>
             <img
-              src={previewImg.url}
-              alt={previewImg.title}
+              src={activePreviewImg.url}
+              alt={activePreviewImg.title}
               className='max-h-[70vh] max-w-full rounded-xl object-contain'
             />
           </div>

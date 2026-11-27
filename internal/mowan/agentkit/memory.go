@@ -129,7 +129,7 @@ func CreateMemory(ctx context.Context, db *gorm.DB, in CreateMemoryInput) (*User
 	imageURL := strings.TrimSpace(in.ImageURL)
 	imageAssetID := strings.TrimSpace(in.ImageAssetID)
 	if imageAssetID != "" && imageURL == "" {
-		imageURL = workspace.AssetContentURL(imageAssetID)
+		imageURL = workspace.SignedAssetContentURL(imageAssetID, in.UserID)
 	}
 
 	embModel, vecs, hasVec := TryEmbedTexts(ctx, in.UserID, []string{category + ": " + content})
@@ -196,7 +196,7 @@ func UpdateUserMemory(ctx context.Context, db *gorm.DB, userID int, memoryID str
 	if in.ImageAssetID != nil {
 		row.ImageAssetID = strings.TrimSpace(*in.ImageAssetID)
 		if row.ImageAssetID != "" && (in.ImageURL == nil || strings.TrimSpace(*in.ImageURL) == "") {
-			row.ImageURL = workspace.AssetContentURL(row.ImageAssetID)
+			row.ImageURL = workspace.SignedAssetContentURL(row.ImageAssetID, userID)
 		} else if row.ImageAssetID == "" && in.ImageURL == nil {
 			row.ImageURL = ""
 		}

@@ -8702,6 +8702,7 @@
     "workspace.chat.statusError": "Ошибка",
     "workspace.chat.statusInterrupted": "Прервано",
     "workspace.chat.stopBtn": "Остановить",
+    "workspace.chat.toolChannelUnavailable": "Не настроен активный канал для {{model}}",
     "workspace.chat.toolDoneAudioGen": "Аудио создано",
     "workspace.chat.toolDoneAudioGenCount": "Создано аудиозаписей: {{count}}",
     "workspace.chat.toolDoneChart": "Диаграмма создана",

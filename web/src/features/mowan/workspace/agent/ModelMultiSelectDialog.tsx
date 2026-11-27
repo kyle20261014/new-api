@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils'
 
 import { getWorkspaceModels } from '../api'
 import { ModelAvatar, PrototypeDialog } from '../components/shared'
-import type { WorkspaceModelItem } from '../types'
+import type { WorkspaceBootstrapData, WorkspaceModelItem } from '../types'
 
 export interface ModelMultiSelectDialogProps {
   open: boolean
@@ -45,6 +45,7 @@ export interface ModelMultiSelectDialogProps {
 export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const queryClient = useQueryClient()
 
   const [draft, setDraft] = useState<string[]>(props.selected)
   const [query, setQuery] = useState('')
@@ -57,6 +58,10 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
     setQuery('')
   }
 
+  const cachedBootstrapModels = queryClient.getQueryData<WorkspaceBootstrapData>(
+    ['workspace', 'bootstrap']
+  )?.models
+
   const modelsQuery = useQuery({
     queryKey: ['workspace', 'models'],
     queryFn: ({ signal }) => getWorkspaceModels(signal),
@@ -64,9 +69,23 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
   })
 
   const availableModels = useMemo(() => {
-    const source = props.modelsOverride ?? modelsQuery.data?.items ?? []
+    const source =
+      props.modelsOverride ??
+      modelsQuery.data?.items ??
+      cachedBootstrapModels ??
+      []
     return source.filter((m) => m.category === props.category)
-  }, [modelsQuery.data?.items, props.category, props.modelsOverride])
+  }, [
+    cachedBootstrapModels,
+    modelsQuery.data?.items,
+    props.category,
+    props.modelsOverride,
+  ])
+
+  const isLoadingModels =
+    !props.modelsOverride &&
+    modelsQuery.isPending &&
+    availableModels.length === 0
 
   const filtered = useMemo(() => {
     const kw = query.trim().toLowerCase()
@@ -103,6 +122,70 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
     }
   }
 
+  let listContent = (
+    <div className='max-h-72 space-y-1.5 overflow-y-auto pr-1'>
+      {filtered.map((m) => {
+        const checked = draft.includes(m.model_name)
+        return (
+          <button
+            key={m.model_name}
+            type='button'
+            role='checkbox'
+            aria-checked={checked}
+            data-testid={`adv-model-option-${m.model_name}`}
+            onClick={() => toggleItem(m.model_name)}
+            className={cn(
+              'model-picker-card w-full text-left',
+              checked && '!border-sky-500/60 !bg-sky-500/10'
+            )}
+          >
+            <ModelAvatar
+              iconUrl={m.icon_url}
+              displayName={m.display_name}
+              modelName={m.model_name}
+              vendor={m.vendor}
+              size='small'
+            />
+            <div className='min-w-0 flex-1'>
+              <div className='flex items-center gap-1.5'>
+                <span className='truncate font-medium'>{m.display_name}</span>
+                <span className='jngc-tag tag-cat'>{m.vendor}</span>
+              </div>
+              <div className='mowan-workspace-muted truncate text-[11px]'>
+                {m.model_name}
+              </div>
+            </div>
+            <span
+              className={cn(
+                'flex size-4 shrink-0 items-center justify-center rounded border',
+                checked
+                  ? 'border-sky-500 bg-sky-500 text-white'
+                  : 'border-border'
+              )}
+            >
+              {checked ? <Check size={11} aria-hidden='true' /> : null}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+  if (isLoadingModels) {
+    listContent = (
+      <div className='empty-block'>
+        <div className='empty-desc'>{t('Loading...')}</div>
+      </div>
+    )
+  } else if (filtered.length === 0) {
+    listContent = (
+      <div className='empty-block'>
+        <div className='empty-desc'>
+          {t('workspace.advancedSettings.noAvailableModels')}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <PrototypeDialog
       open={props.open}
@@ -111,7 +194,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
         kind: t(`workspace.advancedSettings.kind.${props.category}`),
       })}
       description={t('workspace.advancedSettings.modelPickerDesc')}
-      contentClassName='sm:max-w-lg'
+      contentClassName='ws-nested-dialog sm:max-w-lg'
       footer={
         <div className='stack-row w-full items-center'>
           <span className='settings-footer-note'>
@@ -168,62 +251,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
           </button>
         </div>
 
-        {filtered.length === 0 ? (
-          <div className='empty-block'>
-            <div className='empty-desc'>
-              {t('workspace.advancedSettings.noAvailableModels')}
-            </div>
-          </div>
-        ) : (
-          <div className='max-h-72 space-y-1.5 overflow-y-auto pr-1'>
-            {filtered.map((m) => {
-              const checked = draft.includes(m.model_name)
-              return (
-                <button
-                  key={m.model_name}
-                  type='button'
-                  role='checkbox'
-                  aria-checked={checked}
-                  data-testid={`adv-model-option-${m.model_name}`}
-                  onClick={() => toggleItem(m.model_name)}
-                  className={cn(
-                    'model-picker-card w-full text-left',
-                    checked && '!border-sky-500/60 !bg-sky-500/10'
-                  )}
-                >
-                  <ModelAvatar
-                    iconUrl={m.icon_url}
-                    displayName={m.display_name}
-                    modelName={m.model_name}
-                    vendor={m.vendor}
-                    size='small'
-                  />
-                  <div className='min-w-0 flex-1'>
-                    <div className='flex items-center gap-1.5'>
-                      <span className='truncate font-medium'>
-                        {m.display_name}
-                      </span>
-                      <span className='jngc-tag tag-cat'>{m.vendor}</span>
-                    </div>
-                    <div className='mowan-workspace-muted truncate text-[11px]'>
-                      {m.model_name}
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      'flex size-4 shrink-0 items-center justify-center rounded border',
-                      checked
-                        ? 'border-sky-500 bg-sky-500 text-white'
-                        : 'border-border'
-                    )}
-                  >
-                    {checked ? <Check size={11} aria-hidden='true' /> : null}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+        {listContent}
       </div>
     </PrototypeDialog>
   )

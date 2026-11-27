@@ -170,6 +170,58 @@ func CreateConversation(c *gin.Context) {
 	common.ApiSuccess(c, conv)
 }
 
+func signWorkspaceMediaValue(v any, userID int) any {
+	switch cur := v.(type) {
+	case map[string]any:
+		for k, val := range cur {
+			switch k {
+			case "url", "image_url", "output_url", "download_url":
+				if s, ok := val.(string); ok && s != "" {
+					cur[k] = middleware.SignWorkspaceMediaURL(s, userID)
+				}
+			default:
+				cur[k] = signWorkspaceMediaValue(val, userID)
+			}
+		}
+		return cur
+	case []any:
+		for i := range cur {
+			cur[i] = signWorkspaceMediaValue(cur[i], userID)
+		}
+		return cur
+	default:
+		return v
+	}
+}
+
+// SignMessageMediaURLs refreshes short-lived HMAC signatures on all workspace asset/media
+// URLs carried in message attachments and structured artifacts before returning to browsers.
+func SignMessageMediaURLs(msg *WorkspaceMessage, userID int) {
+	if msg == nil || userID <= 0 {
+		return
+	}
+	for j := range msg.Attachments {
+		if msg.Attachments[j].URL != "" {
+			msg.Attachments[j].URL = middleware.SignWorkspaceMediaURL(msg.Attachments[j].URL, userID)
+		}
+	}
+	if msg.Meta != nil {
+		if rawArtifacts, ok := msg.Meta["artifacts"]; ok && rawArtifacts != nil {
+			switch typed := rawArtifacts.(type) {
+			case []any:
+				msg.Meta["artifacts"] = signWorkspaceMediaValue(typed, userID)
+			default:
+				if rawBytes, err := common.Marshal(typed); err == nil {
+					var generic []any
+					if err := common.Unmarshal(rawBytes, &generic); err == nil {
+						msg.Meta["artifacts"] = signWorkspaceMediaValue(generic, userID)
+					}
+				}
+			}
+		}
+	}
+}
+
 func GetConversation(c *gin.Context) {
 	userID := c.GetInt("id")
 	if userID <= 0 {
@@ -195,11 +247,7 @@ func GetConversation(c *gin.Context) {
 			msgs[i].Status = "interrupted"
 			_ = db.Model(&WorkspaceMessage{}).Where("id = ?", msgs[i].ID).Update("status", "interrupted").Error
 		}
-		for j := range msgs[i].Attachments {
-			if msgs[i].Attachments[j].URL != "" {
-				msgs[i].Attachments[j].URL = middleware.SignWorkspaceMediaURL(msgs[i].Attachments[j].URL, userID)
-			}
-		}
+		SignMessageMediaURLs(&msgs[i], userID)
 	}
 	common.ApiSuccess(c, gin.H{
 		"conversation":      conv,

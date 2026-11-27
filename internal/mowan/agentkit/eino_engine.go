@@ -783,7 +783,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					"display_args": rec.DisplayArgs,
 					"item_count":   rec.ItemCount,
 					"sources":      rec.Sources,
-					"error":        toolErrStr,
+					"error":        rec.Error,
 				},
 			})
 
@@ -1246,7 +1246,7 @@ func buildAgentTools(
 					})
 					if sErr == nil && saved != nil {
 						assetID = saved.ID
-						assetURL = workspace.AssetContentURL(saved.ID)
+						assetURL = workspace.SignedAssetContentURL(saved.ID, in.UserID)
 					}
 				}
 				art := StructuredArtifact{
@@ -2224,15 +2224,31 @@ func parseWebSearchSources(rawResult string) []ToolCallSource {
 	return out
 }
 
+func sanitizeToolErrorForUI(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range []string{"; answer directly", "; do not retry"} {
+		if idx := strings.Index(lower, marker); idx > 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+			lower = strings.ToLower(trimmed)
+		}
+	}
+	return trimmed
+}
+
 func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) ToolCallRecord {
+	uiErr := sanitizeToolErrorForUI(toolErrStr)
 	rec := ToolCallRecord{
 		ID:          id,
 		Name:        name,
 		ArgsJSON:    truncateRunesClean(argsJSON, 400),
-		Error:       toolErrStr,
+		Error:       uiErr,
 		DisplayArgs: extractToolDisplayArgs(name, argsJSON),
 	}
-	if toolErrStr != "" {
+	if uiErr != "" {
 		return rec
 	}
 

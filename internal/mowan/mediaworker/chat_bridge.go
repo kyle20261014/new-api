@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"gorm.io/gorm"
 )
 
@@ -232,13 +233,13 @@ func ExecuteChatMediaCommand(
 		_ = common.UnmarshalJsonStr(job.OutputMetaJSON, &parsedMeta)
 	}
 
-	outputURL := "/api/mowan/workspace/media/jobs/" + job.ID + "/output"
+	baseOutputURL := "/api/mowan/workspace/media/jobs/" + job.ID + "/output"
 	return &ChatMediaCommandResult{
 		Job:            job,
 		BoundTargets:   bound,
 		SourceOrigin:   job.SourceOrigin,
-		OutputURL:      outputURL,
-		DownloadURL:    outputURL + "?download=1",
+		OutputURL:      middleware.SignWorkspaceMediaURL(baseOutputURL, job.UserID),
+		DownloadURL:    middleware.SignWorkspaceMediaURL(baseOutputURL+"?download=1", job.UserID),
 		OutputMime:     job.OutputMime,
 		OutputMeta:     parsedMeta,
 		ConversationID: job.ConversationID,

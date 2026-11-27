@@ -567,6 +567,12 @@ func AssetContentURL(assetID string) string {
 	return "/api/mowan/workspace/assets/" + assetID + "/content"
 }
 
+// SignedAssetContentURL builds a short-lived HMAC-signed workspace asset content URL
+// suitable for browser <img>/<video>/<audio>/<a> tags without cookies or bearer tokens.
+func SignedAssetContentURL(assetID string, userID int) string {
+	return middleware.SignWorkspaceMediaURL(AssetContentURL(assetID), userID)
+}
+
 func truncateRunes(s string, maxRunes int) string {
 	runes := []rune(s)
 	if len(runes) <= maxRunes {
@@ -1337,7 +1343,7 @@ func init() {
 				Kind:      r.Kind,
 				Title:     r.Name,
 				ModelName: modelName,
-				URL:       AssetContentURL(r.ID),
+				URL:       SignedAssetContentURL(r.ID, userID),
 				CreatedAt: r.CreatedAt,
 				Source:    "asset",
 			})

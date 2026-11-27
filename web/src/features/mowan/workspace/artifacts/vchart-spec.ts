@@ -70,8 +70,15 @@ export function buildVChartSpec(
   if (!base.tooltip) {
     base.tooltip = { visible: true }
   }
+  const hasMultipleSeries =
+    Boolean(base.seriesField) ||
+    chartType === 'pie' ||
+    chartType === 'radar' ||
+    chartType === 'funnel' ||
+    chartType === 'candlestick'
   if (
     !base.legends &&
+    hasMultipleSeries &&
     chartType !== 'gauge' &&
     chartType !== 'sankey' &&
     chartType !== 'treemap'

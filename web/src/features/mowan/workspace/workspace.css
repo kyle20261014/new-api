@@ -1092,3 +1092,75 @@ html[data-theme='light'] .ws-markmap-svg.markmap {
   --markmap-circle-open-bg: #ffffff;
   color: var(--markmap-text-color);
 }
+
+/* Nested modals opened over parent workspace dialogs (e.g. model picker over Advanced Settings) */
+[data-slot='dialog-portal']:has(.ws-nested-dialog) [data-slot='dialog-overlay'],
+body:has(.demo-shell) div:has(> .ws-nested-dialog) > [data-slot='dialog-overlay'] {
+  z-index: 350 !important;
+}
+
+body:has(.demo-shell) [data-slot='dialog-content'].ws-nested-dialog,
+[data-slot='dialog-content'].ws-nested-dialog {
+  z-index: 360 !important;
+}
+
+/* Multi-image studio result grid with clean spacing */
+.media-task-output[data-multiple='true'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  background: transparent;
+  overflow: visible;
+}
+
+.media-task-output[data-multiple='true'] .media-task-result {
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  background: #070a0d;
+}
+
+.media-task-output[data-multiple='true'] .media-task-result button {
+  width: 100%;
+}
+
+.media-task-output[data-multiple='true'] img {
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  object-fit: cover;
+}
+
+/* Wrap Image/Video/Audio studio parameter capsules cleanly on desktop so zero pills clip */
+@media (min-width: 761px) {
+  .media-layout .composer-bottom {
+    height: auto !important;
+    min-height: 46.8px;
+    align-items: flex-end !important;
+    padding: 6px 14.625px 10px !important;
+  }
+
+  .media-layout .composer-bottom .param-row {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    height: auto !important;
+    gap: 6px 8px !important;
+    padding: 0 4px 0 0 !important;
+  }
+
+  .media-layout .composer-bottom .composer-send {
+    flex: none;
+    align-self: flex-end;
+  }
+
+  .media-layout .media-prompt-ai {
+    top: 48px !important;
+    bottom: auto !important;
+    right: 14.625px !important;
+  }
+
+  .media-layout .composer:has(.ws-ref-strip) .media-prompt-ai {
+    top: 108px !important;
+  }
+}

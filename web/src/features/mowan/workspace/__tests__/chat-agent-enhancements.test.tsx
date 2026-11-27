@@ -32,9 +32,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
 
+import * as workspaceApi from '../api'
 import { AdvancedSettingsDialog } from '../agent/AdvancedSettingsDialog'
 import * as agentApi from '../agent/api'
 import { MemoryDialog } from '../agent/MemoryDialog'
+import { ModelMultiSelectDialog } from '../agent/ModelMultiSelectDialog'
 import { extractSkillTextFromFile } from '../agent/skill-import'
 import { SkillsDialog } from '../agent/SkillsDialog'
 import {
@@ -53,7 +55,8 @@ import {
 import { VChartCard } from '../artifacts/VChartCard'
 import { WebSandboxCard } from '../artifacts/WebSandboxCard'
 import * as assetsApi from '../assets/api'
-import { closeAllHelpPopovers } from '../components/shared'
+import { ChatToolCalls } from '../chat/ChatToolCalls'
+import { closeAllHelpPopovers, HelpPopover } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 
 const capturedVChartSpecs: Array<Record<string, unknown>> = []
@@ -951,5 +954,123 @@ describe('Rich Artifact Renderers — Markmap, 12-Type VChart, Stoppable HTML Sa
       await new Promise((resolve) => setTimeout(resolve, 60))
     })
     expect(listSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps HelpPopover pinned open on click after hover and renders above dialog z-index', () => {
+    render(
+      <HelpPopover ariaLabel='Help Test' title='Help Title'>
+        <p>Detailed help explanation</p>
+      </HelpPopover>
+    )
+    const trigger = screen.getByRole('button', { name: 'Help Test' })
+
+    // Hover opens transiently
+    fireEvent.mouseEnter(trigger)
+    const popover = document.querySelector<HTMLElement>(
+      '[data-slot="workspace-help-popover"]'
+    )
+    expect(popover).not.toBeNull()
+    expect(Number(popover?.style.zIndex)).toBeGreaterThanOrEqual(400)
+
+    // Clicking right after hover must PIN open instead of immediately closing!
+    fireEvent.click(trigger)
+    expect(
+      document.querySelector('[data-slot="workspace-help-popover"]')
+    ).not.toBeNull()
+
+    // Second click unpins and closes
+    fireEvent.click(trigger)
+    expect(
+      document.querySelector('[data-slot="workspace-help-popover"]')
+    ).toBeNull()
+  })
+
+  it('populates ModelMultiSelectDialog immediately from cached bootstrap models while /models is still pending', () => {
+    vi.spyOn(workspaceApi, 'getWorkspaceModels').mockImplementation(
+      () => new Promise(() => {})
+    )
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    qc.setQueryData(['workspace', 'bootstrap'], {
+      models: [
+        {
+          model_name: 'gpt-image-2.5-flare',
+          display_name: 'gpt-image-2.5-flare',
+          category: 'image',
+          vendor: 'OpenAI',
+          icon_url: '',
+          summary: '',
+          guide_markdown: '',
+          is_new: false,
+          sort_order: 1,
+          success_rate: 100,
+          samples_24h: 10,
+          latency_ms: 1000,
+          response_samples_1h: 2,
+          selectable_channel_count: 1,
+          quote: { comparison: 'unavailable', currency: 'CNY', prices: [] },
+          attachment_limits: {
+            max_count: 4,
+            max_image_count: 4,
+            max_doc_count: 0,
+            max_single_mb: 20,
+            max_total_mb: 20,
+            supported_types: ['image'],
+          },
+        } satisfies WorkspaceModelItem,
+      ],
+    })
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ModelMultiSelectDialog
+          open
+          onOpenChange={() => {}}
+          category='image'
+          selected={[]}
+          onConfirm={() => {}}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      screen.getByTestId('adv-model-option-gpt-image-2.5-flare')
+    ).toBeInTheDocument()
+  })
+
+  it('sanitizes tool error pills and omits default legend on single-series bar charts', () => {
+    const singleBar = buildVChartSpec(
+      'bar',
+      { values: [{ category: 'Q1', value: 120 }] },
+      'Quarterly Revenue'
+    )
+    expect(singleBar.legends).toBeUndefined()
+
+    const groupedBar = buildVChartSpec(
+      'bar',
+      {
+        seriesField: 'region',
+        values: [{ category: 'Q1', value: 120, region: 'East' }],
+      },
+      'Regional Revenue'
+    )
+    expect(groupedBar.legends).toBeTruthy()
+
+    render(
+      <ChatToolCalls
+        toolEvents={[
+          {
+            id: 'tc_err',
+            name: 'web_search',
+            error:
+              'web_search is currently unavailable: no enabled channel provides deepseek-search in accessible groups; answer directly using available context',
+          },
+        ]}
+      />
+    )
+    const pill = screen.getByTestId('tool-event-web_search')
+    expect(pill.textContent).not.toContain('answer directly')
+    expect(pill.textContent).toContain('deepseek-search')
   })
 })

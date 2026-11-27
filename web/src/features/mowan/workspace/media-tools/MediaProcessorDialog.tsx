@@ -694,7 +694,10 @@ export function MediaProcessorDialog() {
                     </span>
                   </Button>
                   <a
-                    href={getMediaJobOutputUrl(activeOutputJob.id, true)}
+                    href={
+                      activeOutputJob.download_url ||
+                      getMediaJobOutputUrl(activeOutputJob.id, true)
+                    }
                     download={activeOutputJob.output_filename || undefined}
                     className='border-border hover:bg-accent inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs'
                   >
@@ -706,7 +709,10 @@ export function MediaProcessorDialog() {
 
               {activeOutputJob.output_mime.startsWith('image/') ? (
                 <img
-                  src={getMediaJobOutputUrl(activeOutputJob.id)}
+                  src={
+                    activeOutputJob.output_url ||
+                    getMediaJobOutputUrl(activeOutputJob.id)
+                  }
                   alt={activeOutputJob.output_filename}
                   className='max-h-64 rounded-lg object-contain'
                 />
@@ -715,7 +721,10 @@ export function MediaProcessorDialog() {
               {activeOutputJob.output_mime.startsWith('video/') ? (
                 <video
                   controls
-                  src={getMediaJobOutputUrl(activeOutputJob.id)}
+                  src={
+                    activeOutputJob.output_url ||
+                    getMediaJobOutputUrl(activeOutputJob.id)
+                  }
                   className='max-h-72 w-full rounded-lg bg-black'
                 />
               ) : null}
@@ -723,7 +732,10 @@ export function MediaProcessorDialog() {
               {activeOutputJob.output_mime.startsWith('audio/') ? (
                 <audio
                   controls
-                  src={getMediaJobOutputUrl(activeOutputJob.id)}
+                  src={
+                    activeOutputJob.output_url ||
+                    getMediaJobOutputUrl(activeOutputJob.id)
+                  }
                   className='w-full'
                 />
               ) : null}

@@ -8702,6 +8702,7 @@
     "workspace.chat.statusError": "エラー",
     "workspace.chat.statusInterrupted": "中断",
     "workspace.chat.stopBtn": "生成停止",
+    "workspace.chat.toolChannelUnavailable": "{{model}} 用の有効なチャネルが設定されていません",
     "workspace.chat.toolDoneAudioGen": "音声を生成済み",
     "workspace.chat.toolDoneAudioGenCount": "{{count}} 件の音声を生成済み",
     "workspace.chat.toolDoneChart": "データチャートを生成済み",

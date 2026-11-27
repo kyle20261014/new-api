@@ -1115,9 +1115,6 @@ func SendMessageStream(c *gin.Context) {
 					if !force && !hookDirtyMeta && curLen-hookLastSavedLen < 2048 && time.Since(hookLastSavedAt) < streamCheckpointPeriod {
 						return
 					}
-					if !force && time.Since(hookLastSavedAt) < streamCheckpointPeriod && curLen-hookLastSavedLen < 2048 {
-						return
-					}
 					metaCopy := JSONAnyMap{}
 					for k, v := range asstMsg.Meta {
 						metaCopy[k] = v
@@ -1142,7 +1139,7 @@ func SendMessageStream(c *gin.Context) {
 							Updates(map[string]any{
 								"content":           hookContentBuf.String(),
 								"reasoning_content": hookReasoningBuf.String(),
-								"meta":              metaRaw,
+								"meta_json":         metaRaw,
 								"updated_at":        time.Now().Unix(),
 							}).Error
 					}
@@ -1650,6 +1647,7 @@ func finalizeHookExecution(
 			"channel_name":      asstMsg.ChannelName,
 			"latency_ms":        asstMsg.LatencyMS,
 		})
+		SignMessageMediaURLs(asstMsg, asstMsg.UserID)
 		ev := "done"
 		if asstMsg.Status == "interrupted" {
 			ev = "interrupted"

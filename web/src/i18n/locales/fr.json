@@ -8702,6 +8702,7 @@
     "workspace.chat.statusError": "Erreur",
     "workspace.chat.statusInterrupted": "Interrompu",
     "workspace.chat.stopBtn": "Arrêter",
+    "workspace.chat.toolChannelUnavailable": "Aucun canal activé configuré pour {{model}}",
     "workspace.chat.toolDoneAudioGen": "Audio généré",
     "workspace.chat.toolDoneAudioGenCount": "{{count}} pistes audio générées",
     "workspace.chat.toolDoneChart": "Graphique généré",

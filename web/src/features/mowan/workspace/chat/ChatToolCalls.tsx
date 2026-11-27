@@ -433,6 +433,24 @@ export function ChatActiveToolPill(props: {
   )
 }
 
+function formatToolErrorDetail(
+  rawError: string | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  let cleaned = (rawError ?? '').trim()
+  if (!cleaned) return ''
+  cleaned = cleaned.replace(/;\s*(?:answer directly|do not retry)[\s\S]*$/i, '').trim()
+  const unavailableMatch = cleaned.match(
+    /no enabled channel provides\s+([^\s;]+)/i
+  )
+  if (unavailableMatch?.[1]) {
+    return t('workspace.chat.toolChannelUnavailable', {
+      model: unavailableMatch[1],
+    })
+  }
+  return cleaned
+}
+
 export function ChatToolCalls(props: {
   toolEvents: ToolEventMeta[]
   artifacts?: unknown[]
@@ -483,7 +501,9 @@ export function ChatToolCalls(props: {
               <span className='wangye-title'>
                 {t('workspace.chat.toolFailedTitle', { tool: baseLabel })}
               </span>
-              <span className='wangye-detail'>{te.error}</span>
+              <span className='wangye-detail'>
+                {formatToolErrorDetail(te.error, t)}
+              </span>
             </div>
           )
         }
