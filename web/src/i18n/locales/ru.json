@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "Скачать HTML",
     "workspace.artifacts.stopPreviewShort": "Остановить",
     "workspace.artifacts.reloadPreviewBtn": "Перезагрузить",
-    "workspace.artifacts.closeFullscreenAria": "Закрыть"
+    "workspace.artifacts.closeFullscreenAria": "Закрыть",
+    "workspace.history.currentConversationLabel": "Текущий диалог: ",
+    "workspace.history.transferSearchPlaceholder": "Поиск модели...",
+    "workspace.history.transferEmptyModels": "Подходящие чат-модели не найдены"
   }
 }

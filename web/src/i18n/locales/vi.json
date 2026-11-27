@@ -8921,7 +8921,7 @@
     "workspace.history.transferConfirmBtn": "Chuyển ngay",
     "workspace.history.transferDesc": "Tiếp tục cuộc trò chuyện này bằng mô hình khác mà vẫn giữ nguyên lịch sử.",
     "workspace.history.transferredToast": "Đã chuyển cuộc trò chuyện",
-    "workspace.history.transferTitle": "Chuyển mô hình trò chuyện",
+    "workspace.history.transferTitle": "Chuyển cuộc trò chuyện",
     "workspace.history.turnCheckboxAria": "Chọn lượt {{index}}",
     "workspace.history.turnNavTitle": "Mục lục lượt",
     "workspace.history.turnsDeletedToast": "Đã xóa các lượt đã chọn",
@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "Tải xuống HTML",
     "workspace.artifacts.stopPreviewShort": "Dừng",
     "workspace.artifacts.reloadPreviewBtn": "Tải lại",
-    "workspace.artifacts.closeFullscreenAria": "Đóng"
+    "workspace.artifacts.closeFullscreenAria": "Đóng",
+    "workspace.history.currentConversationLabel": "Cuộc trò chuyện hiện tại: ",
+    "workspace.history.transferSearchPlaceholder": "Tìm tên mô hình...",
+    "workspace.history.transferEmptyModels": "Không tìm thấy mô hình trò chuyện phù hợp"
   }
 }

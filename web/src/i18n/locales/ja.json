@@ -8921,7 +8921,7 @@
     "workspace.history.transferConfirmBtn": "移行する",
     "workspace.history.transferDesc": "履歴を保持したまま別のチャットモデルへ会話を移行します。",
     "workspace.history.transferredToast": "会話を移行しました",
-    "workspace.history.transferTitle": "会話を別モデルへ移行",
+    "workspace.history.transferTitle": "会話を移行",
     "workspace.history.turnCheckboxAria": "ターン {{index}} を選択",
     "workspace.history.turnNavTitle": "ターン一覧",
     "workspace.history.turnsDeletedToast": "選択したターンを削除しました",
@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "HTML をダウンロード",
     "workspace.artifacts.stopPreviewShort": "停止",
     "workspace.artifacts.reloadPreviewBtn": "再読み込み",
-    "workspace.artifacts.closeFullscreenAria": "閉じる"
+    "workspace.artifacts.closeFullscreenAria": "閉じる",
+    "workspace.history.currentConversationLabel": "現在の会話：",
+    "workspace.history.transferSearchPlaceholder": "モデル名を検索...",
+    "workspace.history.transferEmptyModels": "一致するチャットモデルが見つかりません"
   }
 }

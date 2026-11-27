@@ -8921,7 +8921,7 @@
     "workspace.history.transferConfirmBtn": "确认转移",
     "workspace.history.transferDesc": "保留完整历史上下文，将该会话转移到另一个已开通的聊天模型继续对话。",
     "workspace.history.transferredToast": "会话已转移至目标模型",
-    "workspace.history.transferTitle": "跨模型转移会话",
+    "workspace.history.transferTitle": "对话转移",
     "workspace.history.turnCheckboxAria": "选择第 {{index}} 轮",
     "workspace.history.turnNavTitle": "轮次导航",
     "workspace.history.turnsDeletedToast": "已删除选中轮次",
@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "下载 HTML",
     "workspace.artifacts.stopPreviewShort": "停止",
     "workspace.artifacts.reloadPreviewBtn": "重新加载",
-    "workspace.artifacts.closeFullscreenAria": "关闭"
+    "workspace.artifacts.closeFullscreenAria": "关闭",
+    "workspace.history.currentConversationLabel": "当前对话：",
+    "workspace.history.transferSearchPlaceholder": "搜索模型名称...",
+    "workspace.history.transferEmptyModels": "未找到匹配的聊天模型"
   }
 }

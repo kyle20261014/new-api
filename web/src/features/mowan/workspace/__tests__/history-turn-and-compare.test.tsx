@@ -230,6 +230,12 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
     vi.spyOn(chatApi, 'listWorkspaceConversations').mockResolvedValue(
       SAMPLE_CONVS
     )
+    const transferSpy = vi
+      .spyOn(chatApi, 'transferWorkspaceConversation')
+      .mockResolvedValue({
+        ...SAMPLE_CONVS[0],
+        model_name: 'claude-sonnet-4',
+      })
     const mergeSpy = vi
       .spyOn(chatApi, 'mergeWorkspaceConversations')
       .mockResolvedValue({
@@ -260,6 +266,38 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
 
     expect(await screen.findByText('Architecture Review')).toBeInTheDocument()
     expect(screen.getByText('Database Migration')).toBeInTheDocument()
+
+    // Open conversation transfer modal for conv_1 (gpt-4o)
+    const conv1Row = screen.getByTestId('history-item-conv_1')
+    fireEvent.click(
+      within(conv1Row).getByRole('button', { name: 'Transfer to another model' })
+    )
+    expect(screen.getByTestId('transfer-dialog')).toBeInTheDocument()
+    expect(
+      screen.getByTestId('transfer-dialog-current-title')
+    ).toHaveTextContent('Architecture Review')
+    // Current model (gpt-4o) is excluded; Save starts disabled until user picks a target card
+    expect(
+      screen.queryByTestId('transfer-model-card-gpt-4o')
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId('transfer-dialog-save-btn')).toBeDisabled()
+
+    // Search filter works and shows empty state when unmatched
+    const transferSearchInput = screen.getByTestId(
+      'transfer-dialog-search-input'
+    )
+    fireEvent.change(transferSearchInput, { target: { value: 'nonexistent' } })
+    expect(screen.getByTestId('transfer-dialog-empty')).toBeInTheDocument()
+    fireEvent.change(transferSearchInput, { target: { value: 'Claude' } })
+    const claudeCard = screen.getByTestId('transfer-model-card-claude-sonnet-4')
+    fireEvent.click(claudeCard)
+    expect(claudeCard).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('transfer-dialog-save-btn')).not.toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('transfer-dialog-save-btn'))
+    await waitFor(() => {
+      expect(transferSpy).toHaveBeenCalledWith('conv_1', 'claude-sonnet-4')
+    })
 
     // Select both conversations and merge chronologically
     fireEvent.click(screen.getByLabelText('Architecture Review'))

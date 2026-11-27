@@ -93,6 +93,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const [transferTarget, setTransferTarget] =
     useState<WorkspaceConversationItem | null>(null)
   const [transferModel, setTransferModel] = useState('')
+  const [transferSearch, setTransferSearch] = useState('')
 
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
   const [mergeTargetModel, setMergeTargetModel] = useState(
@@ -213,6 +214,45 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     onError: (err) => handleServerError(err),
   })
 
+  const transferCandidates = useMemo(() => {
+    if (!transferTarget) return []
+    const keyword = transferSearch.trim().toLowerCase()
+    return props.chatModels.filter((m) => {
+      if (m.model_name === transferTarget.model_name) return false
+      if (!keyword) return true
+      const haystack = [m.display_name, m.model_name, m.vendor, m.summary]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(keyword)
+    })
+  }, [props.chatModels, transferSearch, transferTarget])
+
+  const closeTransferDialog = () => {
+    setTransferTarget(null)
+    setTransferModel('')
+    setTransferSearch('')
+  }
+
+  useEffect(() => {
+    if (!transferTarget) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setTransferTarget(null)
+        setTransferModel('')
+        setTransferSearch('')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [transferTarget])
+
   const transferMutation = useMutation({
     mutationFn: () => {
       if (!transferTarget) throw new Error('Missing transfer target')
@@ -220,6 +260,8 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     },
     onSuccess: (updated) => {
       setTransferTarget(null)
+      setTransferModel('')
+      setTransferSearch('')
       invalidateConvs()
       props.onSelectConversation(updated)
       toast.success(t('workspace.history.transferredToast'))
@@ -572,11 +614,8 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                         aria-label={t('workspace.history.transferBtn')}
                         onClick={() => {
                           setTransferTarget(conv)
-                          const alt =
-                            props.chatModels.find(
-                              (item) => item.model_name !== conv.model_name
-                            )?.model_name ?? conv.model_name
-                          setTransferModel(alt)
+                          setTransferModel('')
+                          setTransferSearch('')
                         }}
                       >
                         <ArrowLeftRight size={12} aria-hidden='true' />
@@ -647,53 +686,182 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         ? createPortal(panelNode, document.body)
         : panelNode}
 
-      {/* Cross-Model Transfer Dialog (A8) */}
-      <PrototypeDialog
-        open={transferTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setTransferTarget(null)
-        }}
-        title={t('workspace.history.transferTitle')}
-        description={t('workspace.history.transferDesc')}
-        contentClassName='sm:max-w-md'
-        footer={
-          <>
-            <button
-              type='button'
-              className='secondary-button'
-              onClick={() => setTransferTarget(null)}
+      {/* Cross-Model Transfer Dialog (A8, 1:1 aligned with 雪狼AI) */}
+      {transferTarget && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              data-testid='transfer-dialog-backdrop'
+              className='ws-transfer-backdrop'
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  closeTransferDialog()
+                }
+              }}
             >
-              {t('workspace.common.cancel')}
-            </button>
-            <button
-              type='button'
-              className='primary-button'
-              disabled={transferMutation.isPending || !transferModel}
-              onClick={() => transferMutation.mutate()}
-            >
-              {t('workspace.history.transferConfirmBtn')}
-            </button>
-          </>
-        }
-      >
-        <div className='space-y-2 text-xs'>
-          <label className='font-medium' htmlFor='ws-transfer-model-select'>
-            {t('workspace.history.targetModelLabel')}
-          </label>
-          <select
-            id='ws-transfer-model-select'
-            value={transferModel}
-            onChange={(e) => setTransferModel(e.target.value)}
-            className='filter-select h-9 w-full'
-          >
-            {props.chatModels.map((m) => (
-              <option key={m.model_name} value={m.model_name}>
-                {m.display_name} ({m.model_name})
-              </option>
-            ))}
-          </select>
-        </div>
-      </PrototypeDialog>
+              <div
+                data-testid='transfer-dialog'
+                className='ws-transfer-dialog'
+                role='dialog'
+                aria-modal='true'
+                aria-labelledby='ws-transfer-dialog-title'
+              >
+                <header className='ws-transfer-header'>
+                  <h3
+                    id='ws-transfer-dialog-title'
+                    className='ws-transfer-title'
+                  >
+                    {t('workspace.history.transferTitle')}
+                  </h3>
+                  <button
+                    type='button'
+                    className='ws-transfer-close'
+                    data-testid='transfer-dialog-close-btn'
+                    aria-label={t('workspace.common.close')}
+                    onClick={closeTransferDialog}
+                  >
+                    <X size={16} strokeWidth={2} aria-hidden='true' />
+                  </button>
+                </header>
+
+                <div className='ws-transfer-info'>
+                  <span className='ws-transfer-info-label'>
+                    {t('workspace.history.currentConversationLabel')}
+                  </span>
+                  <span
+                    className='ws-transfer-info-value'
+                    data-testid='transfer-dialog-current-title'
+                    title={transferTarget.title || transferTarget.model_name}
+                  >
+                    {transferTarget.title || transferTarget.model_name}
+                  </span>
+                </div>
+
+                <div className='ws-transfer-search-wrap'>
+                  <label className='ws-transfer-search'>
+                    <Search
+                      size={14}
+                      className='ws-transfer-search-icon'
+                      aria-hidden='true'
+                    />
+                    <input
+                      type='text'
+                      data-testid='transfer-dialog-search-input'
+                      className='ws-transfer-search-input'
+                      value={transferSearch}
+                      onChange={(e) => setTransferSearch(e.target.value)}
+                      placeholder={t(
+                        'workspace.history.transferSearchPlaceholder'
+                      )}
+                      aria-label={t(
+                        'workspace.history.transferSearchPlaceholder'
+                      )}
+                    />
+                    {transferSearch ? (
+                      <button
+                        type='button'
+                        className='ws-transfer-search-clear'
+                        aria-label={t('workspace.common.close')}
+                        onClick={() => setTransferSearch('')}
+                      >
+                        <X size={12} aria-hidden='true' />
+                      </button>
+                    ) : null}
+                  </label>
+                </div>
+
+                <div
+                  className='ws-transfer-list'
+                  role='radiogroup'
+                  aria-label={t('workspace.history.targetModelLabel')}
+                >
+                  {transferCandidates.length === 0 ? (
+                    <div
+                      className='ws-transfer-empty'
+                      data-testid='transfer-dialog-empty'
+                    >
+                      {t('workspace.history.transferEmptyModels')}
+                    </div>
+                  ) : (
+                    transferCandidates.map((m) => {
+                      const selected = transferModel === m.model_name
+                      const desc =
+                        m.summary?.trim() ||
+                        (m.vendor
+                          ? `${m.vendor} · ${m.model_name}`
+                          : m.model_name)
+                      return (
+                        <button
+                          key={m.model_name}
+                          type='button'
+                          role='radio'
+                          aria-checked={selected}
+                          data-selected={selected ? 'true' : 'false'}
+                          data-testid={`transfer-model-card-${m.model_name}`}
+                          className='ws-transfer-card'
+                          onClick={() => setTransferModel(m.model_name)}
+                        >
+                          <span className='ws-transfer-avatar'>
+                            <ModelAvatar
+                              iconUrl={m.icon_url}
+                              displayName={m.display_name || m.model_name}
+                              modelName={m.model_name}
+                              vendor={m.vendor}
+                              size='small'
+                            />
+                          </span>
+                          <span className='ws-transfer-card-info'>
+                            <span
+                              className='ws-transfer-card-name'
+                              title={m.display_name || m.model_name}
+                            >
+                              {m.display_name || m.model_name}
+                            </span>
+                            <span
+                              className='ws-transfer-card-desc'
+                              title={desc}
+                            >
+                              {desc}
+                            </span>
+                          </span>
+                          <span
+                            className='ws-transfer-radio'
+                            data-selected={selected ? 'true' : 'false'}
+                            aria-hidden='true'
+                          >
+                            {selected ? (
+                              <span className='ws-transfer-radio-dot' />
+                            ) : null}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+
+                <footer className='ws-transfer-footer'>
+                  <button
+                    type='button'
+                    className='ws-transfer-btn-cancel'
+                    data-testid='transfer-dialog-cancel-btn'
+                    onClick={closeTransferDialog}
+                  >
+                    {t('workspace.common.cancel')}
+                  </button>
+                  <button
+                    type='button'
+                    className='ws-transfer-btn-save'
+                    data-testid='transfer-dialog-save-btn'
+                    disabled={transferMutation.isPending || !transferModel}
+                    onClick={() => transferMutation.mutate()}
+                  >
+                    {t('workspace.common.save')}
+                  </button>
+                </footer>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Multi-Conversation Chronological Merge Dialog (A8) */}
       <PrototypeDialog

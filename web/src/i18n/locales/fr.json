@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "Télécharger le HTML",
     "workspace.artifacts.stopPreviewShort": "Arrêter",
     "workspace.artifacts.reloadPreviewBtn": "Recharger",
-    "workspace.artifacts.closeFullscreenAria": "Fermer"
+    "workspace.artifacts.closeFullscreenAria": "Fermer",
+    "workspace.history.currentConversationLabel": "Conversation actuelle : ",
+    "workspace.history.transferSearchPlaceholder": "Rechercher un modèle...",
+    "workspace.history.transferEmptyModels": "Aucun modèle de discussion correspondant"
   }
 }

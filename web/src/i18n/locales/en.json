@@ -9752,6 +9752,9 @@
     "workspace.artifacts.downloadHtmlTooltip": "Download HTML",
     "workspace.artifacts.stopPreviewShort": "Stop",
     "workspace.artifacts.reloadPreviewBtn": "Reload",
-    "workspace.artifacts.closeFullscreenAria": "Close"
+    "workspace.artifacts.closeFullscreenAria": "Close",
+    "workspace.history.currentConversationLabel": "Current conversation: ",
+    "workspace.history.transferSearchPlaceholder": "Search model name...",
+    "workspace.history.transferEmptyModels": "No matching chat models found"
   }
 }
