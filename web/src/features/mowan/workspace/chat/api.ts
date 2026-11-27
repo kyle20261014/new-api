@@ -329,6 +329,8 @@ export async function streamCompareColumn(
     model_name: string
     column_index: number
     prompt: string
+    system_prompt?: string
+    attachment_ids?: string[]
     speed_tier?: string
   },
   onEvent: (ev: ParsedSSEEvent) => void,

@@ -228,8 +228,21 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const autoScrollingRef = useRef(false)
   const lastEpochRef = useRef(props.sessionEpoch)
   const hydratedConvRef = useRef(false)
+  const prevModelNameRef = useRef(props.activeModel?.model_name ?? '')
   const onSelectModelRef = useRef(props.onSelectModel)
   onSelectModelRef.current = props.onSelectModel
+
+  useEffect(() => {
+    const nextModelName = props.activeModel?.model_name ?? ''
+    if (
+      prevModelNameRef.current &&
+      nextModelName &&
+      nextModelName !== prevModelNameRef.current
+    ) {
+      setCompareOpen(false)
+    }
+    prevModelNameRef.current = nextModelName
+  }, [props.activeModel?.model_name])
 
   const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current
@@ -939,21 +952,23 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       className='chat-layout chat-container'
       data-v-45502dfd=''
     >
-      {/* Left History Drawer + Prototype Vertical Pull Rail (A8) */}
-      <HistoryDrawer
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        activeConversationId={conversation?.id ?? null}
-        activeModelName={model.model_name}
-        chatModels={chatModels.length > 0 ? chatModels : [model]}
-        onSelectConversation={handleSelectConversation}
-        onNewConversation={handleNewConversation}
-        onConversationDeleted={(ids) => {
-          if (conversation && ids.includes(conversation.id)) {
-            handleNewConversation()
-          }
-        }}
-      />
+      {/* Left History Drawer + Prototype Vertical Pull Rail (A8, single-model chat only) */}
+      {!compareOpen ? (
+        <HistoryDrawer
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          activeConversationId={conversation?.id ?? null}
+          activeModelName={model.model_name}
+          chatModels={chatModels.length > 0 ? chatModels : [model]}
+          onSelectConversation={handleSelectConversation}
+          onNewConversation={handleNewConversation}
+          onConversationDeleted={(ids) => {
+            if (conversation && ids.includes(conversation.id)) {
+              handleNewConversation()
+            }
+          }}
+        />
+      ) : null}
 
       {/* Center Prototype `.chat-stage.main-content` */}
       <div className='chat-stage main-content' data-v-45502dfd=''>
@@ -1041,15 +1056,17 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         />
       </div>
 
-      {/* Right-Edge Collapsible Turn Navigator Rail + Floating Panel (A8) */}
-      <TurnNavigator
-        key={conversation?.id ?? 'none'}
-        defaultOpen={false}
-        conversation={conversation}
-        messages={messages}
-        onJumpToTurn={handleJumpToTurn}
-        onBatchDeleteTurns={handleBatchDeleteTurns}
-      />
+      {/* Right-Edge Collapsible Turn Navigator Rail + Floating Panel (A8, single-model chat only) */}
+      {!compareOpen ? (
+        <TurnNavigator
+          key={conversation?.id ?? 'none'}
+          defaultOpen={false}
+          conversation={conversation}
+          messages={messages}
+          onJumpToTurn={handleJumpToTurn}
+          onBatchDeleteTurns={handleBatchDeleteTurns}
+        />
+      ) : null}
 
       {/* Unified Asset Library Hub Dialog (A5) */}
       <AssetsDialog
@@ -1091,13 +1108,14 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         }}
       />
 
-      {/* Multi-Model Side-by-Side Compare Dialog (A8) */}
+      {/* Multi-Model Side-by-Side Compare Workspace (A8) */}
       <CompareDialog
         open={compareOpen}
         onOpenChange={setCompareOpen}
         chatModels={chatModels}
         defaultModelName={model.model_name}
         privacyMode={props.prefs.privacy_mode}
+        sessionEpoch={props.sessionEpoch}
       />
     </div>
   )

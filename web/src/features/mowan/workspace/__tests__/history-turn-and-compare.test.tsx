@@ -23,6 +23,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -412,5 +413,97 @@ describe('HistoryDrawer, TurnNavigator, 4-Format Export & CompareDialog (A8)', (
       await screen.findByText('Reply from claude-sonnet-4')
     ).toBeInTheDocument()
     expect(colStreamSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('supports Chat_Duo welcome quick-start, model config modal with optional summary model, and auto summary synthesis', async () => {
+    const colStreamSpy = vi
+      .spyOn(chatApi, 'streamCompareColumn')
+      .mockImplementation(async (payload, onEvent) => {
+        const isSummary = payload.column_index === -1
+        onEvent({
+          event: 'column_started',
+          data: {
+            run_id: `run_${payload.model_name}_${payload.column_index}`,
+            column_index: payload.column_index,
+            model_name: payload.model_name,
+          },
+        })
+        onEvent({
+          event: 'content_delta',
+          data: {
+            run_id: `run_${payload.model_name}_${payload.column_index}`,
+            column_index: payload.column_index,
+            model_name: payload.model_name,
+            delta: isSummary
+              ? `Synthesized final answer by ${payload.model_name}`
+              : `Answer from ${payload.model_name}`,
+          },
+        })
+        onEvent({
+          event: 'usage',
+          data: {
+            total_tokens: isSummary ? 120 : 48,
+            quota_cost: isSummary ? 500 : 200,
+            latency_ms: 150,
+          },
+        })
+        onEvent({
+          event: 'done',
+          data: { status: 'complete', latency_ms: 150 },
+        })
+      })
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CompareDialog
+          open
+          onOpenChange={vi.fn()}
+          chatModels={CHAT_MODELS}
+          defaultModelName='gpt-4o'
+          privacyMode={false}
+        />
+      </QueryClientProvider>
+    )
+
+    // Quick-start prompt button on Welcome hero fills the prompt input
+    fireEvent.click(screen.getByRole('button', { name: /Code Design/i }))
+    expect(
+      (screen.getByTestId('compare-prompt-input') as HTMLTextAreaElement).value
+    ).toMatch(/high-concurrency order processing/i)
+
+    // Open prototype model configuration modal & pick an optional summary model
+    fireEvent.click(screen.getByTestId('compare-model-trigger'))
+    expect(screen.getByTestId('compare-config-modal')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('compare-add-summary-model-btn'))
+    const subPicker = screen.getByTestId('compare-model-subpicker')
+    fireEvent.change(screen.getByTestId('compare-subpicker-search'), {
+      target: { value: 'claude' },
+    })
+    fireEvent.click(
+      within(subPicker).getByRole('button', { name: /Claude Sonnet 4/i })
+    )
+    fireEvent.click(screen.getByTestId('compare-confirm-config-btn'))
+
+    // Trigger compare -> 2 answer columns + 1 auto-triggered summary synthesis
+    fireEvent.click(screen.getByTestId('compare-send-btn'))
+
+    expect(await screen.findByText('Answer from gpt-4o')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Answer from claude-sonnet-4')
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('Synthesized final answer by claude-sonnet-4')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('compare-summary-section')).toBeInTheDocument()
+    expect(colStreamSpy).toHaveBeenCalledTimes(3)
+    expect(colStreamSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        model_name: 'claude-sonnet-4',
+        column_index: -1,
+        system_prompt: expect.any(String),
+      }),
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
   })
 })
