@@ -32,7 +32,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -73,6 +72,7 @@ import type {
   UserPrefs,
   WorkspaceThemePreset,
 } from '../types'
+import { PrototypeDialog as Dialog } from './shared'
 
 export type ActiveTopDialog =
   | null

@@ -18,45 +18,41 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   AlertTriangle,
-  BarChart3,
+  Archive,
+  BookOpenText,
   Brain,
+  ChartColumn,
   ChevronRight,
-  Clock,
-  Cpu,
   DollarSign,
   FileText,
   Film,
-  Flame,
+  Gauge,
   Globe,
   History,
   Image as ImageIcon,
   Layers,
-  Mic,
+  Moon,
+  Music,
   Network,
   RefreshCw,
   RotateCcw,
-  Save,
-  Search,
+  SlidersHorizontal,
   Sparkles,
+  Telescope,
   Video,
-  Wand2,
-  Wrench,
+  WandSparkles,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Dialog } from '@/components/dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import { HelpPopover } from '../components/shared'
+import { HelpPopover, PrototypeDialog } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import {
   EVENT_ADVANCED_SETTINGS_SAVED,
@@ -91,19 +87,44 @@ function snapshotSettings(s: UserAdvancedSettings): string {
   })
 }
 
+function ProtoSwitch(props: {
+  testId: string
+  checked: boolean
+  disabled?: boolean
+  ariaDisabled?: boolean
+  label: string
+  onToggle: (next: boolean) => void
+}) {
+  return (
+    <button
+      type='button'
+      role='switch'
+      data-testid={props.testId}
+      aria-checked={props.checked}
+      aria-label={props.label}
+      aria-disabled={props.ariaDisabled || props.disabled || undefined}
+      disabled={props.disabled}
+      className='switch'
+      onClick={(e) => {
+        e.stopPropagation()
+        props.onToggle(!props.checked)
+      }}
+    />
+  )
+}
+
 /**
- * Full 29-Item Chat Agent Advanced Settings Dialog (A16):
- * - Header 3-line fixed rules
- * - All 29 items + sub-controls with Wave-1 HelpPopover (`?`) bubbles (zero native title=)
+ * Full 29-Item Chat Agent Advanced Settings Dialog (A16) styled 1:1 to prototype `.gjsz-panel`:
+ * - Header 3-line fixed rules (`adv-header-fixed-rules`)
+ * - All 29 items + sub-controls with Wave-1 HelpPopover (`?`) bubbles
  * - 70% effective chunk threshold live formula + inline clamped hint
- * - Auto recent turns dual-branch + dynamic Carry History OFF notice
  * - Cross-conversation recall hard dependency on History Recall
  * - Smart Context Opt OFF 3-paragraph Risk Confirmation Modal
  * - Deep Research High-Consumption Confirmation + 4-row non-destructive Takeover & Restore
  * - Mandatory model selection validation on Save + smooth scroll to invalid row
  * - Long-press stepper (400ms delay -> 60ms repeat) on Max Submit Tokens
  * - Cascading clamp from Task Token Budget -> Max Submit -> Chunk Thresholds
- * - Unsaved-changes close guard (`继续编辑 / 放弃修改`) & Load-Failure Save Lock!
+ * - Unsaved-changes close guard & Load-Failure Save Lock
  */
 export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const { t, i18n } = useTranslation()
@@ -123,18 +144,15 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const [saving, setSaving] = useState(false)
   const [validationErrorShown, setValidationErrorShown] = useState(false)
 
-  // 3 Confirmation Modals
   const [deepResearchConfirmOpen, setDeepResearchConfirmOpen] = useState(false)
   const [smartContextOffConfirmOpen, setSmartContextOffConfirmOpen] =
     useState(false)
   const [unsavedCloseConfirmOpen, setUnsavedCloseConfirmOpen] = useState(false)
 
-  // Model multi-select sub-dialog
   const [pickerCategory, setPickerCategory] = useState<
     'image' | 'video' | 'audio' | null
   >(null)
 
-  // Long-press stepper timers (exact 400ms delay -> 60ms repeat interval)
   const holdDelayRef = useRef<number | null>(null)
   const holdIntervalRef = useRef<number | null>(null)
 
@@ -182,7 +200,6 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     }
   }, [props.open, loadSettings])
 
-  // Smooth-scroll to a specific row when directed from SkillsDialog / MemoryDialog
   useEffect(() => {
     if (!props.open || !props.scrollToRow || loading) return
     const timer = window.setTimeout(() => {
@@ -201,7 +218,6 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   const deepResearchActive = draft.deep_research && !isMultiModel
 
-  // Exact 70% effective chunk threshold calculation (matches backend 1:1)
   const cap70 = Math.floor(draft.max_submit_tokens * 0.7)
   const effectiveDocChunk = computeEffectiveChunkThreshold(
     draft.doc_chunk_threshold,
@@ -340,7 +356,6 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     setDraft((prev) => ({
       ...prev,
       history_recall: checked,
-      // Strict dependency: turning History Recall OFF automatically turns Cross-Chat Recall OFF!
       cross_chat_recall: checked ? prev.cross_chat_recall : false,
     }))
   }
@@ -389,7 +404,6 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       toast.error(t('workspace.advancedSettings.loadFailSaveBlocked'))
       return
     }
-    // Mandatory Model-Pick Validation for Image / Video / Audio generation (A16)
     const missingModelRows: Array<{ row: string; label: string }> = []
     if (draft.image_gen && draft.image_gen_models.length === 0) {
       missingModelRows.push({
@@ -453,7 +467,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
         name: t(`workspace.advancedSettings.items.${itemKey}.label`),
       })}
       preferredSide={side}
-      triggerClassName='adv-help-trigger'
+      triggerClassName='adv-help-trigger gjsz-help'
     >
       <p>{t(`workspace.advancedSettings.items.${itemKey}.help`)}</p>
     </HelpPopover>
@@ -461,13 +475,12 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   const renderTakeoverBadge = () =>
     deepResearchActive ? (
-      <Badge
-        variant='warning'
+      <span
         data-testid='deep-research-takeover-badge'
-        className='px-1.5 py-0 text-[10px]'
+        className='gjsz-fee-tag tag-billed'
       >
         {t('workspace.advancedSettings.deepResearchTakeoverBadge')}
-      </Badge>
+      </span>
     ) : null
 
   const mediaGenRows = [
@@ -500,7 +513,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     {
       key: 'audio_gen' as const,
       kind: 'audio' as const,
-      icon: Mic,
+      icon: Music,
       enabled: draft.audio_gen,
       countKey: 'max_audio_gen' as const,
       countVal: draft.max_audio_gen,
@@ -523,333 +536,326 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   return (
     <>
-      <Dialog
+      <PrototypeDialog
         open={props.open}
         onOpenChange={handleRequestClose}
-        title={
-          <div className='flex items-center justify-between gap-3 pr-6'>
-            <span className='inline-flex items-center gap-2'>
-              <Wrench className='size-4 text-sky-500' aria-hidden='true' />
-              <span>{t('workspace.advancedSettings.dialogTitle')}</span>
-            </span>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              disabled={loading || loadFailed}
-              data-testid='adv-reset-defaults-btn'
-              onClick={handleResetDefaults}
-              className='h-7 gap-1 rounded-full px-2.5 text-xs'
-            >
-              <RotateCcw className='size-3' aria-hidden='true' />
-              <span>{t('workspace.advancedSettings.resetDefaults')}</span>
-            </Button>
-          </div>
-        }
+        title={t('workspace.advancedSettings.dialogTitle')}
         description={
           <span
             data-testid='adv-header-fixed-rules'
-            className='text-muted-foreground mt-1 block space-y-0.5 text-xs leading-relaxed'
+            className='gjsz-description-slot'
           >
-            <span className='block'>
-              1. {t('workspace.advancedSettings.headerLine1')}
+            <span className='gjsz-subtitle'>
+              {t('workspace.advancedSettings.headerLine1')}
             </span>
-            <span className='block'>
-              2. {t('workspace.advancedSettings.headerLine2')}
+            <span className='gjsz-header-hint'>
+              {t('workspace.advancedSettings.headerLine2')}
             </span>
-            <span className='block'>
-              3. {t('workspace.advancedSettings.headerLine3')}
+            <span className='gjsz-header-hint gjsz-header-hint-fee'>
+              {t('workspace.advancedSettings.headerLine3')}
             </span>
           </span>
         }
-        contentClassName='sm:max-w-3xl'
-        contentHeight='68vh'
+        headerIcon={
+          <div className='gjsz-header-icon'>
+            <SlidersHorizontal size={20} aria-hidden='true' />
+          </div>
+        }
+        headingClassName='gjsz-title-group'
+        descriptionClassName='gjsz-description-slot'
+        headerActions={
+          <button
+            type='button'
+            className='gjsz-reset'
+            disabled={loading || loadFailed}
+            data-testid='adv-reset-defaults-btn'
+            onClick={handleResetDefaults}
+          >
+            <RotateCcw size={12} aria-hidden='true' />{' '}
+            {t('workspace.advancedSettings.resetDefaults')}
+          </button>
+        }
+        titleClassName='gjsz-title-slot'
+        headerClassName='gjsz-header-slot gjsz-header'
+        contentClassName='gjsz-panel sm:max-w-none'
+        contentHeight='579.58px'
+        bodyClassName='gjsz-body'
+        footerClassName='gjsz-footer'
         footer={
-          <div className='flex w-full flex-wrap items-center justify-between gap-2'>
+          <div className='flex w-full flex-col gap-2'>
             {loadFailed ? (
               <div
                 data-testid='adv-load-fail-lock'
-                className='text-destructive flex items-center gap-2 text-xs'
+                className='text-destructive flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs'
               >
-                <AlertTriangle className='size-4 shrink-0' aria-hidden='true' />
-                <span>
-                  {t('workspace.advancedSettings.loadFailSaveBlocked')}
+                <span className='inline-flex items-center gap-1.5'>
+                  <AlertTriangle size={14} aria-hidden='true' />
+                  <span>
+                    {t('workspace.advancedSettings.loadFailSaveBlocked')}
+                  </span>
                 </span>
-                <Button
+                <button
                   type='button'
-                  size='sm'
-                  variant='outline'
+                  className='secondary-button !px-2.5 !py-1 !text-xs'
                   data-testid='adv-reload-btn'
                   disabled={loading}
                   onClick={() => void loadSettings()}
-                  className='h-7 gap-1 text-xs'
                 >
-                  <RefreshCw className='size-3' aria-hidden='true' />
+                  <RefreshCw size={12} aria-hidden='true' />
                   <span>{t('workspace.advancedSettings.reloadBtn')}</span>
-                </Button>
+                </button>
               </div>
-            ) : (
-              <span className='text-muted-foreground text-xs'>
-                {isDirty
-                  ? t('workspace.advancedSettings.unsavedIndicator')
-                  : t('workspace.advancedSettings.syncedIndicator')}
-              </span>
-            )}
-            <div className='flex items-center gap-2'>
-              <Button
+            ) : null}
+
+            <div className='flex w-full items-center gap-2'>
+              <button
                 type='button'
-                variant='ghost'
-                size='sm'
+                className='secondary-button shrink-0'
                 onClick={() => handleRequestClose(false)}
               >
                 {t('workspace.common.cancel')}
-              </Button>
-              <Button
+              </button>
+              <button
                 type='button'
-                size='sm'
+                className='gjsz-save flex-1'
                 data-testid='adv-save-btn'
                 disabled={saving || loading || loadFailed}
                 onClick={() => void handleSave()}
-                className='gap-1.5'
               >
-                <Save className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.advancedSettings.saveBtn')}</span>
-              </Button>
+                {t('workspace.advancedSettings.saveBtn')}
+              </button>
             </div>
           </div>
         }
       >
-        <div data-testid='advanced-settings-body' className='space-y-5 text-xs'>
-          {/* =============================================================== */}
-          {/* SECTION 1: SMART TOOLS (15 items)                               */}
-          {/* =============================================================== */}
-          <section className='border-border bg-card/50 space-y-2.5 rounded-2xl border p-4'>
-            <div className='flex items-center gap-1.5 text-sm font-semibold'>
-              <Sparkles className='size-4 text-sky-500' aria-hidden='true' />
+        <div
+          data-testid='advanced-settings-body'
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              event.preventDefault()
+              void handleSave()
+            }
+          }}
+        >
+          {/* SECTION 1: SMART TOOLS */}
+          <div className='gjsz-card'>
+            <div className='gjsz-card-label'>
+              <span aria-hidden='true'>
+                <Sparkles size={15} />
+              </span>
               <span>{t('workspace.advancedSettings.sectionSmartTools')}</span>
             </div>
 
-            {/* 1. Web Search + 2. Max Search Count */}
-            <div
-              data-adv-row='web_search'
-              data-takeover={deepResearchActive ? 'true' : 'false'}
-              className={cn(
-                'border-border/60 rounded-xl border p-3 transition-opacity',
-                deepResearchActive && 'bg-muted/40 opacity-65'
-              )}
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <Search
-                    className='size-3.5 text-sky-500'
-                    aria-hidden='true'
-                  />
-                  <span className='font-medium'>
+            <div className='gjsz-rows'>
+              {/* 1. Web Search + 2. Max Search Count */}
+              <div
+                className={cn('gjsz-row', deepResearchActive && 'opacity-65')}
+                data-adv-row='web_search'
+                data-takeover={deepResearchActive ? 'true' : 'false'}
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Globe size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
                     {t('workspace.advancedSettings.items.web_search.label')}
                   </span>
-                  <Badge
-                    variant='secondary'
-                    className='px-1.5 py-0 text-[10px]'
-                  >
+                  <span className='gjsz-fee-tag tag-free'>
                     {t('workspace.advancedSettings.freeTag')}
-                  </Badge>
+                  </span>
                   {renderTakeoverBadge()}
                   {renderHelp('web_search', 'bottom')}
                 </div>
-                <Switch
-                  data-testid='adv-switch-web_search'
+                <ProtoSwitch
+                  testId='adv-switch-web_search'
                   checked={deepResearchActive ? true : draft.web_search}
                   disabled={deepResearchActive}
-                  onCheckedChange={(checked) =>
+                  label={t('workspace.advancedSettings.items.web_search.label')}
+                  onToggle={(checked) =>
                     setDraft((p) => ({ ...p, web_search: checked }))
                   }
                 />
               </div>
 
-              {(deepResearchActive || draft.web_search) && (
-                <div
-                  data-adv-row='max_search_count'
-                  className='border-border/50 mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5'
-                >
-                  <div className='flex items-center gap-1.5'>
-                    <span className='text-muted-foreground'>
-                      {t(
-                        'workspace.advancedSettings.items.max_search_count.label'
-                      )}
-                    </span>
-                    {renderTakeoverBadge()}
-                    {renderHelp('max_search_count', 'bottom')}
-                  </div>
-                  <div className='flex items-center gap-1.5'>
-                    <Button
-                      type='button'
-                      size='icon'
-                      variant='outline'
-                      className='size-6'
-                      disabled={
-                        deepResearchActive || draft.max_search_count <= 1
-                      }
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          max_search_count: clamp(
-                            p.max_search_count - 1,
-                            1,
-                            20
-                          ),
-                        }))
-                      }
-                    >
-                      −
-                    </Button>
-                    <span
-                      data-testid='adv-val-max_search_count'
-                      className='w-8 text-center font-medium tabular-nums'
-                    >
-                      {formatNumber(
-                        deepResearchActive ? 20 : draft.max_search_count,
-                        locale
-                      )}
-                    </span>
-                    <Button
-                      type='button'
-                      size='icon'
-                      variant='outline'
-                      className='size-6'
-                      disabled={
-                        deepResearchActive || draft.max_search_count >= 20
-                      }
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          max_search_count: clamp(
-                            p.max_search_count + 1,
-                            1,
-                            20
-                          ),
-                        }))
-                      }
-                    >
-                      +
-                    </Button>
+              {deepResearchActive || draft.web_search ? (
+                <div className='gjsz-sub-rows'>
+                  <div
+                    className='gjsz-row'
+                    data-child='true'
+                    data-adv-row='max_search_count'
+                  >
+                    <div className='gjsz-row-main'>
+                      <span className='gjsz-row-label'>
+                        {t(
+                          'workspace.advancedSettings.items.max_search_count.label'
+                        )}
+                      </span>
+                      {renderTakeoverBadge()}
+                      {renderHelp('max_search_count', 'bottom')}
+                    </div>
+                    <div className='stepper'>
+                      <button
+                        type='button'
+                        disabled={
+                          deepResearchActive || draft.max_search_count <= 1
+                        }
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            max_search_count: clamp(
+                              p.max_search_count - 1,
+                              1,
+                              20
+                            ),
+                          }))
+                        }
+                      >
+                        −
+                      </button>
+                      <span
+                        data-testid='adv-val-max_search_count'
+                        className='stepper-value'
+                      >
+                        {formatNumber(
+                          deepResearchActive ? 20 : draft.max_search_count,
+                          locale
+                        )}
+                      </span>
+                      <button
+                        type='button'
+                        disabled={
+                          deepResearchActive || draft.max_search_count >= 20
+                        }
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            max_search_count: clamp(
+                              p.max_search_count + 1,
+                              1,
+                              20
+                            ),
+                          }))
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                 </div>
-              )}
-            </div>
+              ) : null}
 
-            {/* 3. Web Fetch */}
-            <div
-              data-adv-row='web_fetch'
-              data-takeover={deepResearchActive ? 'true' : 'false'}
-              className={cn(
-                'border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3 transition-opacity',
-                deepResearchActive && 'bg-muted/40 opacity-65'
-              )}
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Globe className='size-3.5 text-sky-500' aria-hidden='true' />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.web_fetch.label')}
-                </span>
-                <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.freeTag')}
-                </Badge>
-                {renderTakeoverBadge()}
-                {renderHelp('web_fetch', 'bottom')}
+              {/* 3. Web Fetch */}
+              <div
+                className={cn('gjsz-row', deepResearchActive && 'opacity-65')}
+                data-adv-row='web_fetch'
+                data-takeover={deepResearchActive ? 'true' : 'false'}
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <BookOpenText size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t('workspace.advancedSettings.items.web_fetch.label')}
+                  </span>
+                  <span className='gjsz-fee-tag tag-free'>
+                    {t('workspace.advancedSettings.freeTag')}
+                  </span>
+                  {renderTakeoverBadge()}
+                  {renderHelp('web_fetch', 'bottom')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-web_fetch'
+                  checked={deepResearchActive ? true : draft.web_fetch}
+                  disabled={deepResearchActive}
+                  label={t('workspace.advancedSettings.items.web_fetch.label')}
+                  onToggle={(checked) =>
+                    setDraft((p) => ({ ...p, web_fetch: checked }))
+                  }
+                />
               </div>
-              <Switch
-                data-testid='adv-switch-web_fetch'
-                checked={deepResearchActive ? true : draft.web_fetch}
-                disabled={deepResearchActive}
-                onCheckedChange={(checked) =>
-                  setDraft((p) => ({ ...p, web_fetch: checked }))
-                }
-              />
-            </div>
 
-            {/* 4. Carry History + 5. History Turns (Auto / 1..50) */}
-            <div
-              data-adv-row='carry_history'
-              className='border-border/60 rounded-xl border p-3'
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <History
-                    className='size-3.5 text-sky-500'
-                    aria-hidden='true'
-                  />
-                  <span className='font-medium'>
+              {/* 4. Carry History + 5. History Turns */}
+              <div className='gjsz-row' data-adv-row='carry_history'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Layers size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
                     {t('workspace.advancedSettings.items.carry_history.label')}
                   </span>
                   {renderHelp('carry_history', 'bottom')}
                 </div>
-                <Switch
-                  data-testid='adv-switch-carry_history'
+                <ProtoSwitch
+                  testId='adv-switch-carry_history'
                   checked={draft.carry_history}
-                  onCheckedChange={(checked) =>
+                  label={t(
+                    'workspace.advancedSettings.items.carry_history.label'
+                  )}
+                  onToggle={(checked) =>
                     setDraft((p) => ({ ...p, carry_history: checked }))
                   }
                 />
               </div>
 
               {draft.carry_history ? (
-                <div
-                  data-adv-row='history_turns'
-                  className='border-border/50 mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5'
-                >
-                  <div className='flex items-center gap-1.5'>
-                    <span className='text-muted-foreground'>
-                      {t(
-                        'workspace.advancedSettings.items.history_turns.label'
-                      )}
-                    </span>
-                    {renderHelp('history_turns', 'bottom')}
-                  </div>
-                  <div className='flex items-center gap-1.5'>
-                    <Button
-                      type='button'
-                      size='icon'
-                      variant='outline'
-                      className='size-6'
-                      disabled={draft.history_turns <= 0}
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          history_turns: clamp(p.history_turns - 1, 0, 50),
-                        }))
-                      }
-                    >
-                      −
-                    </Button>
-                    <span
-                      data-testid='adv-val-history_turns'
-                      className='min-w-12 text-center font-medium tabular-nums'
-                    >
-                      {draft.history_turns === 0
-                        ? t('workspace.advancedSettings.autoTurnsLabel')
-                        : formatNumber(draft.history_turns, locale)}
-                    </span>
-                    <Button
-                      type='button'
-                      size='icon'
-                      variant='outline'
-                      className='size-6'
-                      disabled={draft.history_turns >= 50}
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          history_turns: clamp(p.history_turns + 1, 0, 50),
-                        }))
-                      }
-                    >
-                      +
-                    </Button>
+                <div className='gjsz-sub-rows'>
+                  <div
+                    className='gjsz-row'
+                    data-child='true'
+                    data-adv-row='history_turns'
+                  >
+                    <div className='gjsz-row-main'>
+                      <span className='gjsz-row-label'>
+                        {t(
+                          'workspace.advancedSettings.items.history_turns.label'
+                        )}
+                      </span>
+                      {renderHelp('history_turns', 'bottom')}
+                    </div>
+                    <div className='gjsz-stepper'>
+                      <button
+                        type='button'
+                        disabled={draft.history_turns <= 0}
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            history_turns: clamp(p.history_turns - 1, 0, 50),
+                          }))
+                        }
+                      >
+                        −
+                      </button>
+                      <span
+                        data-testid='adv-val-history_turns'
+                        className={
+                          draft.history_turns === 0
+                            ? 'gjsz-stepper-val gjsz-stepper-val-auto'
+                            : 'gjsz-stepper-val'
+                        }
+                      >
+                        {draft.history_turns === 0
+                          ? t('workspace.advancedSettings.autoTurnsLabel')
+                          : formatNumber(draft.history_turns, locale)}
+                      </span>
+                      <button
+                        type='button'
+                        disabled={draft.history_turns >= 50}
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            history_turns: clamp(p.history_turns + 1, 0, 50),
+                          }))
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : (
                 <p
                   data-testid='adv-carry-history-off-hint'
-                  className='mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300'
+                  className='mx-2 my-1 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-300'
                 >
                   {!draft.history_recall
                     ? t('workspace.advancedSettings.carryHistoryAllOffHint')
@@ -858,93 +864,92 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       )}
                 </p>
               )}
-            </div>
 
-            {/* 6. History Recall */}
-            <div
-              data-adv-row='history_recall'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Clock className='size-3.5 text-sky-500' aria-hidden='true' />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.history_recall.label')}
-                </span>
-                <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.freeTag')}
-                </Badge>
-                {renderHelp('history_recall')}
-              </div>
-              <Switch
-                data-testid='adv-switch-history_recall'
-                checked={draft.history_recall}
-                onCheckedChange={handleToggleHistoryRecall}
-              />
-            </div>
-
-            {/* 7. Long-Term Memory */}
-            <div
-              data-adv-row='long_term_memory'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Brain
-                  className='size-3.5 text-purple-500'
-                  aria-hidden='true'
+              {/* 6. History Recall */}
+              <div className='gjsz-row' data-adv-row='history_recall'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <History size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t('workspace.advancedSettings.items.history_recall.label')}
+                  </span>
+                  <span className='gjsz-fee-tag tag-free'>
+                    {t('workspace.advancedSettings.freeTag')}
+                  </span>
+                  {renderHelp('history_recall')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-history_recall'
+                  checked={draft.history_recall}
+                  label={t(
+                    'workspace.advancedSettings.items.history_recall.label'
+                  )}
+                  onToggle={handleToggleHistoryRecall}
                 />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.long_term_memory.label')}
-                </span>
-                <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.freeTag')}
-                </Badge>
-                {renderHelp('long_term_memory')}
               </div>
-              <Switch
-                data-testid='adv-switch-long_term_memory'
-                checked={draft.long_term_memory}
-                onCheckedChange={(checked) =>
-                  setDraft((p) => ({ ...p, long_term_memory: checked }))
-                }
-              />
-            </div>
 
-            {/* 8. Auto Recall (<= 2,500 tokens) */}
-            <div
-              data-adv-row='auto_recall'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Sparkles
-                  className='size-3.5 text-purple-500'
-                  aria-hidden='true'
+              {/* 7. Long-Term Memory */}
+              <div className='gjsz-row' data-adv-row='long_term_memory'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Brain size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t(
+                      'workspace.advancedSettings.items.long_term_memory.label'
+                    )}
+                  </span>
+                  <span className='gjsz-fee-tag tag-free'>
+                    {t('workspace.advancedSettings.freeTag')}
+                  </span>
+                  {renderHelp('long_term_memory')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-long_term_memory'
+                  checked={draft.long_term_memory}
+                  label={t(
+                    'workspace.advancedSettings.items.long_term_memory.label'
+                  )}
+                  onToggle={(checked) =>
+                    setDraft((p) => ({ ...p, long_term_memory: checked }))
+                  }
                 />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.auto_recall.label')}
-                </span>
-                <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.freeTag')}
-                </Badge>
-                {renderHelp('auto_recall')}
               </div>
-              <Switch
-                data-testid='adv-switch-auto_recall'
-                checked={draft.auto_recall}
-                onCheckedChange={(checked) =>
-                  setDraft((p) => ({ ...p, auto_recall: checked }))
-                }
-              />
-            </div>
 
-            {/* 9. Cross-Conversation Recall (strictly dependent on History Recall!) */}
-            <div
-              data-adv-row='cross_chat_recall'
-              className={cn(
-                'border-border/60 rounded-xl border p-3',
-                !draft.history_recall && 'opacity-70'
-              )}
-            >
+              {/* 8. Auto Recall */}
+              <div className='gjsz-row' data-adv-row='auto_recall'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Sparkles size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t('workspace.advancedSettings.items.auto_recall.label')}
+                  </span>
+                  <span className='gjsz-fee-tag tag-free'>
+                    {t('workspace.advancedSettings.freeTag')}
+                  </span>
+                  {renderHelp('auto_recall')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-auto_recall'
+                  checked={draft.auto_recall}
+                  label={t(
+                    'workspace.advancedSettings.items.auto_recall.label'
+                  )}
+                  onToggle={(checked) =>
+                    setDraft((p) => ({ ...p, auto_recall: checked }))
+                  }
+                />
+              </div>
+
+              {/* 9. Cross-Conversation Recall */}
               <div
+                className={cn(
+                  'gjsz-row',
+                  !draft.history_recall && 'opacity-70'
+                )}
+                data-adv-row='cross_chat_recall'
                 onClick={() => {
                   if (!draft.history_recall) {
                     toast.warning(
@@ -954,715 +959,642 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                     )
                   }
                 }}
-                className='flex items-center justify-between gap-2'
               >
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <Network
-                    className='size-3.5 text-sky-500'
-                    aria-hidden='true'
-                  />
-                  <span className='font-medium'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Network size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
                     {t(
                       'workspace.advancedSettings.items.cross_chat_recall.label'
                     )}
                   </span>
                   {renderHelp('cross_chat_recall')}
                 </div>
-                <button
-                  type='button'
-                  role='switch'
-                  data-testid='adv-switch-cross_chat_recall'
-                  aria-checked={draft.history_recall && draft.cross_chat_recall}
-                  aria-disabled={!draft.history_recall}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleToggleCrossChatRecall()
-                  }}
-                  className={cn(
-                    'relative inline-flex h-[18.4px] w-[32px] shrink-0 items-center rounded-full border border-transparent transition-colors',
-                    draft.history_recall && draft.cross_chat_recall
-                      ? 'bg-primary'
-                      : 'bg-input',
-                    !draft.history_recall && 'cursor-not-allowed opacity-50'
+                <ProtoSwitch
+                  testId='adv-switch-cross_chat_recall'
+                  checked={draft.history_recall && draft.cross_chat_recall}
+                  ariaDisabled={!draft.history_recall}
+                  label={t(
+                    'workspace.advancedSettings.items.cross_chat_recall.label'
                   )}
-                >
-                  <span
-                    className={cn(
-                      'bg-background pointer-events-none block size-4 rounded-full transition-transform',
-                      draft.history_recall && draft.cross_chat_recall
-                        ? 'translate-x-[14px]'
-                        : 'translate-x-0'
-                    )}
-                  />
-                </button>
+                  onToggle={() => handleToggleCrossChatRecall()}
+                />
               </div>
-              {!draft.history_recall && (
+              {!draft.history_recall ? (
                 <p
                   data-testid='adv-cross-chat-dep-hint'
-                  className='text-muted-foreground mt-1.5 text-[11px]'
+                  className='mowan-workspace-muted px-3 pb-1 text-[11px]'
                 >
                   {t('workspace.advancedSettings.crossChatRequiresRecallToast')}
                 </p>
-              )}
-              {draft.history_recall && draft.cross_chat_recall && (
+              ) : null}
+              {draft.history_recall && draft.cross_chat_recall ? (
                 <p
                   data-testid='adv-cross-chat-privacy-hint'
-                  className='mt-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-700 dark:text-sky-300'
+                  className='mx-2 my-1 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-600 dark:text-sky-300'
                 >
                   {t('workspace.advancedSettings.crossChatPrivacyNotice')}
                 </p>
-              )}
-            </div>
+              ) : null}
 
-            {/* 10. Memory Background Tidy */}
-            <div
-              data-adv-row='memory_bg_tidy'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Wand2
-                  className='size-3.5 text-purple-500'
-                  aria-hidden='true'
+              {/* 10. Memory Background Tidy */}
+              <div className='gjsz-row' data-adv-row='memory_bg_tidy'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Moon size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t('workspace.advancedSettings.items.memory_bg_tidy.label')}
+                  </span>
+                  <span className='gjsz-fee-tag tag-free'>
+                    {t('workspace.advancedSettings.freeTag')}
+                  </span>
+                  {renderHelp('memory_bg_tidy')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-memory_bg_tidy'
+                  checked={draft.memory_bg_tidy}
+                  label={t(
+                    'workspace.advancedSettings.items.memory_bg_tidy.label'
+                  )}
+                  onToggle={(checked) =>
+                    setDraft((p) => ({ ...p, memory_bg_tidy: checked }))
+                  }
                 />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.memory_bg_tidy.label')}
-                </span>
-                <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.freeTag')}
-                </Badge>
-                {renderHelp('memory_bg_tidy')}
               </div>
-              <Switch
-                data-testid='adv-switch-memory_bg_tidy'
-                checked={draft.memory_bg_tidy}
-                onCheckedChange={(checked) =>
-                  setDraft((p) => ({ ...p, memory_bg_tidy: checked }))
-                }
-              />
-            </div>
 
-            {/* 11. Smart Context Optimization + 12. Doc Chunk Threshold + 13. Tool Chunk Threshold */}
-            <div
-              data-adv-row='smart_context_opt'
-              className='border-border/60 rounded-xl border p-3'
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <Layers
-                    className='size-3.5 text-emerald-500'
-                    aria-hidden='true'
-                  />
-                  <span className='font-medium'>
+              {/* 11. Smart Context Optimization + 12/13 Chunk Thresholds */}
+              <div className='gjsz-row' data-adv-row='smart_context_opt'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Archive size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
                     {t(
                       'workspace.advancedSettings.items.smart_context_opt.label'
                     )}
                   </span>
-                  <Badge
-                    variant='secondary'
-                    className='px-1.5 py-0 text-[10px]'
-                  >
+                  <span className='gjsz-fee-tag tag-free'>
                     {t('workspace.advancedSettings.freeTag')}
-                  </Badge>
+                  </span>
                   {renderHelp('smart_context_opt')}
                 </div>
-                <Switch
-                  data-testid='adv-switch-smart_context_opt'
+                <ProtoSwitch
+                  testId='adv-switch-smart_context_opt'
                   checked={draft.smart_context_opt}
-                  onCheckedChange={handleToggleSmartContext}
+                  label={t(
+                    'workspace.advancedSettings.items.smart_context_opt.label'
+                  )}
+                  onToggle={handleToggleSmartContext}
                 />
               </div>
 
-              {draft.smart_context_opt && (
-                <div className='border-border/50 mt-2.5 space-y-2.5 border-t pt-2.5'>
-                  {/* 12. Doc Chunk Threshold */}
-                  <div data-adv-row='doc_chunk_threshold' className='space-y-1'>
-                    <div className='flex items-center justify-between gap-2'>
-                      <div className='flex items-center gap-1.5'>
-                        <span className='text-muted-foreground'>
-                          {t(
-                            'workspace.advancedSettings.items.doc_chunk_threshold.label'
-                          )}
-                        </span>
-                        {renderHelp('doc_chunk_threshold')}
-                      </div>
-                      <div className='flex items-center gap-1.5'>
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='outline'
-                          className='size-6'
-                          disabled={draft.doc_chunk_threshold <= 10_000}
-                          onClick={() =>
-                            adjustChunkThreshold('doc_chunk_threshold', -1)
-                          }
-                        >
-                          −
-                        </Button>
-                        <span
-                          data-testid='adv-val-doc_chunk_threshold'
-                          className='min-w-20 text-center font-medium tabular-nums'
-                        >
-                          {formatNumber(draft.doc_chunk_threshold, locale)}
-                        </span>
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='outline'
-                          className='size-6'
-                          data-testid='adv-inc-doc_chunk_threshold'
-                          disabled={
-                            draft.doc_chunk_threshold >=
-                            Math.min(1_000_000, draft.max_submit_tokens)
-                          }
-                          onClick={() =>
-                            adjustChunkThreshold('doc_chunk_threshold', 1)
-                          }
-                        >
-                          +
-                        </Button>
-                      </div>
-                    </div>
-                    {draft.doc_chunk_threshold > cap70 ? (
-                      <p
-                        data-testid='adv-effective-doc-chunk-hint'
-                        className='text-[11px] text-amber-600 dark:text-amber-300'
-                      >
-                        {t(
-                          'workspace.advancedSettings.effectiveThresholdHint',
-                          {
-                            value: formatNumber(effectiveDocChunk, locale),
-                          }
-                        )}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  {/* 13. Tool Result Chunk Threshold */}
+              {draft.smart_context_opt ? (
+                <div className='gjsz-sub-rows'>
                   <div
-                    data-adv-row='tool_chunk_threshold'
-                    className='space-y-1'
+                    className='gjsz-row'
+                    data-child='true'
+                    data-adv-row='doc_chunk_threshold'
                   >
-                    <div className='flex items-center justify-between gap-2'>
-                      <div className='flex items-center gap-1.5'>
-                        <span className='text-muted-foreground'>
-                          {t(
-                            'workspace.advancedSettings.items.tool_chunk_threshold.label'
-                          )}
-                        </span>
-                        {renderHelp('tool_chunk_threshold')}
-                      </div>
-                      <div className='flex items-center gap-1.5'>
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='outline'
-                          className='size-6'
-                          disabled={draft.tool_chunk_threshold <= 10_000}
-                          onClick={() =>
-                            adjustChunkThreshold('tool_chunk_threshold', -1)
-                          }
-                        >
-                          −
-                        </Button>
-                        <span
-                          data-testid='adv-val-tool_chunk_threshold'
-                          className='min-w-20 text-center font-medium tabular-nums'
-                        >
-                          {formatNumber(draft.tool_chunk_threshold, locale)}
-                        </span>
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='outline'
-                          className='size-6'
-                          data-testid='adv-inc-tool_chunk_threshold'
-                          disabled={
-                            draft.tool_chunk_threshold >=
-                            Math.min(1_000_000, draft.max_submit_tokens)
-                          }
-                          onClick={() =>
-                            adjustChunkThreshold('tool_chunk_threshold', 1)
-                          }
-                        >
-                          +
-                        </Button>
-                      </div>
-                    </div>
-                    {draft.tool_chunk_threshold > cap70 ? (
-                      <p
-                        data-testid='adv-effective-tool-chunk-hint'
-                        className='text-[11px] text-amber-600 dark:text-amber-300'
-                      >
+                    <div className='gjsz-row-main'>
+                      <span className='gjsz-row-label'>
                         {t(
-                          'workspace.advancedSettings.effectiveThresholdHint',
-                          {
-                            value: formatNumber(effectiveToolChunk, locale),
-                          }
+                          'workspace.advancedSettings.items.doc_chunk_threshold.label'
                         )}
-                      </p>
-                    ) : null}
+                      </span>
+                      {renderHelp('doc_chunk_threshold')}
+                    </div>
+                    <div className='stepper'>
+                      <button
+                        type='button'
+                        disabled={draft.doc_chunk_threshold <= 10_000}
+                        onClick={() =>
+                          adjustChunkThreshold('doc_chunk_threshold', -1)
+                        }
+                      >
+                        −
+                      </button>
+                      <span
+                        data-testid='adv-val-doc_chunk_threshold'
+                        className='stepper-value'
+                      >
+                        {formatNumber(draft.doc_chunk_threshold, locale)}
+                      </span>
+                      <button
+                        type='button'
+                        data-testid='adv-inc-doc_chunk_threshold'
+                        disabled={
+                          draft.doc_chunk_threshold >=
+                          Math.min(1_000_000, draft.max_submit_tokens)
+                        }
+                        onClick={() =>
+                          adjustChunkThreshold('doc_chunk_threshold', 1)
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
+                  {draft.doc_chunk_threshold > cap70 ? (
+                    <p
+                      data-testid='adv-effective-doc-chunk-hint'
+                      className='px-3 pb-1 text-[11px] text-amber-500'
+                    >
+                      {t('workspace.advancedSettings.effectiveThresholdHint', {
+                        value: formatNumber(effectiveDocChunk, locale),
+                      })}
+                    </p>
+                  ) : null}
+
+                  <div
+                    className='gjsz-row'
+                    data-child='true'
+                    data-adv-row='tool_chunk_threshold'
+                  >
+                    <div className='gjsz-row-main'>
+                      <span className='gjsz-row-label'>
+                        {t(
+                          'workspace.advancedSettings.items.tool_chunk_threshold.label'
+                        )}
+                      </span>
+                      {renderHelp('tool_chunk_threshold')}
+                    </div>
+                    <div className='stepper'>
+                      <button
+                        type='button'
+                        disabled={draft.tool_chunk_threshold <= 10_000}
+                        onClick={() =>
+                          adjustChunkThreshold('tool_chunk_threshold', -1)
+                        }
+                      >
+                        −
+                      </button>
+                      <span
+                        data-testid='adv-val-tool_chunk_threshold'
+                        className='stepper-value'
+                      >
+                        {formatNumber(draft.tool_chunk_threshold, locale)}
+                      </span>
+                      <button
+                        type='button'
+                        data-testid='adv-inc-tool_chunk_threshold'
+                        disabled={
+                          draft.tool_chunk_threshold >=
+                          Math.min(1_000_000, draft.max_submit_tokens)
+                        }
+                        onClick={() =>
+                          adjustChunkThreshold('tool_chunk_threshold', 1)
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  {draft.tool_chunk_threshold > cap70 ? (
+                    <p
+                      data-testid='adv-effective-tool-chunk-hint'
+                      className='px-3 pb-1 text-[11px] text-amber-500'
+                    >
+                      {t('workspace.advancedSettings.effectiveThresholdHint', {
+                        value: formatNumber(effectiveToolChunk, locale),
+                      })}
+                    </p>
+                  ) : null}
                 </div>
-              )}
-            </div>
+              ) : null}
 
-            {/* 14. Large Doc Auto Summary */}
-            <div
-              data-adv-row='doc_auto_summary'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <FileText
-                  className='size-3.5 text-amber-500'
-                  aria-hidden='true'
+              {/* 14. Large Doc Auto Summary */}
+              <div className='gjsz-row' data-adv-row='doc_auto_summary'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <FileText size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
+                    {t(
+                      'workspace.advancedSettings.items.doc_auto_summary.label'
+                    )}
+                  </span>
+                  <span className='gjsz-fee-tag tag-billed'>
+                    {t('workspace.advancedSettings.modelBilledTag')}
+                  </span>
+                  {renderHelp('doc_auto_summary')}
+                </div>
+                <ProtoSwitch
+                  testId='adv-switch-doc_auto_summary'
+                  checked={draft.doc_auto_summary}
+                  label={t(
+                    'workspace.advancedSettings.items.doc_auto_summary.label'
+                  )}
+                  onToggle={(checked) =>
+                    setDraft((p) => ({ ...p, doc_auto_summary: checked }))
+                  }
                 />
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.doc_auto_summary.label')}
-                </span>
-                <Badge variant='outline' className='px-1.5 py-0 text-[10px]'>
-                  {t('workspace.advancedSettings.modelBilledTag')}
-                </Badge>
-                {renderHelp('doc_auto_summary')}
               </div>
-              <Switch
-                data-testid='adv-switch-doc_auto_summary'
-                checked={draft.doc_auto_summary}
-                onCheckedChange={(checked) =>
-                  setDraft((p) => ({ ...p, doc_auto_summary: checked }))
-                }
-              />
-            </div>
 
-            {/* 15. Deep Research */}
-            <div
-              data-adv-row='deep_research'
-              className={cn(
-                'border-border/60 rounded-xl border p-3',
-                isMultiModel && 'opacity-65'
-              )}
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <Flame
-                    className='size-3.5 text-rose-500'
-                    aria-hidden='true'
-                  />
-                  <span className='font-medium'>
+              {/* 15. Deep Research */}
+              <div
+                className={cn('gjsz-row', isMultiModel && 'opacity-65')}
+                data-adv-row='deep_research'
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-icon' aria-hidden='true'>
+                    <Telescope size={14} />
+                  </span>
+                  <span className='gjsz-row-label'>
                     {t('workspace.advancedSettings.items.deep_research.label')}
                   </span>
-                  <Badge
-                    variant='destructive'
-                    className='px-1.5 py-0 text-[10px]'
-                  >
+                  <span className='gjsz-fee-tag tag-high'>
                     {t('workspace.advancedSettings.highCostTag')}
-                  </Badge>
+                  </span>
                   {renderHelp('deep_research')}
                 </div>
-                <Switch
-                  data-testid='adv-switch-deep_research'
+                <ProtoSwitch
+                  testId='adv-switch-deep_research'
                   checked={deepResearchActive}
                   disabled={isMultiModel}
-                  onCheckedChange={handleToggleDeepResearch}
+                  label={t(
+                    'workspace.advancedSettings.items.deep_research.label'
+                  )}
+                  onToggle={handleToggleDeepResearch}
                 />
               </div>
-              {isMultiModel && (
+              {isMultiModel ? (
                 <p
                   data-testid='adv-deep-research-multimodel-hint'
-                  className='text-muted-foreground mt-1.5 text-[11px]'
+                  className='mowan-workspace-muted px-3 pb-1 text-[11px]'
                 >
                   {t('workspace.advancedSettings.deepResearchSingleModelOnly')}
                 </p>
-              )}
-              {!isMultiModel && deepResearchActive && (
+              ) : null}
+              {!isMultiModel && deepResearchActive ? (
                 <p
                   data-testid='adv-deep-research-active-hint'
-                  className='mt-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-300'
+                  className='mx-2 my-1 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-500'
                 >
                   {t('workspace.advancedSettings.deepResearchActiveHint')}
                 </p>
-              )}
+              ) : null}
             </div>
-          </section>
+          </div>
 
-          {/* =============================================================== */}
-          {/* SECTION 2: AI GENERATION (11 items)                             */}
-          {/* =============================================================== */}
-          <section className='border-border bg-card/50 space-y-2.5 rounded-2xl border p-4'>
-            <div className='flex items-center gap-1.5 text-sm font-semibold'>
-              <Wand2 className='size-4 text-purple-500' aria-hidden='true' />
+          {/* SECTION 2: AI GENERATION */}
+          <div className='gjsz-card'>
+            <div className='gjsz-card-label'>
+              <span aria-hidden='true'>
+                <WandSparkles size={15} />
+              </span>
               <span>{t('workspace.advancedSettings.sectionAiGeneration')}</span>
             </div>
 
-            {/* 16–21: Image / Video / Audio Gen (Shared Quota + Mandatory Model Picker) */}
-            {mediaGenRows.map((row) => {
-              const Icon = row.icon
-              const invalid =
-                validationErrorShown && row.enabled && row.models.length === 0
-              return (
-                <div
-                  key={row.key}
-                  data-adv-row={row.key}
-                  className={cn(
-                    'rounded-xl border p-3 transition-colors',
-                    invalid
-                      ? 'border-destructive bg-destructive/5'
-                      : 'border-border/60'
-                  )}
-                >
-                  <div className='flex items-center justify-between gap-2'>
-                    <div className='flex flex-wrap items-center gap-1.5'>
-                      <Icon
-                        className='size-3.5 text-purple-500'
-                        aria-hidden='true'
-                      />
-                      <span className='font-medium'>
-                        {t(`workspace.advancedSettings.items.${row.key}.label`)}
-                      </span>
-                      <Badge
-                        variant='outline'
-                        className='gap-0.5 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-600 dark:text-amber-300'
-                      >
-                        <DollarSign className='size-2.5' aria-hidden='true' />
-                        {t('workspace.advancedSettings.modelBilledTag')}
-                      </Badge>
-                      {renderHelp(row.key)}
-                    </div>
-                    <Switch
-                      data-testid={`adv-switch-${row.key}`}
-                      checked={row.enabled}
-                      onCheckedChange={row.onToggle}
-                    />
-                  </div>
-
-                  {row.enabled && (
-                    <div className='border-border/50 mt-2.5 space-y-2 border-t pt-2.5'>
-                      {/* Shared max count per message */}
-                      <div className='flex items-center justify-between gap-2'>
-                        <div className='flex items-center gap-1.5'>
-                          <span className='text-muted-foreground'>
-                            {t(
-                              `workspace.advancedSettings.items.${row.countKey}.label`
-                            )}
-                          </span>
-                          {renderHelp(row.countKey)}
-                        </div>
-                        <div className='flex items-center gap-1.5'>
-                          <Button
-                            type='button'
-                            size='icon'
-                            variant='outline'
-                            className='size-6'
-                            disabled={row.countVal <= 1}
-                            onClick={() => row.onCount(row.countVal - 1)}
-                          >
-                            −
-                          </Button>
-                          <span
-                            data-testid={`adv-val-${row.countKey}`}
-                            className='w-8 text-center font-medium tabular-nums'
-                          >
-                            {formatNumber(row.countVal, locale)}
-                          </span>
-                          <Button
-                            type='button'
-                            size='icon'
-                            variant='outline'
-                            className='size-6'
-                            disabled={row.countVal >= row.countMax}
-                            onClick={() => row.onCount(row.countVal + 1)}
-                          >
-                            +
-                          </Button>
-                        </div>
-                      </div>
-
-                      {/* Authorized model multi-select */}
-                      <div className='flex items-center justify-between gap-2'>
-                        <div className='flex items-center gap-1.5'>
-                          <span className='text-muted-foreground'>
-                            {t(
-                              'workspace.advancedSettings.items.gen_models.label'
-                            )}
-                          </span>
-                          {renderHelp('gen_models')}
-                        </div>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='outline'
-                          data-testid={`adv-pick-models-${row.kind}`}
-                          onClick={() => setPickerCategory(row.kind)}
-                          className='h-7 gap-1 rounded-full px-2.5 text-xs'
-                        >
-                          <span>
-                            {row.models.length > 0
-                              ? t('workspace.advancedSettings.selectedCount', {
-                                  count: formatNumber(
-                                    row.models.length,
-                                    locale
-                                  ),
-                                })
-                              : t('workspace.advancedSettings.pickModelsBtn')}
-                          </span>
-                          <ChevronRight className='size-3' aria-hidden='true' />
-                        </Button>
-                      </div>
-
-                      {row.models.length === 0 ? (
-                        <p
-                          data-testid={`adv-missing-model-hint-${row.key}`}
-                          className={cn(
-                            'text-[11px]',
-                            invalid
-                              ? 'text-destructive font-medium'
-                              : 'text-amber-600 dark:text-amber-300'
-                          )}
-                        >
-                          {t('workspace.advancedSettings.noModelSelectedHint')}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-
-            {/* 22–26: Doc Gen, Media Process, Mindmap, Chart, Webpage */}
-            {(
-              [
-                { key: 'doc_gen', icon: FileText },
-                { key: 'media_process', icon: Film },
-                { key: 'mindmap', icon: Network },
-                { key: 'chart', icon: BarChart3 },
-                { key: 'webpage', icon: Globe },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon
-              return (
-                <div
-                  key={item.key}
-                  data-adv-row={item.key}
-                  className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-                >
-                  <div className='flex flex-wrap items-center gap-1.5'>
-                    <Icon
-                      className='size-3.5 text-emerald-500'
-                      aria-hidden='true'
-                    />
-                    <span className='font-medium'>
-                      {t(`workspace.advancedSettings.items.${item.key}.label`)}
-                    </span>
-                    <Badge
-                      variant='secondary'
-                      className='px-1.5 py-0 text-[10px]'
+            <div className='gjsz-rows'>
+              {mediaGenRows.map((row) => {
+                const Icon = row.icon
+                const invalid =
+                  validationErrorShown && row.enabled && row.models.length === 0
+                return (
+                  <div key={row.key} data-adv-row={row.key}>
+                    <div
+                      className={cn(
+                        'gjsz-row',
+                        invalid && 'rounded-lg border border-rose-500/70'
+                      )}
                     >
-                      {t('workspace.advancedSettings.freeTag')}
-                    </Badge>
-                    {renderHelp(item.key)}
-                  </div>
-                  <Switch
-                    data-testid={`adv-switch-${item.key}`}
-                    checked={draft[item.key]}
-                    onCheckedChange={(checked) =>
-                      setDraft((p) => ({ ...p, [item.key]: checked }))
-                    }
-                  />
-                </div>
-              )
-            })}
-          </section>
+                      <div className='gjsz-row-main'>
+                        <span className='gjsz-row-icon' aria-hidden='true'>
+                          <Icon size={14} />
+                        </span>
+                        <span className='gjsz-row-label'>
+                          {t(
+                            `workspace.advancedSettings.items.${row.key}.label`
+                          )}
+                        </span>
+                        <span className='gjsz-fee-tag tag-billed inline-flex items-center gap-0.5'>
+                          <DollarSign size={10} aria-hidden='true' />
+                          {t('workspace.advancedSettings.modelBilledTag')}
+                        </span>
+                        {renderHelp(row.key)}
+                      </div>
+                      <ProtoSwitch
+                        testId={`adv-switch-${row.key}`}
+                        checked={row.enabled}
+                        label={t(
+                          `workspace.advancedSettings.items.${row.key}.label`
+                        )}
+                        onToggle={row.onToggle}
+                      />
+                    </div>
 
-          {/* =============================================================== */}
-          {/* SECTION 3: CONSUMPTION CONTROL (3 items)                        */}
-          {/* =============================================================== */}
-          <section className='border-border bg-card/50 space-y-2.5 rounded-2xl border p-4'>
-            <div className='flex items-center gap-1.5 text-sm font-semibold'>
-              <Cpu className='size-4 text-amber-500' aria-hidden='true' />
+                    {row.enabled ? (
+                      <div className='gjsz-sub-rows'>
+                        <div className='gjsz-row' data-child='true'>
+                          <div className='gjsz-row-main'>
+                            <span className='gjsz-row-label'>
+                              {t(
+                                `workspace.advancedSettings.items.${row.countKey}.label`
+                              )}
+                            </span>
+                            {renderHelp(row.countKey)}
+                          </div>
+                          <div className='stepper'>
+                            <button
+                              type='button'
+                              disabled={row.countVal <= 1}
+                              onClick={() => row.onCount(row.countVal - 1)}
+                            >
+                              −
+                            </button>
+                            <span
+                              data-testid={`adv-val-${row.countKey}`}
+                              className='stepper-value'
+                            >
+                              {formatNumber(row.countVal, locale)}
+                            </span>
+                            <button
+                              type='button'
+                              disabled={row.countVal >= row.countMax}
+                              onClick={() => row.onCount(row.countVal + 1)}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className='gjsz-row' data-child='true'>
+                          <div className='gjsz-row-main'>
+                            <span className='gjsz-row-label'>
+                              {t(
+                                'workspace.advancedSettings.items.gen_models.label'
+                              )}
+                            </span>
+                            {renderHelp('gen_models')}
+                          </div>
+                          <button
+                            type='button'
+                            className='secondary-button !px-2.5 !py-1 !text-xs'
+                            data-testid={`adv-pick-models-${row.kind}`}
+                            onClick={() => setPickerCategory(row.kind)}
+                          >
+                            <span>
+                              {row.models.length > 0
+                                ? t(
+                                    'workspace.advancedSettings.selectedCount',
+                                    {
+                                      count: formatNumber(
+                                        row.models.length,
+                                        locale
+                                      ),
+                                    }
+                                  )
+                                : t('workspace.advancedSettings.pickModelsBtn')}
+                            </span>
+                            <ChevronRight size={12} aria-hidden='true' />
+                          </button>
+                        </div>
+
+                        {row.models.length === 0 ? (
+                          <p
+                            data-testid={`adv-missing-model-hint-${row.key}`}
+                            className={cn(
+                              'px-3 pb-1 text-[11px]',
+                              invalid
+                                ? 'font-medium text-rose-500'
+                                : 'text-amber-500'
+                            )}
+                          >
+                            {t(
+                              'workspace.advancedSettings.noModelSelectedHint'
+                            )}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
+
+              {(
+                [
+                  { key: 'doc_gen', icon: FileText },
+                  { key: 'media_process', icon: Film },
+                  { key: 'mindmap', icon: Network },
+                  { key: 'chart', icon: ChartColumn },
+                  { key: 'webpage', icon: Globe },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon
+                return (
+                  <div
+                    key={item.key}
+                    className='gjsz-row'
+                    data-adv-row={item.key}
+                  >
+                    <div className='gjsz-row-main'>
+                      <span className='gjsz-row-icon' aria-hidden='true'>
+                        <Icon size={14} />
+                      </span>
+                      <span className='gjsz-row-label'>
+                        {t(
+                          `workspace.advancedSettings.items.${item.key}.label`
+                        )}
+                      </span>
+                      <span className='gjsz-fee-tag tag-free'>
+                        {t('workspace.advancedSettings.freeTag')}
+                      </span>
+                      {renderHelp(item.key)}
+                    </div>
+                    <ProtoSwitch
+                      testId={`adv-switch-${item.key}`}
+                      checked={draft[item.key]}
+                      label={t(
+                        `workspace.advancedSettings.items.${item.key}.label`
+                      )}
+                      onToggle={(checked) =>
+                        setDraft((p) => ({ ...p, [item.key]: checked }))
+                      }
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* SECTION 3: CONSUMPTION CONTROL */}
+          <div className='gjsz-card'>
+            <div className='gjsz-card-label'>
+              <span aria-hidden='true'>
+                <Gauge size={15} />
+              </span>
               <span>
                 {t('workspace.advancedSettings.sectionConsumptionControl')}
               </span>
             </div>
 
-            {/* 27. Max Tool Loops (1–100, default 30 — 4th row taken over by Deep Research!) */}
-            <div
-              data-adv-row='max_tool_loops'
-              data-takeover={deepResearchActive ? 'true' : 'false'}
-              className={cn(
-                'border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3 transition-opacity',
-                deepResearchActive && 'bg-muted/40 opacity-65'
-              )}
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <span className='font-medium'>
-                  {t('workspace.advancedSettings.items.max_tool_loops.label')}
-                </span>
-                {renderTakeoverBadge()}
-                {renderHelp('max_tool_loops', 'top')}
-              </div>
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-6'
-                  disabled={deepResearchActive || draft.max_tool_loops <= 1}
-                  onClick={() =>
-                    setDraft((p) => ({
-                      ...p,
-                      max_tool_loops: clamp(p.max_tool_loops - 1, 1, 100),
-                    }))
-                  }
-                >
-                  −
-                </Button>
-                <span
-                  data-testid='adv-val-max_tool_loops'
-                  className='w-10 text-center font-medium tabular-nums'
-                >
-                  {formatNumber(
-                    deepResearchActive ? 60 : draft.max_tool_loops,
-                    locale
-                  )}
-                </span>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-6'
-                  disabled={deepResearchActive || draft.max_tool_loops >= 100}
-                  onClick={() =>
-                    setDraft((p) => ({
-                      ...p,
-                      max_tool_loops: clamp(p.max_tool_loops + 1, 1, 100),
-                    }))
-                  }
-                >
-                  +
-                </Button>
-              </div>
-            </div>
-
-            {/* 28. Max Submit Tokens (100K–1M, step 10K, exact 400ms -> 60ms long-press stepper!) */}
-            <div
-              data-adv-row='max_submit_tokens'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <span className='font-medium'>
-                  {t(
-                    'workspace.advancedSettings.items.max_submit_tokens.label'
-                  )}
-                </span>
-                {renderHelp('max_submit_tokens', 'top')}
-              </div>
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-7 select-none'
-                  data-testid='adv-dec-max_submit_tokens'
-                  aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} -`}
-                  disabled={draft.max_submit_tokens <= 100_000}
-                  onPointerDown={(e) => {
-                    e.preventDefault()
-                    startSubmitLongPress(-1)
-                  }}
-                  onPointerUp={stopLongPress}
-                  onPointerLeave={stopLongPress}
-                  onPointerCancel={stopLongPress}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      adjustSubmitTokens(-1)
+            <div className='gjsz-rows'>
+              {/* 27. Max Tool Loops */}
+              <div
+                className={cn('gjsz-row', deepResearchActive && 'opacity-65')}
+                data-adv-row='max_tool_loops'
+                data-takeover={deepResearchActive ? 'true' : 'false'}
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-label'>
+                    {t('workspace.advancedSettings.items.max_tool_loops.label')}
+                  </span>
+                  {renderTakeoverBadge()}
+                  {renderHelp('max_tool_loops', 'top')}
+                </div>
+                <div className='stepper'>
+                  <button
+                    type='button'
+                    disabled={deepResearchActive || draft.max_tool_loops <= 1}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        max_tool_loops: clamp(p.max_tool_loops - 1, 1, 100),
+                      }))
                     }
-                  }}
-                >
-                  −
-                </Button>
-                <span
-                  data-testid='adv-val-max_submit_tokens'
-                  className='min-w-24 text-center font-medium tabular-nums'
-                >
-                  {formatNumber(draft.max_submit_tokens, locale)} tokens
-                </span>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-7 select-none'
-                  data-testid='adv-inc-max_submit_tokens'
-                  aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} +`}
-                  disabled={
-                    draft.max_submit_tokens >=
-                    Math.min(1_000_000, draft.task_token_budget)
-                  }
-                  onPointerDown={(e) => {
-                    e.preventDefault()
-                    startSubmitLongPress(1)
-                  }}
-                  onPointerUp={stopLongPress}
-                  onPointerLeave={stopLongPress}
-                  onPointerCancel={stopLongPress}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      adjustSubmitTokens(1)
+                  >
+                    −
+                  </button>
+                  <span
+                    data-testid='adv-val-max_tool_loops'
+                    className='stepper-value'
+                  >
+                    {formatNumber(
+                      deepResearchActive ? 60 : draft.max_tool_loops,
+                      locale
+                    )}
+                  </span>
+                  <button
+                    type='button'
+                    disabled={deepResearchActive || draft.max_tool_loops >= 100}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        max_tool_loops: clamp(p.max_tool_loops + 1, 1, 100),
+                      }))
                     }
-                  }}
-                >
-                  +
-                </Button>
+                  >
+                    +
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* 29. Task Total Token Budget (500K–3M, step 100K, cascades clamp downward) */}
-            <div
-              data-adv-row='task_token_budget'
-              className='border-border/60 flex items-center justify-between gap-2 rounded-xl border p-3'
-            >
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <span className='font-medium'>
-                  {t(
-                    'workspace.advancedSettings.items.task_token_budget.label'
-                  )}
-                </span>
-                {renderHelp('task_token_budget', 'top')}
+              {/* 28. Max Submit Tokens (400ms -> 60ms long-press stepper!) */}
+              <div
+                className='gjsz-row'
+                data-token='true'
+                data-adv-row='max_submit_tokens'
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-label'>
+                    {t(
+                      'workspace.advancedSettings.items.max_submit_tokens.label'
+                    )}
+                  </span>
+                  {renderHelp('max_submit_tokens', 'top')}
+                </div>
+                <div className='stepper'>
+                  <button
+                    type='button'
+                    className='select-none'
+                    data-testid='adv-dec-max_submit_tokens'
+                    aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} -`}
+                    disabled={draft.max_submit_tokens <= 100_000}
+                    onPointerDown={(e) => {
+                      e.preventDefault()
+                      startSubmitLongPress(-1)
+                    }}
+                    onPointerUp={stopLongPress}
+                    onPointerLeave={stopLongPress}
+                    onPointerCancel={stopLongPress}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        adjustSubmitTokens(-1)
+                      }
+                    }}
+                  >
+                    −
+                  </button>
+                  <span
+                    data-testid='adv-val-max_submit_tokens'
+                    className='stepper-value'
+                  >
+                    {formatNumber(draft.max_submit_tokens, locale)} tokens
+                  </span>
+                  <button
+                    type='button'
+                    className='select-none'
+                    data-testid='adv-inc-max_submit_tokens'
+                    aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} +`}
+                    disabled={
+                      draft.max_submit_tokens >=
+                      Math.min(1_000_000, draft.task_token_budget)
+                    }
+                    onPointerDown={(e) => {
+                      e.preventDefault()
+                      startSubmitLongPress(1)
+                    }}
+                    onPointerUp={stopLongPress}
+                    onPointerLeave={stopLongPress}
+                    onPointerCancel={stopLongPress}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        adjustSubmitTokens(1)
+                      }
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
               </div>
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-7'
-                  data-testid='adv-dec-task_token_budget'
-                  disabled={draft.task_token_budget <= 500_000}
-                  onClick={() => adjustTaskBudget(-1)}
-                >
-                  −
-                </Button>
-                <span
-                  data-testid='adv-val-task_token_budget'
-                  className='min-w-24 text-center font-medium tabular-nums'
-                >
-                  {formatNumber(draft.task_token_budget, locale)} tokens
-                </span>
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-7'
-                  data-testid='adv-inc-task_token_budget'
-                  disabled={draft.task_token_budget >= 3_000_000}
-                  onClick={() => adjustTaskBudget(1)}
-                >
-                  +
-                </Button>
+
+              {/* 29. Task Total Token Budget */}
+              <div
+                className='gjsz-row'
+                data-token='true'
+                data-adv-row='task_token_budget'
+              >
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-label'>
+                    {t(
+                      'workspace.advancedSettings.items.task_token_budget.label'
+                    )}
+                  </span>
+                  {renderHelp('task_token_budget', 'top')}
+                </div>
+                <div className='stepper'>
+                  <button
+                    type='button'
+                    data-testid='adv-dec-task_token_budget'
+                    disabled={draft.task_token_budget <= 500_000}
+                    onClick={() => adjustTaskBudget(-1)}
+                  >
+                    −
+                  </button>
+                  <span
+                    data-testid='adv-val-task_token_budget'
+                    className='stepper-value'
+                  >
+                    {formatNumber(draft.task_token_budget, locale)} tokens
+                  </span>
+                  <button
+                    type='button'
+                    data-testid='adv-inc-task_token_budget'
+                    disabled={draft.task_token_budget >= 3_000_000}
+                    onClick={() => adjustTaskBudget(1)}
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             </div>
-          </section>
+          </div>
         </div>
-      </Dialog>
+      </PrototypeDialog>
 
       {/* Confirmation 1: Deep Research High-Consumption Modal */}
       <ConfirmDialog
@@ -1702,7 +1634,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
         }}
       />
 
-      {/* Confirmation 3: Unsaved Changes Close Guard (`继续编辑 / 放弃修改`) */}
+      {/* Confirmation 3: Unsaved Changes Close Guard */}
       <ConfirmDialog
         open={unsavedCloseConfirmOpen}
         onOpenChange={setUnsavedCloseConfirmOpen}
@@ -1715,7 +1647,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       />
 
       {/* Media Generation Authorized Model Multi-Select Modal */}
-      {pickerCategory !== null && (
+      {pickerCategory !== null ? (
         <ModelMultiSelectDialog
           open={pickerCategory !== null}
           onOpenChange={(next) => {
@@ -1734,7 +1666,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
             }
           }}
         />
-      )}
+      ) : null}
     </>
   )
 }

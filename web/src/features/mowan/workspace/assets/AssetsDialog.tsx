@@ -42,7 +42,6 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
-import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -55,6 +54,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import { hasMediaToolsHandler, openMediaTools } from '../chat/extensions'
+import { PrototypeDialog as Dialog } from '../components/shared'
 import {
   createWorkspaceTextAsset,
   deleteWorkspaceAsset,

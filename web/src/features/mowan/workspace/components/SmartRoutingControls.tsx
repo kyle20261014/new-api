@@ -17,20 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  CircleHelp,
-  Clock3,
-  Lock,
-  Settings2,
-  ShieldCheck,
-} from 'lucide-react'
+import { Check, CircleHelp, Clock3, Lock, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
 import {
   Popover,
   PopoverContent,
@@ -40,7 +31,6 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
 
 import { getWorkspaceRouting, saveWorkspaceRouting } from '../api'
 import { SMART_ROUTING_STRATEGIES } from '../constants'
@@ -53,6 +43,29 @@ import type {
   WorkspaceChannelItem,
   WorkspaceModelItem,
 } from '../types'
+import { PrototypeDialog } from './shared'
+
+const SCOPE_POPUP = { 'data-v-4bb8674a': '' } as const
+const SCOPE_CARD = { 'data-v-2edf0b07': '' } as const
+
+const STRATEGY_ICONS: Record<AutoRoutingStrategy, readonly [string, string]> = {
+  balanced: [
+    '#AB47BC',
+    'M512 64l118 330 330 118-330 118-118 330-118-330L64 512l330-118z',
+  ],
+  price: [
+    '#FFA726',
+    'M808.99 79.466h-97.602l-199.993 354.22-197.59-354.22h-98.795l243.374 432.526h-207.238v68.674h218.078v90.374h-218.078v69.869h218.078v203.623h84.34v-203.623h220.482v-69.869h-220.482v-90.374h220.482v-68.674h-209.642z',
+  ],
+  speed: [
+    '#64B5F6',
+    'M753.152 479.4368H613.376c-12.5952 0-22.2208-11.3664-20.1728-23.7568l49.7664-304.8448c3.2768-19.968-21.4016-32.0512-35.2256-17.3056L255.8976 510.0544c-12.1856 13.1072-2.9696 34.5088 14.9504 34.5088H410.624c12.5952 0 22.2208 11.3664 20.1728 23.7568l-49.7664 304.8448c-3.2768 19.968 21.4016 32.0512 35.2256 17.3056l351.8464-376.5248c12.288-13.1072 2.9696-34.5088-14.9504-34.5088z',
+  ],
+  success: [
+    '#4CAF50',
+    'M247.852 988.18c-31.56 13.907-66.391-11.4-62.917-45.713l29.12-287.61L21.444 439.295c-22.98-25.718-9.675-66.665 24.032-73.964l282.531-61.181L473.501 54.352c17.358-29.803 60.412-29.803 77.77 0l145.494 249.797 282.531 61.18c33.707 7.3 47.012 48.247 24.032 73.965l-192.61 215.564 29.12 287.609c3.473 34.313-31.358 59.62-62.918 45.712L512.386 871.608 247.852 988.179z',
+  ],
+}
 
 function formatChannelLatency(
   latencyMs: number | null,
@@ -78,16 +91,20 @@ export function SmartRoutingGuideDialog(props: SmartRoutingGuideDialogProps) {
   const { t } = useTranslation()
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('workspace.routing.guideTitle')}
       description={t('workspace.routing.guideSubtitle')}
       contentClassName='sm:max-w-2xl'
       footer={
-        <Button type='button' onClick={() => props.onOpenChange(false)}>
+        <button
+          type='button'
+          className='primary-button'
+          onClick={() => props.onOpenChange(false)}
+        >
           {t('workspace.common.gotIt')}
-        </Button>
+        </button>
       }
     >
       <div className='space-y-4 text-xs leading-relaxed'>
@@ -148,7 +165,7 @@ export function SmartRoutingGuideDialog(props: SmartRoutingGuideDialogProps) {
           </p>
         </div>
       </div>
-    </Dialog>
+    </PrototypeDialog>
   )
 }
 
@@ -223,80 +240,71 @@ export function ChannelParticipationDialog(
   }
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('workspace.routing.manageTitle')}
       description={t('workspace.routing.manageDesc', {
         count: formatNumber(selectedIds.length, locale),
       })}
-      contentClassName='sm:max-w-lg'
+      contentClassName='sm:max-w-xl'
       footer={
         <>
-          <Button
+          <button
             type='button'
-            variant='outline'
+            className='secondary-button'
             onClick={() => props.onOpenChange(false)}
           >
             {t('workspace.common.cancel')}
-          </Button>
-          <Button
+          </button>
+          <button
             type='button'
+            className='primary-button'
             disabled={saveMutation.isPending}
             onClick={handleSave}
           >
             {t('workspace.common.save')}
-          </Button>
+          </button>
         </>
       }
     >
       <div className='space-y-3'>
         {validationError ? (
-          <div
-            role='alert'
-            className='border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-3 py-2 text-xs'
-          >
+          <div role='alert' className='form-error'>
             {validationError}
           </div>
         ) : null}
 
-        <div className='space-y-2'>
+        <div className='channel-list'>
           {props.channels.map((ch) => {
             const checked = selectedIds.includes(ch.id)
             const uiLang = i18n.resolvedLanguage || i18n.language
             const sections = resolveWorkspaceQuoteSections(ch.quote, t, uiLang)
             return (
-              <label
-                key={ch.id}
-                className={cn(
-                  'flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs transition-colors',
-                  checked
-                    ? 'border-sky-500/40 bg-sky-500/5'
-                    : 'border-border bg-card opacity-75'
-                )}
-              >
+              <label key={ch.id} className='channel-row cursor-pointer'>
                 <input
                   type='checkbox'
                   checked={checked}
                   onChange={() => toggleChannel(ch.id)}
                   aria-label={ch.name}
-                  className='border-border mt-0.5 size-4 rounded accent-sky-500'
+                  className='mt-0.5 size-4 rounded accent-sky-500'
                 />
-                <div className='min-w-0 flex-1 space-y-1'>
+                <div className='min-w-0 grow space-y-1'>
                   <div className='flex items-center justify-between gap-2'>
-                    <span className='text-foreground font-medium'>
-                      {ch.name}
-                    </span>
-                    <span className='text-muted-foreground'>
-                      {ch.success_rate !== null
-                        ? `${formatNumber(ch.success_rate, locale)}%`
-                        : t('workspace.routing.noData')}
-                      {' · '}
-                      {formatChannelLatency(
-                        ch.latency_ms,
-                        locale,
-                        t('workspace.routing.noData')
-                      )}
+                    <span className='channel-name'>{ch.name}</span>
+                    <span className='channel-meta'>
+                      <span>
+                        {ch.success_rate !== null
+                          ? `${formatNumber(ch.success_rate, locale)}%`
+                          : t('workspace.routing.noData')}
+                      </span>
+                      <span>
+                        {formatChannelLatency(
+                          ch.latency_ms,
+                          locale,
+                          t('workspace.routing.noData')
+                        )}
+                      </span>
                     </span>
                   </div>
                   <div className='text-muted-foreground space-y-1'>
@@ -333,7 +341,7 @@ export function ChannelParticipationDialog(
           })}
         </div>
       </div>
-    </Dialog>
+    </PrototypeDialog>
   )
 }
 
@@ -342,8 +350,8 @@ export interface SmartRoutingPickerProps {
 }
 
 /**
- * Toolbar ChannelPicker integrated with `/api/mowan/workspace/routing` (A3).
- * Automatically hides when `selectable_channel_count <= 1`.
+ * Prototype-exact Toolbar ChannelPicker (`channel-source.css`) integrated with
+ * `/api/mowan/workspace/routing` (A3). Automatically hides when `selectable_channel_count <= 1`.
  */
 export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
   const { t, i18n } = useTranslation()
@@ -352,6 +360,9 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [manageOpen, setManageOpen] = useState(false)
+  const [hoveredStrategy, setHoveredStrategy] =
+    useState<AutoRoutingStrategy | null>(null)
+  const [side, setSide] = useState<'top' | 'bottom'>('top')
 
   const selectable = props.model.selectable_channel_count > 1
 
@@ -406,118 +417,206 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
     if (hit) buttonLabel = t(hit.labelKey)
   }
 
+  const activeSpec =
+    SMART_ROUTING_STRATEGIES.find(
+      (s) =>
+        s.id ===
+        (hoveredStrategy ??
+          (activeStrategy === 'manual' ? autoStrategy : activeStrategy))
+    ) ?? SMART_ROUTING_STRATEGIES[0]
+
+  const popupWidth =
+    typeof window === 'undefined'
+      ? 380
+      : Math.min(380, Math.max(window.innerWidth - 32, 240))
+
   return (
     <>
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
         <PopoverTrigger
           render={
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='h-7 gap-1.5 rounded-full px-3 text-xs'
-            >
-              <ShieldCheck
-                className='size-3.5 text-purple-500'
+            <button type='button' className='tool-pill' data-tool='channel'>
+              <span className='channel-spark' aria-hidden='true'>
+                <svg width='12' height='12' viewBox='0 0 1024 1024'>
+                  <path
+                    d='M512 64l118 330 330 118-330 118-118 330-118-330L64 512l330-118z'
+                    fill='currentColor'
+                  />
+                </svg>
+              </span>
+              <span className='channel-text'>{buttonLabel}</span>
+              <svg
+                className='channel-chevron'
+                width='10'
+                height='10'
+                viewBox='0 0 12 12'
+                fill='none'
                 aria-hidden='true'
-              />
-              <span>{buttonLabel}</span>
-            </Button>
+              >
+                <path
+                  d='M3 4.5L6 7.5L9 4.5'
+                  stroke='currentColor'
+                  strokeWidth='1.5'
+                  strokeLinecap='round'
+                  strokeLinejoin='round'
+                />
+              </svg>
+            </button>
           }
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            const above = rect.top - 24
+            const below = window.innerHeight - rect.bottom - 24
+            setSide(above < 360 && below > above ? 'bottom' : 'top')
+          }}
         />
         <PopoverContent
-          side='top'
+          {...SCOPE_POPUP}
+          side={side}
           align='start'
-          sideOffset={8}
-          className='w-[360px] max-w-[calc(100vw-24px)] space-y-3 p-3.5'
+          sideOffset={14}
+          collisionPadding={16}
+          className='channel-popup'
+          style={{ width: popupWidth }}
         >
-          <div className='flex items-center justify-between gap-2'>
-            <PopoverTitle className='text-xs font-semibold'>
+          <div {...SCOPE_POPUP} className='popup-header'>
+            <PopoverTitle {...SCOPE_POPUP} className='popup-title'>
               {t('workspace.routing.pickerTitle')}
             </PopoverTitle>
             <button
+              {...SCOPE_POPUP}
               type='button'
+              className='explain-link'
               onClick={() => {
                 setPopoverOpen(false)
                 setGuideOpen(true)
               }}
-              className='inline-flex items-center gap-1 text-xs text-sky-600 hover:underline dark:text-sky-400'
             >
-              <CircleHelp className='size-3.5' aria-hidden='true' />
+              <CircleHelp size={14} aria-hidden='true' />
               <span>{t('workspace.routing.whatIsSmartRouting')}</span>
             </button>
           </div>
 
-          <div className='grid grid-cols-2 gap-1.5'>
-            {SMART_ROUTING_STRATEGIES.map((spec) => {
-              const selected = activeStrategy === spec.id
-              return (
-                <button
-                  key={spec.id}
-                  type='button'
-                  aria-pressed={selected}
-                  onClick={() => {
-                    switchMutation.mutate({
-                      strategy: spec.id,
-                      manual_channel_id: null,
-                    })
-                    setPopoverOpen(false)
-                  }}
-                  className={cn(
-                    'flex items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                    selected
-                      ? 'border-sky-500 bg-sky-500/10 font-medium text-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <span>{t(spec.labelKey)}</span>
-                  {selected ? (
-                    <Check
-                      className='size-3.5 text-sky-500'
-                      aria-hidden='true'
-                    />
-                  ) : null}
-                </button>
-              )
-            })}
-          </div>
+          <div {...SCOPE_POPUP} className='smart-section'>
+            <div {...SCOPE_POPUP} className='smart-header'>
+              <span {...SCOPE_POPUP} className='smart-title'>
+                <ShieldCheck size={16} aria-hidden='true' />
+                {t('workspace.routing.pickerTitle')}
+              </span>
+              <span {...SCOPE_POPUP} className='smart-badge'>
+                {t('workspace.routing.autoFailoverBadge')}
+              </span>
+            </div>
 
-          <div className='text-muted-foreground rounded-lg border border-amber-500/25 bg-amber-500/8 px-2.5 py-2 text-[11px] leading-relaxed'>
-            {activeStrategy === 'manual'
-              ? t('workspace.routing.manualLockNotice')
-              : t('workspace.routing.settlementShortNotice', {
+            <div {...SCOPE_POPUP} className='smart-grid'>
+              {SMART_ROUTING_STRATEGIES.map((spec) => {
+                const selected = activeStrategy === spec.id
+                const [color, path] = STRATEGY_ICONS[spec.id]
+                return (
+                  <button
+                    key={spec.id}
+                    {...SCOPE_POPUP}
+                    type='button'
+                    aria-pressed={selected}
+                    className={`smart-cell ${selected ? 'smart-cell-selected' : ''}`}
+                    onMouseEnter={() => setHoveredStrategy(spec.id)}
+                    onMouseLeave={() => setHoveredStrategy(null)}
+                    onClick={() => {
+                      switchMutation.mutate({
+                        strategy: spec.id,
+                        manual_channel_id: null,
+                      })
+                      setPopoverOpen(false)
+                    }}
+                  >
+                    <span
+                      {...SCOPE_POPUP}
+                      className='cell-icon'
+                      style={{ color }}
+                    >
+                      <svg
+                        width='16'
+                        height='16'
+                        viewBox='0 0 1024 1024'
+                        aria-hidden='true'
+                      >
+                        <path d={path} fill='currentColor' />
+                      </svg>
+                    </span>
+                    <span {...SCOPE_POPUP} className='cell-name'>
+                      {t(spec.labelKey)}
+                    </span>
+                    {selected ? (
+                      <Check
+                        {...SCOPE_POPUP}
+                        className='cell-check'
+                        size={14}
+                        aria-hidden='true'
+                      />
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div {...SCOPE_POPUP} className='smart-active-desc'>
+              {(() => {
+                if (hoveredStrategy) return t(activeSpec.shortDescKey)
+                if (activeStrategy === 'manual') {
+                  return t('workspace.routing.manualLockNotice')
+                }
+                return t('workspace.routing.settlementShortNotice', {
                   firstChannel:
                     view?.effective_first_channel?.name ??
                     t('workspace.routing.strategyBalanced'),
-                })}
+                })
+              })()}
+            </div>
           </div>
 
-          <div className='border-border flex items-center justify-between border-t pt-2 text-xs'>
-            <span className='text-muted-foreground font-medium'>
+          <div {...SCOPE_POPUP} className='section-divider'>
+            <span {...SCOPE_POPUP} className='divider-text'>
               {t('workspace.routing.manualSectionLabel')}
             </span>
             <button
+              {...SCOPE_POPUP}
               type='button'
+              className='manage-btn'
+              aria-label={t('workspace.routing.manageChannelsBtn')}
               onClick={() => {
                 setPopoverOpen(false)
                 setManageOpen(true)
               }}
-              className='text-foreground inline-flex items-center gap-1 text-xs hover:text-sky-500'
             >
-              <Settings2 className='size-3.5' aria-hidden='true' />
+              <svg
+                width='12'
+                height='12'
+                viewBox='0 0 24 24'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='2'
+                strokeLinecap='round'
+                strokeLinejoin='round'
+                aria-hidden='true'
+              >
+                <path d='M12 15a3 3 0 100-6 3 3 0 000 6z' />
+                <path d='M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 0011 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H5a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 006.6 11a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H11a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V11a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z' />
+              </svg>
               <span>{t('workspace.routing.manageChannelsBtn')}</span>
             </button>
           </div>
 
-          <div className='max-h-48 space-y-1.5 overflow-y-auto pr-0.5'>
+          <div {...SCOPE_POPUP} className='channel-list'>
             {participatingChannels.map((ch) => {
               const isManualSelected =
                 activeStrategy === 'manual' && view?.manual_channel_id === ch.id
               return (
                 <button
                   key={ch.id}
+                  {...SCOPE_POPUP}
                   type='button'
                   aria-pressed={isManualSelected}
+                  className={`channel-item w-full ${isManualSelected ? 'channel-item-selected' : ''}`}
                   onClick={() => {
                     switchMutation.mutate({
                       strategy: 'manual',
@@ -525,44 +624,52 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                     })
                     setPopoverOpen(false)
                   }}
-                  className={cn(
-                    'w-full rounded-lg border p-2 text-left text-xs transition-colors',
-                    isManualSelected
-                      ? 'border-sky-500 bg-sky-500/10'
-                      : 'border-border bg-card hover:bg-accent/50'
-                  )}
                 >
-                  <div className='flex items-center justify-between gap-2'>
-                    <span className='text-foreground truncate font-medium'>
-                      {ch.name}
-                    </span>
-                    <span className='text-muted-foreground inline-flex shrink-0 items-center gap-2 text-[11px]'>
-                      <span>
-                        {ch.success_rate !== null
-                          ? `★ ${formatNumber(ch.success_rate, locale)}%`
-                          : t('workspace.routing.noData')}
+                  <span {...SCOPE_CARD} className='qudao-ka'>
+                    <span {...SCOPE_CARD} className='channel-header'>
+                      <span {...SCOPE_CARD} className='channel-name'>
+                        {ch.name}
                       </span>
-                      <span className='inline-flex items-center gap-0.5'>
-                        <Clock3 className='size-3' aria-hidden='true' />
-                        {formatChannelLatency(
-                          ch.latency_ms,
-                          locale,
-                          t('workspace.routing.noData')
-                        )}
+                      <span {...SCOPE_CARD} className='channel-stats'>
+                        <span
+                          {...SCOPE_CARD}
+                          className='stat-item success-rate rate-high'
+                        >
+                          {ch.success_rate !== null
+                            ? `★ ${formatNumber(ch.success_rate, locale)}%`
+                            : t('workspace.routing.noData')}
+                        </span>
+                        <span
+                          {...SCOPE_CARD}
+                          className='stat-item response-time'
+                        >
+                          <Clock3 size={12} aria-hidden='true' />
+                          {formatChannelLatency(
+                            ch.latency_ms,
+                            locale,
+                            t('workspace.routing.noData')
+                          )}
+                        </span>
                       </span>
                     </span>
-                  </div>
-                  <div className='text-muted-foreground mt-0.5 line-clamp-2 text-[11px]'>
-                    {formatWorkspaceQuoteInlineSummary(
-                      ch.quote,
-                      t,
-                      i18n.resolvedLanguage || i18n.language,
-                      t('workspace.routing.noData')
-                    )}
-                  </div>
+                    <span {...SCOPE_CARD} className='channel-price'>
+                      ⚡{' '}
+                      {formatWorkspaceQuoteInlineSummary(
+                        ch.quote,
+                        t,
+                        i18n.resolvedLanguage || i18n.language,
+                        t('workspace.routing.noData')
+                      )}
+                    </span>
+                  </span>
                 </button>
               )
             })}
+            {participatingChannels.length === 0 ? (
+              <p {...SCOPE_POPUP} className='channel-empty-tip'>
+                {t('workspace.routing.noData')}
+              </p>
+            ) : null}
           </div>
         </PopoverContent>
       </Popover>

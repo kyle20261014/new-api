@@ -19,9 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronRight,
+  History,
   LayoutGrid,
   Lightbulb,
-  Menu,
+  ListTodo,
   Plus,
   X,
 } from 'lucide-react'
@@ -30,11 +31,12 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { LoadingState } from '@/components/loading-state'
-import { Button } from '@/components/ui/button'
+import { normalizeInterfaceLanguage } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { applySourceRemBase } from '../llm-demo/lib/source-rem'
 import { getWorkspaceBootstrap, updateWorkspacePrefs } from './api'
 import { ModelGuideDialog } from './components/ModelGuideDialog'
 import { ModelPickerDialog } from './components/ModelPickerDialog'
@@ -51,6 +53,7 @@ import { storedLocaleToUiCode } from './constants'
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
 import { resolveWorkspacePalette } from './lib/theme'
 import { MediaProcessorHost } from './media-tools'
+import { TaskPanel } from './studios/TaskPanel'
 import type {
   AuthorizedTopMenuItemId,
   SupportConfig,
@@ -63,6 +66,20 @@ import './agent/register'
 import './chat/register'
 import './studios/register'
 
+// Exact prototype stylesheet cascade (prototype-core.css is scoped to :has(.demo-shell) so admin console is unaffected)
+import './prototype-core.css'
+import '../llm-demo/source-light-theme.css'
+import '../llm-demo/source-llm-polish.css'
+import '../llm-demo/top-menu.css'
+import '../llm-demo/channel-source.css'
+import '../llm-demo/chat-parent-source.css'
+import '../llm-demo/model-chip-source.css'
+import '../llm-demo/model-guide-source.css'
+import '../llm-demo/model-introduction-source.css'
+import '../llm-demo/skills-portal-source.css'
+import '../llm-demo/skills-portal-adapter.css'
+import '../llm-demo/source-collapse.css'
+import '../llm-demo/dialog-flow.css'
 import './workspace.css'
 
 const LazyDemoPreviewBridge = lazy(async () => {
@@ -103,6 +120,9 @@ export function WorkspaceApp() {
   const queryClient = useQueryClient()
   const authUser = useAuthStore((s) => s.auth.user)
   const updateUserInStore = useAuthStore((s) => s.auth.setUser)
+  const uiLang = normalizeInterfaceLanguage(
+    i18n.resolvedLanguage || i18n.language
+  )
 
   const [mainView, setMainView] = useState<WorkspaceMainView>('llm')
   const [previousView, setPreviousView] =
@@ -125,11 +145,31 @@ export function WorkspaceApp() {
   const [guideOpen, setGuideOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [openApiOpen, setOpenApiOpen] = useState(false)
+  const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ActiveTopDialog>(null)
 
   const floatingExpandRef = useRef<HTMLButtonElement>(null)
   const pendingFocusExpandRef = useRef(false)
   const hydratedPrefsRef = useRef(false)
+
+  // Match prototype root rem scaling while mounted on /workspace, restoring host rem on unmount.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    return applySourceRemBase(
+      document.documentElement,
+      typeof screen === 'undefined' ? undefined : screen.width
+    )
+  }, [])
+
+  // Sync body.sidebar-open class used by prototype collapse button CSS.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const prev = document.body.classList.contains('sidebar-open')
+    document.body.classList.toggle('sidebar-open', !collapsed)
+    return () => {
+      document.body.classList.toggle('sidebar-open', prev)
+    }
+  }, [collapsed])
 
   const [systemDark, setSystemDark] = useState(() => {
     if (typeof window === 'undefined') return true
@@ -225,6 +265,28 @@ export function WorkspaceApp() {
   }, [models, selectedModelName])
 
   const activeModelName = activeModel?.model_name ?? ''
+  const activeCategory = activeModel?.category ?? 'chat'
+  const isMedia =
+    mainView === 'llm' &&
+    (activeCategory === 'image' ||
+      activeCategory === 'video' ||
+      activeCategory === 'audio')
+
+  // When switching category tabs in sidebar, auto-select the first available model of that category (matching prototype)
+  const handleSelectCategoryTab = (tab: WorkspaceCategoryTab) => {
+    setCategoryTab(tab)
+    if (
+      tab === 'chat' ||
+      tab === 'image' ||
+      tab === 'video' ||
+      tab === 'audio'
+    ) {
+      if (activeModel?.category !== tab) {
+        const first = models.find((m) => m.category === tab)
+        if (first) setSelectedModelName(first.model_name)
+      }
+    }
+  }
 
   const handleToggleSidebar = () => {
     const next = !collapsed
@@ -284,6 +346,18 @@ export function WorkspaceApp() {
     setActiveDialog(item)
   }
 
+  const handleNewChat = () => {
+    handleSelectMainView('llm')
+    if (activeModel && activeModel.category !== 'chat') {
+      const firstChat = models.find((m) => m.category === 'chat')
+      if (firstChat) setSelectedModelName(firstChat.model_name)
+      if (categoryTab !== 'all' && categoryTab !== 'mine') {
+        setCategoryTab('chat')
+      }
+    }
+    setSessionEpoch((e) => e + 1)
+  }
+
   const palette = useMemo(
     () =>
       resolveWorkspacePalette({
@@ -301,35 +375,38 @@ export function WorkspaceApp() {
     const root = document.documentElement
     const wasDark = root.classList.contains('dark')
     const prevTheme = root.getAttribute('data-theme')
+    const prevPreset = root.getAttribute('data-theme-preset')
     const prevTint = root.getAttribute('data-tint')
     const prevTintPage = root.style.getPropertyValue('--tint-page')
+    const prevCustomBg = root.style.getPropertyValue('--mowan-custom-bg')
+    const prevCustomImg = root.style.getPropertyValue('--mowan-custom-bg-image')
     return () => {
       root.classList.toggle('dark', wasDark)
-      if (prevTheme === null) {
-        root.removeAttribute('data-theme')
+      if (prevTheme === null) root.removeAttribute('data-theme')
+      else root.setAttribute('data-theme', prevTheme)
+      if (prevPreset === null) root.removeAttribute('data-theme-preset')
+      else root.setAttribute('data-theme-preset', prevPreset)
+      if (prevTint === null) root.removeAttribute('data-tint')
+      else root.setAttribute('data-tint', prevTint)
+      if (prevTintPage) root.style.setProperty('--tint-page', prevTintPage)
+      else root.style.removeProperty('--tint-page')
+      if (prevCustomBg) root.style.setProperty('--mowan-custom-bg', prevCustomBg)
+      else root.style.removeProperty('--mowan-custom-bg')
+      if (prevCustomImg) {
+        root.style.setProperty('--mowan-custom-bg-image', prevCustomImg)
       } else {
-        root.setAttribute('data-theme', prevTheme)
-      }
-      if (prevTint === null) {
-        root.removeAttribute('data-tint')
-      } else {
-        root.setAttribute('data-tint', prevTint)
-      }
-      if (prevTintPage) {
-        root.style.setProperty('--tint-page', prevTintPage)
-      } else {
-        root.style.removeProperty('--tint-page')
+        root.style.removeProperty('--mowan-custom-bg-image')
       }
     }
   }, [])
 
-  // Keep document dark class, data-theme, data-tint, and --tint-page synced with resolved palette
-  // so portaled Dialogs/Popovers and bridged demo views (Inspiration/Agents) maintain crisp WCAG contrast.
+  // Keep document attributes & CSS variables synced identically to DemoApp.tsx
   useEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
     root.classList.toggle('dark', palette.mode === 'dark')
     root.setAttribute('data-theme', palette.mode)
+    root.setAttribute('data-theme-preset', prefs.theme_preset)
     if (palette.tint) {
       root.setAttribute('data-tint', palette.tint)
     } else {
@@ -340,12 +417,40 @@ export function WorkspaceApp() {
     } else {
       root.style.removeProperty('--tint-page')
     }
-  }, [palette.mode, palette.tint, palette.tintPage])
+    const customColor = prefs.custom_bg_color.trim()
+    if (customColor && palette.mode === 'dark') {
+      root.style.setProperty('--mowan-custom-bg', customColor)
+    } else {
+      root.style.removeProperty('--mowan-custom-bg')
+    }
+    const rawBgUrl = prefs.custom_bg_url.trim()
+    if (rawBgUrl) {
+      const bgVal =
+        rawBgUrl.startsWith('radial-gradient(') ||
+        rawBgUrl.startsWith('linear-gradient(') ||
+        rawBgUrl.startsWith('url(')
+          ? rawBgUrl
+          : `url("${rawBgUrl}")`
+      root.style.setProperty('--mowan-custom-bg-image', bgVal)
+    } else {
+      root.style.removeProperty('--mowan-custom-bg-image')
+    }
+  }, [
+    palette.mode,
+    palette.tint,
+    palette.tintPage,
+    prefs.custom_bg_color,
+    prefs.custom_bg_url,
+    prefs.theme_preset,
+  ])
 
   const userDisplayName =
     authUser?.display_name?.trim() || authUser?.username || 'User'
   const username = authUser?.username || 'user'
   const userQuota = authUser?.quota ?? 0
+
+  const topbarWorkspaceMode =
+    mainView === 'llm' ? 'models' : mainView
 
   if (bootstrapQuery.isLoading) {
     return (
@@ -358,13 +463,15 @@ export function WorkspaceApp() {
   return (
     <div
       data-testid='mowan-workspace-shell'
+      data-compact={collapsed}
+      data-language={uiLang}
       data-theme={palette.mode}
       data-tint={palette.tint ?? undefined}
       data-theme-mode={palette.mode}
       data-theme-preset={prefs.theme_preset}
       style={palette.style}
       className={cn(
-        'mowan-workspace-root relative flex h-dvh w-full overflow-x-hidden overflow-y-hidden',
+        'demo-shell mowan-workspace-root',
         palette.mode === 'dark' ? 'dark' : ''
       )}
     >
@@ -382,11 +489,33 @@ export function WorkspaceApp() {
         privacyMode={prefs.privacy_mode}
         userDisplayName={userDisplayName}
         userQuota={userQuota}
-        onToggleCollapse={handleToggleSidebar}
-        onCloseMobile={() => setMobileDrawerOpen(false)}
+        onToggleCollapse={() => {
+          if (
+            mobileDrawerOpen ||
+            (typeof window !== 'undefined' && window.innerWidth <= 760)
+          ) {
+            setMobileDrawerOpen(false)
+            setCollapsed(true)
+            return
+          }
+          handleToggleSidebar()
+        }}
+        onCloseMobile={() => {
+          setMobileDrawerOpen(false)
+          if (typeof window !== 'undefined' && window.innerWidth <= 760) {
+            setCollapsed(true)
+          }
+        }}
         onSelectMainView={handleSelectMainView}
         onOpenOpenApi={() => setOpenApiOpen(true)}
-        onSelectCategoryTab={setCategoryTab}
+        onOpenProfile={() => {
+          if (mainView !== 'profile') {
+            setPreviousView(mainView)
+          }
+          setMainView('profile')
+          setMobileDrawerOpen(false)
+        }}
+        onSelectCategoryTab={handleSelectCategoryTab}
         onSelectModel={(modelName) => {
           setSelectedModelName(modelName)
           if (mainView !== 'llm') {
@@ -398,91 +527,113 @@ export function WorkspaceApp() {
         onSelectAgent={(id) => setActiveAgentId(resolveWorkspaceAgentId(id))}
       />
 
-      {/* Floating Expand Button when Left Sidebar is Collapsed on Desktop (A1) */}
+      {/* Prototype Floating Expand Button when Left Sidebar is Collapsed (A1) */}
       {collapsed ? (
         <button
           ref={floatingExpandRef}
           type='button'
           data-testid='sidebar-floating-expand-btn'
+          className='logo-collapse-btn sidebar-floating-collapse-btn'
+          data-v-8762b927=''
+          data-v-8e2f2519=''
           aria-label={t('workspace.shell.expandSidebar')}
+          title={t('workspace.shell.expandSidebar')}
           onClick={handleToggleSidebar}
-          className='border-border bg-card text-foreground hover:bg-accent fixed top-3 left-3 z-40 hidden size-9 items-center justify-center rounded-xl border shadow-md transition-colors lg:inline-flex'
         >
-          <ChevronRight className='size-4' aria-hidden='true' />
+          <span className='logo-collapse-btn-glow' data-v-8762b927='' />
+          <svg
+            width='17'
+            height='17'
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth='2.4'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            aria-hidden='true'
+          >
+            <path d='m9 18 6-6-6-6' />
+          </svg>
         </button>
       ) : null}
 
-      {/* Main Column */}
-      <div className='flex min-w-0 flex-1 flex-col overflow-hidden'>
-        {/* Top Context Bar — strictly zero excluded UI */}
-        <header className='border-border/60 flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-5'>
-          <div className='flex min-w-0 items-center gap-2'>
+      {/* Main Column — matches prototype `<main className="main">` + `<header className="topbar">` + `<div className="stage">` */}
+      <main className='main'>
+        <header className='topbar' data-workspace={topbarWorkspaceMode}>
+          <button
+            type='button'
+            className='mobile-menu-button icon-button'
+            aria-label={t('workspace.shell.openMobileDrawer')}
+            onClick={() => {
+              setCollapsed(false)
+              setMobileDrawerOpen(true)
+            }}
+          >
+            <ChevronRight size={16} strokeWidth={2.5} aria-hidden='true' />
+          </button>
+
+          {isMedia ? (
             <button
               type='button'
-              aria-label={t('workspace.shell.openMobileDrawer')}
-              onClick={() => setMobileDrawerOpen(true)}
-              className='border-border/70 inline-flex size-8 items-center justify-center rounded-lg border lg:hidden'
+              className='new-chat'
+              data-media='true'
+              data-testid='topbar-task-list-btn'
+              onClick={() => setTaskPanelOpen(true)}
             >
-              <Menu className='size-4' aria-hidden='true' />
+              <ListTodo size={14} aria-hidden='true' />{' '}
+              {t('workspace.studios.taskListTitle')}
             </button>
-
-            <div
-              className={cn(collapsed && 'lg:pl-10', 'flex items-center gap-2')}
+          ) : (
+            <button
+              type='button'
+              className='new-chat'
+              onClick={handleNewChat}
             >
-              <Button
-                type='button'
-                size='sm'
-                onClick={() => {
-                  handleSelectMainView('llm')
-                  setSessionEpoch((e) => e + 1)
-                }}
-                className='h-8 gap-1 rounded-full px-3 text-xs'
-              >
-                <Plus className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.topbar.newChat')}</span>
-              </Button>
+              <Plus size={18} strokeWidth={3.333} aria-hidden='true' />{' '}
+              {t('workspace.topbar.newChat')}
+            </button>
+          )}
 
-              {mainView === 'llm' && activeModel ? (
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  onClick={() => setGuideOpen(true)}
-                  className='h-8 gap-1 rounded-full px-3 text-xs'
-                >
-                  <Lightbulb
-                    className='size-3.5 text-amber-500'
-                    aria-hidden='true'
-                  />
-                  <span className='hidden sm:inline'>
-                    {t('workspace.guide.title')}
-                  </span>
-                </Button>
-              ) : null}
-            </div>
-          </div>
+          {!isMedia && mainView === 'llm' ? (
+            <button
+              type='button'
+              className='topbar-orb topbar-orb-clock'
+              aria-label={t('workspace.chat.historyTitle')}
+              title={t('workspace.chat.historyTitle')}
+              onClick={() =>
+                window.dispatchEvent(new Event('mowan-workspace:open-history'))
+              }
+            >
+              <History size={14} aria-hidden='true' />
+            </button>
+          ) : null}
 
-          <div className='hidden min-w-0 truncate text-xs font-semibold sm:block'>
-            {mainView === 'llm' ? (activeModel?.display_name ?? '') : null}
-            {mainView === 'agents' ? t('workspace.tiles.agents') : null}
-            {mainView === 'inspiration'
-              ? t('workspace.tiles.inspiration')
-              : null}
-            {mainView === 'profile' ? t('workspace.menu.profile') : null}
-          </div>
+          {mainView === 'llm' && activeModel ? (
+            <button
+              type='button'
+              className='topbar-orb topbar-orb-gold topbar-orb-bulb'
+              aria-label={t('workspace.guide.title')}
+              title={t('workspace.guide.title')}
+              onClick={() => setGuideOpen(true)}
+            >
+              <Lightbulb size={14} aria-hidden='true' />
+            </button>
+          ) : null}
 
-          <div className='flex shrink-0 items-center gap-2'>
+          {/* Strictly zero Demo Badge, zero Coverage button, zero excluded UI */}
+          <div className='topbar-right'>
             <TopMoreMenu
+              prefs={prefs}
               privacyMode={prefs.privacy_mode}
               unreadMessageCount={unreadCount}
               onSelectMenuItem={handleTopMenuAction}
+              onUpdatePrefs={handleUpdatePrefs}
               onChangeLocale={handleChangeLocale}
             />
           </div>
         </header>
 
-        {/* Stage Content */}
-        <main className='min-h-0 flex-1 overflow-x-hidden overflow-y-auto'>
+        <div className='stage'>
           {mainView === 'profile' ? (
             <ProfileCenterView
               prefs={prefs}
@@ -528,29 +679,29 @@ export function WorkspaceApp() {
               onSelectModel={(modelName) => setSelectedModelName(modelName)}
             />
           ) : null}
-        </main>
-      </div>
+        </div>
+      </main>
 
       {/* Narrow-Screen Floating Quick Menu (`mobile-quick-fab`, A1) */}
       <button
         type='button'
         data-testid='mobile-quick-fab'
+        className='mobile-quick-fab'
         aria-label={t('workspace.shell.mobileQuickMenuAria')}
         onClick={() => setMobileFabOpen((v) => !v)}
-        className='mobile-quick-fab border-border bg-card fixed right-3 bottom-24 z-30 inline-flex size-9 items-center justify-center rounded-xl border text-sky-500 shadow-lg lg:hidden'
       >
         {mobileFabOpen ? (
-          <X className='size-4' aria-hidden='true' />
+          <X size={15} aria-hidden='true' />
         ) : (
-          <LayoutGrid className='size-4' aria-hidden='true' />
+          <LayoutGrid size={15} aria-hidden='true' />
         )}
       </button>
 
       {mobileFabOpen ? (
         <div
           role='menu'
+          className='mobile-shortcut-menu'
           aria-label={t('workspace.shell.mobileQuickMenuAria')}
-          className='border-border bg-popover text-popover-foreground fixed right-3 bottom-36 z-40 flex w-44 flex-col gap-1 rounded-xl border p-1.5 text-xs shadow-xl lg:hidden'
         >
           <button
             type='button'
@@ -559,10 +710,21 @@ export function WorkspaceApp() {
               setMobileFabOpen(false)
               setPickerOpen(true)
             }}
-            className='hover:bg-accent rounded-lg px-2.5 py-2 text-left'
           >
             {t('workspace.catalog.manageMineShort')}
           </button>
+          {isMedia ? (
+            <button
+              type='button'
+              role='menuitem'
+              onClick={() => {
+                setMobileFabOpen(false)
+                setTaskPanelOpen(true)
+              }}
+            >
+              {t('workspace.studios.taskListTitle')}
+            </button>
+          ) : null}
           <button
             type='button'
             role='menuitem'
@@ -570,7 +732,6 @@ export function WorkspaceApp() {
               setMobileFabOpen(false)
               setOpenApiOpen(true)
             }}
-            className='hover:bg-accent rounded-lg px-2.5 py-2 text-left'
           >
             {t('workspace.tiles.openApi')}
           </button>
@@ -581,11 +742,26 @@ export function WorkspaceApp() {
               setMobileFabOpen(false)
               setGuideOpen(true)
             }}
-            className='hover:bg-accent rounded-lg px-2.5 py-2 text-left'
           >
             {t('workspace.guide.title')}
           </button>
         </div>
+      ) : null}
+
+      {/* Floating Task List Dialog triggered by topbar `任务列表` button in Image/Video/Audio studios */}
+      {isMedia && activeModel ? (
+        <TaskPanel
+          open={taskPanelOpen}
+          onOpenChange={setTaskPanelOpen}
+          category={activeModel.category as 'image' | 'video' | 'audio'}
+          activeModelName={activeModel.model_name}
+          models={models}
+          privacyMode={prefs.privacy_mode}
+          onSelectModel={(modelName) => {
+            setSelectedModelName(modelName)
+            setTaskPanelOpen(false)
+          }}
+        />
       ) : null}
 
       <ModelGuideDialog

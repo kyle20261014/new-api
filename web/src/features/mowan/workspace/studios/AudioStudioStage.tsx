@@ -18,34 +18,28 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUp,
   AudioLines,
-  Lightbulb,
+  CornerDownLeft,
+  Eraser,
+  HelpCircle,
   Loader2,
   Mic,
   Music,
   Plus,
-  SlidersHorizontal,
   Sparkles,
   Volume2,
+  Wand2,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
 
-import {
-  BillingRuleModal,
-  HelpPopover,
-  ModelAvatar,
-} from '../components/shared'
+import { BillingRuleModal, HelpPopover } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
 import { openMediaProcessor } from '../media-tools'
@@ -53,6 +47,7 @@ import type { WorkspaceModelItem } from '../types'
 import { generateStudioMusic, generateStudioTTS, listStudioVoices } from './api'
 import { CloneVoiceDialog } from './CloneVoiceDialog'
 import { LyricsGeneratorDialog } from './LyricsGeneratorDialog'
+import { MediaTaskFeed } from './MediaTaskFeed'
 import {
   AUDIO_MAX_COUNT,
   HAILUO_VALID_BITRATES,
@@ -61,7 +56,6 @@ import {
   TTS_PITCH_OPTIONS,
   TTS_SFX_OPTIONS,
 } from './studio-schemas'
-import { TaskPanel } from './TaskPanel'
 import type {
   AudioMusicGeneratePayload,
   AudioTTSGeneratePayload,
@@ -160,7 +154,6 @@ function AudioStudioStageInner(
   const [qualityTier, setQualityTier] = useState<'turbo' | 'hd'>('hd')
   const [outputFormat, setOutputFormat] = useState<'mp3' | 'wav' | 'ogg'>('mp3')
 
-  // Preserve restored form state across cross-model Re-Edit while updating subMode on normal model switches.
   if (model.model_name !== trackedModelName) {
     setTrackedModelName(model.model_name)
     if (pendingReEditModel === model.model_name) {
@@ -357,520 +350,547 @@ function AudioStudioStageInner(
     }
   }
 
+  const isMusic = subMode === 'music'
+  const musicCanSubmit =
+    (Boolean(lyrics.trim()) || Boolean(style.trim())) &&
+    !musicMutation.isPending
+  const ttsCanSubmit = Boolean(ttsText.trim()) && !ttsMutation.isPending
+
   return (
-    <div
-      data-testid='audio-studio-stage'
-      className='mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-6'
-    >
-      {/* Header Card */}
-      <section className='mowan-workspace-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 shadow-sm'>
-        <div className='flex items-center gap-3'>
-          <ModelAvatar
-            iconUrl={model.icon_url}
-            displayName={model.display_name}
-            className='size-11 rounded-xl text-base'
-          />
-          <div>
-            <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='text-base font-bold tracking-tight'>
-                {model.display_name}
-              </h1>
-              <Badge variant='secondary' className='text-[10px]'>
-                {model.vendor}
-              </Badge>
-            </div>
-            <p className='mowan-workspace-muted mt-0.5 text-xs'>
-              {model.summary || model.model_name}
-            </p>
-          </div>
-        </div>
+    <div data-testid='audio-studio-stage' className='media-layout'>
+      <MediaTaskFeed
+        category='audio'
+        model={model}
+        onReEdit={handleReEdit}
+        onRegenerate={handleRegenerate}
+      />
 
-        <div className='flex flex-wrap items-center gap-2'>
-          <SmartRoutingPicker model={model} />
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            onClick={() => openMediaProcessor()}
-            className='h-8 gap-1 rounded-full px-3 text-xs'
-          >
-            <SlidersHorizontal className='size-3.5' aria-hidden='true' />
-            <span>{t('workspace.mediaTools.toolbarBtn')}</span>
-          </Button>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            onClick={props.onOpenGuide}
-            className='h-8 gap-1 rounded-full px-3 text-xs'
-          >
-            <Lightbulb className='size-3.5 text-amber-500' aria-hidden='true' />
-            <span>{t('workspace.guide.title')}</span>
-          </Button>
-        </div>
-      </section>
-
-      {/* Studio Composer Card */}
-      <section className='mowan-workspace-card space-y-4 rounded-2xl border p-4 shadow-sm'>
-        {/* Sub-Mode Tabs: Music Creation vs Speech Synthesis (TTS) */}
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex items-center gap-1.5'>
+      <div className='composer-wrap'>
+        <div className='composer' data-audio={isMusic}>
+          {/* Sub-mode switcher: Music vs TTS + mode pills */}
+          <div className='ws-studio-subbar'>
             <button
               type='button'
               data-testid='audio-submode-music'
+              data-active={isMusic}
+              className='ws-flow-pill'
               onClick={() => setSubMode('music')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                subMode === 'music'
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                  : 'border-border text-muted-foreground hover:bg-accent'
-              )}
             >
-              <Music className='size-3.5' aria-hidden='true' />
+              <Music size={12} aria-hidden='true' />
               <span>{t('workspace.audioStudio.tabMusic')}</span>
             </button>
             <button
               type='button'
               data-testid='audio-submode-tts'
+              data-active={!isMusic}
+              className='ws-flow-pill'
               onClick={() => setSubMode('tts')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                subMode === 'tts'
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                  : 'border-border text-muted-foreground hover:bg-accent'
-              )}
             >
-              <AudioLines className='size-3.5' aria-hidden='true' />
+              <AudioLines size={12} aria-hidden='true' />
               <span>{t('workspace.audioStudio.tabTTS')}</span>
             </button>
-          </div>
-        </div>
 
-        {subMode === 'music' ? (
-          /* ================= MUSIC CREATION (Suno + Hailuo Music 2.5/2.5+) ================= */
-          <div className='space-y-4 text-xs'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div className='flex items-center gap-1.5'>
+            {isMusic ? (
+              <>
                 {(['song', 'instrumental'] as const).map((m) => (
                   <button
                     key={m}
                     type='button'
+                    data-active={musicMode === m}
+                    className='ws-flow-pill'
                     onClick={() => setMusicMode(m)}
-                    className={cn(
-                      'rounded-full border px-3 py-1 text-xs',
-                      musicMode === m
-                        ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground'
-                    )}
                   >
                     {m === 'song'
                       ? t('workspace.audioStudio.modeSong')
                       : t('workspace.audioStudio.modeInstrumental')}
                   </button>
                 ))}
-              </div>
+              </>
+            ) : (
+              <span
+                data-testid='tts-billable-char-counter'
+                className='mowan-workspace-muted ml-auto text-[11px]'
+              >
+                {t('workspace.audioStudio.ttsCharCounter', {
+                  chars: formatNumber(billableChars, locale),
+                })}
+              </span>
+            )}
+          </div>
 
-              {musicMode === 'song' ? (
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  data-testid='audio-open-lyrics-modal-btn'
-                  onClick={() => setLyricsModalOpen(true)}
-                  className='h-7 gap-1.5 rounded-full border-sky-500/40 bg-sky-500/10 px-3 text-xs text-sky-600 hover:bg-sky-500/20 dark:text-sky-300'
-                >
-                  <Sparkles className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.audioStudio.aiLyricsBtn')}</span>
-                </Button>
-              ) : null}
-            </div>
-
-            {/* Dual-Column Lyrics + Style Composer */}
-            <div className='grid grid-cols-1 gap-3 md:grid-cols-2'>
-              <div className='space-y-2'>
-                <div className='flex items-center gap-1 font-medium'>
-                  <span>{t('workspace.audioStudio.lyricsColumnTitle')}</span>
-                  <HelpPopover
-                    ariaLabel={t('workspace.audioStudio.help.lyricsTitle')}
-                    title={t('workspace.audioStudio.help.lyricsTitle')}
+          {isMusic ? (
+            /* ================= MUSIC CREATION (Prototype `.audio-top-shell`) ================= */
+            <>
+              <div className='audio-top-shell'>
+                {musicMode === 'song' ? (
+                  <button
+                    type='button'
+                    data-testid='audio-open-lyrics-modal-btn'
+                    className='audio-lyrics-pill'
+                    aria-label={t('workspace.audioStudio.aiLyricsBtn')}
+                    onClick={() => setLyricsModalOpen(true)}
                   >
-                    <p>{t('workspace.audioStudio.help.lyricsBody')}</p>
-                  </HelpPopover>
-                </div>
-                <Input
+                    <Sparkles size={12} aria-hidden='true' />
+                    <span>{t('workspace.audioStudio.aiLyricsBtn')}</span>
+                  </button>
+                ) : null}
+
+                <input
                   value={musicTitle}
                   onChange={(e) => setMusicTitle(e.target.value)}
                   placeholder={t('workspace.audioStudio.songTitlePlaceholder')}
-                  className='h-8 text-xs'
+                  className='ws-music-title-input'
                 />
-                <Textarea
-                  data-testid='audio-lyrics-textarea'
-                  disabled={musicMode === 'instrumental'}
-                  value={lyrics}
-                  onChange={(e) => setLyrics(e.target.value)}
-                  placeholder={
-                    musicMode === 'instrumental'
-                      ? t('workspace.audioStudio.instrumentalLyricsDisabled')
-                      : t('workspace.audioStudio.lyricsPlaceholder')
-                  }
-                  className='min-h-[140px] text-xs'
-                />
-              </div>
 
-              <div className='space-y-2'>
-                <div className='flex items-center gap-1 font-medium'>
-                  <span>{t('workspace.audioStudio.styleColumnTitle')}</span>
-                  <HelpPopover
-                    ariaLabel={t('workspace.audioStudio.help.styleTitle')}
-                    title={t('workspace.audioStudio.help.styleTitle')}
-                  >
-                    <p>{t('workspace.audioStudio.help.styleBody')}</p>
-                  </HelpPopover>
+                <div className='composer-top audio-top'>
+                  <textarea
+                    data-testid='audio-lyrics-textarea'
+                    className='composer-input lyrics-input'
+                    disabled={musicMode === 'instrumental'}
+                    value={lyrics}
+                    onChange={(e) => setLyrics(e.target.value)}
+                    placeholder={
+                      musicMode === 'instrumental'
+                        ? t('workspace.audioStudio.instrumentalLyricsDisabled')
+                        : t('workspace.audioStudio.lyricsPlaceholder')
+                    }
+                    aria-label={t('workspace.audioStudio.lyricsColumnTitle')}
+                    rows={2}
+                  />
+                  <textarea
+                    data-testid='audio-style-textarea'
+                    className='composer-input'
+                    value={style}
+                    onChange={(e) => setStyle(e.target.value)}
+                    placeholder={t('workspace.audioStudio.stylePlaceholder')}
+                    aria-label={t('workspace.audioStudio.styleColumnTitle')}
+                    rows={2}
+                  />
                 </div>
-                <Textarea
-                  data-testid='audio-style-textarea'
-                  value={style}
-                  onChange={(e) => setStyle(e.target.value)}
-                  placeholder={t('workspace.audioStudio.stylePlaceholder')}
-                  className='min-h-[180px] text-xs'
-                />
-              </div>
-            </div>
-
-            {/* Audio Quality & Music Version/Count Capsules */}
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5'>
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.versionLabel')}
-                </span>
-                <select
-                  data-testid='audio-music-version-select'
-                  value={musicVersion}
-                  onChange={(e) => setMusicVersion(e.target.value)}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  {availableMusicVersions.map((ver) => (
-                    <option key={ver} value={ver}>
-                      {ver}
-                    </option>
-                  ))}
-                </select>
               </div>
 
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.countLabel')}
-                </span>
-                <Input
-                  type='number'
-                  data-testid='audio-music-count-input'
-                  min={1}
-                  max={AUDIO_MAX_COUNT}
-                  value={musicCount}
-                  onChange={(e) => {
-                    const n = Number(e.target.value)
-                    setMusicCount(
-                      Number.isFinite(n)
-                        ? Math.max(1, Math.min(AUDIO_MAX_COUNT, Math.trunc(n)))
-                        : 1
-                    )
-                  }}
-                  className='h-7 w-16 text-right text-xs'
-                />
+              <div className='composer-bottom'>
+                <div className='param-row'>
+                  <SmartRoutingPicker model={model} />
+
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.versionLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-music-version-select'
+                      value={musicVersion}
+                      onChange={(e) => setMusicVersion(e.target.value)}
+                      className='ws-param-select'
+                    >
+                      {availableMusicVersions.map((ver) => (
+                        <option key={ver} value={ver}>
+                          {ver}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.countLabel')}
+                    </span>
+                    <input
+                      type='number'
+                      data-testid='audio-music-count-input'
+                      min={1}
+                      max={AUDIO_MAX_COUNT}
+                      value={musicCount}
+                      onChange={(e) => {
+                        const n = Number(e.target.value)
+                        setMusicCount(
+                          Number.isFinite(n)
+                            ? Math.max(
+                                1,
+                                Math.min(AUDIO_MAX_COUNT, Math.trunc(n))
+                              )
+                            : 1
+                        )
+                      }}
+                      className='ws-param-number'
+                    />
+                  </div>
+
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.vocalGenderLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-music-gender-select'
+                      value={vocalGender}
+                      onChange={(e) =>
+                        setVocalGender(normalizeStudioGender(e.target.value))
+                      }
+                      className='ws-param-select'
+                    >
+                      <option value=''>
+                        {t('workspace.audioStudio.gender.all')}
+                      </option>
+                      <option value='female'>
+                        {t('workspace.audioStudio.gender.female')}
+                      </option>
+                      <option value='male'>
+                        {t('workspace.audioStudio.gender.male')}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.sampleRateLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-music-samplerate-select'
+                      value={sampleRate}
+                      onChange={(e) => setSampleRate(Number(e.target.value))}
+                      className='ws-param-select'
+                    >
+                      <option value={32000}>32 kHz</option>
+                      <option value={44100}>44.1 kHz</option>
+                      <option value={48000}>48 kHz</option>
+                    </select>
+                  </div>
+
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.bitrateLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-music-bitrate-select'
+                      value={bitrate}
+                      onChange={(e) => setBitrate(Number(e.target.value))}
+                      className='ws-param-select'
+                    >
+                      {HAILUO_VALID_BITRATES.map((br) => (
+                        <option key={br} value={br}>
+                          {Math.round(br / 1000)} kbps
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className='composer-toolbar'>
+                  <button
+                    type='button'
+                    className='tool-pill'
+                    onClick={() => openMediaProcessor()}
+                  >
+                    <Wand2 size={13} aria-hidden='true' />{' '}
+                    {t('workspace.mediaTools.toolbarBtn')}
+                  </button>
+
+                  <div className='media-composer-actions'>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action'
+                      aria-label={t('workspace.common.clear')}
+                      title={t('workspace.common.clear')}
+                      onClick={() => {
+                        setLyrics('')
+                        setStyle('')
+                        setMusicTitle('')
+                      }}
+                    >
+                      <Eraser size={13} aria-hidden='true' />
+                    </button>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action composer-help-action'
+                      aria-label={t('workspace.guide.title')}
+                      title={t('workspace.guide.title')}
+                      onClick={props.onOpenGuide}
+                    >
+                      <HelpCircle size={13} aria-hidden='true' />
+                    </button>
+                  </div>
+
+                  <button
+                    type='button'
+                    data-testid='audio-music-submit-btn'
+                    className='composer-send'
+                    disabled={!musicCanSubmit}
+                    aria-label={t('workspace.audioStudio.generateMusicBtn')}
+                    title={t('workspace.audioStudio.generateMusicBtn')}
+                    onClick={handleSubmitMusic}
+                  >
+                    {musicMutation.isPending ? (
+                      <Loader2
+                        size={15}
+                        className='animate-spin'
+                        aria-hidden='true'
+                      />
+                    ) : (
+                      <ArrowUp size={16} aria-hidden='true' />
+                    )}
+                  </button>
+                </div>
               </div>
 
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.vocalGenderLabel')}
-                </span>
-                <select
-                  data-testid='audio-music-gender-select'
-                  value={vocalGender}
-                  onChange={(e) =>
-                    setVocalGender(normalizeStudioGender(e.target.value))
-                  }
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  <option value=''>
-                    {t('workspace.audioStudio.gender.all')}
-                  </option>
-                  <option value='female'>
-                    {t('workspace.audioStudio.gender.female')}
-                  </option>
-                  <option value='male'>
-                    {t('workspace.audioStudio.gender.male')}
-                  </option>
-                </select>
-              </div>
-
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.sampleRateLabel')}
-                </span>
-                <select
-                  data-testid='audio-music-samplerate-select'
-                  value={sampleRate}
-                  onChange={(e) => setSampleRate(Number(e.target.value))}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  <option value={32000}>32 kHz</option>
-                  <option value={44100}>44.1 kHz</option>
-                  <option value={48000}>48 kHz</option>
-                </select>
-              </div>
-
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.bitrateLabel')}
-                </span>
-                <select
-                  data-testid='audio-music-bitrate-select'
-                  value={bitrate}
-                  onChange={(e) => setBitrate(Number(e.target.value))}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  {HAILUO_VALID_BITRATES.map((br) => (
-                    <option key={br} value={br}>
-                      {Math.round(br / 1000)} kbps
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className='border-border/60 flex flex-wrap items-center justify-between gap-2 border-t pt-3'>
               <BillingRuleModal
-                triggerLabel={t('workspace.audioStudio.billingRuleBtn')}
+                triggerClassName='estimated-cost'
+                triggerLabel={`⚡ ${t('workspace.audioStudio.billingRuleBtn')}`}
                 title={t('workspace.audioStudio.billingModalTitle')}
                 description={t('workspace.audioStudio.billingModalDesc')}
               />
-              <Button
-                type='button'
-                size='sm'
-                data-testid='audio-music-submit-btn'
-                disabled={
-                  (!lyrics.trim() && !style.trim()) || musicMutation.isPending
-                }
-                onClick={handleSubmitMusic}
-                className='h-9 gap-1.5 rounded-full px-5 text-xs'
-              >
-                {musicMutation.isPending ? (
-                  <Loader2
-                    className='size-3.5 animate-spin'
-                    aria-hidden='true'
-                  />
-                ) : (
-                  <Music className='size-3.5' aria-hidden='true' />
-                )}
-                <span>{t('workspace.audioStudio.generateMusicBtn')}</span>
-              </Button>
-            </div>
-          </div>
-        ) : (
-          /* ================= FINE-GRAINED TTS + 40 VOICES + VOICE CLONE ================= */
-          <div className='space-y-4 text-xs'>
-            {/* Selected Voice Bar + Clone CTA */}
-            <div className='border-border/70 bg-muted/20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5'>
-              <div className='flex items-center gap-2'>
-                <Volume2 className='size-4 text-sky-500' aria-hidden='true' />
-                <div>
-                  <div className='text-muted-foreground text-[11px]'>
-                    {t('workspace.audioStudio.activeVoiceLabel')}
-                  </div>
-                  <div
-                    data-testid='audio-active-voice-name'
-                    className='text-foreground font-semibold'
-                  >
-                    {activeVoiceLabel}
-                  </div>
-                </div>
-              </div>
-              <div className='flex items-center gap-1.5'>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  data-testid='audio-open-voice-picker-btn'
-                  onClick={() => setVoicePickerOpen(true)}
-                  className='h-8 gap-1.5 rounded-full text-xs'
-                >
-                  <Mic className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.audioStudio.chooseVoiceBtn')}</span>
-                </Button>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  data-testid='audio-open-clone-voice-btn'
-                  onClick={() => setCloneDialogOpen(true)}
-                  className='h-8 gap-1 rounded-full text-xs'
-                >
-                  <Plus className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.voiceClone.createNewBtn')}</span>
-                </Button>
-              </div>
-            </div>
-
-            {/* TTS Text Input with 1 CJK ≈ 2 Chars Counter */}
-            <div className='space-y-1.5'>
-              <div className='flex items-center justify-between'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.ttsTextLabel')}
-                </span>
-                <span
-                  data-testid='tts-billable-char-counter'
-                  className='text-muted-foreground text-[11px]'
-                >
-                  {t('workspace.audioStudio.ttsCharCounter', {
-                    chars: formatNumber(billableChars, locale),
-                  })}
-                </span>
-              </div>
-              <Textarea
-                data-testid='audio-tts-textarea'
-                value={ttsText}
-                onChange={(e) => setTtsText(e.target.value)}
-                placeholder={t('workspace.audioStudio.ttsPlaceholder')}
-                className='min-h-[120px] text-sm'
-              />
-            </div>
-
-            {/* Fine-Grained Speech Capsules */}
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-              {/* Speed 0.5x - 2.0x */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <div className='flex items-center gap-1'>
-                  <span className='font-medium'>
-                    {t('workspace.audioStudio.speedLabel')}
-                  </span>
-                  <HelpPopover
-                    ariaLabel={t('workspace.audioStudio.help.speedTitle')}
-                    title={t('workspace.audioStudio.help.speedTitle')}
-                  >
-                    <p>{t('workspace.audioStudio.help.speedBody')}</p>
-                  </HelpPopover>
-                </div>
-                <div className='flex items-center gap-2'>
-                  <input
-                    type='range'
-                    min={0.5}
-                    max={2.0}
-                    step={0.1}
-                    value={speed}
-                    onChange={(e) => setSpeed(Number(e.target.value))}
-                    className='w-20'
-                  />
-                  <span className='w-9 text-right font-mono'>
-                    {speed.toFixed(1)}x
-                  </span>
-                </div>
-              </div>
-
-              {/* Pitch */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.pitchLabel')}
-                </span>
-                <select
-                  data-testid='audio-tts-pitch-select'
-                  value={pitch}
-                  onChange={(e) => setPitch(e.target.value)}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  {TTS_PITCH_OPTIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {t(`workspace.audioStudio.pitches.${p}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Emotion */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.emotionLabel')}
-                </span>
-                <select
-                  value={emotion}
-                  onChange={(e) => setEmotion(e.target.value)}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  {(
-                    [
-                      'neutral',
-                      'happy',
-                      'gentle',
-                      'serious',
-                      'excited',
-                      'sad',
-                    ] as const
-                  ).map((em) => (
-                    <option key={em} value={em}>
-                      {t(`workspace.audioStudio.emotions.${em}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Sound Effect */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.soundEffectLabel')}
-                </span>
-                <select
-                  data-testid='audio-tts-sfx-select'
-                  value={soundEffect}
-                  onChange={(e) => setSoundEffect(e.target.value)}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  {TTS_SFX_OPTIONS.map((fx) => (
-                    <option key={fx} value={fx}>
-                      {t(`workspace.audioStudio.effects.${fx}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Quality Tier (Turbo / HD) */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.audioStudio.qualityTierLabel')}
-                </span>
-                <select
-                  value={qualityTier}
-                  onChange={(e) =>
-                    setQualityTier(e.target.value === 'turbo' ? 'turbo' : 'hd')
-                  }
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  <option value='hd'>HD</option>
-                  <option value='turbo'>Turbo</option>
-                </select>
-              </div>
-
-              {/* Output Format (MP3 / WAV / OGG) */}
-              <div className='border-border/70 bg-muted/20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2'>
-                <span className='font-medium'>
-                  {t('workspace.imageStudio.formatLabel')}
-                </span>
-                <select
-                  value={outputFormat}
-                  onChange={(e) => {
-                    const v = e.target.value
-                    setOutputFormat(v === 'wav' || v === 'ogg' ? v : 'mp3')
+            </>
+          ) : (
+            /* ================= SPEECH SYNTHESIS (TTS) ================= */
+            <>
+              <div className='composer-top'>
+                <textarea
+                  data-testid='audio-tts-textarea'
+                  className='composer-input'
+                  value={ttsText}
+                  onChange={(e) => setTtsText(e.target.value)}
+                  placeholder={t('workspace.audioStudio.ttsPlaceholder')}
+                  aria-label={t('workspace.audioStudio.ttsTextLabel')}
+                  rows={2}
+                  onKeyDown={(e) => {
+                    if (
+                      e.nativeEvent.isComposing ||
+                      e.key !== 'Enter' ||
+                      e.shiftKey
+                    ) {
+                      return
+                    }
+                    if (props.prefs.enter_to_send || e.ctrlKey || e.metaKey) {
+                      e.preventDefault()
+                      if (ttsCanSubmit) handleSubmitTTS()
+                    }
                   }}
-                  className='border-input bg-background h-7 rounded-md border px-2 text-xs'
-                >
-                  <option value='mp3'>MP3</option>
-                  <option value='wav'>WAV</option>
-                  <option value='ogg'>OGG</option>
-                </select>
+                />
               </div>
-            </div>
 
-            <div className='border-border/60 flex flex-wrap items-center justify-between gap-2 border-t pt-3'>
+              <div className='composer-bottom'>
+                <div className='param-row'>
+                  <SmartRoutingPicker model={model} />
+
+                  <button
+                    type='button'
+                    data-testid='audio-open-voice-picker-btn'
+                    className='param-pill'
+                    onClick={() => setVoicePickerOpen(true)}
+                  >
+                    <Volume2 size={12} aria-hidden='true' />
+                    <span data-testid='audio-active-voice-name'>
+                      {activeVoiceLabel}
+                    </span>
+                  </button>
+
+                  {/* Speed */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.speedLabel')}
+                    </span>
+                    <input
+                      type='range'
+                      min={0.5}
+                      max={2.0}
+                      step={0.1}
+                      value={speed}
+                      onChange={(e) => setSpeed(Number(e.target.value))}
+                      className='w-16'
+                    />
+                    <span className='font-mono text-[10px]'>
+                      {speed.toFixed(1)}x
+                    </span>
+                    <HelpPopover
+                      ariaLabel={t('workspace.audioStudio.help.speedTitle')}
+                      title={t('workspace.audioStudio.help.speedTitle')}
+                    >
+                      <p>{t('workspace.audioStudio.help.speedBody')}</p>
+                    </HelpPopover>
+                  </div>
+
+                  {/* Pitch */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.pitchLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-tts-pitch-select'
+                      value={pitch}
+                      onChange={(e) => setPitch(e.target.value)}
+                      className='ws-param-select'
+                    >
+                      {TTS_PITCH_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {t(`workspace.audioStudio.pitches.${p}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Emotion */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.emotionLabel')}
+                    </span>
+                    <select
+                      value={emotion}
+                      onChange={(e) => setEmotion(e.target.value)}
+                      className='ws-param-select'
+                    >
+                      {(
+                        [
+                          'neutral',
+                          'happy',
+                          'gentle',
+                          'serious',
+                          'excited',
+                          'sad',
+                        ] as const
+                      ).map((em) => (
+                        <option key={em} value={em}>
+                          {t(`workspace.audioStudio.emotions.${em}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Sound Effect */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.soundEffectLabel')}
+                    </span>
+                    <select
+                      data-testid='audio-tts-sfx-select'
+                      value={soundEffect}
+                      onChange={(e) => setSoundEffect(e.target.value)}
+                      className='ws-param-select'
+                    >
+                      {TTS_SFX_OPTIONS.map((fx) => (
+                        <option key={fx} value={fx}>
+                          {t(`workspace.audioStudio.effects.${fx}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Quality Tier */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.audioStudio.qualityTierLabel')}
+                    </span>
+                    <select
+                      value={qualityTier}
+                      onChange={(e) =>
+                        setQualityTier(
+                          e.target.value === 'turbo' ? 'turbo' : 'hd'
+                        )
+                      }
+                      className='ws-param-select'
+                    >
+                      <option value='hd'>HD</option>
+                      <option value='turbo'>Turbo</option>
+                    </select>
+                  </div>
+
+                  {/* Output Format */}
+                  <div className='param-pill ws-param-capsule'>
+                    <span className='ws-param-label'>
+                      {t('workspace.imageStudio.formatLabel')}
+                    </span>
+                    <select
+                      value={outputFormat}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        setOutputFormat(v === 'wav' || v === 'ogg' ? v : 'mp3')
+                      }}
+                      className='ws-param-select'
+                    >
+                      <option value='mp3'>MP3</option>
+                      <option value='wav'>WAV</option>
+                      <option value='ogg'>OGG</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className='composer-toolbar'>
+                  <button
+                    type='button'
+                    data-testid='audio-open-clone-voice-btn'
+                    className='tool-pill'
+                    onClick={() => setCloneDialogOpen(true)}
+                  >
+                    <Plus size={13} aria-hidden='true' />{' '}
+                    <Mic size={13} aria-hidden='true' />{' '}
+                    {t('workspace.voiceClone.createNewBtn')}
+                  </button>
+                  <button
+                    type='button'
+                    className='tool-pill'
+                    onClick={() => openMediaProcessor()}
+                  >
+                    <Wand2 size={13} aria-hidden='true' />{' '}
+                    {t('workspace.mediaTools.toolbarBtn')}
+                  </button>
+
+                  <div className='media-composer-actions'>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action'
+                      data-active={!props.prefs.enter_to_send}
+                      aria-pressed={props.prefs.enter_to_send}
+                      aria-label={t('workspace.stage.enterMode')}
+                      title={t('workspace.stage.enterMode')}
+                      onClick={() =>
+                        props.onToggleEnterToSend(!props.prefs.enter_to_send)
+                      }
+                    >
+                      <CornerDownLeft size={13} aria-hidden='true' />
+                    </button>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action'
+                      aria-label={t('workspace.common.clear')}
+                      title={t('workspace.common.clear')}
+                      onClick={() => setTtsText('')}
+                    >
+                      <Eraser size={13} aria-hidden='true' />
+                    </button>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action composer-help-action'
+                      aria-label={t('workspace.guide.title')}
+                      title={t('workspace.guide.title')}
+                      onClick={props.onOpenGuide}
+                    >
+                      <HelpCircle size={13} aria-hidden='true' />
+                    </button>
+                  </div>
+
+                  <button
+                    type='button'
+                    data-testid='audio-tts-submit-btn'
+                    className='composer-send'
+                    disabled={!ttsCanSubmit}
+                    aria-label={t('workspace.audioStudio.synthesizeBtn')}
+                    title={t('workspace.audioStudio.synthesizeBtn')}
+                    onClick={handleSubmitTTS}
+                  >
+                    {ttsMutation.isPending ? (
+                      <Loader2
+                        size={15}
+                        className='animate-spin'
+                        aria-hidden='true'
+                      />
+                    ) : (
+                      <ArrowUp size={16} aria-hidden='true' />
+                    )}
+                  </button>
+                </div>
+              </div>
+
               <BillingRuleModal
-                triggerLabel={t('workspace.audioStudio.billingRuleBtn')}
+                triggerClassName='estimated-cost'
+                triggerLabel={`⚡ ${t('workspace.audioStudio.billingRuleBtn')}`}
                 title={t('workspace.audioStudio.billingModalTitle')}
                 description={t('workspace.audioStudio.billingModalDesc')}
               >
@@ -878,36 +898,10 @@ function AudioStudioStageInner(
                   <p>{t('workspace.audioStudio.ttsBillingRuleBody')}</p>
                 </div>
               </BillingRuleModal>
-              <Button
-                type='button'
-                size='sm'
-                data-testid='audio-tts-submit-btn'
-                disabled={!ttsText.trim() || ttsMutation.isPending}
-                onClick={handleSubmitTTS}
-                className='h-9 gap-1.5 rounded-full px-5 text-xs'
-              >
-                {ttsMutation.isPending ? (
-                  <Loader2
-                    className='size-3.5 animate-spin'
-                    aria-hidden='true'
-                  />
-                ) : (
-                  <AudioLines className='size-3.5' aria-hidden='true' />
-                )}
-                <span>{t('workspace.audioStudio.synthesizeBtn')}</span>
-              </Button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Unified Async Task Center */}
-      <TaskPanel
-        category='audio'
-        activeModelName={model.model_name}
-        onReEdit={handleReEdit}
-        onRegenerate={handleRegenerate}
-      />
+            </>
+          )}
+        </div>
+      </div>
 
       <LyricsGeneratorDialog
         open={lyricsModalOpen}

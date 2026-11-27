@@ -17,10 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  Bot,
   ChevronDown,
-  ChevronLeft,
-  Code2,
   Lightbulb,
   Pin,
   Plus,
@@ -31,18 +28,17 @@ import {
 import {
   Suspense,
   lazy,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { LoadingState } from '@/components/loading-state'
-import { Button } from '@/components/ui/button'
 import {
   normalizeInterfaceLanguage,
   toIntlLocale,
@@ -50,7 +46,6 @@ import {
 } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 import { WORKSPACE_CATEGORY_TABS } from '../constants'
 import {
@@ -70,6 +65,86 @@ const LazyDemoCategoriesSidebarBridge = lazy(async () => {
   return { default: mod.DemoCategoriesSidebarBridge }
 })
 
+const VENDOR_DOT_COLORS: Record<string, string> = {
+  字节跳动: 'rgb(88, 211, 69)',
+  阿里巴巴: 'rgb(69, 211, 119)',
+  MiniMax: 'rgb(211, 176, 69)',
+  大厂直供: 'rgb(211, 69, 159)',
+  快手: 'rgb(69, 211, 88)',
+  vidu: 'rgb(211, 117, 69)',
+  DeepSeek: 'rgb(136, 211, 69)',
+  PixVerse: 'rgb(169, 211, 69)',
+  月之暗面: 'rgb(211, 178, 69)',
+  智谱AI: 'rgb(211, 69, 185)',
+  腾讯: 'rgb(211, 69, 143)',
+  Suno: 'rgb(69, 138, 211)',
+  小米: 'rgb(211, 69, 173)',
+  MidJourney: 'rgb(164, 211, 69)',
+  星河智云: 'rgb(69, 211, 133)',
+  阶跃星辰: 'rgb(69, 207, 211)',
+  OpenAI: 'rgb(16, 185, 129)',
+  Anthropic: 'rgb(217, 119, 6)',
+}
+
+function vendorDotColor(vendor: string): string {
+  if (VENDOR_DOT_COLORS[vendor]) return VENDOR_DOT_COLORS[vendor]
+  let hash = 0
+  for (let index = 0; index < vendor.length; index += 1) {
+    hash = (hash * 31 + vendor.charCodeAt(index)) % 360
+  }
+  return `hsl(${hash}, 62%, 55%)`
+}
+
+const CATEGORY_BADGE_KEYS: Record<WorkspaceModelItem['category'], string> = {
+  chat: 'workspace.catalog.tabChat',
+  image: 'workspace.catalog.tabImage',
+  video: 'workspace.catalog.tabVideo',
+  audio: 'workspace.catalog.tabAudio',
+}
+
+function AgentGlyph() {
+  return (
+    <svg
+      viewBox='0 0 24 24'
+      width='16'
+      height='16'
+      fill='none'
+      stroke='currentColor'
+      strokeWidth='1.5'
+      strokeLinecap='round'
+      strokeLinejoin='round'
+      aria-hidden='true'
+    >
+      <path d='M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0zM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632z' />
+    </svg>
+  )
+}
+
+function OpenApiGlyph() {
+  return (
+    <span className='quick-api-glyph' aria-hidden='true'>
+      <span className='quick-api-text'>API</span>
+      <svg className='quick-api-flame huo-miao-jiao-biao' viewBox='0 0 24 24'>
+        <path
+          fill='url(#wsQuickApiFlame)'
+          d='M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67z'
+        />
+        <path
+          fill='#fef08a'
+          d='M11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z'
+        />
+        <defs>
+          <linearGradient id='wsQuickApiFlame' x1='0' y1='1' x2='0' y2='0'>
+            <stop offset='0%' stopColor='#ef4444' />
+            <stop offset='40%' stopColor='#f97316' />
+            <stop offset='100%' stopColor='#fbbf24' />
+          </linearGradient>
+        </defs>
+      </svg>
+    </span>
+  )
+}
+
 export interface WorkspaceSidebarProps {
   collapsed: boolean
   mobileOpen: boolean
@@ -88,6 +163,7 @@ export interface WorkspaceSidebarProps {
   onCloseMobile: () => void
   onSelectMainView: (view: WorkspaceMainView) => void
   onOpenOpenApi: () => void
+  onOpenProfile?: () => void
   onSelectCategoryTab: (tab: WorkspaceCategoryTab) => void
   onSelectModel: (modelName: string) => void
   onTogglePinModel: (modelName: string) => void
@@ -111,6 +187,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
 
   const [vendorFilter, setVendorFilter] = useState('all')
   const [vendorMenuOpen, setVendorMenuOpen] = useState(false)
+  const [vendorMenuPos, setVendorMenuPos] = useState({ top: 0, left: 0 })
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleCount, setVisibleCount] = useState(20)
   const [agentCat, setAgentCat] = useState('all')
@@ -122,17 +199,18 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   } | null>(null)
 
   const vendorRootRef = useRef<HTMLDivElement>(null)
+  const vendorBtnRef = useRef<HTMLButtonElement>(null)
+  const vendorMenuRef = useRef<HTMLDivElement>(null)
+  const modelListRef = useRef<HTMLDivElement>(null)
+  const activeLayerRef = useRef<HTMLDivElement>(null)
+  const spotlightRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!vendorMenuOpen) return
-    const onPointerDown = (event: MouseEvent) => {
-      if (!vendorRootRef.current?.contains(event.target as Node)) {
-        setVendorMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
-  }, [vendorMenuOpen])
+  let sidebarMode: 'agents' | 'inspiration' | 'models' = 'models'
+  if (props.mainView === 'agents') {
+    sidebarMode = 'agents'
+  } else if (props.mainView === 'inspiration') {
+    sidebarMode = 'inspiration'
+  }
 
   const filteredModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -174,6 +252,10 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   ])
 
   const visibleModels = filteredModels.slice(0, visibleCount)
+  const categoryIndex = Math.max(
+    0,
+    WORKSPACE_CATEGORY_TABS.findIndex((item) => item.id === props.categoryTab)
+  )
 
   const filteredAgents = useMemo(() => {
     const q = agentSearch.trim().toLowerCase()
@@ -189,610 +271,823 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     })
   }, [agentCat, agentSearch, uiLang])
 
-  const handleCardPointerMove = (event: ReactMouseEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    event.currentTarget.style.setProperty(
-      '--spot-x',
-      `${Math.round(event.clientX - rect.left)}px`
+  // Sync glassmorphism active highlight layer (prototype `boli-fuceng-active`)
+  const syncActiveLayer = useCallback(() => {
+    const list = modelListRef.current
+    const layer = activeLayerRef.current
+    if (!list || !layer) return
+    if (props.collapsed || sidebarMode !== 'models') {
+      layer.classList.remove('boli-fuceng-xianshi')
+      return
+    }
+    const activeRow = list.querySelector<HTMLElement>(
+      ".model-row[data-active='true']"
     )
-    event.currentTarget.style.setProperty(
-      '--spot-y',
-      `${Math.round(event.clientY - rect.top)}px`
-    )
+    if (!activeRow) {
+      layer.classList.remove('boli-fuceng-xianshi')
+      return
+    }
+    const listRect = list.getBoundingClientRect()
+    const rowRect = activeRow.getBoundingClientRect()
+    const x = rowRect.left - listRect.left + list.scrollLeft
+    const y = rowRect.top - listRect.top + list.scrollTop
+    layer.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    layer.style.width = `${rowRect.width}px`
+    layer.style.height = `${rowRect.height}px`
+    layer.classList.add('boli-fuceng-xianshi')
+  }, [props.collapsed, sidebarMode])
+
+  useLayoutEffect(() => {
+    syncActiveLayer()
+    const list = modelListRef.current
+    if (!list) return
+    const frame = window.requestAnimationFrame(syncActiveLayer)
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(syncActiveLayer)
+    observer?.observe(list)
+    window.addEventListener('resize', syncActiveLayer)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', syncActiveLayer)
+    }
+  }, [
+    syncActiveLayer,
+    props.activeModelName,
+    props.categoryTab,
+    searchQuery,
+    vendorFilter,
+    visibleCount,
+    props.pinnedModels,
+    props.mineModels,
+  ])
+
+  useLayoutEffect(() => {
+    if (!vendorMenuOpen) return
+    const updatePosition = () => {
+      const rect = vendorBtnRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const menuWidth = 176
+      setVendorMenuPos({
+        top: Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 270)),
+        left: Math.max(
+          8,
+          Math.min(rect.left, window.innerWidth - menuWidth - 8)
+        ),
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [vendorMenuOpen])
+
+  useEffect(() => {
+    if (!vendorMenuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (
+        !vendorRootRef.current?.contains(target) &&
+        !vendorMenuRef.current?.contains(target)
+      ) {
+        setVendorMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setVendorMenuOpen(false)
+        vendorBtnRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [vendorMenuOpen])
+
+  const updateSpotlight = (
+    row: HTMLElement,
+    clientX: number,
+    clientY: number
+  ) => {
+    const list = modelListRef.current
+    const layer = spotlightRef.current
+    if (!list || !layer) return
+    const listRect = list.getBoundingClientRect()
+    const rowRect = row.getBoundingClientRect()
+    const x = rowRect.left - listRect.left + list.scrollLeft
+    const y = rowRect.top - listRect.top + list.scrollTop
+    const gx = clientX - rowRect.left
+    const gy = clientY - rowRect.top
+    layer.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    layer.style.width = `${rowRect.width}px`
+    layer.style.height = `${rowRect.height}px`
+    layer.style.setProperty('--boli-x', `${x}px`)
+    layer.style.setProperty('--boli-y', `${y}px`)
+    layer.style.setProperty('--boli-gx', `${gx}px`)
+    layer.style.setProperty('--boli-gy', `${gy}px`)
+    layer.classList.add('boli-fuceng-xianshi')
+  }
+
+  const hideSpotlight = () => {
+    spotlightRef.current?.classList.remove('boli-fuceng-xianshi')
+    setFlyout(null)
   }
 
   const showModelFlyout = (model: WorkspaceModelItem, element: HTMLElement) => {
-    if (typeof window === 'undefined' || window.innerWidth < 1024) return
+    if (typeof window === 'undefined' || window.innerWidth <= 760) return
     const rect = element.getBoundingClientRect()
-    const top = Math.max(12, Math.min(rect.top, window.innerHeight - 210))
-    setFlyout({ model, top, left: rect.right + 10 })
+    const top = Math.max(12, Math.min(rect.top, window.innerHeight - 170))
+    setFlyout({ model, top, left: rect.right + 12 })
   }
 
-  const sidebarContent = (
-    <aside
-      aria-label={t('workspace.shell.sidebarAria')}
-      className={cn(
-        'mowan-workspace-sidebar flex h-full w-[300px] shrink-0 flex-col border-r select-none',
-        props.collapsed && 'lg:hidden'
-      )}
-    >
-      {/* Brand Row */}
-      <div className='flex items-center justify-between gap-2 px-3.5 pt-3.5 pb-2.5'>
-        <div className='flex min-w-0 items-center gap-2.5'>
-          <img
-            src='/images/mowan/mowan-icon.png'
-            alt={t('workspace.brand.name')}
-            className='size-8 shrink-0 rounded-lg object-contain'
-          />
-          <div className='min-w-0'>
-            <div className='truncate text-sm font-bold tracking-tight'>
-              {t('workspace.brand.name')}
-            </div>
-            <div className='mowan-workspace-muted truncate text-[11px]'>
-              {t('workspace.brand.subtitle')}
-            </div>
-          </div>
-        </div>
-        <button
-          type='button'
-          aria-label={t('workspace.shell.collapseSidebar')}
-          onClick={() => {
-            if (props.mobileOpen) {
-              props.onCloseMobile()
-            } else {
-              props.onToggleCollapse()
-            }
-          }}
-          className='border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground inline-flex size-7 items-center justify-center rounded-lg border transition-colors'
-        >
-          <ChevronLeft className='size-4' aria-hidden='true' />
-        </button>
-      </div>
-
-      {/* Top 4-Tile Navigation */}
-      <div
-        className='grid grid-cols-2 gap-1.5 px-3 pb-2.5'
-        role='navigation'
-        aria-label={t('workspace.shell.topTilesAria')}
-      >
-        <button
-          type='button'
-          data-tile='llm'
-          aria-current={props.mainView === 'llm' ? 'page' : undefined}
-          onClick={() => props.onSelectMainView('llm')}
-          className={cn(
-            'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
-            props.mainView === 'llm'
-              ? 'border-sky-500/50 bg-sky-500/12 text-sky-500'
-              : 'border-border/60 bg-card/40 hover:bg-accent/50'
-          )}
-        >
-          <Sparkles className='size-3.5 shrink-0' aria-hidden='true' />
-          <span className='truncate'>{t('workspace.tiles.llm')}</span>
-        </button>
-
-        <button
-          type='button'
-          data-tile='agents'
-          aria-current={props.mainView === 'agents' ? 'page' : undefined}
-          onClick={() => {
-            props.onSelectMainView('agents')
-            setFlyout(null)
-          }}
-          className={cn(
-            'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
-            props.mainView === 'agents'
-              ? 'border-purple-500/50 bg-purple-500/12 text-purple-400'
-              : 'border-border/60 bg-card/40 hover:bg-accent/50'
-          )}
-        >
-          <Bot className='size-3.5 shrink-0' aria-hidden='true' />
-          <span className='truncate'>{t('workspace.tiles.agents')}</span>
-        </button>
-
-        <button
-          type='button'
-          data-tile='inspiration'
-          aria-current={props.mainView === 'inspiration' ? 'page' : undefined}
-          onClick={() => {
-            props.onSelectMainView('inspiration')
-            setFlyout(null)
-          }}
-          className={cn(
-            'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
-            props.mainView === 'inspiration'
-              ? 'border-amber-500/50 bg-amber-500/12 text-amber-500'
-              : 'border-border/60 bg-card/40 hover:bg-accent/50'
-          )}
-        >
-          <Lightbulb className='size-3.5 shrink-0' aria-hidden='true' />
-          <span className='truncate'>{t('workspace.tiles.inspiration')}</span>
-        </button>
-
-        <button
-          type='button'
-          data-tile='openapi'
-          onClick={props.onOpenOpenApi}
-          className='border-border/60 bg-card/40 hover:bg-accent/50 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors'
-        >
-          <Code2
-            className='size-3.5 shrink-0 text-emerald-500'
-            aria-hidden='true'
-          />
-          <span className='truncate'>{t('workspace.tiles.openApi')}</span>
-        </button>
-      </div>
-
-      {/* Secondary Directory Area */}
-      {props.mainView === 'agents' ? (
-        <div className='flex min-h-0 flex-1 flex-col px-3'>
-          <div className='border-border/60 bg-muted/30 mb-2 flex flex-wrap gap-1 rounded-xl border p-1'>
-            {AGENT_FILTER_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type='button'
-                onClick={() => setAgentCat(tab.id)}
-                className={cn(
-                  'rounded-lg px-2 py-1 text-[11px] font-medium transition-colors',
-                  agentCat === tab.id
-                    ? 'bg-sky-500 text-white'
-                    : 'mowan-workspace-muted hover:text-foreground'
-                )}
-              >
-                {t(tab.labelKey)}
-              </button>
-            ))}
-          </div>
-          <label className='border-border/70 bg-background/50 mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs'>
-            <Search className='text-muted-foreground size-3.5 shrink-0' />
-            <input
-              value={agentSearch}
-              onChange={(e) => setAgentSearch(e.target.value)}
-              placeholder={t('workspace.agents.searchPlaceholder')}
-              aria-label={t('workspace.agents.searchPlaceholder')}
-              className='w-full bg-transparent text-xs outline-none'
-            />
-            {agentSearch ? (
-              <button
-                type='button'
-                aria-label={t('workspace.catalog.clearSearch')}
-                onClick={() => setAgentSearch('')}
-              >
-                <X className='text-muted-foreground size-3' />
-              </button>
-            ) : null}
-          </label>
-          <div
-            className='min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5 pb-2'
-            data-testid='workspace-agent-directory'
-          >
-            {filteredAgents.map((agent) => {
-              const copy = getLocalizedAgentCopy(agent, uiLang)
-              const active = props.activeAgentId === agent.id
-              return (
-                <button
-                  key={agent.id}
-                  type='button'
-                  data-agent-id={agent.id}
-                  onClick={() => {
-                    props.onSelectAgent(agent.id)
-                    props.onCloseMobile()
-                  }}
-                  className={cn(
-                    'flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors',
-                    active
-                      ? 'border-purple-500/50 bg-purple-500/10'
-                      : 'border-transparent hover:bg-accent/40'
-                  )}
-                >
-                  <div className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-purple-500/12 text-xs font-bold text-purple-400'>
-                    {copy.name.slice(0, 1)}
-                  </div>
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate text-xs font-semibold'>
-                      {copy.name}
-                    </div>
-                    <div className='mowan-workspace-muted mt-0.5 line-clamp-1 text-[11px]'>
-                      {copy.description}
-                    </div>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {props.mainView === 'inspiration' ? (
-        <div
-          data-testid='workspace-inspiration-categories'
-          className='flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2'
-        >
-          <Suspense
-            fallback={
-              <div className='flex flex-1 items-center justify-center py-8'>
-                <LoadingState />
-              </div>
-            }
-          >
-            <LazyDemoCategoriesSidebarBridge onSelect={props.onCloseMobile} />
-          </Suspense>
-        </div>
-      ) : null}
-
-      {props.mainView !== 'agents' && props.mainView !== 'inspiration' ? (
-        <div className='flex min-h-0 flex-1 flex-col px-3'>
-          {/* 6-Category Capsule Slider */}
-          <div
-            role='tablist'
-            aria-label={t('workspace.catalog.categoriesAria')}
-            className='border-border/60 bg-muted/30 grid grid-cols-6 gap-0.5 rounded-full border p-1'
-          >
-            {WORKSPACE_CATEGORY_TABS.map((tab) => {
-              const selected = props.categoryTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type='button'
-                  role='tab'
-                  aria-selected={selected}
-                  onClick={() => {
-                    props.onSelectCategoryTab(tab.id)
-                    setVisibleCount(20)
-                    setFlyout(null)
-                  }}
-                  className={cn(
-                    'truncate rounded-full py-1 text-center text-[11px] font-medium transition-colors',
-                    selected
-                      ? 'bg-sky-500 text-white shadow-xs'
-                      : 'mowan-workspace-muted hover:text-foreground'
-                  )}
-                >
-                  {t(tab.labelKey)}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Vendor Filter + Keyword Search */}
-          <div className='mt-2 flex items-center gap-1.5'>
-            <div ref={vendorRootRef} className='relative shrink-0'>
-              <button
-                type='button'
-                aria-haspopup='menu'
-                aria-expanded={vendorMenuOpen}
-                onClick={() => setVendorMenuOpen((v) => !v)}
-                className='border-border/70 bg-background/50 inline-flex h-8 max-w-[108px] items-center gap-1 rounded-lg border px-2 text-xs'
-              >
-                <span className='truncate'>
-                  {vendorFilter === 'all'
-                    ? t('workspace.catalog.allVendors')
-                    : vendorFilter}
-                </span>
-                <ChevronDown className='size-3 shrink-0' aria-hidden='true' />
-              </button>
-              {vendorMenuOpen ? (
-                <div
-                  role='menu'
-                  className='border-border bg-popover text-popover-foreground absolute top-9 left-0 z-50 max-h-64 w-48 overflow-y-auto rounded-xl border p-1 shadow-xl'
-                >
-                  <button
-                    type='button'
-                    role='menuitemradio'
-                    aria-checked={vendorFilter === 'all'}
-                    onClick={() => {
-                      setVendorFilter('all')
-                      setVisibleCount(20)
-                      setVendorMenuOpen(false)
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs',
-                      vendorFilter === 'all'
-                        ? 'bg-accent font-medium'
-                        : 'hover:bg-accent/60'
-                    )}
-                  >
-                    <span>{t('workspace.catalog.allVendors')}</span>
-                    <span className='text-muted-foreground text-[11px]'>
-                      {formatNumber(props.models.length, locale)}
-                    </span>
-                  </button>
-                  {props.vendors.map((v) => (
-                    <button
-                      key={v.vendor}
-                      type='button'
-                      role='menuitemradio'
-                      aria-checked={vendorFilter === v.vendor}
-                      onClick={() => {
-                        setVendorFilter(v.vendor)
-                        setVisibleCount(20)
-                        setVendorMenuOpen(false)
-                      }}
-                      className={cn(
-                        'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs',
-                        vendorFilter === v.vendor
-                          ? 'bg-accent font-medium'
-                          : 'hover:bg-accent/60'
-                      )}
-                    >
-                      <span className='truncate'>{v.vendor}</span>
-                      <span className='text-muted-foreground text-[11px]'>
-                        {formatNumber(v.count, locale)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            <label className='border-border/70 bg-background/50 flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border px-2 text-xs'>
-              <Search
-                className='text-muted-foreground size-3.5 shrink-0'
-                aria-hidden='true'
-              />
-              <input
-                value={searchQuery}
-                onChange={(event) => {
-                  setSearchQuery(event.target.value)
-                  setVisibleCount(20)
-                }}
-                placeholder={t('workspace.catalog.searchPlaceholder')}
-                aria-label={t('workspace.catalog.searchPlaceholder')}
-                className='w-full min-w-0 bg-transparent text-xs outline-none'
-              />
-              {searchQuery ? (
-                <button
-                  type='button'
-                  aria-label={t('workspace.catalog.clearSearch')}
-                  onClick={() => setSearchQuery('')}
-                >
-                  <X className='text-muted-foreground hover:text-foreground size-3' />
-                </button>
-              ) : null}
-            </label>
-          </div>
-
-          {props.categoryTab === 'mine' ? (
-            <div className='mowan-workspace-muted mt-2 flex items-center justify-between px-0.5 text-[11px]'>
-              <span>
-                {t('workspace.catalog.mineCountHint', {
-                  count: formatNumber(props.mineModels.length, locale),
-                })}
-              </span>
-              <button
-                type='button'
-                onClick={props.onOpenModelPicker}
-                className='inline-flex items-center gap-0.5 font-medium text-sky-500 hover:underline'
-              >
-                <Plus className='size-3' aria-hidden='true' />
-                <span>{t('workspace.catalog.manageMineShort')}</span>
-              </button>
-            </div>
-          ) : null}
-
-          {/* Model List (20-per-batch lazy scroll + Honeycomb Spotlight) */}
-          <div
-            role='listbox'
-            aria-label={t('workspace.catalog.modelsAria')}
-            onMouseLeave={() => setFlyout(null)}
-            onScroll={(event) => {
-              setFlyout(null)
-              const el = event.currentTarget
-              if (
-                el.scrollHeight - el.scrollTop - el.clientHeight < 64 &&
-                visibleCount < filteredModels.length
-              ) {
-                setVisibleCount((c) => c + 20)
-              }
-            }}
-            className='mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 pb-2'
-          >
-            {filteredModels.length === 0 ? (
-              <div className='border-border/70 mowan-workspace-muted rounded-xl border border-dashed px-3 py-8 text-center text-xs'>
-                <div>
-                  {props.categoryTab === 'mine'
-                    ? t('workspace.catalog.emptyMineTitle')
-                    : t('workspace.catalog.emptyCatalogTitle')}
-                </div>
-                {props.categoryTab === 'mine' ? (
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    onClick={props.onOpenModelPicker}
-                    className='mt-3 h-7 gap-1 text-xs'
-                  >
-                    <Plus className='size-3' />
-                    {t('workspace.catalog.manageMineShort')}
-                  </Button>
-                ) : null}
-              </div>
-            ) : (
-              visibleModels.map((item) => {
-                const isActive = props.activeModelName === item.model_name
-                const isPinned = props.pinnedModels.includes(item.model_name)
-                return (
-                  <div
-                    key={item.model_name}
-                    role='option'
-                    aria-selected={isActive}
-                    tabIndex={0}
-                    data-active={isActive}
-                    onMouseMove={handleCardPointerMove}
-                    onMouseEnter={(e) => showModelFlyout(item, e.currentTarget)}
-                    onClick={() => {
-                      props.onSelectModel(item.model_name)
-                      props.onCloseMobile()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        props.onSelectModel(item.model_name)
-                        props.onCloseMobile()
-                      }
-                    }}
-                    className='ws-model-card mowan-workspace-card group cursor-pointer rounded-xl p-2.5'
-                  >
-                    <div className='relative z-10 flex items-start gap-2.5'>
-                      <ModelAvatar
-                        iconUrl={item.icon_url}
-                        displayName={item.display_name}
-                        badgeNew={item.is_new}
-                      />
-
-                      <div className='min-w-0 flex-1'>
-                        <div className='flex items-center justify-between gap-1.5'>
-                          <span className='truncate text-xs font-semibold'>
-                            {item.display_name}
-                          </span>
-                          <div className='flex shrink-0 items-center gap-1'>
-                            {item.success_rate !== null ? (
-                              <span className='rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500'>
-                                {formatNumber(item.success_rate, locale)}%
-                              </span>
-                            ) : null}
-                            <button
-                              type='button'
-                              aria-label={t('workspace.catalog.pinAction')}
-                              aria-pressed={isPinned}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                props.onTogglePinModel(item.model_name)
-                              }}
-                              className={cn(
-                                'inline-flex size-5 items-center justify-center rounded-md transition-opacity',
-                                isPinned
-                                  ? 'text-amber-500 opacity-100'
-                                  : 'text-muted-foreground opacity-60 hover:opacity-100'
-                              )}
-                            >
-                              <Pin className='size-3' aria-hidden='true' />
-                            </button>
-                          </div>
-                        </div>
-                        <div className='mowan-workspace-muted mt-0.5 line-clamp-1 text-[11px]'>
-                          {item.summary}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-
-            {filteredModels.length > visibleModels.length ? (
-              <button
-                type='button'
-                onClick={() => setVisibleCount((c) => c + 20)}
-                className='border-border/60 mowan-workspace-muted hover:text-foreground w-full rounded-lg border py-1.5 text-center text-xs'
-              >
-                {t('workspace.catalog.loadMore', {
-                  remaining: formatNumber(
-                    filteredModels.length - visibleModels.length,
-                    locale
-                  ),
-                })}
-              </button>
-            ) : null}
-
-            {filteredModels.length > 0 &&
-            visibleModels.length === filteredModels.length ? (
-              <div
-                role='status'
-                className='mowan-workspace-muted py-1.5 text-center text-[11px]'
-              >
-                {t('workspace.catalog.allLoaded')}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Bottom User Bar (Strictly NO recharge button, NO desktop pet, NO debug bar) */}
-      <div className='border-border/60 border-t px-3.5 py-3'>
-        <div
-          className='flex items-center gap-2.5'
-          data-privacy={props.privacyMode ? 'true' : 'false'}
-        >
-          <div className='flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-xs font-bold text-sky-500'>
-            {props.privacyMode
-              ? '🔒'
-              : (props.userDisplayName.trim()[0] ?? 'M').toUpperCase()}
-          </div>
-          <div className='min-w-0 flex-1'>
-            <div className='truncate text-xs font-semibold'>
-              {props.privacyMode ? '🔒••••' : props.userDisplayName}
-            </div>
-            <div className='mowan-workspace-muted truncate text-[11px]'>
-              ⚡{' '}
-              {props.privacyMode
-                ? '🔒••••'
-                : formatQuotaWithCurrency(props.userQuota, { locale })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Right-Side Model Detail Flyout */}
-      {flyout && !props.collapsed && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              role='tooltip'
-              style={
-                {
-                  position: 'fixed',
-                  top: flyout.top,
-                  left: flyout.left,
-                  width: 268,
-                  zIndex: 70,
-                } satisfies CSSProperties
-              }
-              className='border-border bg-popover text-popover-foreground pointer-events-none rounded-xl border p-3.5 text-xs shadow-xl'
-            >
-              <div className='text-foreground font-semibold'>
-                {flyout.model.display_name}
-              </div>
-              <div className='text-muted-foreground mt-0.5 text-[11px]'>
-                {flyout.model.vendor} · {flyout.model.category}
-              </div>
-              <p className='text-muted-foreground mt-2 leading-relaxed'>
-                {flyout.model.summary}
-              </p>
-              <div className='border-border/60 text-muted-foreground mt-2.5 flex items-center justify-between border-t pt-2 text-[11px]'>
-                <span>
-                  {t('workspace.catalog.successRateLabel')}:{' '}
-                  {flyout.model.success_rate !== null
-                    ? `${formatNumber(flyout.model.success_rate, locale)}%`
-                    : t('workspace.routing.noData')}
-                </span>
-                <span>
-                  {flyout.model.latency_ms !== null
-                    ? `${formatNumber(Math.round(flyout.model.latency_ms), locale)} ms`
-                    : t('workspace.routing.noData')}
-                </span>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
-    </aside>
-  )
+  const isSidebarOpen = props.mobileOpen || !props.collapsed
 
   return (
     <>
-      <div className='hidden h-full lg:block'>{sidebarContent}</div>
       {props.mobileOpen ? (
-        <div className='fixed inset-0 z-50 flex lg:hidden'>
+        <div
+          className='ws-mobile-sidebar-backdrop'
+          onClick={props.onCloseMobile}
+          aria-hidden='true'
+        />
+      ) : null}
+
+      <aside
+        className={`sidebar sidebar--${sidebarMode}`}
+        data-open={isSidebarOpen}
+        aria-label={t('workspace.shell.sidebarAria')}
+        aria-hidden={!isSidebarOpen}
+        inert={!isSidebarOpen || undefined}
+        data-v-dcd5d147=''
+      >
+        {/* Brand Row — exact prototype geometry */}
+        <div className='brand-row'>
+          <span className='logo-glow' aria-hidden='true' />
+          <span className='brand-logo-wrap'>
+            <img
+              className='brand-logo'
+              src='/images/mowan/mowan-icon.png'
+              alt={t('workspace.brand.name')}
+            />
+          </span>
+          <div>
+            <div className='brand-name'>{t('workspace.brand.name')}</div>
+            <div className='brand-sub'>{t('workspace.brand.subtitle')}</div>
+          </div>
+          <button
+            type='button'
+            className='logo-collapse-btn'
+            data-v-8762b927=''
+            aria-label={t('workspace.shell.collapseSidebar')}
+            title={t('workspace.shell.collapseSidebar')}
+            onClick={() => {
+              if (props.mobileOpen) {
+                props.onCloseMobile()
+              } else {
+                props.onToggleCollapse()
+              }
+            }}
+          >
+            <span className='logo-collapse-btn-glow' data-v-8762b927='' />
+            <svg
+              width='17'
+              height='17'
+              viewBox='0 0 24 24'
+              fill='none'
+              stroke='currentColor'
+              strokeWidth='2.4'
+              strokeLinecap='round'
+              strokeLinejoin='round'
+              aria-hidden='true'
+            >
+              <path d='m15 18-6-6 6-6' />
+            </svg>
+          </button>
+        </div>
+
+        {/* 1×4 Quick Tiles — exact prototype icons + animated API flame */}
+        <div
+          className='quick-tiles'
+          role='navigation'
+          aria-label={t('workspace.shell.topTilesAria')}
+        >
+          <button
+            type='button'
+            className='quick-tile'
+            data-nav='llm'
+            data-tile='llm'
+            data-active={props.mainView === 'llm'}
+            aria-current={props.mainView === 'llm' ? 'page' : undefined}
+            onClick={() => {
+              props.onSelectMainView('llm')
+              props.onSelectCategoryTab('all')
+              setVisibleCount(20)
+            }}
+          >
+            <span className='quick-tile-icon'>
+              <Sparkles size={16} aria-hidden='true' />
+            </span>
+            {t('workspace.tiles.llm')}
+            <span className='quick-tile-indicator' aria-hidden='true' />
+          </button>
+
+          <button
+            type='button'
+            className='quick-tile'
+            data-nav='agents'
+            data-tile='agents'
+            data-active={props.mainView === 'agents'}
+            aria-current={props.mainView === 'agents' ? 'page' : undefined}
+            onClick={() => {
+              props.onSelectMainView('agents')
+              setFlyout(null)
+              props.onCloseMobile()
+            }}
+          >
+            <span className='quick-tile-icon'>
+              <AgentGlyph />
+            </span>
+            {t('workspace.tiles.agents')}
+            <span className='quick-tile-indicator' aria-hidden='true' />
+          </button>
+
+          <button
+            type='button'
+            className='quick-tile'
+            data-nav='inspiration'
+            data-entry='inspiration'
+            data-tile='inspiration'
+            data-active={props.mainView === 'inspiration'}
+            aria-current={props.mainView === 'inspiration' ? 'page' : undefined}
+            onClick={() => {
+              props.onSelectMainView('inspiration')
+              setFlyout(null)
+              props.onCloseMobile()
+            }}
+          >
+            <span className='quick-tile-icon'>
+              <Lightbulb size={16} aria-hidden='true' />
+            </span>
+            {t('workspace.tiles.inspiration')}
+            <span className='quick-tile-indicator' aria-hidden='true' />
+          </button>
+
+          <button
+            type='button'
+            className='quick-tile'
+            data-nav='openapi'
+            data-tile='openapi'
+            onClick={props.onOpenOpenApi}
+          >
+            <span className='quick-tile-icon'>
+              <OpenApiGlyph />
+            </span>
+            {t('workspace.tiles.openApi')}
+            <span className='quick-tile-indicator' aria-hidden='true' />
+          </button>
+        </div>
+
+        {/* Secondary Directory: Models */}
+        {sidebarMode === 'models' ? (
+          <>
+            <div className='sidebar-secondary-band'>
+              <div
+                className='category-tabs'
+                role='tablist'
+                aria-label={t('workspace.catalog.categoriesAria')}
+              >
+                <span
+                  className='category-slider'
+                  style={{
+                    left: `calc(3px + ${categoryIndex} * ((100% - 6px) / 6))`,
+                  }}
+                  aria-hidden='true'
+                />
+                {WORKSPACE_CATEGORY_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type='button'
+                    role='tab'
+                    data-active={props.categoryTab === tab.id}
+                    aria-selected={props.categoryTab === tab.id}
+                    className='category-tab'
+                    onClick={() => {
+                      props.onSelectCategoryTab(tab.id)
+                      setVisibleCount(20)
+                      setFlyout(null)
+                    }}
+                  >
+                    {t(tab.labelKey)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className='sidebar-filters'>
+              <div ref={vendorRootRef} className='vendor-filter'>
+                <button
+                  ref={vendorBtnRef}
+                  type='button'
+                  className={`vendor-filter-btn${vendorFilter !== 'all' ? ' vendor-filter-btn-on' : ''}${vendorMenuOpen ? ' vendor-filter-btn-open' : ''}`}
+                  aria-haspopup='menu'
+                  aria-expanded={vendorMenuOpen}
+                  title={t('workspace.catalog.allVendors')}
+                  onClick={() => setVendorMenuOpen((open) => !open)}
+                >
+                  <span className='vendor-filter-label'>
+                    {vendorFilter === 'all'
+                      ? t('workspace.catalog.allVendors')
+                      : vendorFilter}
+                  </span>
+                  <ChevronDown
+                    className='vendor-filter-arrow'
+                    size={12}
+                    aria-hidden='true'
+                  />
+                </button>
+                {vendorMenuOpen && typeof document !== 'undefined'
+                  ? createPortal(
+                      <div
+                        ref={vendorMenuRef}
+                        className='vendor-menu'
+                        role='menu'
+                        aria-label={t('workspace.catalog.allVendors')}
+                        style={{
+                          position: 'fixed',
+                          top: vendorMenuPos.top,
+                          left: vendorMenuPos.left,
+                        }}
+                      >
+                        <button
+                          type='button'
+                          role='menuitemradio'
+                          aria-checked={vendorFilter === 'all'}
+                          className={`vendor-menu-item${vendorFilter === 'all' ? ' active' : ''}`}
+                          onClick={() => {
+                            setVendorFilter('all')
+                            setVisibleCount(20)
+                            setVendorMenuOpen(false)
+                          }}
+                        >
+                          <span className='vendor-menu-name'>
+                            {t('workspace.catalog.allVendors')}
+                          </span>
+                          <span className='vendor-menu-count'>
+                            {formatNumber(props.models.length, locale)}
+                          </span>
+                        </button>
+                        {props.vendors.map((v) => (
+                          <button
+                            key={v.vendor}
+                            type='button'
+                            role='menuitemradio'
+                            aria-checked={vendorFilter === v.vendor}
+                            className={`vendor-menu-item${vendorFilter === v.vendor ? ' active' : ''}`}
+                            onClick={() => {
+                              setVendorFilter(v.vendor)
+                              setVisibleCount(20)
+                              setVendorMenuOpen(false)
+                            }}
+                          >
+                            <span
+                              className='vendor-dot'
+                              style={{ background: vendorDotColor(v.vendor) }}
+                              aria-hidden='true'
+                            />
+                            <span className='vendor-menu-name'>{v.vendor}</span>
+                            <span className='vendor-menu-count'>
+                              {formatNumber(v.count, locale)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>,
+                      document.body
+                    )
+                  : null}
+              </div>
+
+              <label className='model-search'>
+                <Search size={13} aria-hidden='true' />
+                <input
+                  value={searchQuery}
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value)
+                    setVisibleCount(20)
+                  }}
+                  placeholder={t('workspace.catalog.searchPlaceholder')}
+                  aria-label={t('workspace.catalog.searchPlaceholder')}
+                />
+                {searchQuery ? (
+                  <button
+                    type='button'
+                    className='search-clear'
+                    aria-label={t('workspace.catalog.clearSearch')}
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <X size={11} aria-hidden='true' />
+                  </button>
+                ) : null}
+              </label>
+            </div>
+
+            {props.categoryTab === 'mine' ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0 12px 6px',
+                  fontSize: '11px',
+                  color: 'var(--demo-muted)',
+                }}
+              >
+                <span>
+                  {t('workspace.catalog.mineCountHint', {
+                    count: formatNumber(props.mineModels.length, locale),
+                  })}
+                </span>
+                <button
+                  type='button'
+                  className='text-button'
+                  onClick={props.onOpenModelPicker}
+                >
+                  <Plus size={11} aria-hidden='true' />{' '}
+                  {t('workspace.catalog.manageMineShort')}
+                </button>
+              </div>
+            ) : null}
+
+            <div
+              ref={modelListRef}
+              className='model-list'
+              role='listbox'
+              aria-label={t('workspace.catalog.modelsAria')}
+              onMouseLeave={hideSpotlight}
+              onScroll={(event) => {
+                hideSpotlight()
+                const el = event.currentTarget
+                if (
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 64 &&
+                  visibleCount < filteredModels.length
+                ) {
+                  setVisibleCount((c) => c + 20)
+                }
+              }}
+            >
+              <div
+                ref={activeLayerRef}
+                className='boli-fuceng boli-fuceng-active'
+                aria-hidden='true'
+              />
+              <div
+                ref={spotlightRef}
+                className='boli-fuceng boli-fuceng-xuanfu'
+                aria-hidden='true'
+              />
+
+              {filteredModels.length === 0 ? (
+                <div className='empty-block'>
+                  <div className='empty-icon'>
+                    <Search size={18} aria-hidden='true' />
+                  </div>
+                  <div className='empty-title'>
+                    {props.categoryTab === 'mine'
+                      ? t('workspace.catalog.emptyMineTitle')
+                      : t('workspace.catalog.emptyCatalogTitle')}
+                  </div>
+                  {props.categoryTab === 'mine' ? (
+                    <button
+                      type='button'
+                      className='secondary-button'
+                      onClick={props.onOpenModelPicker}
+                    >
+                      <Plus size={12} aria-hidden='true' />{' '}
+                      {t('workspace.catalog.manageMineShort')}
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                visibleModels.map((item) => {
+                  const isActive = props.activeModelName === item.model_name
+                  const isPinned = props.pinnedModels.includes(item.model_name)
+                  return (
+                    <div
+                      key={item.model_name}
+                      role='option'
+                      aria-selected={isActive}
+                      tabIndex={0}
+                      className='model-row'
+                      data-active={isActive}
+                      onMouseEnter={(event) => {
+                        if (isActive) {
+                          spotlightRef.current?.classList.remove(
+                            'boli-fuceng-xianshi'
+                          )
+                        } else {
+                          updateSpotlight(
+                            event.currentTarget,
+                            event.clientX,
+                            event.clientY
+                          )
+                        }
+                        showModelFlyout(item, event.currentTarget)
+                      }}
+                      onMouseMove={(event) => {
+                        if (isActive) {
+                          spotlightRef.current?.classList.remove(
+                            'boli-fuceng-xianshi'
+                          )
+                        } else {
+                          updateSpotlight(
+                            event.currentTarget,
+                            event.clientX,
+                            event.clientY
+                          )
+                        }
+                      }}
+                      onClick={() => {
+                        props.onSelectModel(item.model_name)
+                        props.onCloseMobile()
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          props.onSelectModel(item.model_name)
+                          props.onCloseMobile()
+                        }
+                      }}
+                    >
+                      <span
+                        className={`model-icon-wrap${item.is_new ? ' has-new-badge' : ''}`}
+                      >
+                        <ModelAvatar
+                          iconUrl={item.icon_url}
+                          displayName={item.display_name}
+                          modelName={item.model_name}
+                          vendor={item.vendor}
+                        />
+                        {isActive ? (
+                          <span className='model-indicator' aria-hidden='true' />
+                        ) : null}
+                        {item.is_new ? (
+                          <span className='model-new-badge'>NEW</span>
+                        ) : null}
+                        <button
+                          type='button'
+                          className='pin-button'
+                          data-pinned={isPinned}
+                          aria-pressed={isPinned}
+                          data-tip={t('workspace.catalog.pinAction')}
+                          aria-label={t('workspace.catalog.pinAction')}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            props.onTogglePinModel(item.model_name)
+                          }}
+                        >
+                          <Pin size={9} aria-hidden='true' />
+                        </button>
+                      </span>
+
+                      <div className='model-row-body'>
+                        <div className='model-row-top'>
+                          <span className='model-row-name'>
+                            {item.display_name}
+                          </span>
+                          {props.categoryTab === 'all' ||
+                          props.categoryTab === 'mine' ? (
+                            <span
+                              className='model-category'
+                              data-cat={item.category}
+                            >
+                              {t(CATEGORY_BADGE_KEYS[item.category])}
+                            </span>
+                          ) : null}
+                          {props.categoryTab !== 'all' &&
+                          props.categoryTab !== 'mine' &&
+                          item.success_rate !== null ? (
+                            <span className='success-rate-tag'>
+                              {formatNumber(item.success_rate, locale)}%
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className='model-row-desc'>{item.summary}</div>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+
+              {filteredModels.length > visibleModels.length ? (
+                <button
+                  type='button'
+                  className='model-load-more'
+                  onClick={() => setVisibleCount((c) => c + 20)}
+                >
+                  {t('workspace.catalog.loadMore', {
+                    remaining: formatNumber(
+                      filteredModels.length - visibleModels.length,
+                      locale
+                    ),
+                  })}
+                </button>
+              ) : null}
+
+              {filteredModels.length > 0 &&
+              visibleModels.length === filteredModels.length ? (
+                <div className='model-all-loaded' role='status'>
+                  {t('workspace.catalog.allLoaded')}
+                </div>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+
+        {/* Secondary Directory: Agents (46 visible items) */}
+        {sidebarMode === 'agents' ? (
+          <div className='flex min-h-0 flex-1 flex-col px-3 pt-1'>
+            <div className='mb-2 flex flex-wrap gap-1'>
+              {AGENT_FILTER_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type='button'
+                  className='chip'
+                  aria-pressed={agentCat === tab.id}
+                  onClick={() => setAgentCat(tab.id)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
+            </div>
+            <label className='model-search mb-2'>
+              <Search size={13} aria-hidden='true' />
+              <input
+                value={agentSearch}
+                onChange={(e) => setAgentSearch(e.target.value)}
+                placeholder={t('workspace.agents.searchPlaceholder')}
+                aria-label={t('workspace.agents.searchPlaceholder')}
+              />
+              {agentSearch ? (
+                <button
+                  type='button'
+                  className='search-clear'
+                  aria-label={t('workspace.catalog.clearSearch')}
+                  onClick={() => setAgentSearch('')}
+                >
+                  <X size={11} aria-hidden='true' />
+                </button>
+              ) : null}
+            </label>
+            <div
+              className='model-list'
+              data-testid='workspace-agent-directory'
+            >
+              {filteredAgents.map((agent) => {
+                const copy = getLocalizedAgentCopy(agent, uiLang)
+                const active = props.activeAgentId === agent.id
+                return (
+                  <button
+                    key={agent.id}
+                    type='button'
+                    data-agent-id={agent.id}
+                    data-active={active}
+                    className='model-row w-full text-left'
+                    onClick={() => {
+                      props.onSelectAgent(agent.id)
+                      props.onCloseMobile()
+                    }}
+                  >
+                    <span className='model-icon-wrap'>
+                      <span
+                        className='model-icon inline-flex items-center justify-center font-bold'
+                        style={{
+                          background:
+                            'linear-gradient(135deg, rgba(139,92,246,0.32), rgba(6,182,212,0.22))',
+                          color: '#c4b5fd',
+                        }}
+                      >
+                        {copy.name.slice(0, 1)}
+                      </span>
+                    </span>
+                    <div className='model-row-body'>
+                      <div className='model-row-top'>
+                        <span className='model-row-name'>{copy.name}</span>
+                      </div>
+                      <div className='model-row-desc'>{copy.description}</div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Secondary Directory: Inspiration Gallery Categories */}
+        {sidebarMode === 'inspiration' ? (
           <div
-            className='fixed inset-0 bg-black/50'
-            onClick={props.onCloseMobile}
-            aria-hidden='true'
-          />
-          <div className='relative z-10 h-full max-w-[88vw]'>
-            {sidebarContent}
+            data-testid='workspace-inspiration-categories'
+            className='flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2'
+          >
+            <Suspense
+              fallback={
+                <div className='flex flex-1 items-center justify-center py-8'>
+                  <LoadingState />
+                </div>
+              }
+            >
+              <LazyDemoCategoriesSidebarBridge
+                onSelect={props.onCloseMobile}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+
+        {/* Footer User Chip — exact prototype card, strictly NO DemoControl & NO Recharge button */}
+        <div className='sidebar-footer'>
+          <div className='sidebar-footer-row'>
+            <button
+              type='button'
+              className={`user-chip${props.privacyMode ? ' is-privacy' : ''}`}
+              data-privacy={props.privacyMode ? 'true' : 'false'}
+              style={{ flex: 1 }}
+              onClick={() => {
+                props.onOpenProfile?.()
+                props.onCloseMobile()
+              }}
+            >
+              {props.privacyMode ? (
+                <span
+                  className='user-avatar user-avatar-privacy'
+                  aria-hidden='true'
+                >
+                  🔒
+                </span>
+              ) : (
+                <img
+                  className='user-avatar'
+                  src='/images/mowan/mowan-icon-64.png'
+                  alt=''
+                />
+              )}
+              <div className='user-info'>
+                <div className='user-name'>
+                  {props.privacyMode ? '🔒••••' : props.userDisplayName}
+                </div>
+                <div className='user-meta'>
+                  {props.privacyMode
+                    ? '⚡ 🔒••••'
+                    : `⚡ ${formatQuotaWithCurrency(props.userQuota, { locale })}`}
+                </div>
+              </div>
+            </button>
           </div>
         </div>
-      ) : null}
+
+        {/* Prototype Right-Side Model Hover Tooltip */}
+        {flyout &&
+        !props.collapsed &&
+        sidebarMode === 'models' &&
+        typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                className='model-hover-tooltip'
+                role='tooltip'
+                style={{ top: flyout.top, left: flyout.left }}
+              >
+                <div className='model-hover-tooltip-head'>
+                  <ModelAvatar
+                    iconUrl={flyout.model.icon_url}
+                    displayName={flyout.model.display_name}
+                    modelName={flyout.model.model_name}
+                    vendor={flyout.model.vendor}
+                    size='small'
+                  />
+                  <div className='model-hover-tooltip-title'>
+                    <strong>{flyout.model.display_name}</strong>
+                    <span>{flyout.model.vendor}</span>
+                  </div>
+                  <span
+                    className='model-category'
+                    data-cat={flyout.model.category}
+                  >
+                    {t(CATEGORY_BADGE_KEYS[flyout.model.category])}
+                  </span>
+                </div>
+                <p className='model-hover-tooltip-desc'>
+                  {flyout.model.summary}
+                </p>
+              </div>,
+              document.body
+            )
+          : null}
+      </aside>
     </>
   )
 }

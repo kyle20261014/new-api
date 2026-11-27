@@ -16,17 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Lightbulb } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import { resolveWorkspaceQuoteSections } from '../lib/quote-pricing'
 import type { WorkspaceModelItem } from '../types'
-import { ModelAvatar } from './shared'
+import { ModelAvatar, PrototypeDialog } from './shared'
 
 export interface ModelGuideDialogProps {
   open: boolean
@@ -34,6 +31,10 @@ export interface ModelGuideDialogProps {
   model: WorkspaceModelItem | null
 }
 
+/**
+ * 1:1 prototype `.source-model-guide.modal-container-premium` guide dialog
+ * displaying live admin guide markdown, attachment limits, and tiered pricing sections.
+ */
 export function ModelGuideDialog(props: ModelGuideDialogProps) {
   const { t, i18n } = useTranslation()
   const uiLang = i18n.resolvedLanguage || i18n.language
@@ -45,112 +46,116 @@ export function ModelGuideDialog(props: ModelGuideDialogProps) {
   const priceSections = resolveWorkspaceQuoteSections(model.quote, t, uiLang)
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
-      title={
-        <span className='inline-flex items-center gap-2'>
+      title={model.display_name}
+      description={`${model.vendor} · ${model.model_name}`}
+      headerIcon={
+        <div className='header-icon-premium'>
+          <div className='icon-ring' />
           <ModelAvatar
             iconUrl={model.icon_url}
             displayName={model.display_name}
-            className='size-6 rounded-md text-[10px]'
+            modelName={model.model_name}
+            vendor={model.vendor}
+            size='small'
           />
-          <Lightbulb className='size-4 text-amber-500' aria-hidden='true' />
-          <span>
-            {model.display_name} · {t('workspace.guide.title')}
-          </span>
-        </span>
+        </div>
       }
-      description={`${model.vendor} · ${model.model_name}`}
-      contentClassName='sm:max-w-2xl'
+      contentClassName='source-model-guide modal-container-premium'
+      headerClassName='modal-header-premium'
+      headingClassName='header-text'
+      titleClassName='modal-title-premium'
+      descriptionClassName='modal-subtitle'
+      bodyClassName='modal-content-premium'
+      closeClassName='close-btn-premium'
+      footerClassName='modal-footer-premium'
       footer={
-        <Button type='button' onClick={() => props.onOpenChange(false)}>
-          {t('workspace.guide.startUsing')}
-        </Button>
+        <button
+          type='button'
+          className='footer-btn-premium'
+          onClick={() => props.onOpenChange(false)}
+        >
+          <span className='btn-text'>{t('workspace.guide.startUsing')}</span>
+          <span className='btn-shine' aria-hidden='true' />
+        </button>
       }
     >
-      <div className='space-y-4 text-sm leading-relaxed'>
-        <div className='border-border bg-muted/30 rounded-xl border p-3.5'>
-          <div className='text-foreground text-xs font-semibold'>
-            {t('workspace.guide.overviewLabel')}
-          </div>
-          <p className='text-muted-foreground mt-1 text-xs'>{model.summary}</p>
-        </div>
+      <div className='modal-top-line' aria-hidden='true' />
+      <article className='content-html-premium space-y-4'>
+        <section>
+          <h3>{t('workspace.guide.overviewLabel')}</h3>
+          <p>{model.summary || model.model_name}</p>
+        </section>
 
         {model.guide_markdown.trim() ? (
-          <div className='border-border bg-card text-foreground space-y-2 rounded-xl border p-4 text-xs whitespace-pre-wrap'>
-            {model.guide_markdown}
-          </div>
+          <section>
+            <h3>{t('workspace.guide.title')}</h3>
+            <div className='whitespace-pre-wrap'>{model.guide_markdown}</div>
+          </section>
         ) : (
-          <div className='border-border text-muted-foreground rounded-xl border border-dashed p-3.5 text-xs'>
-            {t('workspace.guide.defaultHint')}
-          </div>
+          <blockquote>
+            <p>{t('workspace.guide.defaultHint')}</p>
+          </blockquote>
         )}
 
-        <div className='grid gap-3 sm:grid-cols-2'>
-          <div className='border-border bg-card rounded-xl border p-3 text-xs'>
-            <div className='text-foreground font-semibold'>
-              {t('workspace.guide.attachmentLimitsTitle')}
-            </div>
-            <ul className='text-muted-foreground mt-1.5 space-y-1'>
-              <li>
-                {t('workspace.guide.supportedTypes', {
-                  types: model.attachment_limits.supported_types.join(', '),
-                })}
-              </li>
-              <li>
-                {t('workspace.guide.maxAttachments', {
-                  count: formatNumber(
-                    model.attachment_limits.max_count,
-                    locale
-                  ),
-                  singleMb: formatNumber(
-                    model.attachment_limits.max_single_mb,
-                    locale
-                  ),
-                })}
-              </li>
-            </ul>
-          </div>
+        <section>
+          <h3>{t('workspace.guide.attachmentLimitsTitle')}</h3>
+          <ul>
+            <li>
+              {t('workspace.guide.supportedTypes', {
+                types: model.attachment_limits.supported_types.join(', '),
+              })}
+            </li>
+            <li>
+              {t('workspace.guide.maxAttachments', {
+                count: formatNumber(
+                  model.attachment_limits.max_count,
+                  locale
+                ),
+                singleMb: formatNumber(
+                  model.attachment_limits.max_single_mb,
+                  locale
+                ),
+              })}
+            </li>
+          </ul>
+        </section>
 
-          <div className='border-border bg-card rounded-xl border p-3 text-xs'>
-            <div className='text-foreground font-semibold'>
-              {t('workspace.guide.pricingTitle')}
-            </div>
-            <div className='text-muted-foreground mt-1.5 space-y-2'>
-              {priceSections.length > 0 ? (
-                priceSections.map((section) => (
-                  <div
-                    key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
-                    className='space-y-1'
-                  >
-                    {section.heading ? (
-                      <div className='text-foreground/90 text-[11px] font-medium'>
-                        {section.heading}
-                      </div>
-                    ) : null}
-                    <div className='space-y-0.5'>
-                      {section.rows.map((row) => (
-                        <div
-                          key={`${row.label}-${row.value}`}
-                          className='flex items-baseline justify-between gap-2'
-                        >
-                          <span>{row.label}</span>
-                          <span className='text-foreground font-medium'>
-                            {row.value}
-                          </span>
-                        </div>
-                      ))}
+        <section>
+          <h3>{t('workspace.guide.pricingTitle')}</h3>
+          {priceSections.length > 0 ? (
+            <div className='space-y-2.5'>
+              {priceSections.map((section) => (
+                <div
+                  key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
+                  className='space-y-1'
+                >
+                  {section.heading ? (
+                    <div className='text-xs font-semibold opacity-90'>
+                      {section.heading}
                     </div>
+                  ) : null}
+                  <div className='space-y-0.5'>
+                    {section.rows.map((row) => (
+                      <div
+                        key={`${row.label}-${row.value}`}
+                        className='flex items-baseline justify-between gap-3 text-xs'
+                      >
+                        <span className='opacity-75'>{row.label}</span>
+                        <span className='font-semibold'>{row.value}</span>
+                      </div>
+                    ))}
                   </div>
-                ))
-              ) : (
-                <div>{t('workspace.routing.noData')}</div>
-              )}
+                </div>
+              ))}
             </div>
-          </div>
-        </div>
-      </div>
-    </Dialog>
+          ) : (
+            <p>{t('workspace.routing.noData')}</p>
+          )}
+        </section>
+      </article>
+    </PrototypeDialog>
   )
 }

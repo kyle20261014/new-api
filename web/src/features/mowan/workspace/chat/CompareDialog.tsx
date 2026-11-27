@@ -18,10 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Brain,
+  Check,
   ChevronDown,
   ChevronUp,
   Info,
   RotateCcw,
+  Search,
   Send,
   Square,
   Zap,
@@ -32,16 +34,13 @@ import { toast } from 'sonner'
 
 import { Response } from '@/components/ai-elements/response'
 import { CopyButton } from '@/components/copy-button'
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 import { dispatchOpenAdvancedSettings } from '../agent/api'
+import { ModelAvatar, PrototypeDialog } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import { stopWorkspaceCompareRun, streamCompareColumn } from './api'
 import type { CompareColumnState } from './types'
@@ -78,16 +77,8 @@ function createInitialColumn(
 }
 
 /**
- * Side-by-side 2–4 model concurrent streaming comparison dialog (A8).
- * Each column runs an independent POST SSE stream with independent Stop, Retry, and Copy.
- * Deep Research is explicitly disabled in multi-model compare mode.
+ * Prototype-styled side-by-side 2–4 model concurrent streaming comparison dialog (A8).
  */
-function compareGridClass(count: number): string {
-  if (count === 2) return 'grid-cols-1 md:grid-cols-2'
-  if (count === 3) return 'grid-cols-1 md:grid-cols-3'
-  return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
-}
-
 export function CompareDialog(props: CompareDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -113,6 +104,7 @@ export function CompareDialog(props: CompareDialogProps) {
     string[] | null
   >(null)
   const selectedModels = customSelectedModels ?? defaultSelectedModels
+  const [modelSearch, setModelSearch] = useState('')
   const [prompt, setPrompt] = useState('')
   const [columns, setColumns] = useState<CompareColumnState[]>([])
   const [expandedReasoning, setExpandedReasoning] = useState<
@@ -121,7 +113,6 @@ export function CompareDialog(props: CompareDialogProps) {
 
   const controllersRef = useRef<Map<number, AbortController>>(new Map())
 
-  // Abort any in-flight streams on unmount
   useEffect(() => {
     const controllers = controllersRef.current
     return () => {
@@ -136,6 +127,16 @@ export function CompareDialog(props: CompareDialogProps) {
     () => new Map(props.chatModels.map((m) => [m.model_name, m])),
     [props.chatModels]
   )
+
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase()
+    if (!q) return props.chatModels
+    return props.chatModels.filter(
+      (m) =>
+        m.display_name.toLowerCase().includes(q) ||
+        m.model_name.toLowerCase().includes(q)
+    )
+  }, [modelSearch, props.chatModels])
 
   const toggleModel = (modelName: string) => {
     setCustomSelectedModels((prev) => {
@@ -322,104 +323,122 @@ export function CompareDialog(props: CompareDialogProps) {
   }
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('workspace.compare.dialogTitle')}
       description={t('workspace.compare.dialogDesc')}
-      contentClassName='sm:max-w-6xl'
-    >
-      <div className='space-y-4 text-xs'>
-        {/* Explicit Deep Research Disabled Notice (A8/A16) */}
-        <div
-          data-testid='compare-deep-research-notice'
-          className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
-        >
-          <span className='flex items-center gap-2'>
-            <Info className='size-4 shrink-0' aria-hidden='true' />
-            <span>{t('workspace.compare.deepResearchDisabledNotice')}</span>
-          </span>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            onClick={() => dispatchOpenAdvancedSettings({ multiModel: true })}
-            className='h-6 rounded-full px-2.5 text-[11px]'
-          >
-            {t('workspace.advancedSettings.pillLabel')}
-          </Button>
-        </div>
-
-        {/* Model Selection (2-4 permitted chat models) */}
-        <div className='space-y-1.5'>
-          <div className='flex items-center justify-between'>
-            <span className='font-medium'>
-              {t('workspace.compare.selectModelsLabel', {
-                count: formatNumber(selectedModels.length, locale),
-              })}
-            </span>
-            <span className='text-muted-foreground text-[11px]'>
-              {t('workspace.compare.selectModelsHint')}
-            </span>
-          </div>
-          <div className='flex flex-wrap gap-1.5'>
-            {props.chatModels.map((m) => {
-              const selected = selectedModels.includes(m.model_name)
-              return (
-                <button
-                  key={m.model_name}
-                  type='button'
-                  aria-pressed={selected}
-                  onClick={() => toggleModel(m.model_name)}
-                  className={cn(
-                    'rounded-full border px-3 py-1 text-xs transition-colors',
-                    selected
-                      ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                      : 'border-border text-muted-foreground hover:bg-accent'
-                  )}
-                >
-                  {m.display_name}
-                </button>
-              )
+      contentClassName='sm:max-w-5xl'
+      footer={
+        <div className='stack-row w-full items-center'>
+          <span className='settings-footer-note'>
+            {t('workspace.compare.selectModelsLabel', {
+              count: formatNumber(selectedModels.length, locale),
             })}
-          </div>
-        </div>
-
-        {/* Shared Question Input */}
-        <div className='flex flex-col gap-2 sm:flex-row'>
-          <Textarea
-            data-testid='compare-prompt-input'
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder={t('workspace.compare.promptPlaceholder')}
-            aria-label={t('workspace.compare.promptPlaceholder')}
-            className='min-h-[72px] flex-1 text-sm'
-          />
-          <Button
+          </span>
+          <button
             type='button'
+            className='primary-button ml-auto'
             disabled={
               !prompt.trim() ||
               selectedModels.length < 2 ||
               selectedModels.length > 4
             }
             onClick={handleStartCompare}
-            className='h-auto gap-1.5 self-end px-4 py-2.5 text-xs sm:self-stretch'
           >
-            <Send className='size-3.5' aria-hidden='true' />
+            <Send size={13} aria-hidden='true' />
             <span>{t('workspace.compare.startBtn')}</span>
-          </Button>
+          </button>
         </div>
+      }
+    >
+      <div className='space-y-3 text-xs'>
+        {/* Explicit Deep Research Disabled Notice (A8/A16) */}
+        <div
+          data-testid='compare-deep-research-notice'
+          className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
+        >
+          <span className='flex items-center gap-2'>
+            <Info size={14} className='shrink-0' aria-hidden='true' />
+            <span>{t('workspace.compare.deepResearchDisabledNotice')}</span>
+          </span>
+          <button
+            type='button'
+            className='secondary-button !px-2.5 !py-1 !text-[11px]'
+            onClick={() => dispatchOpenAdvancedSettings({ multiModel: true })}
+          >
+            {t('workspace.advancedSettings.pillLabel')}
+          </button>
+        </div>
+
+        {/* Prototype Model Selection Bar */}
+        <div className='compare-picker'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <label className='model-search' style={{ maxWidth: 220 }}>
+              <Search size={13} aria-hidden='true' />
+              <input
+                value={modelSearch}
+                onChange={(e) => setModelSearch(e.target.value)}
+                placeholder={t('workspace.catalog.searchPlaceholder')}
+                aria-label={t('workspace.catalog.searchPlaceholder')}
+              />
+            </label>
+            <span className='text-muted-foreground text-[11px]'>
+              {t('workspace.compare.selectModelsHint')}
+            </span>
+          </div>
+
+          <div className='compare-model-list'>
+            {filteredModels.map((m) => {
+              const selected = selectedModels.includes(m.model_name)
+              return (
+                <button
+                  key={m.model_name}
+                  type='button'
+                  className='compare-model-chip'
+                  data-active={selected}
+                  aria-pressed={selected}
+                  onClick={() => toggleModel(m.model_name)}
+                >
+                  <ModelAvatar
+                    iconUrl={m.icon_url}
+                    displayName={m.display_name}
+                    modelName={m.model_name}
+                    vendor={m.vendor}
+                    size='tiny'
+                  />
+                  <span>{m.display_name}</span>
+                  {selected ? <Check size={10} aria-hidden='true' /> : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Shared Prompt Input */}
+        <textarea
+          data-testid='compare-prompt-input'
+          className='form-textarea min-h-[76px]'
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder={t('workspace.compare.promptPlaceholder')}
+          aria-label={t('workspace.compare.promptPlaceholder')}
+        />
 
         {/* Side-by-Side Independent Streaming Columns */}
         {columns.length > 0 ? (
           <div
             data-testid='compare-columns-grid'
-            className={cn('grid gap-3', compareGridClass(columns.length))}
+            className='compare-grid'
+            style={{
+              gridTemplateColumns: `repeat(${Math.min(columns.length, 2)}, minmax(0, 1fr))`,
+            }}
           >
             {columns.map((col) => {
               const isReasoningOpen = Boolean(
                 expandedReasoning[col.columnIndex]
               )
+              const modelItem = modelByName.get(col.modelName)
               const quotaStr = props.privacyMode
                 ? '🔒••••'
                 : formatQuotaWithCurrency(col.quotaCost, { locale })
@@ -427,38 +446,38 @@ export function CompareDialog(props: CompareDialogProps) {
                 <section
                   key={`${col.columnIndex}-${col.modelName}`}
                   data-testid={`compare-col-${col.modelName}`}
-                  className='border-border bg-card flex max-h-[440px] flex-col rounded-xl border p-3'
+                  className='compare-column flex max-h-[440px] flex-col'
                 >
-                  <header className='border-border/60 mb-2 flex items-center justify-between gap-2 border-b pb-2'>
-                    <div className='min-w-0'>
-                      <div className='truncate font-semibold'>
+                  <header className='compare-column-head'>
+                    <div className='flex min-w-0 items-center gap-2'>
+                      <ModelAvatar
+                        iconUrl={modelItem?.icon_url}
+                        displayName={col.displayName}
+                        modelName={col.modelName}
+                        vendor={modelItem?.vendor}
+                        size='tiny'
+                      />
+                      <span className='truncate font-semibold'>
                         {col.displayName}
-                      </div>
-                      <div className='text-muted-foreground truncate text-[11px]'>
-                        {col.modelName}
-                      </div>
+                      </span>
                     </div>
 
                     <div className='flex shrink-0 items-center gap-1'>
                       {col.status === 'streaming' ? (
-                        <Button
+                        <button
                           type='button'
-                          size='icon'
-                          variant='destructive'
-                          className='size-7'
+                          className='icon-button text-rose-400'
                           aria-label={t('workspace.compare.stopColAria', {
                             model: col.displayName,
                           })}
                           onClick={() => handleStopColumn(col)}
                         >
-                          <Square className='size-3 fill-current' />
-                        </Button>
+                          <Square size={12} fill='currentColor' />
+                        </button>
                       ) : (
-                        <Button
+                        <button
                           type='button'
-                          size='icon'
-                          variant='ghost'
-                          className='size-7'
+                          className='icon-button'
                           aria-label={t('workspace.compare.retryColAria', {
                             model: col.displayName,
                           })}
@@ -470,8 +489,8 @@ export function CompareDialog(props: CompareDialogProps) {
                             )
                           }
                         >
-                          <RotateCcw className='size-3.5' />
-                        </Button>
+                          <RotateCcw size={13} />
+                        </button>
                       )}
                       <CopyButton
                         value={col.content}
@@ -484,32 +503,34 @@ export function CompareDialog(props: CompareDialogProps) {
                     </div>
                   </header>
 
-                  <div className='min-h-[160px] flex-1 space-y-2 overflow-y-auto pr-1'>
+                  <div className='compare-content min-h-[160px] flex-1 space-y-2 overflow-y-auto pr-1'>
                     {col.reasoning ? (
-                      <div className='border-border/60 bg-muted/30 rounded-lg border p-2 text-[11px]'>
+                      <div className='seg-think'>
                         <button
                           type='button'
+                          className='seg-think-header reasoning-head'
                           onClick={() =>
                             setExpandedReasoning((prev) => ({
                               ...prev,
                               [col.columnIndex]: !isReasoningOpen,
                             }))
                           }
-                          className='text-muted-foreground flex w-full items-center justify-between gap-1 font-medium'
                         >
-                          <span className='inline-flex items-center gap-1'>
-                            <Brain className='size-3 text-purple-500' />
-                            <span>{t('workspace.chat.reasoningTitle')}</span>
+                          <Brain size={13} className='seg-think-icon' />
+                          <span className='seg-think-title'>
+                            {t('workspace.chat.reasoningTitle')}
                           </span>
                           {isReasoningOpen ? (
-                            <ChevronUp className='size-3' />
+                            <ChevronUp size={12} />
                           ) : (
-                            <ChevronDown className='size-3' />
+                            <ChevronDown size={12} />
                           )}
                         </button>
                         {isReasoningOpen ? (
-                          <div className='text-muted-foreground mt-1.5 whitespace-pre-wrap'>
-                            {col.reasoning}
+                          <div className='think-content seg-think-body'>
+                            <div className='think-content-inner whitespace-pre-wrap'>
+                              {col.reasoning}
+                            </div>
                           </div>
                         ) : null}
                       </div>
@@ -529,10 +550,7 @@ export function CompareDialog(props: CompareDialogProps) {
                     ) : null}
 
                     {col.error ? (
-                      <div
-                        role='alert'
-                        className='border-destructive/40 bg-destructive/10 text-destructive rounded-lg border p-2 text-[11px]'
-                      >
+                      <div role='alert' className='error-card'>
                         {col.error}
                       </div>
                     ) : null}
@@ -557,7 +575,7 @@ export function CompareDialog(props: CompareDialogProps) {
                         })}
                       </span>
                       <span className='inline-flex items-center gap-0.5 text-amber-500'>
-                        <Zap className='size-3' aria-hidden='true' />
+                        <Zap size={12} aria-hidden='true' />
                         <span>{quotaStr}</span>
                       </span>
                     </div>
@@ -568,6 +586,6 @@ export function CompareDialog(props: CompareDialogProps) {
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </PrototypeDialog>
   )
 }

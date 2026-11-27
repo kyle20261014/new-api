@@ -19,11 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+
+import { PrototypeDialog as Dialog } from '../components/shared'
 
 export interface FullscreenPromptDialogProps {
   open: boolean
@@ -51,7 +52,7 @@ function FullscreenPromptDialogContent(props: FullscreenPromptDialogProps) {
       onOpenChange={props.onOpenChange}
       title={props.title ?? t('workspace.imageStudio.fullscreenTitle')}
       description={t('workspace.imageStudio.fullscreenDesc')}
-      contentClassName='sm:max-w-3xl'
+      contentClassName='media-prompt-editor sm:max-w-3xl'
       footer={
         <>
           <span className='text-muted-foreground mr-auto text-xs'>

@@ -20,9 +20,9 @@ import { Info } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+
+import { PrototypeDialog } from './PrototypeDialog'
 
 export interface BillingRuleModalProps {
   triggerLabel: ReactNode
@@ -36,7 +36,7 @@ export interface BillingRuleModalProps {
 
 /**
  * Shared `ⓘ` billing rule modal exported for Wave 1–3 workspace surfaces (A2/A6).
- * Defaults to the canonical Token Billing Rule explanation when no custom children are passed.
+ * Matches prototype `.estimated-cost` floating badge when used inside composers.
  */
 export function BillingRuleModal(props: BillingRuleModalProps) {
   const { t } = useTranslation()
@@ -51,30 +51,46 @@ export function BillingRuleModal(props: BillingRuleModalProps) {
     props.onOpenChange?.(next)
   }
 
+  const isPrototypeCostBadge = Boolean(
+    props.triggerClassName?.includes('estimated-cost')
+  )
+
   return (
     <>
       <button
         type='button'
         onClick={() => setOpen(true)}
-        className={cn(
-          'inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none',
-          props.triggerClassName
-        )}
+        className={
+          isPrototypeCostBadge
+            ? props.triggerClassName
+            : cn(
+                'inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none',
+                props.triggerClassName
+              )
+        }
       >
         <span>{props.triggerLabel}</span>
-        <Info className='size-3.5 text-sky-500' aria-hidden='true' />
+        <Info
+          size={13}
+          className={isPrototypeCostBadge ? undefined : 'size-3.5 text-sky-500'}
+          aria-hidden='true'
+        />
       </button>
 
-      <Dialog
+      <PrototypeDialog
         open={isOpen}
         onOpenChange={setOpen}
         title={props.title}
         description={props.description}
         contentClassName='sm:max-w-lg'
         footer={
-          <Button type='button' onClick={() => setOpen(false)}>
+          <button
+            type='button'
+            className='primary-button'
+            onClick={() => setOpen(false)}
+          >
             {t('workspace.common.gotIt')}
-          </Button>
+          </button>
         }
       >
         {props.children ?? (
@@ -95,7 +111,7 @@ export function BillingRuleModal(props: BillingRuleModalProps) {
             </ul>
           </div>
         )}
-      </Dialog>
+      </PrototypeDialog>
     </>
   )
 }

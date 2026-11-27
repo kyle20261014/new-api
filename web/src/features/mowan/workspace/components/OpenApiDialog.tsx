@@ -23,12 +23,11 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { CopyButton } from '@/components/copy-button'
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { createApiKey, fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+
+import { PrototypeDialog } from './shared'
 
 export interface OpenApiDialogProps {
   open: boolean
@@ -108,7 +107,7 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
   const tokens = tokensQuery.data ?? []
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('workspace.tiles.openApi')}
@@ -116,10 +115,10 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
       contentClassName='sm:max-w-2xl'
     >
       <div className='space-y-4 text-xs'>
-        <div className='border-border bg-muted/30 flex items-center justify-between gap-2 rounded-xl border p-3'>
+        <div className='mowan-workspace-card flex items-center justify-between gap-2 rounded-xl border p-3'>
           <div className='min-w-0'>
-            <div className='text-foreground font-semibold'>Base URL</div>
-            <div className='text-muted-foreground truncate font-mono'>
+            <div className='font-semibold'>Base URL</div>
+            <div className='mowan-workspace-muted truncate font-mono'>
               {baseUrl}
             </div>
           </div>
@@ -127,29 +126,30 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
         </div>
 
         <div className='flex items-center gap-2'>
-          <Input
+          <input
             value={newKeyName}
             onChange={(e) => setNewKeyName(e.target.value)}
             placeholder={t('workspace.openApi.keyNamePlaceholder')}
             aria-label={t('workspace.openApi.keyNamePlaceholder')}
-            className='h-8 text-xs'
+            className='form-input flex-1'
           />
-          <Button
+          <button
             type='button'
-            size='sm'
+            className='primary-button shrink-0'
             disabled={createMutation.isPending}
             onClick={() => createMutation.mutate()}
-            className='h-8 shrink-0 gap-1 text-xs'
           >
-            <Plus className='size-3.5' />
+            <Plus size={13} aria-hidden='true' />
             <span>{t('workspace.openApi.createKeyBtn')}</span>
-          </Button>
+          </button>
         </div>
 
-        <div className='max-h-44 space-y-1.5 overflow-y-auto'>
+        <div className='max-h-48 space-y-1.5 overflow-y-auto'>
           {tokens.length === 0 ? (
-            <div className='text-muted-foreground py-4 text-center'>
-              {t('workspace.openApi.emptyKeys')}
+            <div className='empty-block'>
+              <div className='empty-title'>
+                {t('workspace.openApi.emptyKeys')}
+              </div>
             </div>
           ) : (
             tokens.map((tok) => {
@@ -158,18 +158,17 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
               return (
                 <div
                   key={tok.id}
-                  className='border-border bg-card flex items-center justify-between gap-2 rounded-xl border px-3 py-2'
+                  className='mowan-workspace-card flex items-center justify-between gap-2 rounded-xl border px-3 py-2'
                 >
                   <div className='flex min-w-0 items-center gap-2'>
                     <KeyRound
-                      className='size-3.5 shrink-0 text-amber-500'
+                      size={14}
+                      className='shrink-0 text-amber-500'
                       aria-hidden='true'
                     />
                     <div className='min-w-0'>
-                      <div className='text-foreground truncate font-medium'>
-                        {tok.name}
-                      </div>
-                      <div className='text-muted-foreground truncate font-mono text-[11px]'>
+                      <div className='truncate font-medium'>{tok.name}</div>
+                      <div className='mowan-workspace-muted truncate font-mono text-[11px]'>
                         {displayKey}
                       </div>
                     </div>
@@ -182,16 +181,14 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
                         size='sm'
                       />
                     ) : (
-                      <Button
+                      <button
                         type='button'
-                        size='sm'
-                        variant='outline'
+                        className='mini-button'
                         disabled={revealMutation.isPending}
                         onClick={() => revealMutation.mutate(tok.id)}
-                        className='h-7 px-2.5 text-[11px]'
                       >
                         {t('workspace.openApi.revealKeyBtn')}
-                      </Button>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -202,7 +199,7 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
 
         <div className='space-y-1.5'>
           <div className='flex items-center justify-between'>
-            <span className='text-foreground font-semibold'>
+            <span className='font-semibold'>
               {t('workspace.openApi.quickstartTitle')}
             </span>
             <CopyButton value={curlSnippet} variant='ghost' size='sm' />
@@ -212,6 +209,6 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
           </pre>
         </div>
       </div>
-    </Dialog>
+    </PrototypeDialog>
   )
 }

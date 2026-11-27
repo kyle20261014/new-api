@@ -21,10 +21,10 @@ import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
+import { PrototypeDialog as Dialog } from '../components/shared'
 import { buildVChartSpec, normalizeVChartType } from './vchart-spec'
 
 const LazyVChart = lazy(() =>

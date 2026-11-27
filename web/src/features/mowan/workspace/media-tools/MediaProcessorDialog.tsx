@@ -35,7 +35,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -46,7 +45,7 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import { HelpPopover } from '../components/shared'
+import { HelpPopover, PrototypeDialog as Dialog } from '../components/shared'
 import {
   deleteMediaJob,
   getMediaJobOutputUrl,

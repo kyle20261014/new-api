@@ -21,15 +21,12 @@ import { Check, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getWorkspaceModels } from '../api'
+import { ModelAvatar, PrototypeDialog } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 
 export interface ModelMultiSelectDialogProps {
@@ -42,8 +39,8 @@ export interface ModelMultiSelectDialogProps {
 }
 
 /**
- * Multi-select modal for choosing user-authorized Image / Video / Audio generation
- * models in Advanced Settings (A16), featuring Select All, Clear, search, and selected count.
+ * Prototype-styled multi-select modal for choosing user-authorized Image / Video / Audio
+ * generation models in Advanced Settings (A16).
  */
 export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
   const { t, i18n } = useTranslation()
@@ -107,7 +104,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
   }
 
   return (
-    <Dialog
+    <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('workspace.advancedSettings.modelPickerTitle', {
@@ -116,70 +113,66 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
       description={t('workspace.advancedSettings.modelPickerDesc')}
       contentClassName='sm:max-w-lg'
       footer={
-        <div className='flex w-full items-center justify-between gap-2'>
-          <span className='text-muted-foreground text-xs'>
+        <div className='stack-row w-full items-center'>
+          <span className='settings-footer-note'>
             {t('workspace.advancedSettings.selectedCount', {
               count: formatNumber(draft.length, locale),
             })}
           </span>
-          <div className='flex items-center gap-2'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={() => props.onOpenChange(false)}
-            >
-              {t('workspace.common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              size='sm'
-              data-testid='adv-model-picker-confirm'
-              onClick={() => {
-                props.onConfirm(draft)
-                props.onOpenChange(false)
-              }}
-            >
-              {t('workspace.advancedSettings.confirmSelection')}
-            </Button>
-          </div>
+          <button
+            type='button'
+            className='secondary-button ml-auto'
+            onClick={() => props.onOpenChange(false)}
+          >
+            {t('workspace.common.cancel')}
+          </button>
+          <button
+            type='button'
+            className='primary-button'
+            data-testid='adv-model-picker-confirm'
+            onClick={() => {
+              props.onConfirm(draft)
+              props.onOpenChange(false)
+            }}
+          >
+            {t('workspace.advancedSettings.confirmSelection')}
+          </button>
         </div>
       }
     >
       <div className='space-y-3 text-xs'>
         <div className='flex items-center gap-2'>
-          <div className='relative flex-1'>
-            <Search
-              className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-              aria-hidden='true'
-            />
-            <Input
+          <label className='model-search flex-1'>
+            <Search size={13} aria-hidden='true' />
+            <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(
                 'workspace.advancedSettings.searchModelsPlaceholder'
               )}
-              className='h-8 pl-8 text-xs'
+              aria-label={t(
+                'workspace.advancedSettings.searchModelsPlaceholder'
+              )}
             />
-          </div>
-          <Button
+          </label>
+          <button
             type='button'
-            size='sm'
-            variant='outline'
+            className='secondary-button !px-3 !py-1.5 !text-xs'
             data-testid='adv-model-picker-select-all'
             disabled={filtered.length === 0}
             onClick={handleToggleAll}
-            className='h-8 text-xs'
           >
             {allFilteredSelected
               ? t('workspace.advancedSettings.deselectAll')
               : t('workspace.advancedSettings.selectAll')}
-          </Button>
+          </button>
         </div>
 
         {filtered.length === 0 ? (
-          <div className='border-border text-muted-foreground rounded-xl border border-dashed p-6 text-center'>
-            {t('workspace.advancedSettings.noAvailableModels')}
+          <div className='empty-block'>
+            <div className='empty-desc'>
+              {t('workspace.advancedSettings.noAvailableModels')}
+            </div>
           </div>
         ) : (
           <div className='max-h-72 space-y-1.5 overflow-y-auto pr-1'>
@@ -194,25 +187,25 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
                   data-testid={`adv-model-option-${m.model_name}`}
                   onClick={() => toggleItem(m.model_name)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
-                    checked
-                      ? 'border-sky-500 bg-sky-500/10'
-                      : 'border-border hover:bg-accent/50'
+                    'model-picker-card w-full text-left',
+                    checked && '!border-sky-500/60 !bg-sky-500/10'
                   )}
                 >
-                  <div className='min-w-0'>
+                  <ModelAvatar
+                    iconUrl={m.icon_url}
+                    displayName={m.display_name}
+                    modelName={m.model_name}
+                    vendor={m.vendor}
+                    size='small'
+                  />
+                  <div className='min-w-0 flex-1'>
                     <div className='flex items-center gap-1.5'>
                       <span className='truncate font-medium'>
                         {m.display_name}
                       </span>
-                      <Badge
-                        variant='secondary'
-                        className='px-1.5 py-0 text-[10px]'
-                      >
-                        {m.vendor}
-                      </Badge>
+                      <span className='jngc-tag tag-cat'>{m.vendor}</span>
                     </div>
-                    <div className='text-muted-foreground truncate text-[11px]'>
+                    <div className='mowan-workspace-muted truncate text-[11px]'>
                       {m.model_name}
                     </div>
                   </div>
@@ -224,9 +217,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
                         : 'border-border'
                     )}
                   >
-                    {checked ? (
-                      <Check className='size-3' aria-hidden='true' />
-                    ) : null}
+                    {checked ? <Check size={11} aria-hidden='true' /> : null}
                   </span>
                 </button>
               )
@@ -234,6 +225,6 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
           </div>
         )}
       </div>
-    </Dialog>
+    </PrototypeDialog>
   )
 }

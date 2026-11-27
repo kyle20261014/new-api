@@ -16,23 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ListOrdered,
-  Search,
-  Trash2,
-} from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Download, MessagesSquare, Search, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 import {
   buildConversationExportContent,
@@ -44,9 +34,13 @@ import type {
   WorkspaceMessageItem,
 } from './types'
 
+const RAIL_SCOPE = { 'data-v-929cd25d': '' } as const
+const PANEL_SCOPE = { 'data-v-126c7a4a': '' } as const
+
 export interface TurnNavigatorProps {
   conversation: WorkspaceConversationItem | null
   messages: WorkspaceMessageItem[]
+  defaultOpen?: boolean
   onJumpToTurn: (turnIndex: number) => void
   onBatchDeleteTurns: (turnIndices: number[]) => Promise<void>
 }
@@ -55,6 +49,7 @@ interface TurnSummary {
   turnIndex: number
   userPrompt: string
   messageCount: number
+  createdAt: number
 }
 
 const EXPORT_FORMATS: readonly ConversationExportFormat[] = [
@@ -65,20 +60,24 @@ const EXPORT_FORMATS: readonly ConversationExportFormat[] = [
 ]
 
 /**
- * Collapsible right-hand Q&A turn navigator with keyword search, smooth-scroll jump,
- * multi-turn batch export (MD/JSON/TXT/HTML), and batch delete (A8).
+ * Prototype-exact Right-Edge Vertical Tab (`.floating-tabs.msg-quick`) + Frosted
+ * Floating Turn Navigator Panel (`.msg-quick-dialog`) with search, jump, 4-format export,
+ * and batch turn deletion (A8).
  */
 export function TurnNavigator(props: TurnNavigatorProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
-  const [collapsed, setCollapsed] = useState(false)
+  const [open, setOpen] = useState(props.defaultOpen ?? true)
   const [search, setSearch] = useState('')
   const [selectedTurns, setSelectedTurns] = useState<number[]>([])
   const [exportFormat, setExportFormat] =
     useState<ConversationExportFormat>('md')
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+
+  const panelRef = useRef<HTMLElement>(null)
+  const railRef = useRef<HTMLButtonElement>(null)
 
   const turns = useMemo<TurnSummary[]>(() => {
     const map = new Map<number, TurnSummary>()
@@ -89,6 +88,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
           turnIndex: msg.turn_index,
           userPrompt: msg.role === 'user' ? msg.content : '',
           messageCount: 1,
+          createdAt: msg.created_at,
         })
       } else {
         existing.messageCount++
@@ -109,6 +109,34 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         String(turn.turnIndex).includes(q)
     )
   }, [search, turns])
+
+  useEffect(() => {
+    if (!open || props.defaultOpen !== false) return
+    const closeFromOutside = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target) return
+      if (
+        panelRef.current?.contains(target) ||
+        railRef.current?.contains(target) ||
+        target.closest('[role="alertdialog"], [role="dialog"]')
+      ) {
+        return
+      }
+      setOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deleteOpen) {
+        setOpen(false)
+        railRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', closeFromOutside)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeFromOutside)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [deleteOpen, open, props.defaultOpen])
 
   if (turns.length === 0) {
     return null
@@ -159,135 +187,100 @@ export function TurnNavigator(props: TurnNavigatorProps) {
     }
   }
 
-  if (collapsed) {
-    return (
-      <div className='border-border/60 hidden shrink-0 border-l p-2 xl:flex xl:flex-col xl:items-center'>
-        <Button
-          type='button'
-          size='icon'
-          variant='ghost'
-          aria-label={t('workspace.history.expandTurnNav')}
-          onClick={() => setCollapsed(false)}
-          className='size-8'
-        >
-          <ChevronLeft className='size-4' aria-hidden='true' />
-        </Button>
-      </div>
-    )
-  }
-
   return (
     <>
-      <aside
-        data-testid='turn-navigator-panel'
-        aria-label={t('workspace.history.turnNavTitle')}
-        className='border-border/60 hidden w-64 shrink-0 flex-col gap-2.5 border-l p-3 text-xs xl:flex'
-      >
-        <div className='flex items-center justify-between gap-1'>
-          <div className='flex items-center gap-1.5 font-semibold'>
-            <ListOrdered className='size-3.5 text-sky-500' aria-hidden='true' />
-            <span>
-              {t('workspace.history.turnNavTitle')} (
-              {formatNumber(turns.length, locale)})
-            </span>
-          </div>
-          <Button
-            type='button'
-            size='icon'
-            variant='ghost'
-            aria-label={t('workspace.history.collapseTurnNav')}
-            onClick={() => setCollapsed(true)}
-            className='size-7'
-          >
-            <ChevronRight className='size-3.5' aria-hidden='true' />
-          </Button>
-        </div>
-
-        <div className='relative'>
-          <Search
-            className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-            aria-hidden='true'
-          />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('workspace.history.turnSearchPlaceholder')}
-            aria-label={t('workspace.history.turnSearchPlaceholder')}
-            className='h-8 pl-8 text-xs'
-          />
-        </div>
-
-        <div className='flex items-center justify-between gap-1'>
-          <label className='inline-flex cursor-pointer items-center gap-1.5'>
-            <input
-              type='checkbox'
-              checked={allSelected}
-              onChange={() =>
-                setSelectedTurns(
-                  allSelected
-                    ? []
-                    : filteredTurns.map((tItem) => tItem.turnIndex)
-                )
-              }
-              className='size-3.5 rounded accent-sky-500'
-            />
-            <span>{t('workspace.history.selectAll')}</span>
-          </label>
-          <span className='mowan-workspace-muted text-[11px]'>
-            {formatNumber(selectedTurns.length, locale)}/
-            {formatNumber(turns.length, locale)}
+      {/* Prototype Right-Edge Vertical Tab (`消息列表`) */}
+      <div className='floating-tabs msg-quick' {...RAIL_SCOPE}>
+        <button
+          ref={railRef}
+          type='button'
+          className='floating-tab msg-quick__rail'
+          {...RAIL_SCOPE}
+          data-active={open}
+          aria-expanded={open}
+          aria-label={t('workspace.history.turnNavTitle')}
+          title={t('workspace.history.turnNavTitle')}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className='msg-quick__rail-icon' {...RAIL_SCOPE}>
+            <MessagesSquare size={15} strokeWidth={2} aria-hidden='true' />
           </span>
-        </div>
+          <span className='msg-quick__rail-label' {...RAIL_SCOPE}>
+            {t('workspace.history.turnNavTitle')}
+          </span>
+          <span className='msg-quick__rail-divider' {...RAIL_SCOPE} />
+          <span className='msg-quick__rail-count' {...RAIL_SCOPE}>
+            {turns.length > 99 ? '99+' : formatNumber(turns.length, locale)}
+          </span>
+        </button>
+      </div>
 
-        <div className='min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5'>
-          {filteredTurns.map((turn) => {
-            const checked = selectedTurns.includes(turn.turnIndex)
-            return (
-              <div
-                key={turn.turnIndex}
-                className={cn(
-                  'flex items-start gap-2 rounded-lg border p-2 transition-colors',
-                  checked
-                    ? 'border-sky-500/50 bg-sky-500/10'
-                    : 'border-border/70 bg-card/60 hover:bg-accent/40'
-                )}
-              >
-                <input
-                  type='checkbox'
-                  checked={checked}
-                  onChange={() => toggleTurn(turn.turnIndex)}
-                  aria-label={t('workspace.history.turnCheckboxAria', {
-                    index: formatNumber(turn.turnIndex, locale),
-                  })}
-                  className='mt-0.5 size-3.5 rounded accent-sky-500'
-                />
-                <button
-                  type='button'
-                  onClick={() => props.onJumpToTurn(turn.turnIndex)}
-                  className='min-w-0 flex-1 text-left'
-                >
-                  <div className='text-foreground font-medium'>
-                    Q{formatNumber(turn.turnIndex, locale)}
-                  </div>
-                  <div className='mowan-workspace-muted line-clamp-2 text-[11px]'>
-                    {turn.userPrompt || t('workspace.history.untitledTurn')}
-                  </div>
-                </button>
-              </div>
-            )
-          })}
-        </div>
+      {/* Prototype Frosted Floating Panel (`.msg-quick-dialog`) */}
+      {open ? (
+        <aside
+          ref={panelRef}
+          data-testid='turn-navigator-panel'
+          className='chat-side-panel messages-panel task-dialog-panel msg-quick-dialog'
+          {...PANEL_SCOPE}
+          aria-label={t('workspace.history.turnNavTitle')}
+        >
+          <div className='task-dialog-header' {...PANEL_SCOPE}>
+            <strong className='task-dialog-title' {...PANEL_SCOPE}>
+              {t('workspace.history.turnNavTitle')}
+            </strong>
+            <button
+              type='button'
+              className='task-dialog-close'
+              {...PANEL_SCOPE}
+              aria-label={t('workspace.history.collapseTurnNav')}
+              onClick={() => {
+                setOpen(false)
+                railRef.current?.focus()
+              }}
+            >
+              <X size={16} strokeWidth={2} aria-hidden='true' />
+            </button>
+          </div>
 
-        {/* Batch Export & Delete Selected Turns */}
-        <div className='border-border/60 space-y-2 border-t pt-2'>
-          <div className='flex items-center gap-1'>
+          <label className='task-search-box' {...PANEL_SCOPE}>
+            <Search size={13} aria-hidden='true' />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('workspace.history.turnSearchPlaceholder')}
+              aria-label={t('workspace.history.turnSearchPlaceholder')}
+            />
+          </label>
+
+          <div className='task-list-toolbar' {...PANEL_SCOPE}>
+            <label className='task-list-check-all' {...PANEL_SCOPE}>
+              <input
+                type='checkbox'
+                className='task-list-checkbox'
+                checked={allSelected}
+                onChange={() =>
+                  setSelectedTurns(
+                    allSelected
+                      ? []
+                      : filteredTurns.map((tItem) => tItem.turnIndex)
+                  )
+                }
+              />
+              <span>{t('workspace.history.selectAll')}</span>
+            </label>
+
+            <span className='task-list-toolbar__selected' {...PANEL_SCOPE}>
+              {formatNumber(selectedTurns.length, locale)}/
+              {formatNumber(turns.length, locale)}
+            </span>
+
             <select
               value={exportFormat}
               aria-label={t('workspace.history.exportFormatAria')}
               onChange={(e) =>
                 setExportFormat(e.target.value as ConversationExportFormat)
               }
-              className='border-input bg-background h-7 rounded-md border px-1.5 text-[11px] uppercase'
+              className='border-border bg-transparent h-6 rounded border px-1 text-[10px] uppercase'
             >
               {EXPORT_FORMATS.map((fmt) => (
                 <option key={fmt} value={fmt}>
@@ -295,31 +288,75 @@ export function TurnNavigator(props: TurnNavigatorProps) {
                 </option>
               ))}
             </select>
-            <Button
+
+            <button
               type='button'
-              size='sm'
-              variant='outline'
+              className='task-list-tool'
+              {...PANEL_SCOPE}
+              data-tip={t('workspace.history.batchExportTurnsBtn')}
+              aria-label={t('workspace.history.batchExportTurnsBtn')}
               disabled={selectedTurns.length === 0}
               onClick={handleExportSelected}
-              className='h-7 flex-1 gap-1 px-2 text-[11px]'
             >
-              <Download className='size-3' aria-hidden='true' />
-              <span>{t('workspace.history.batchExportTurnsBtn')}</span>
-            </Button>
+              <Download size={13} aria-hidden='true' />
+            </button>
+
+            <button
+              type='button'
+              className='task-list-tool is-danger'
+              {...PANEL_SCOPE}
+              data-tip={t('workspace.history.batchDeleteTurnsBtn')}
+              aria-label={t('workspace.history.batchDeleteTurnsBtn')}
+              disabled={selectedTurns.length === 0}
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 size={13} aria-hidden='true' />
+            </button>
           </div>
-          <Button
-            type='button'
-            size='sm'
-            variant='destructive'
-            disabled={selectedTurns.length === 0}
-            onClick={() => setDeleteOpen(true)}
-            className='h-7 w-full gap-1 text-[11px]'
-          >
-            <Trash2 className='size-3' aria-hidden='true' />
-            <span>{t('workspace.history.batchDeleteTurnsBtn')}</span>
-          </Button>
-        </div>
-      </aside>
+
+          <div className='task-list-caption' {...PANEL_SCOPE}>
+            <span>{t('workspace.history.turnNavTitle')}</span>
+            <span>{formatNumber(filteredTurns.length, locale)}</span>
+          </div>
+
+          <div className='message-index task-list' {...PANEL_SCOPE}>
+            {filteredTurns.map((turn) => {
+              const checked = selectedTurns.includes(turn.turnIndex)
+              return (
+                <div
+                  key={turn.turnIndex}
+                  className={`task-list-option message-index-row ${checked ? 'is-active' : ''}`}
+                  {...PANEL_SCOPE}
+                >
+                  <input
+                    type='checkbox'
+                    className='task-list-checkbox'
+                    checked={checked}
+                    onChange={() => toggleTurn(turn.turnIndex)}
+                    aria-label={t('workspace.history.turnCheckboxAria', {
+                      index: formatNumber(turn.turnIndex, locale),
+                    })}
+                  />
+                  <button
+                    type='button'
+                    className='task-list-option__title message-index-jump'
+                    {...PANEL_SCOPE}
+                    title={turn.userPrompt || t('workspace.history.untitledTurn')}
+                    onClick={() => props.onJumpToTurn(turn.turnIndex)}
+                  >
+                    <strong className='mr-1'>
+                      Q{formatNumber(turn.turnIndex, locale)}
+                    </strong>
+                    <span>
+                      {turn.userPrompt || t('workspace.history.untitledTurn')}
+                    </span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </aside>
+      ) : null}
 
       <ConfirmDialog
         open={deleteOpen}

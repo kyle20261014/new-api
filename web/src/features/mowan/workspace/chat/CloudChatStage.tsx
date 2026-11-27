@@ -17,21 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { Lightbulb, Sparkles } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Sparkles } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import '../agent/register'
 import { EVENT_OPEN_CONVERSATION } from '../agent/api'
 import { assetToAttachmentRef } from '../assets/api'
 import { AssetsDialog } from '../assets/AssetsDialog'
-import { ModelAvatar } from '../components/shared'
+import { ModelAvatar, resolveModelBrandIcon } from '../components/shared'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
 import type { WorkspaceModelItem } from '../types'
 import {
@@ -55,6 +60,7 @@ import type {
 } from './types'
 
 const ACTIVE_CONV_STORAGE_KEY = 'mowan-workspace-active-conversation'
+const INTRO_SCOPE = { 'data-v-aef30e7d': '' } as const
 
 function createEmptyDraft(): ChatDraftState {
   return {
@@ -76,9 +82,114 @@ function generateClientMessageId(): string {
 }
 
 /**
- * Full Cloud Multi-Conversation Streaming Chat Stage (A5, A6, A7, A8).
- * Registered into `<WorkspaceStage />` via Wave-1's `registerWorkspaceStageRenderer` seam
- * for `category === 'chat'` models while delegating non-chat models cleanly to Wave-3 studios.
+ * Prototype-exact centered 128px brand icon + collapsible description hero
+ * rendered when a chat conversation has zero messages (`model-introduction-source.css`).
+ */
+function ChatModelHero(props: { model: WorkspaceModelItem }) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+  const [imgFailed, setImgFailed] = useState(false)
+  const textRef = useRef<HTMLDivElement>(null)
+
+  const heroSrc =
+    props.model.icon_url?.trim() ||
+    resolveModelBrandIcon(
+      props.model.display_name,
+      props.model.model_name,
+      props.model.vendor
+    ) ||
+    ''
+
+  useEffect(() => {
+    setExpanded(false)
+    setImgFailed(false)
+  }, [props.model.model_name])
+
+  useLayoutEffect(() => {
+    if (expanded) return
+    const measure = () => {
+      const el = textRef.current
+      setOverflowing(Boolean(el && el.scrollHeight > el.clientHeight + 1))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    if (textRef.current) observer?.observe(textRef.current)
+    return () => {
+      window.removeEventListener('resize', measure)
+      observer?.disconnect()
+    }
+  }, [props.model.summary, expanded])
+
+  return (
+    <div className='tubiao-container' {...INTRO_SCOPE}>
+      <div className='icon-wrapper' {...INTRO_SCOPE}>
+        {heroSrc && !imgFailed ? (
+          <img
+            className='icon-img'
+            src={heroSrc}
+            alt={props.model.display_name}
+            style={{ width: 128, height: 128 }}
+            onError={() => setImgFailed(true)}
+            {...INTRO_SCOPE}
+          />
+        ) : (
+          <ModelAvatar
+            iconUrl={props.model.icon_url}
+            displayName={props.model.display_name}
+            modelName={props.model.model_name}
+            vendor={props.model.vendor}
+            size='hero'
+            className='!size-28 !rounded-[28px] !text-4xl'
+          />
+        )}
+      </div>
+
+      {props.model.summary ? (
+        <div
+          className={`detail-box${expanded ? ' is-expanded' : ''}`}
+          {...INTRO_SCOPE}
+        >
+          <div
+            ref={textRef}
+            className={`detail-text${expanded ? '' : ' is-clamped'}`}
+            {...INTRO_SCOPE}
+          >
+            {props.model.summary}
+          </div>
+          {overflowing ? (
+            <button
+              type='button'
+              className='detail-toggle'
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              {...INTRO_SCOPE}
+            >
+              <span>
+                {expanded
+                  ? t('workspace.common.collapse')
+                  : t('workspace.common.expand')}
+              </span>
+              <ChevronDown
+                className={`toggle-icon${expanded ? ' is-open' : ''}`}
+                size={14}
+                strokeWidth={2}
+                aria-hidden='true'
+                {...INTRO_SCOPE}
+              />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Full Cloud Multi-Conversation Streaming Chat Stage (A5, A6, A7, A8)
+ * aligned 1:1 with the prototype `.chat-layout.chat-container` / `.chat-stage.main-content` visual architecture.
  */
 export function CloudChatStage(props: WorkspaceStageProps) {
   const { t, i18n } = useTranslation()
@@ -97,7 +208,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const [messages, setMessages] = useState<WorkspaceMessageItem[]>([])
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null)
 
-  // Per-model independent unsent drafts (A7): switching Model A -> Model B -> Model A restores exact draft!
+  // Per-model independent unsent drafts (A7)
   const [draftsByModel, setDraftsByModel] = useState<
     Record<string, ChatDraftState>
   >({})
@@ -196,9 +307,12 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         void loadConversationFromServer(convId)
       }
     }
+    const onOpenHistory = () => setHistoryOpen(true)
     window.addEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+    window.addEventListener('mowan-workspace:open-history', onOpenHistory)
     return () => {
       window.removeEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+      window.removeEventListener('mowan-workspace:open-history', onOpenHistory)
     }
   }, [loadConversationFromServer])
 
@@ -210,6 +324,15 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       }
     }
   }, [])
+
+  // Auto-scroll to bottom when messages grow or stream content updates
+  const lastContentLen = messages.at(-1)?.content.length ?? 0
+  useEffect(() => {
+    const el = messagesContainerRef.current
+    if (el && messages.length > 0) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [conversation?.id, messages.length, lastContentLen])
 
   if (!model) {
     return (
@@ -503,7 +626,6 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       await stopWorkspaceMessageStream(convId, activeId).catch(() => {
         // best effort
       })
-      // Immediately re-fetch authoritative server state so settled partial tokens/quota appear without reload.
       await loadConversationFromServer(convId)
     }
   }
@@ -590,9 +712,10 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   return (
     <div
       data-testid='cloud-chat-stage'
-      className='relative flex h-full w-full overflow-hidden'
+      className='chat-layout chat-container'
+      data-v-45502dfd=''
     >
-      {/* Left History Drawer + Edge Pull Handle (A8) */}
+      {/* Left History Drawer + Prototype Vertical Pull Rail (A8) */}
       <HistoryDrawer
         open={historyOpen}
         onOpenChange={setHistoryOpen}
@@ -608,68 +731,43 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         }}
       />
 
-      {/* Center Message Stream + Composer Column */}
-      <div className='flex min-w-0 flex-1 flex-col overflow-hidden'>
+      {/* Center Prototype `.chat-stage.main-content` */}
+      <div className='chat-stage main-content' data-v-45502dfd=''>
+        {/* Centered Welcome Brand Hero when conversation is empty */}
+        {messages.length === 0 ? (
+          <div className='top-model-info' data-v-45502dfd=''>
+            <ChatModelHero model={model} />
+          </div>
+        ) : null}
+
+        {/* Prototype Top-Center Floating Model Chip */}
         <div
-          ref={messagesContainerRef}
-          className='min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8'
+          className='moxing-biaoqian model-chip'
+          data-v-f9656665=''
+          data-v-45502dfd=''
+          title={model.display_name}
         >
-          <div className='mx-auto flex w-full max-w-4xl flex-col gap-5'>
-            {messages.length === 0 ? (
-              <div className='flex min-h-[42vh] flex-col items-center justify-center'>
-                <section
-                  aria-label={model.display_name}
-                  className='mowan-workspace-card w-full max-w-2xl rounded-2xl border p-6 shadow-sm'
-                >
-                  <div className='flex flex-wrap items-start justify-between gap-3'>
-                    <div className='flex items-center gap-3'>
-                      <ModelAvatar
-                        iconUrl={model.icon_url}
-                        displayName={model.display_name}
-                        className='size-12 rounded-2xl text-lg'
-                      />
-                      <div>
-                        <div className='flex flex-wrap items-center gap-2'>
-                          <h1 className='text-lg font-bold tracking-tight'>
-                            {model.display_name}
-                          </h1>
-                          {model.is_new ? (
-                            <span className='rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-500'>
-                              NEW
-                            </span>
-                          ) : null}
-                          <span className='border-border mowan-workspace-muted rounded-full border px-2 py-0.5 text-[11px]'>
-                            {model.vendor}
-                          </span>
-                        </div>
-                        <div className='mowan-workspace-muted mt-0.5 text-xs'>
-                          {model.model_name}
-                          {model.success_rate !== null
-                            ? ` · ${t('workspace.catalog.successRateLabel')} ${formatNumber(model.success_rate, locale)}%`
-                            : ''}
-                        </div>
-                      </div>
-                    </div>
+          <span className='mxbq-icon-wrap' data-v-f9656665=''>
+            <span className='mxbq-icon mxbq-icon-svg' data-v-f9656665=''>
+              <ModelAvatar
+                iconUrl={model.icon_url}
+                displayName={model.display_name}
+                modelName={model.model_name}
+                vendor={model.vendor}
+                size='small'
+              />
+            </span>
+          </span>
+          <span className='mxbq-name' data-v-f9656665=''>
+            {model.display_name}
+          </span>
+        </div>
 
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      onClick={props.onOpenGuide}
-                      className='h-8 gap-1.5 rounded-full text-xs'
-                    >
-                      <Lightbulb className='size-3.5 text-amber-500' />
-                      <span>{t('workspace.guide.title')}</span>
-                    </Button>
-                  </div>
-
-                  <p className='mowan-workspace-muted mt-4 text-sm leading-relaxed'>
-                    {model.summary}
-                  </p>
-                </section>
-              </div>
-            ) : (
-              messages.map((msg) => (
+        {/* Scrollable Message List */}
+        <div ref={messagesContainerRef} className='chat-scroll'>
+          {messages.length > 0 ? (
+            <div className='message-list'>
+              {messages.map((msg) => (
                 <ChatMessageCard
                   key={msg.id}
                   message={msg}
@@ -688,36 +786,34 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   onRegenerate={(target) => void handleRegenerate(target)}
                   onDelete={(target) => void handleDeleteMessage(target)}
                 />
-              ))
-            )}
-            <div ref={messagesEndRef} />
-          </div>
+              ))}
+              <div ref={messagesEndRef} />
+            </div>
+          ) : null}
         </div>
 
-        {/* Sticky Bottom Composer */}
-        <div className='shrink-0 px-4 pt-2 pb-4 sm:px-8'>
-          <div className='mx-auto w-full max-w-4xl'>
-            <ChatComposer
-              model={model}
-              conversationId={conversation?.id ?? null}
-              draft={currentDraft}
-              enterToSend={props.prefs.enter_to_send}
-              isStreaming={streamingMsgId !== null}
-              canCompare={chatModels.length >= 2}
-              onDraftChange={updateCurrentDraft}
-              onToggleEnterToSend={props.onToggleEnterToSend}
-              onSend={() => void handleSend()}
-              onStop={() => void handleStop()}
-              onOpenAssetsHub={() => setAssetsOpen(true)}
-              onOpenCompare={() => setCompareOpen(true)}
-            />
-          </div>
-        </div>
+        {/* Prototype Floating Composer Dock */}
+        <ChatComposer
+          model={model}
+          conversationId={conversation?.id ?? null}
+          draft={currentDraft}
+          enterToSend={props.prefs.enter_to_send}
+          isStreaming={streamingMsgId !== null}
+          canCompare={chatModels.length >= 2}
+          onDraftChange={updateCurrentDraft}
+          onToggleEnterToSend={props.onToggleEnterToSend}
+          onSend={() => void handleSend()}
+          onStop={() => void handleStop()}
+          onOpenAssetsHub={() => setAssetsOpen(true)}
+          onOpenCompare={() => setCompareOpen(true)}
+          onOpenGuide={props.onOpenGuide}
+        />
       </div>
 
-      {/* Right-Hand Collapsible Turn Navigator (A8) — keyed by conversation ID so selection/search resets cleanly */}
+      {/* Right-Edge Collapsible Turn Navigator Rail + Floating Panel (A8) */}
       <TurnNavigator
         key={conversation?.id ?? 'none'}
+        defaultOpen={false}
         conversation={conversation}
         messages={messages}
         onJumpToTurn={handleJumpToTurn}

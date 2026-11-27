@@ -16,79 +16,60 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-.mowan-workspace-root {
-  background-color: var(--ws-bg, #0f1219);
-  background-image: var(--ws-bg-image, none);
+
+/* Production workspace refinements layered on top of the prototype CSS stack */
+.demo-shell.mowan-workspace-root {
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Custom background image support when user selects a preset or uploads a wallpaper */
+html[style*='--mowan-custom-bg-image'] .demo-shell .main {
+  background-image: var(--mowan-custom-bg-image);
   background-size: cover;
   background-position: center;
-  color: var(--ws-fg, #f1f5f9);
 }
 
-.mowan-workspace-sidebar {
-  background: var(--ws-sidebar-bg, #141822);
-  border-color: var(--ws-border, rgba(148, 163, 184, 0.18));
+/* Compact 7-language switcher strip inside the prototype TopActionMenu panel */
+.action-menu-locale-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.65);
 }
 
-.mowan-workspace-card {
-  background: var(--ws-card-bg, #181d29);
-  border-color: var(--ws-border, rgba(148, 163, 184, 0.18));
-  color: var(--ws-fg, #f1f5f9);
+.action-menu-locale-bar select {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  padding: 3px 8px;
+  font-size: 11px;
+  outline: none;
 }
 
-.mowan-workspace-muted {
-  color: var(--ws-muted, #94a3b8);
+html[data-theme='light'] .action-menu-locale-bar {
+  border-top-color: rgba(15, 23, 42, 0.08);
+  color: rgba(15, 23, 42, 0.65);
 }
 
-.ws-model-card {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--ws-border, rgba(148, 163, 184, 0.16));
-  transition:
-    border-color 150ms ease,
-    background-color 150ms ease,
-    transform 150ms ease;
+html[data-theme='light'] .action-menu-locale-bar select {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(15, 23, 42, 0.04);
+  color: #0f172a;
 }
 
-.ws-model-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 160ms ease;
-  background:
-    radial-gradient(
-      140px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-      rgba(14, 165, 233, 0.22),
-      transparent 72%
-    ),
-    repeating-linear-gradient(
-      60deg,
-      rgba(14, 165, 233, 0.05) 0 1px,
-      transparent 1px 10px
-    ),
-    repeating-linear-gradient(
-      -60deg,
-      rgba(168, 85, 247, 0.05) 0 1px,
-      transparent 1px 10px
-    );
-}
-
-.ws-model-card:hover::before,
-.ws-model-card[data-active='true']::before {
-  opacity: 1;
-}
-
-.ws-model-card[data-active='true'] {
-  border-color: rgba(14, 165, 233, 0.55);
-  box-shadow: 0 0 0 1px rgba(14, 165, 233, 0.2);
-}
-
-/* Light-mode contrast polish for bridged Inspiration sidebar & demo preview panels (A2) */
+/* Keep bridged Inspiration sidebar & demo preview panels crisp in light mode */
 .mowan-workspace-root[data-theme='light']
   .workspace-demo-bridge
   .fenlei-section-title[data-v-a000cfeb] {
-  color: var(--ws-muted, #475569);
+  color: #475569;
 }
 
 .mowan-workspace-root[data-theme='light']
@@ -96,13 +77,13 @@ For commercial licensing, please contact support@quantumnous.com
   .fenlei-search-input[data-v-a000cfeb] {
   background: rgba(255, 255, 255, 0.88);
   border-color: rgba(15, 23, 42, 0.16);
-  color: var(--ws-fg, #0f172a);
+  color: #0f172a;
 }
 
 .mowan-workspace-root[data-theme='light']
   .workspace-demo-bridge
   .fenlei-search-input[data-v-a000cfeb]::placeholder {
-  color: var(--ws-muted, #64748b);
+  color: #64748b;
 }
 
 .mowan-workspace-root[data-theme='light']
@@ -115,7 +96,7 @@ For commercial licensing, please contact support@quantumnous.com
 .mowan-workspace-root[data-theme='light']
   .workspace-demo-bridge
   .leimu-yiji[data-v-bb49dd6d]:not(.is-xuan) {
-  color: var(--ws-fg, #0f172a);
+  color: #0f172a;
 }
 
 .mowan-workspace-root[data-theme='light']
@@ -138,5 +119,459 @@ For commercial licensing, please contact support@quantumnous.com
 .mowan-workspace-root[data-theme='light']
   .workspace-demo-bridge
   .leimu-yixuan-biaoti[data-v-bb49dd6d] {
-  color: var(--ws-muted, #475569);
+  color: #475569;
+}
+
+/* Mobile drawer overlay for narrow screens (< 760px / < 1024px) */
+.ws-mobile-sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(2px);
+}
+
+@media (min-width: 761px) {
+  .ws-mobile-sidebar-backdrop {
+    display: none;
+  }
+}
+
+/* Production AI helper button inside MediaComposer matching prototype position */
+.composer .composer-ai-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 46px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--demo-text);
+  font-size: 11px;
+  font-weight: 700;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.composer .composer-ai-btn:hover {
+  border-color: rgba(0, 202, 224, 0.55);
+  background: rgba(0, 202, 224, 0.16);
+  color: var(--demo-cyan);
+}
+
+html[data-theme='light'] .composer .composer-ai-btn {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.04);
+  color: #334155;
+}
+
+html[data-theme='light'] .composer .composer-ai-btn:hover {
+  border-color: rgba(8, 145, 178, 0.45);
+  background: rgba(8, 145, 178, 0.1);
+  color: #0891b2;
+}
+
+/* Ensure Prose / Markdown inside prototype qipao bubbles stays crisp in both dark & light modes */
+.qipao .message-content .prose {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Ensure workspace-specific utility classes still work cleanly in secondary views */
+.mowan-workspace-card {
+  background: var(--demo-panel-2, #1e1f25);
+  border-color: var(--demo-line, #2b2d35);
+  color: var(--demo-text, #f5fbff);
+}
+
+html[data-theme='light'] .mowan-workspace-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+.mowan-workspace-muted {
+  color: var(--demo-muted, #9ca3af);
+}
+
+html[data-theme='light'] .mowan-workspace-muted {
+  color: #64748b;
+}
+
+/* Unread notification dot on top-right 4-color trigger */
+.action-menu-trigger .ws-unread-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px var(--demo-bg, #0f0f12);
+  z-index: 4;
+}
+
+html[data-theme='light'] .action-menu-trigger .ws-unread-dot {
+  box-shadow: 0 0 0 2px #f8fafc;
+}
+
+/* Native controls embedded inside prototype .param-pill & .task-filter-control capsules */
+.param-pill.ws-param-capsule {
+  gap: 5px;
+  padding-inline: 9px;
+}
+
+.ws-param-label {
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.ws-param-select,
+.ws-param-number {
+  appearance: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+
+.ws-param-select option {
+  background: #14171f;
+  color: #f5fbff;
+}
+
+html[data-theme='light'] .ws-param-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.ws-param-number {
+  width: 44px;
+  text-align: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: text;
+}
+
+html[data-theme='light'] .ws-param-number {
+  border-bottom-color: rgba(15, 23, 42, 0.2);
+}
+
+.ws-param-checkbox {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--demo-cyan, #00cae0);
+  cursor: pointer;
+}
+
+/* Compact VideoFlow & Audio sub-mode bar inside MediaComposer */
+.ws-studio-subbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-studio-subbar::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-flow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ws-flow-pill:hover {
+  border-color: rgba(0, 202, 224, 0.45);
+  color: #fff;
+}
+
+.ws-flow-pill[data-active='true'],
+.ws-flow-pill[aria-pressed='true'] {
+  border-color: rgba(0, 202, 224, 0.55);
+  background: rgba(0, 202, 224, 0.16);
+  color: var(--demo-cyan, #00cae0);
+  font-weight: 600;
+}
+
+html[data-theme='light'] .ws-flow-pill {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.03);
+  color: #475569;
+}
+
+html[data-theme='light'] .ws-flow-pill[data-active='true'],
+html[data-theme='light'] .ws-flow-pill[aria-pressed='true'] {
+  border-color: rgba(8, 145, 178, 0.45);
+  background: rgba(8, 145, 178, 0.12);
+  color: #0e7490;
+}
+
+/* Native select styled cleanly inside prototype TaskPanel filters */
+.task-source-filters select.task-filter-control {
+  padding-inline: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  cursor: pointer;
+}
+
+.task-source-filters select.task-filter-control option {
+  background: #14171f;
+  color: #f5fbff;
+}
+
+html[data-theme='light'] .task-source-filters select.task-filter-control {
+  background: rgba(15, 23, 42, 0.04);
+  color: #0f172a;
+}
+
+html[data-theme='light'] .task-source-filters select.task-filter-control option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Audio composer song title inline input */
+.ws-music-title-input {
+  width: 100%;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.ws-music-title-input:focus {
+  border-color: rgba(0, 202, 224, 0.45);
+}
+
+html[data-theme='light'] .ws-music-title-input {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.03);
+}
+
+/* Refund / failure status banner inside prototype .media-task */
+.ws-task-refund-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #fca5a5;
+  font-size: 11px;
+}
+
+.ws-task-refund-banner[data-settled='true'] {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
+}
+
+html[data-theme='light'] .ws-task-refund-banner {
+  color: #b91c1c;
+}
+
+html[data-theme='light'] .ws-task-refund-banner[data-settled='true'] {
+  color: #047857;
+}
+
+/* Ensure .media-welcome-icon scales brand ModelAvatar to full hero cleanly */
+.media-welcome-icon .model-icon {
+  width: 100%;
+  height: 100%;
+}
+
+/* Selected ref chips inside media composer */
+.ws-ref-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ws-ref-thumb {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ws-ref-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ws-ref-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+
+/* Keep floating .estimated-cost cleanly above Video/Image/Audio composer top border */
+.media-layout .composer-wrap {
+  padding-top: 28px;
+}
+
+.media-layout .composer > .estimated-cost {
+  top: -28px !important;
+  right: 12px;
+}
+
+/* Crisp Light Theme readability overrides matching prototype aesthetic */
+html[data-theme='light'] .moxing-biaoqian[data-v-f9656665] {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08) !important;
+}
+
+html[data-theme='light'] .moxing-biaoqian[data-v-f9656665] .moxing-mingcheng {
+  color: #0f172a !important;
+}
+
+html[data-theme='light'] .composer .tool-pill:not([data-tool='channel']) {
+  color: #334155 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  background: rgba(15, 23, 42, 0.04) !important;
+}
+
+html[data-theme='light'] .composer .tool-pill[data-tool='advanced'] {
+  color: #0e7490 !important;
+  border-color: rgba(8, 145, 178, 0.35) !important;
+  background: rgba(8, 145, 178, 0.08) !important;
+}
+
+html[data-theme='light'] .composer .tool-pill[data-tool='memory'] {
+  color: #6d28d9 !important;
+  border-color: rgba(124, 58, 237, 0.32) !important;
+  background: rgba(124, 58, 237, 0.08) !important;
+}
+
+html[data-theme='light'] .composer .tool-pill[data-tool='skills'] {
+  color: #6d28d9 !important;
+  border-color: rgba(124, 58, 237, 0.36) !important;
+  background: rgba(124, 58, 237, 0.1) !important;
+}
+
+/* Opaque Smart Routing Popover so composer content never bleeds through */
+.channel-popup[data-v-4bb8674a] {
+  background: #151821 !important;
+  backdrop-filter: none !important;
+  z-index: 60 !important;
+}
+
+html[data-theme='light'] .channel-popup[data-v-4bb8674a] {
+  background: #ffffff !important;
+}
+
+html[data-theme='light'] .composer .tool-pill[data-tool='channel'],
+html[data-theme='light'] .composer .tool-pill[data-tool='channel'] .channel-text,
+html[data-theme='light'] .composer .tool-pill[data-tool='channel'] .channel-chevron {
+  color: #f8fafc !important;
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+html[data-theme='light'] .composer .tool-pill[data-tool='channel'] .channel-text,
+html[data-theme='light'] .composer .tool-pill[data-tool='channel'] .channel-chevron {
+  background: transparent !important;
+  border: 0 !important;
+}
+
+html[data-theme='light'] .sidebar .quick-tile:not([data-active='true']) {
+  color: #475569 !important;
+}
+
+html[data-theme='light'] .sidebar .category-tab:not([aria-selected='true']) {
+  color: #475569 !important;
+}
+
+html[data-theme='light'] .sidebar .vendor-filter-btn {
+  color: #334155 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+}
+
+/* Mobile (<= 760px) responsive polish: drawer width, hero spacing, toolbar wrapping */
+@media (max-width: 760px) {
+  body.sidebar-open .demo-shell .sidebar {
+    width: 286px !important;
+    min-width: 286px !important;
+    max-width: 85vw !important;
+  }
+
+  .chat-scroll {
+    padding-top: 86px !important;
+  }
+
+  .top-model-info .icon-img,
+  .top-model-info .model-icon {
+    width: 84px !important;
+    height: 84px !important;
+  }
+
+  .composer[data-chat='true'],
+  .composer .composer-bottom {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  .composer .composer-toolbar {
+    height: auto !important;
+    overflow: visible !important;
+    flex-wrap: wrap !important;
+    row-gap: 6px;
+  }
+
+  .composer .tool-pill {
+    max-width: 100%;
+    padding-inline: 8px;
+  }
 }

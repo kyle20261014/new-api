@@ -18,11 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Check,
-  Crown,
   DollarSign,
   Flag,
   Lock,
   Pencil,
+  Pin,
   Plus,
   Search,
   Sparkles,
@@ -31,23 +31,21 @@ import {
   Upload,
   Wand2,
   Wrench,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
+import { PrototypeDialog } from '../components/shared'
 import {
   activateWorkspaceSkill,
   createWorkspaceSkill,
@@ -79,24 +77,20 @@ export interface SkillsDialogProps {
   onActiveSkillsChanged?: (summary: ActiveSkillsSummary) => void
 }
 
-function skillCardBorderClass(
+function resolveSkillMarkClass(
   isResident: boolean,
   isOnDemand: boolean
 ): string {
-  if (isResident) return 'border-amber-500/70 bg-amber-500/5'
-  if (isOnDemand) return 'border-sky-500/70 bg-sky-500/5'
-  return 'border-border'
+  if (isResident) return 'is-resident'
+  if (isOnDemand) return 'is-check'
+  return 'is-empty'
 }
 
 /**
- * Full Skills Plaza Dialog (A19):
- * - 4 sources (All / Official / Mine / Community), 10 category chips, search, 3 community sorts
- * - Instant 1 Resident (<=30k chars) + up to 30 On-Demand (<=50k chars) activation (no Save button!)
- * - Free vs Paid ($) tool dependency split:
- *   - Only free tools missing -> 1-click "Enable & Activate" dialog
- *   - Any `$` paid model-billed tool missing -> warns & redirects to Advanced Settings (NEVER auto-enables!)
- * - Create/Edit Skill with AI Polish + 1-Click Undo (`撤销润色`), `.md/.txt/.zip` drag/click import
- *   with Overwrite/Append modal & truncation warning, Public/`仅可勾选` (`check_only`), and Abuse Reporting!
+ * Prototype-exact Skills Plaza Dialog (`.source-skills-portal.jngc-panel` /
+ * `.jngc-explain` / `.jngc-status` / `.jngc-toolbar` / `.jngc-cats` / 3-column `.jngc-grid`)
+ * preserving 100% of real backend skill activation, free vs paid dependency split,
+ * AI polish + 1-click undo, `.md/.txt/.zip` import, `check_only`, and reporting (A19).
  */
 export function SkillsDialog(props: SkillsDialogProps) {
   const { t, i18n } = useTranslation()
@@ -118,7 +112,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
   })
   const [loading, setLoading] = useState(false)
 
-  // Dependency split prompts
   const [freeDepPrompt, setFreeDepPrompt] = useState<{
     skill: WorkspaceSkillItem
     mode: 'resident' | 'on_demand'
@@ -129,7 +122,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
     missingPaid: string[]
   } | null>(null)
 
-  // Create / Edit form dialog
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingSkillId, setEditingSkillId] = useState<string | null>(null)
   const [formName, setFormName] = useState('')
@@ -142,17 +134,14 @@ export function SkillsDialog(props: SkillsDialogProps) {
   const [formCheckOnly, setFormCheckOnly] = useState(false)
   const [savingSkill, setSavingSkill] = useState(false)
 
-  // AI Polish + 1-Click Undo snapshot
   const [polishing, setPolishing] = useState(false)
   const [prePolishContent, setPrePolishContent] = useState<string | null>(null)
 
-  // Import overwrite/append modal
   const [pendingImport, setPendingImport] = useState<SkillImportParsed | null>(
     null
   )
   const importInputRef = useRef<HTMLInputElement>(null)
 
-  // Abuse report modal
   const [reportTarget, setReportTarget] = useState<WorkspaceSkillItem | null>(
     null
   )
@@ -211,7 +200,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
         mode,
         auto_enable_free_tools: autoEnableFree,
       })
-      // Paid ($) tools NEVER auto-enable silently -> direct user to Advanced Settings!
       if (res.requires_paid_settings && res.missing_paid_tools.length > 0) {
         setPaidDepPrompt({
           skill,
@@ -219,7 +207,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
         })
         return
       }
-      // Free tools missing -> offer 1-click auto-enable confirmation!
       if (res.requires_free_tools && res.missing_free_tools.length > 0) {
         setFreeDepPrompt({
           skill,
@@ -344,7 +331,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
         target_mode: 'on_demand',
       })
       if (formContent.trim().length > 0) {
-        // Editor already has text -> pop Overwrite / Append dialog!
         setPendingImport(parsed)
       } else {
         applyParsedImport(parsed, 'overwrite')
@@ -439,15 +425,53 @@ export function SkillsDialog(props: SkillsDialogProps) {
 
   return (
     <>
-      <Dialog
+      <PrototypeDialog
         open={props.open}
         onOpenChange={props.onOpenChange}
-        title={
-          <div className='flex flex-wrap items-center justify-between gap-2 pr-6'>
-            <span className='inline-flex items-center gap-2'>
-              <Sparkles className='size-4 text-sky-500' aria-hidden='true' />
-              <span>{t('workspace.skills.dialogTitle')}</span>
-              <Badge variant='secondary' className='text-[10px]'>
+        title={t('workspace.skills.dialogTitle')}
+        description={t('workspace.skills.dialogDesc')}
+        headerIcon={
+          <span className='jngc-header-icon'>
+            <Sparkles size={19} strokeWidth={1.7} aria-hidden='true' />
+          </span>
+        }
+        headingClassName='jngc-title-group'
+        headerActions={
+          <button
+            type='button'
+            className='jngc-create-btn'
+            data-testid='skills-create-btn'
+            onClick={openCreateEditor}
+          >
+            <Plus size={13} strokeWidth={2.4} aria-hidden='true' />{' '}
+            {t('workspace.skills.createBtn')}
+          </button>
+        }
+        titleClassName='jngc-title'
+        headerClassName='jngc-header'
+        closeClassName='jngc-close'
+        contentClassName='source-skills-portal jngc-panel'
+        bodyClassName='skills-body'
+      >
+        {/* Prototype Resident vs On-Demand Mode Explain Banner */}
+        <div className='jngc-explain'>
+          <div className='jngc-explain-item'>
+            <span className='jngc-explain-badge is-resident'>
+              <Pin size={10} strokeWidth={2.4} aria-hidden='true' />
+            </span>
+            <div>
+              <strong>{t('workspace.skills.setResidentBtn')}</strong>
+              <em>{t('workspace.skills.dialogDesc')}</em>
+            </div>
+          </div>
+          <div className='jngc-explain-divider' aria-hidden='true' />
+          <div className='jngc-explain-item'>
+            <span className='jngc-explain-badge is-check'>
+              <Check size={10} strokeWidth={3} aria-hidden='true' />
+            </span>
+            <div>
+              <strong>{t('workspace.skills.enableOnDemandBtn')}</strong>
+              <em>
                 {t('workspace.skills.activeSummaryBadge', {
                   resident: activeSummary.resident ? 1 : 0,
                   onDemand: formatNumber(activeSummary.on_demand_count, locale),
@@ -456,337 +480,345 @@ export function SkillsDialog(props: SkillsDialogProps) {
                     locale
                   ),
                 })}
-              </Badge>
+              </em>
+            </div>
+          </div>
+        </div>
+
+        {/* Prototype Status Bar */}
+        <div className='jngc-status'>
+          <div className='jngc-status-left'>
+            {activeSummary.resident ? (
+              <span className='jngc-status-chip is-resident'>
+                <Pin size={10} aria-hidden='true' />
+                <span>{activeSummary.resident.name}</span>
+                <button
+                  type='button'
+                  className='jngc-chip-x'
+                  aria-label={t('workspace.skills.residentActiveBtn')}
+                  onClick={() => {
+                    if (activeSummary.resident) {
+                      void handleDeactivate(activeSummary.resident)
+                    }
+                  }}
+                >
+                  <X size={10} aria-hidden='true' />
+                </button>
+              </span>
+            ) : (
+              <span className='jngc-status-empty'>
+                {t('workspace.skills.activeSummaryBadge', {
+                  resident: 0,
+                  onDemand: formatNumber(activeSummary.on_demand_count, locale),
+                  maxOnDemand: formatNumber(
+                    activeSummary.max_on_demand,
+                    locale
+                  ),
+                })}
+              </span>
+            )}
+          </div>
+          <div className='jngc-status-right'>
+            <span
+              className={`jngc-status-count ${activeSummary.on_demand_count >= activeSummary.max_on_demand ? 'is-full' : ''}`}
+            >
+              {formatNumber(activeSummary.on_demand_count, locale)} /{' '}
+              {formatNumber(activeSummary.max_on_demand, locale)}
             </span>
-            <Button
-              type='button'
-              size='sm'
-              data-testid='skills-create-btn'
-              onClick={openCreateEditor}
-              className='h-7 gap-1 rounded-full px-3 text-xs'
-            >
-              <Plus className='size-3.5' aria-hidden='true' />
-              <span>{t('workspace.skills.createBtn')}</span>
-            </Button>
           </div>
-        }
-        description={t('workspace.skills.dialogDesc')}
-        contentClassName='sm:max-w-4xl'
-        contentHeight='72vh'
-      >
-        <div className='space-y-3 text-xs'>
-          {/* Source Tabs (4 sources) + Search + Community Sort (3 sorts) */}
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <div className='flex flex-wrap items-center gap-1'>
-              {(['all', 'official', 'mine', 'community'] as const).map(
-                (src) => (
-                  <Button
-                    key={src}
-                    type='button'
-                    size='sm'
-                    variant={source === src ? 'default' : 'outline'}
-                    data-testid={`skills-source-${src}`}
-                    onClick={() => setSource(src)}
-                    className='h-7 rounded-full px-3 text-xs'
-                  >
-                    {t(`workspace.skills.sources.${src}`)}
-                  </Button>
-                )
-              )}
-            </div>
+        </div>
 
-            <div className='flex flex-wrap items-center gap-2'>
-              <div className='relative w-48'>
-                <Search
-                  className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-                  aria-hidden='true'
-                />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('workspace.skills.searchPlaceholder')}
-                  className='h-7 pl-8 text-xs'
-                />
-              </div>
-
-              <div className='flex items-center gap-1'>
-                {(['composite', 'latest', 'most_installed'] as const).map(
-                  (order) => (
-                    <button
-                      key={order}
-                      type='button'
-                      data-testid={`skills-sort-${order}`}
-                      onClick={() => setSortBy(order)}
-                      className={cn(
-                        'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
-                        sortBy === order
-                          ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                          : 'border-border text-muted-foreground hover:bg-accent'
-                      )}
-                    >
-                      {t(`workspace.skills.sort.${order}`)}
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 10 Category Chips */}
-          <div className='flex flex-wrap gap-1.5'>
-            <button
-              type='button'
-              onClick={() => setCategory('all')}
-              className={cn(
-                'rounded-full border px-2.5 py-0.5 text-[11px] transition-colors',
-                category === 'all'
-                  ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                  : 'border-border text-muted-foreground hover:bg-accent'
-              )}
-            >
-              {t('workspace.skills.categories.all')}
-            </button>
-            {SKILL_CATEGORIES.map((cat) => (
+        {/* Prototype Search + Source Segment Toolbar */}
+        <div className='jngc-toolbar'>
+          <label className='jngc-search'>
+            <Search size={13} strokeWidth={2} aria-hidden='true' />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('workspace.skills.searchPlaceholder')}
+              aria-label={t('workspace.skills.searchPlaceholder')}
+            />
+            {query ? (
               <button
-                key={cat}
                 type='button'
-                data-testid={`skills-cat-${cat}`}
-                onClick={() => setCategory(cat)}
-                className={cn(
-                  'rounded-full border px-2.5 py-0.5 text-[11px] transition-colors',
-                  category === cat
-                    ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                    : 'border-border text-muted-foreground hover:bg-accent'
-                )}
+                className='jngc-search-clear'
+                aria-label={t('workspace.common.close')}
+                onClick={() => setQuery('')}
               >
-                {t(`workspace.skills.categories.${cat}`)}
+                <X size={11} aria-hidden='true' />
+              </button>
+            ) : null}
+          </label>
+
+          <div
+            className='jngc-segment'
+            role='tablist'
+            aria-label={t('workspace.skills.dialogTitle')}
+          >
+            {(['all', 'official', 'mine', 'community'] as const).map((src) => (
+              <button
+                key={src}
+                type='button'
+                role='tab'
+                aria-selected={source === src}
+                data-testid={`skills-source-${src}`}
+                className={`jngc-segment-btn ${source === src ? 'active' : ''}`}
+                onClick={() => setSource(src)}
+              >
+                {t(`workspace.skills.sources.${src}`)}
               </button>
             ))}
           </div>
+        </div>
 
-          {/* Skills Grid */}
-          {loading && skills.length === 0 && (
-            <div className='text-muted-foreground py-8 text-center'>
-              {t('workspace.skills.loading')}
-            </div>
-          )}
-          {(!loading || skills.length > 0) && skills.length === 0 && (
-            <div className='border-border text-muted-foreground rounded-xl border border-dashed p-8 text-center'>
-              {t('workspace.skills.emptyState')}
-            </div>
-          )}
-          {skills.length > 0 && (
-            <div className='grid grid-cols-1 gap-2.5 md:grid-cols-2'>
+        {/* Prototype Category Chips + Sort Pills */}
+        <div className='jngc-cats'>
+          <button
+            type='button'
+            className={`jngc-cat ${category === 'all' ? 'active' : ''}`}
+            aria-pressed={category === 'all'}
+            onClick={() => setCategory('all')}
+          >
+            {t('workspace.skills.categories.all')}
+          </button>
+          {SKILL_CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type='button'
+              data-testid={`skills-cat-${cat}`}
+              className={`jngc-cat ${category === cat ? 'active' : ''}`}
+              aria-pressed={category === cat}
+              onClick={() => setCategory(cat)}
+            >
+              {t(`workspace.skills.categories.${cat}`)}
+            </button>
+          ))}
+          <div className='ml-auto flex items-center gap-1'>
+            {(['composite', 'latest', 'most_installed'] as const).map(
+              (order) => (
+                <button
+                  key={order}
+                  type='button'
+                  data-testid={`skills-sort-${order}`}
+                  className={`jngc-sort-control ${sortBy === order ? '!border-sky-500/50 !text-sky-400' : ''}`}
+                  onClick={() => setSortBy(order)}
+                >
+                  {t(`workspace.skills.sort.${order}`)}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {/* Prototype 3-Column Scrollable Skills Grid */}
+        <div className='jngc-body'>
+          {loading && skills.length === 0 ? (
+            <div className='jngc-empty'>{t('workspace.skills.loading')}</div>
+          ) : null}
+          {!loading && skills.length === 0 ? (
+            <div className='jngc-empty'>{t('workspace.skills.emptyState')}</div>
+          ) : null}
+          {skills.length > 0 ? (
+            <div className='jngc-grid'>
               {skills.map((skill) => {
                 const isResident = skill.active_mode === 'resident'
                 const isOnDemand = skill.active_mode === 'on_demand'
+                const markClass = resolveSkillMarkClass(isResident, isOnDemand)
+                const isAvatarUrl = Boolean(
+                  skill.avatar &&
+                  (skill.avatar.startsWith('http://') ||
+                    skill.avatar.startsWith('https://') ||
+                    skill.avatar.startsWith('/'))
+                )
+
                 return (
                   <article
                     key={skill.id}
                     data-testid={`skill-card-${skill.id}`}
-                    className={cn(
-                      'bg-card flex flex-col justify-between gap-2.5 rounded-2xl border p-3.5 transition-colors',
-                      skillCardBorderClass(isResident, isOnDemand)
-                    )}
+                    className={`jngc-card ${isOnDemand ? 'checked' : ''} ${isResident ? 'resident' : ''}`}
                   >
-                    <div className='space-y-2'>
-                      <div className='flex items-start justify-between gap-2'>
-                        <div className='flex min-w-0 items-center gap-2'>
-                          <span className='bg-muted flex size-8 shrink-0 items-center justify-center rounded-xl text-base'>
-                            {skill.avatar || '✨'}
+                    <div className='jngc-card-top'>
+                      <span className='jngc-card-avatar'>
+                        {isAvatarUrl ? (
+                          <img src={skill.avatar} loading='lazy' alt='' />
+                        ) : (
+                          <span className='jngc-card-letter'>
+                            {skill.avatar || skill.name.slice(0, 1)}
                           </span>
-                          <div className='min-w-0'>
-                            <div className='flex flex-wrap items-center gap-1.5'>
-                              <h3 className='truncate font-semibold'>
-                                {skill.name}
-                              </h3>
-                              <Badge
-                                variant='secondary'
-                                className='px-1.5 py-0 text-[10px]'
-                              >
-                                {t(
-                                  `workspace.skills.categories.${skill.category}`
-                                )}
-                              </Badge>
-                              {skill.check_only ? (
-                                <Badge
-                                  variant='outline'
-                                  data-testid={`skill-check-only-${skill.id}`}
-                                  className='gap-0.5 px-1.5 py-0 text-[10px]'
-                                >
-                                  <Lock
-                                    className='size-2.5'
-                                    aria-hidden='true'
-                                  />
-                                  <span>
-                                    {t('workspace.skills.checkOnlyBadge')}
-                                  </span>
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className='text-muted-foreground text-[11px]'>
-                              {skill.author_name ||
-                                t(
-                                  `workspace.skills.sources.${skill.source}`
-                                )}{' '}
-                              ·{' '}
-                              {t('workspace.skills.installCountLabel', {
-                                count: formatNumber(
-                                  skill.install_count,
-                                  locale
-                                ),
-                              })}
-                            </div>
-                          </div>
+                        )}
+                      </span>
+                      <div className='jngc-card-head'>
+                        <div className='jngc-card-name' title={skill.name}>
+                          {skill.name}
                         </div>
-
-                        <div className='flex shrink-0 items-center gap-1'>
-                          {skill.is_owner && (
-                            <>
-                              <Button
-                                type='button'
-                                size='icon'
-                                variant='ghost'
-                                className='size-6'
-                                aria-label={t('workspace.skills.editAria')}
-                                onClick={() => openEditEditor(skill)}
-                              >
-                                <Pencil className='size-3' aria-hidden='true' />
-                              </Button>
-                              <Button
-                                type='button'
-                                size='icon'
-                                variant='ghost'
-                                className='text-muted-foreground hover:text-destructive size-6'
-                                aria-label={t('workspace.skills.deleteAria')}
-                                onClick={() =>
-                                  void deleteWorkspaceSkill(skill.id).then(
-                                    () => void loadSkills()
-                                  )
-                                }
-                              >
-                                <Trash2 className='size-3' aria-hidden='true' />
-                              </Button>
-                            </>
-                          )}
-                          {!skill.is_owner && skill.source !== 'official' && (
-                            <Button
-                              type='button'
-                              size='icon'
-                              variant='ghost'
-                              className='text-muted-foreground hover:text-destructive size-6'
-                              data-testid={`skill-report-btn-${skill.id}`}
-                              aria-label={t('workspace.skills.reportAria')}
-                              onClick={() => setReportTarget(skill)}
+                        <div className='jngc-card-tags'>
+                          <span className={`jngc-tag tag-${skill.source}`}>
+                            {t(`workspace.skills.sources.${skill.source}`)}
+                          </span>
+                          <span className='jngc-tag tag-cat'>
+                            {t(
+                              `workspace.skills.categories.${skill.category}`
+                            )}
+                          </span>
+                          {skill.required_tools.length > 0 ? (
+                            <span className='jngc-tag tag-tool'>
+                              <Wrench size={9} aria-hidden='true' />
+                              {skill.required_tools.length}
+                            </span>
+                          ) : null}
+                          {skill.check_only ? (
+                            <span
+                              data-testid={`skill-check-only-${skill.id}`}
+                              className='jngc-tag tag-cat inline-flex items-center gap-0.5'
                             >
-                              <Flag className='size-3' aria-hidden='true' />
-                            </Button>
-                          )}
+                              <Lock size={9} aria-hidden='true' />
+                              {t('workspace.skills.checkOnlyBadge')}
+                            </span>
+                          ) : null}
                         </div>
                       </div>
-
-                      <p className='text-muted-foreground line-clamp-2 leading-relaxed'>
-                        {skill.description}
-                      </p>
-
-                      {skill.content_hidden ? (
-                        <p
-                          data-testid={`skill-content-hidden-${skill.id}`}
-                          className='text-muted-foreground bg-muted/40 rounded-lg px-2 py-1 text-[11px] italic'
-                        >
-                          {t('workspace.skills.checkOnlyHiddenNotice')}
-                        </p>
-                      ) : null}
-
-                      {/* Required tool chips (free vs $ paid marker) */}
-                      {skill.required_tools.length > 0 ? (
-                        <div className='flex flex-wrap gap-1'>
-                          {skill.required_tools.map((tk) => {
-                            const isPaid = (
-                              PAID_SKILL_TOOL_KEYS as readonly string[]
-                            ).includes(tk)
-                            return (
-                              <Badge
-                                key={tk}
-                                variant={isPaid ? 'outline' : 'secondary'}
-                                className={cn(
-                                  'gap-0.5 px-1.5 py-0 text-[10px]',
-                                  isPaid &&
-                                    'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                                )}
-                              >
-                                {isPaid ? (
-                                  <DollarSign
-                                    className='size-2.5'
-                                    aria-hidden='true'
-                                  />
-                                ) : null}
-                                <span>
-                                  {t(
-                                    `workspace.advancedSettings.items.${tk}.label`
-                                  )}
-                                </span>
-                              </Badge>
-                            )
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {/* Instant Resident / On-Demand Toggle Actions (no Save button!) */}
-                    <div className='border-border/50 flex flex-wrap items-center justify-end gap-1.5 border-t pt-2'>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant={isOnDemand ? 'default' : 'outline'}
-                        data-testid={`skill-ondemand-btn-${skill.id}`}
-                        onClick={() =>
-                          isOnDemand
-                            ? void handleDeactivate(skill)
-                            : void handleActivate(skill, 'on_demand')
-                        }
-                        className='h-7 gap-1 rounded-full px-2.5 text-[11px]'
+                      <span
+                        className={`jngc-mark ${markClass}`}
+                        aria-hidden='true'
                       >
-                        {isOnDemand ? (
-                          <Check className='size-3' aria-hidden='true' />
+                        {isResident ? <Pin size={11} /> : null}
+                        {!isResident && isOnDemand ? (
+                          <Check size={12} strokeWidth={3} />
                         ) : null}
-                        <span>
-                          {isOnDemand
-                            ? t('workspace.skills.onDemandActiveBtn')
-                            : t('workspace.skills.enableOnDemandBtn')}
-                        </span>
-                      </Button>
-
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant={isResident ? 'default' : 'outline'}
-                        data-testid={`skill-resident-btn-${skill.id}`}
-                        onClick={() =>
-                          isResident
-                            ? void handleDeactivate(skill)
-                            : void handleActivate(skill, 'resident')
-                        }
-                        className='h-7 gap-1 rounded-full px-2.5 text-[11px]'
-                      >
-                        <Crown
-                          className='size-3 text-amber-500'
-                          aria-hidden='true'
-                        />
-                        <span>
-                          {isResident
-                            ? t('workspace.skills.residentActiveBtn')
-                            : t('workspace.skills.setResidentBtn')}
-                        </span>
-                      </Button>
+                      </span>
                     </div>
+
+                    <p className='jngc-card-desc' title={skill.description}>
+                      {skill.description}
+                    </p>
+
+                    {skill.content_hidden ? (
+                      <p
+                        data-testid={`skill-content-hidden-${skill.id}`}
+                        className='mowan-workspace-muted rounded-md bg-white/5 px-2 py-1 text-[10px] italic'
+                      >
+                        {t('workspace.skills.checkOnlyHiddenNotice')}
+                      </p>
+                    ) : null}
+
+                    {skill.required_tools.length > 0 ? (
+                      <div className='flex flex-wrap gap-1'>
+                        {skill.required_tools.map((tk) => {
+                          const isPaid = (
+                            PAID_SKILL_TOOL_KEYS as readonly string[]
+                          ).includes(tk)
+                          return (
+                            <span
+                              key={tk}
+                              className={cn(
+                                'jngc-tag inline-flex items-center gap-0.5',
+                                isPaid ? 'tag-mine' : 'tag-cat'
+                              )}
+                            >
+                              {isPaid ? (
+                                <DollarSign size={9} aria-hidden='true' />
+                              ) : null}
+                              <span>
+                                {t(
+                                  `workspace.advancedSettings.items.${tk}.label`
+                                )}
+                              </span>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+
+                    <footer className='jngc-card-foot'>
+                      <span className='jngc-card-use'>
+                        {t('workspace.skills.installCountLabel', {
+                          count: formatNumber(skill.install_count, locale),
+                        })}
+                      </span>
+                      <span className='jngc-card-actions'>
+                        <button
+                          type='button'
+                          className={`jngc-mini-btn ${isOnDemand ? 'on' : ''}`}
+                          data-testid={`skill-ondemand-btn-${skill.id}`}
+                          onClick={() =>
+                            isOnDemand
+                              ? void handleDeactivate(skill)
+                              : void handleActivate(skill, 'on_demand')
+                          }
+                        >
+                          {isOnDemand ? (
+                            <Check size={10} aria-hidden='true' />
+                          ) : null}
+                          <span>
+                            {isOnDemand
+                              ? t('workspace.skills.onDemandActiveBtn')
+                              : t('workspace.skills.enableOnDemandBtn')}
+                          </span>
+                        </button>
+
+                        <button
+                          type='button'
+                          className={`jngc-mini-btn ${isResident ? 'on' : ''}`}
+                          data-testid={`skill-resident-btn-${skill.id}`}
+                          onClick={() =>
+                            isResident
+                              ? void handleDeactivate(skill)
+                              : void handleActivate(skill, 'resident')
+                          }
+                        >
+                          <Pin size={10} aria-hidden='true' />
+                          <span>
+                            {isResident
+                              ? t('workspace.skills.residentActiveBtn')
+                              : t('workspace.skills.setResidentBtn')}
+                          </span>
+                        </button>
+
+                        {skill.is_owner ? (
+                          <>
+                            <button
+                              type='button'
+                              className='jngc-mini-btn icon-only'
+                              aria-label={t('workspace.skills.editAria')}
+                              onClick={() => openEditEditor(skill)}
+                            >
+                              <Pencil size={11} aria-hidden='true' />
+                            </button>
+                            <button
+                              type='button'
+                              className='jngc-mini-btn icon-only danger'
+                              aria-label={t('workspace.skills.deleteAria')}
+                              onClick={() =>
+                                void deleteWorkspaceSkill(skill.id).then(
+                                  () => void loadSkills()
+                                )
+                              }
+                            >
+                              <Trash2 size={11} aria-hidden='true' />
+                            </button>
+                          </>
+                        ) : null}
+
+                        {!skill.is_owner && skill.source !== 'official' ? (
+                          <button
+                            type='button'
+                            className='jngc-mini-btn icon-only danger'
+                            data-testid={`skill-report-btn-${skill.id}`}
+                            aria-label={t('workspace.skills.reportAria')}
+                            onClick={() => setReportTarget(skill)}
+                          >
+                            <Flag size={11} aria-hidden='true' />
+                          </button>
+                        ) : null}
+                      </span>
+                    </footer>
                   </article>
                 )
               })}
             </div>
-          )}
+          ) : null}
         </div>
-      </Dialog>
+      </PrototypeDialog>
 
       {/* Free Tools Missing -> 1-Click Auto-Enable Dialog (A19) */}
       <ConfirmDialog
@@ -819,7 +851,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
         }}
       />
 
-      {/* Paid ($) Model-Billed Tools Missing -> Redirect to Advanced Settings (NEVER auto-enable!) */}
+      {/* Paid ($) Model-Billed Tools Missing -> Redirect to Advanced Settings */}
       <ConfirmDialog
         open={paidDepPrompt !== null}
         onOpenChange={(next) => {
@@ -863,8 +895,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
         }}
       />
 
-      {/* Create / Edit Skill Modal (with AI Polish + Undo & .md/.txt/.zip Drag/Click Import) */}
-      <Dialog
+      {/* Create / Edit Skill Modal */}
+      <PrototypeDialog
         open={editorOpen}
         onOpenChange={setEditorOpen}
         title={
@@ -875,25 +907,24 @@ export function SkillsDialog(props: SkillsDialogProps) {
         contentClassName='sm:max-w-2xl'
         contentHeight='72vh'
         footer={
-          <div className='flex items-center justify-end gap-2'>
-            <Button
+          <>
+            <button
               type='button'
-              variant='ghost'
-              size='sm'
+              className='secondary-button'
               onClick={() => setEditorOpen(false)}
             >
               {t('workspace.common.cancel')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
-              size='sm'
+              className='primary-button'
               data-testid='skill-editor-save-btn'
               disabled={savingSkill || !formName.trim() || !formContent.trim()}
               onClick={() => void handleSaveSkill()}
             >
               {t('workspace.skills.saveSkillBtn')}
-            </Button>
-          </div>
+            </button>
+          </>
         }
       >
         <div
@@ -905,9 +936,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
             if (file) void handleImportFile(file)
           }}
         >
-          {/* Import Dropzone (.md / .txt / .zip) */}
-          <div className='border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2'>
-            <span className='text-muted-foreground text-[11px]'>
+          <div className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-white/15 bg-white/5 px-3 py-2'>
+            <span className='mowan-workspace-muted text-[11px]'>
               {t('workspace.skills.importDropHint')}
             </span>
             <div>
@@ -916,70 +946,62 @@ export function SkillsDialog(props: SkillsDialogProps) {
                 data-testid='skill-import-file-input'
                 type='file'
                 accept='.md,.txt,.zip'
-                className='hidden'
+                hidden
                 onChange={(e) => {
                   const file = e.target.files?.[0]
                   if (file) void handleImportFile(file)
                   e.target.value = ''
                 }}
               />
-              <Button
+              <button
                 type='button'
-                size='sm'
-                variant='outline'
+                className='secondary-button !px-2.5 !py-1 !text-[11px]'
                 onClick={() => importInputRef.current?.click()}
-                className='h-7 gap-1 text-[11px]'
               >
-                <Upload className='size-3' aria-hidden='true' />
+                <Upload size={12} aria-hidden='true' />
                 <span>{t('workspace.skills.importFileBtn')}</span>
-              </Button>
+              </button>
             </div>
           </div>
 
           <div className='grid grid-cols-1 gap-2 sm:grid-cols-4'>
-            <Input
+            <input
+              className='form-input text-center text-sm'
               data-testid='skill-editor-avatar'
               value={formAvatar}
               onChange={(e) => setFormAvatar(e.target.value)}
               placeholder='✨'
-              className='h-8 text-center text-sm'
             />
-            <Input
+            <input
+              className='form-input sm:col-span-3'
               data-testid='skill-editor-name'
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
               placeholder={t('workspace.skills.namePlaceholder')}
-              className='h-8 text-xs sm:col-span-3'
             />
           </div>
 
-          <div className='flex flex-wrap gap-1'>
+          <div className='flex flex-wrap gap-1.5'>
             {SKILL_CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type='button'
                 onClick={() => setFormCategory(cat)}
-                className={cn(
-                  'rounded-full border px-2 py-0.5 text-[11px]',
-                  formCategory === cat
-                    ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                    : 'border-border text-muted-foreground'
-                )}
+                className={`jngc-cat ${formCategory === cat ? 'active' : ''}`}
               >
                 {t(`workspace.skills.categories.${cat}`)}
               </button>
             ))}
           </div>
 
-          <Input
+          <input
+            className='form-input w-full'
             data-testid='skill-editor-desc'
             value={formDesc}
             onChange={(e) => setFormDesc(e.target.value)}
             placeholder={t('workspace.skills.descPlaceholder')}
-            className='h-8 text-xs'
           />
 
-          {/* Skill Prompt Content + AI Polish + 1-Click Undo */}
           <div className='space-y-1.5'>
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <span className='font-medium'>
@@ -989,45 +1011,37 @@ export function SkillsDialog(props: SkillsDialogProps) {
               </span>
               <div className='flex items-center gap-1.5'>
                 {prePolishContent !== null ? (
-                  <Button
+                  <button
                     type='button'
-                    size='sm'
-                    variant='outline'
+                    className='secondary-button !px-2.5 !py-1 !text-[11px]'
                     data-testid='skill-polish-undo-btn'
                     onClick={handleUndoPolish}
-                    className='h-7 gap-1 text-[11px]'
                   >
-                    <Undo2 className='size-3' aria-hidden='true' />
+                    <Undo2 size={12} aria-hidden='true' />
                     <span>{t('workspace.skills.undoPolishBtn')}</span>
-                  </Button>
+                  </button>
                 ) : null}
-                <Button
+                <button
                   type='button'
-                  size='sm'
-                  variant='outline'
+                  className='secondary-button !px-2.5 !py-1 !text-[11px]'
                   data-testid='skill-polish-btn'
                   disabled={polishing || !formContent.trim()}
                   onClick={() => void handlePolish()}
-                  className='h-7 gap-1 text-[11px]'
                 >
-                  <Wand2
-                    className='size-3 text-purple-500'
-                    aria-hidden='true'
-                  />
+                  <Wand2 size={12} className='text-purple-400' aria-hidden='true' />
                   <span>{t('workspace.skills.aiPolishBtn')}</span>
-                </Button>
+                </button>
               </div>
             </div>
-            <Textarea
+            <textarea
               data-testid='skill-editor-content'
+              className='form-textarea min-h-[160px] w-full font-mono text-xs'
               value={formContent}
               onChange={(e) => setFormContent(e.target.value)}
               placeholder={t('workspace.skills.contentPlaceholder')}
-              className='min-h-[160px] font-mono text-xs'
             />
           </div>
 
-          {/* Required Tools Selection */}
           <div className='space-y-1.5'>
             <span className='font-medium'>
               {t('workspace.skills.requiredToolsLabel')}
@@ -1046,16 +1060,12 @@ export function SkillsDialog(props: SkillsDialogProps) {
                           : [...prev, opt.key]
                       )
                     }
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px]',
-                      selected
-                        ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground'
-                    )}
+                    className={`jngc-cat inline-flex items-center gap-1 ${selected ? 'active' : ''}`}
                   >
                     {opt.paid ? (
                       <DollarSign
-                        className='size-2.5 text-amber-500'
+                        size={10}
+                        className='text-amber-500'
                         aria-hidden='true'
                       />
                     ) : null}
@@ -1068,14 +1078,13 @@ export function SkillsDialog(props: SkillsDialogProps) {
             </div>
           </div>
 
-          {/* Public Sharing & Check-Only (`仅可勾选`) Toggles */}
-          <div className='border-border/60 space-y-2 rounded-xl border p-3'>
+          <div className='mowan-workspace-card space-y-2 rounded-xl border p-3'>
             <div className='flex items-center justify-between gap-2'>
               <div>
                 <div className='font-medium'>
                   {t('workspace.skills.publicShareLabel')}
                 </div>
-                <div className='text-muted-foreground text-[11px]'>
+                <div className='mowan-workspace-muted text-[11px]'>
                   {t('workspace.skills.publicShareDesc')}
                 </div>
               </div>
@@ -1095,7 +1104,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   <div className='font-medium'>
                     {t('workspace.skills.checkOnlyLabel')}
                   </div>
-                  <div className='text-muted-foreground text-[11px]'>
+                  <div className='mowan-workspace-muted text-[11px]'>
                     {t('workspace.skills.checkOnlyDesc')}
                   </div>
                 </div>
@@ -1108,10 +1117,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
             ) : null}
           </div>
         </div>
-      </Dialog>
+      </PrototypeDialog>
 
       {/* Import Overwrite vs Append Confirmation Modal */}
-      <Dialog
+      <PrototypeDialog
         open={pendingImport !== null}
         onOpenChange={(next) => {
           if (!next) setPendingImport(null)
@@ -1120,37 +1129,35 @@ export function SkillsDialog(props: SkillsDialogProps) {
         description={t('workspace.skills.importConflictDesc')}
         contentClassName='sm:max-w-md'
         footer={
-          <div className='flex items-center justify-end gap-2'>
-            <Button
+          <>
+            <button
               type='button'
-              variant='ghost'
-              size='sm'
+              className='secondary-button'
               onClick={() => setPendingImport(null)}
             >
               {t('workspace.common.cancel')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
-              variant='outline'
-              size='sm'
+              className='secondary-button'
               data-testid='skill-import-append-btn'
               onClick={() => {
                 if (pendingImport) applyParsedImport(pendingImport, 'append')
               }}
             >
               {t('workspace.skills.importAppendBtn')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
-              size='sm'
+              className='primary-button'
               data-testid='skill-import-overwrite-btn'
               onClick={() => {
                 if (pendingImport) applyParsedImport(pendingImport, 'overwrite')
               }}
             >
               {t('workspace.skills.importOverwriteBtn')}
-            </Button>
-          </div>
+            </button>
+          </>
         }
       >
         <div
@@ -1159,10 +1166,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
         >
           {pendingImport?.content.slice(0, 500)}
         </div>
-      </Dialog>
+      </PrototypeDialog>
 
       {/* Community Skill Report Modal */}
-      <Dialog
+      <PrototypeDialog
         open={reportTarget !== null}
         onOpenChange={(next) => {
           if (!next) setReportTarget(null)
@@ -1171,26 +1178,24 @@ export function SkillsDialog(props: SkillsDialogProps) {
         description={reportTarget?.name}
         contentClassName='sm:max-w-md'
         footer={
-          <div className='flex items-center justify-end gap-2'>
-            <Button
+          <>
+            <button
               type='button'
-              variant='ghost'
-              size='sm'
+              className='secondary-button'
               onClick={() => setReportTarget(null)}
             >
               {t('workspace.common.cancel')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
-              variant='destructive'
-              size='sm'
+              className='primary-button danger-button'
               data-testid='skill-report-submit-btn'
               disabled={submittingReport}
               onClick={() => void handleSubmitReport()}
             >
               {t('workspace.skills.reportSubmitBtn')}
-            </Button>
-          </div>
+            </button>
+          </>
         }
       >
         <div className='space-y-3 text-xs'>
@@ -1200,25 +1205,20 @@ export function SkillsDialog(props: SkillsDialogProps) {
                 key={r}
                 type='button'
                 onClick={() => setReportReason(r)}
-                className={cn(
-                  'rounded-full border px-2.5 py-1 text-xs',
-                  reportReason === r
-                    ? 'border-destructive bg-destructive/10 text-destructive font-medium'
-                    : 'border-border text-muted-foreground'
-                )}
+                className={`jngc-cat ${reportReason === r ? 'active' : ''}`}
               >
                 {t(`workspace.skills.reportReasons.${r}`)}
               </button>
             ))}
           </div>
-          <Textarea
+          <textarea
+            className='form-textarea min-h-[80px] w-full text-xs'
             value={reportDetail}
             onChange={(e) => setReportDetail(e.target.value)}
             placeholder={t('workspace.skills.reportDetailPlaceholder')}
-            className='min-h-[80px] text-xs'
           />
         </div>
-      </Dialog>
+      </PrototypeDialog>
     </>
   )
 }

@@ -1,0 +1,692 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  ChevronDown,
+  Download,
+  Pencil,
+  RotateCcw,
+  Trash2,
+  Wand2,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+
+import { ModelAvatar } from '../components/shared'
+import { openMediaProcessor } from '../media-tools'
+import type { WorkspaceModelItem } from '../types'
+import {
+  batchDeleteStudioTasks,
+  cancelStudioTask,
+  listStudioTasks,
+  saveTaskOutputToAssets,
+} from './api'
+import {
+  formatTaskTimestamp,
+  getTaskDateGroupKey,
+  STUDIO_TASK_ACTION_EVENT,
+  type StudioTaskActionDetail,
+} from './task-feed-utils'
+import type { StudioCategory, StudioTaskItem, StudioTaskOutput } from './types'
+
+function triggerDownload(url: string, filename: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.rel = 'noopener noreferrer'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+function renderTaskOutputElement(out: StudioTaskOutput, fallbackAlt: string) {
+  if (out.kind === 'image') {
+    return (
+      <img
+        src={out.url}
+        alt={out.title || fallbackAlt}
+        loading='lazy'
+      />
+    )
+  }
+  if (out.kind === 'video') {
+    return <video src={out.url} controls preload='metadata' />
+  }
+  return <audio src={out.url} controls preload='metadata' />
+}
+
+function extractTaskParamChips(
+  task: StudioTaskItem
+): Array<{ key: string; text: string }> {
+  const p = task.params ?? {}
+  const chips: Array<{ key: string; text: string }> = []
+  const priorityMap: Record<StudioCategory, string[]> = {
+    image: ['aspect_ratio', 'ratio', 'resolution', 'quality', 'output_format'],
+    video: ['flow', 'mode', 'duration', 'aspect_ratio', 'resolution'],
+    audio: ['mode', 'version', 'sample_rate', 'bitrate', 'output_format'],
+  }
+  for (const key of priorityMap[task.category]) {
+    const val = p[key]
+    if (val === undefined || val === null || val === '') continue
+    if (key === 'duration') {
+      const n = Number(val)
+      if (n === -1) continue
+      chips.push({ key, text: `${n}s` })
+      continue
+    }
+    if (key === 'sample_rate') {
+      const n = Number(val)
+      if (n > 0) chips.push({ key, text: `${n / 1000} kHz` })
+      continue
+    }
+    if (key === 'bitrate') {
+      const n = Number(val)
+      if (n > 0) chips.push({ key, text: `${Math.round(n / 1000)} kbps` })
+      continue
+    }
+    chips.push({ key, text: String(val) })
+  }
+  return chips.slice(0, 5)
+}
+
+export interface StudioTaskCardProps {
+  task: StudioTaskItem
+  selected: boolean
+  locale?: string
+  isCancelling: boolean
+  isSavingAsset: boolean
+  isDeleting: boolean
+  onToggleSelect: () => void
+  onCancel: () => void
+  onReEdit: () => void
+  onRegenerate: () => void
+  onSaveAsset: (outputIndex: number, name?: string) => void
+  onDelete: () => void
+}
+
+export function StudioTaskCard(props: StudioTaskCardProps) {
+  const { t } = useTranslation()
+  const { task, locale } = props
+  const isActive = task.status === 'queued' || task.status === 'running'
+  const firstRefImage = task.reference_assets.find(
+    (r) => r.url && (r.kind === 'image' || task.category === 'image')
+  )
+  const showBeforeAfter =
+    task.category === 'image' &&
+    Boolean(firstRefImage?.url) &&
+    task.outputs.length > 0
+  const paramChips = extractTaskParamChips(task)
+
+  return (
+    <article
+      data-testid={`studio-task-card-${task.id}`}
+      className='media-task'
+    >
+      <header className='media-task-head'>
+        <input
+          type='checkbox'
+          checked={props.selected}
+          onChange={props.onToggleSelect}
+          aria-label={t('workspace.tasks.selectTaskAria')}
+        />
+        <ModelAvatar
+          displayName={task.model_name}
+          modelName={task.model_name}
+          size='small'
+        />
+        <div className='grow'>
+          <div className='media-task-name'>{task.model_name}</div>
+          <div className='media-task-time'>
+            {formatTaskTimestamp(task.created_at, locale)}
+          </div>
+        </div>
+        {task.smart_duration ? (
+          <span className='setting-chip'>
+            {task.actual_duration_sec > 0
+              ? t('workspace.videoStudio.smartSettledBadge', {
+                  actual: formatNumber(task.actual_duration_sec, locale),
+                  max: formatNumber(task.smart_duration_max_sec || 30, locale),
+                })
+              : t('workspace.videoStudio.smartPendingBadge', {
+                  max: formatNumber(task.smart_duration_max_sec || 30, locale),
+                })}
+          </span>
+        ) : null}
+        <span className='task-status' data-status={task.status}>
+          {t(`workspace.tasks.status.${task.status}`)}
+          {isActive && task.progress > 0
+            ? ` ${formatNumber(task.progress, locale)}%`
+            : ''}
+        </span>
+      </header>
+
+      <p className='media-task-prompt'>
+        {task.prompt || t('workspace.tasks.noPromptLabel')}
+      </p>
+
+      {paramChips.length > 0 || task.reference_assets.length > 0 ? (
+        <div className='media-task-params'>
+          {paramChips.map((chip) => (
+            <span key={chip.key} className='setting-chip'>
+              {chip.text}
+            </span>
+          ))}
+          {task.reference_assets.length > 0 ? (
+            <span className='setting-chip'>
+              {t('workspace.imageStudio.referenceLabel', {
+                current: formatNumber(task.reference_assets.length, locale),
+                max: formatNumber(task.reference_assets.length, locale),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isActive ? (
+        <div className='task-progress'>
+          <div className='progress-track'>
+            <span style={{ width: `${Math.max(6, task.progress)}%` }} />
+          </div>
+          <div className='progress-meta'>
+            <span>{formatNumber(task.progress, locale)}%</span>
+            <button
+              type='button'
+              className='text-button'
+              disabled={props.isCancelling}
+              onClick={props.onCancel}
+            >
+              {t('workspace.tasks.cancelBtn')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {task.status === 'failed' || task.refund_status !== 'none' ? (
+        <div
+          data-testid={`task-refund-banner-${task.id}`}
+          className='ws-task-refund-banner'
+          data-settled={task.status !== 'failed'}
+        >
+          <div className='flex items-center gap-1.5'>
+            <AlertTriangle size={13} aria-hidden='true' />
+            <span>
+              {task.upstream_error || t('workspace.tasks.refundSettledInfo')}
+            </span>
+          </div>
+          {task.refund_status !== 'none' ? (
+            <span className='setting-chip'>
+              {t(`workspace.tasks.refund.${task.refund_status}`)}
+              {task.refunded_quota > 0
+                ? ` (+${formatNumber(task.refunded_quota, locale)})`
+                : ''}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {task.outputs.length > 0 ? (
+        <div
+          className='media-task-output'
+          data-multiple={task.outputs.length > 1}
+        >
+          {task.outputs.map((out, idx) => (
+            <span
+              className='media-task-result'
+              key={`${task.id}-${out.asset_id || out.url || out.title || idx}`}
+              style={{ display: 'block' }}
+            >
+              {renderTaskOutputElement(out, task.model_name)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {showBeforeAfter && firstRefImage?.url ? (
+        <div
+          data-testid={`task-before-after-${task.id}`}
+          className='image-before-after'
+        >
+          <figure>
+            <img
+              src={firstRefImage.url}
+              alt={t('workspace.imageStudio.compareBefore')}
+            />
+            <figcaption>{t('workspace.imageStudio.compareBefore')}</figcaption>
+          </figure>
+          <span aria-hidden='true'>→</span>
+          <figure>
+            <img
+              src={task.outputs[0].url}
+              alt={t('workspace.imageStudio.compareAfter')}
+            />
+            <figcaption>{t('workspace.imageStudio.compareAfter')}</figcaption>
+          </figure>
+        </div>
+      ) : null}
+
+      <footer className='media-task-foot'>
+        <div className='task-actions'>
+          {task.outputs.map((out, idx) => (
+            <span
+              key={`${task.id}-act-${out.asset_id || out.url || idx}`}
+              className='inline-flex items-center gap-1.5'
+            >
+              {out.url ? (
+                <button
+                  type='button'
+                  className='mini-button'
+                  onClick={() =>
+                    triggerDownload(
+                      out.url,
+                      out.title || `${task.model_name}-${task.id}-${idx + 1}`
+                    )
+                  }
+                >
+                  <Download size={11} aria-hidden='true' />{' '}
+                  {t('workspace.common.download')}
+                  {task.outputs.length > 1 ? ` ${idx + 1}` : ''}
+                </button>
+              ) : null}
+              <button
+                type='button'
+                className='mini-button'
+                disabled={props.isSavingAsset}
+                onClick={() => props.onSaveAsset(idx, out.title)}
+              >
+                <BookmarkPlus size={11} aria-hidden='true' />{' '}
+                {t('workspace.tasks.saveToAssetsBtn')}
+              </button>
+              <button
+                type='button'
+                className='mini-button'
+                data-testid={`task-media-process-${task.id}-${idx}`}
+                onClick={() =>
+                  openMediaProcessor({
+                    sourceOrigin: 'generation',
+                    mediaType: out.kind,
+                    mediaUrl: out.url,
+                    assetId: out.asset_id,
+                    studioTaskId: task.id,
+                    outputIndex: idx,
+                    fileName: out.title || `${task.model_name}-${idx + 1}`,
+                    mimeType: out.mime_type,
+                  })
+                }
+              >
+                <Wand2 size={11} aria-hidden='true' />{' '}
+                {t('workspace.tasks.mediaProcessBtn')}
+              </button>
+            </span>
+          ))}
+
+          <button
+            type='button'
+            className='mini-button'
+            data-testid={`task-reedit-${task.id}`}
+            onClick={props.onReEdit}
+          >
+            <Pencil size={11} aria-hidden='true' />{' '}
+            {t('workspace.tasks.reEditBtn')}
+          </button>
+
+          <button
+            type='button'
+            className='mini-button'
+            data-testid={`task-regenerate-${task.id}`}
+            onClick={props.onRegenerate}
+          >
+            <RotateCcw size={11} aria-hidden='true' />{' '}
+            {t('workspace.tasks.regenerateBtn')}
+          </button>
+
+          <button
+            type='button'
+            className='mini-button'
+            data-tone='danger'
+            disabled={props.isDeleting}
+            onClick={props.onDelete}
+          >
+            <Trash2 size={11} aria-hidden='true' />{' '}
+            {t('workspace.common.delete')}
+          </button>
+        </div>
+      </footer>
+    </article>
+  )
+}
+
+export interface MediaTaskFeedProps {
+  category: StudioCategory
+  model: WorkspaceModelItem
+  onReEdit: (task: StudioTaskItem) => void
+  onRegenerate: (task: StudioTaskItem) => void
+}
+
+/**
+ * Prototype-aligned `.media-scroll` + `.media-welcome` + date-grouped `.media-task` gallery
+ * + `.task-select-bar` shared across Image, Video, and Audio studios.
+ */
+export function MediaTaskFeed(props: MediaTaskFeedProps) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const queryClient = useQueryClient()
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false)
+
+  // Listen for actions dispatched from the floating Topbar TaskPanel modal
+  const callbacksRef = useRef({
+    onReEdit: props.onReEdit,
+    onRegenerate: props.onRegenerate,
+  })
+  callbacksRef.current = {
+    onReEdit: props.onReEdit,
+    onRegenerate: props.onRegenerate,
+  }
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<StudioTaskActionDetail>).detail
+      if (!detail || detail.category !== props.category) return
+      if (detail.action === 'reedit') {
+        callbacksRef.current.onReEdit(detail.task)
+      } else if (detail.action === 'regenerate') {
+        callbacksRef.current.onRegenerate(detail.task)
+      }
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    window.addEventListener(STUDIO_TASK_ACTION_EVENT, handler)
+    return () => window.removeEventListener(STUDIO_TASK_ACTION_EVENT, handler)
+  }, [props.category])
+
+  const tasksQuery = useQuery({
+    queryKey: [
+      'workspace',
+      'studios',
+      'tasks',
+      {
+        scope: 'current',
+        model: props.model.model_name,
+        category: props.category,
+        sort: 'newest',
+      },
+    ],
+    queryFn: ({ signal }) =>
+      listStudioTasks(
+        {
+          scope: 'current',
+          model: props.model.model_name,
+          category: props.category,
+          sort: 'newest',
+        },
+        signal
+      ),
+    refetchInterval: (q) => {
+      const items = q.state.data?.items ?? []
+      const hasActive = items.some(
+        (item) => item.status === 'queued' || item.status === 'running'
+      )
+      return hasActive ? 4000 : false
+    },
+  })
+
+  const tasks = useMemo(
+    () => tasksQuery.data?.items ?? [],
+    [tasksQuery.data?.items]
+  )
+
+  const groupedTasks = useMemo(() => {
+    const groups: Array<{ label: string; items: StudioTaskItem[] }> = []
+    const byKey = new Map<string, StudioTaskItem[]>()
+    for (const item of tasks) {
+      const key = getTaskDateGroupKey(item.created_at, locale)
+      let arr = byKey.get(key)
+      if (!arr) {
+        arr = []
+        byKey.set(key, arr)
+        let label = key
+        if (key === '__today__') {
+          label = t('workspace.tasks.groupToday')
+        } else if (key === '__yesterday__') {
+          label = t('workspace.tasks.groupYesterday')
+        }
+        groups.push({ label, items: arr })
+      }
+      arr.push(item)
+    }
+    return groups
+  }, [tasks, locale, t])
+
+  const invalidateTasks = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ['workspace', 'studios', 'tasks'],
+    })
+  }
+
+  const cancelMutation = useMutation({
+    mutationFn: (id: string) => cancelStudioTask(id),
+    onSuccess: () => {
+      invalidateTasks()
+      toast.success(t('workspace.tasks.cancelledToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const batchDeleteMutation = useMutation({
+    mutationFn: (ids: string[]) => batchDeleteStudioTasks(ids),
+    onSuccess: (res) => {
+      setSelectedIds([])
+      setConfirmBatchDelete(false)
+      invalidateTasks()
+      toast.success(
+        t('workspace.tasks.batchDeletedToast', {
+          count: formatNumber(res.deleted, locale),
+        })
+      )
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const saveAssetMutation = useMutation({
+    mutationFn: (args: {
+      taskId: string
+      outputIndex: number
+      name?: string
+    }) =>
+      saveTaskOutputToAssets(args.taskId, {
+        output_index: args.outputIndex,
+        name: args.name,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
+      toast.success(t('workspace.tasks.savedToAssetsToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const allSelected =
+    tasks.length > 0 && tasks.every((item) => selectedIds.includes(item.id))
+
+  const handleBatchDownload = () => {
+    const picked = tasks.filter((item) => selectedIds.includes(item.id))
+    let count = 0
+    for (const item of picked) {
+      for (const out of item.outputs) {
+        if (!out.url) continue
+        triggerDownload(out.url, out.title || `${item.model_name}-${item.id}`)
+        count++
+      }
+    }
+    if (count > 0) {
+      toast.success(
+        t('workspace.tasks.batchDownloadToast', {
+          count: formatNumber(count, locale),
+        })
+      )
+    }
+  }
+
+  const guideSummary =
+    props.model.summary?.trim() ||
+    `${props.model.vendor ? `${props.model.vendor} ` : ''}${props.model.display_name}`
+
+  return (
+    <>
+      <div className='media-scroll' ref={scrollRef}>
+        {tasks.length === 0 ? (
+          <div className='media-welcome' data-category={props.category}>
+            <div className='media-welcome-icon'>
+              <ModelAvatar
+                iconUrl={props.model.icon_url}
+                displayName={props.model.display_name}
+                modelName={props.model.model_name}
+                vendor={props.model.vendor}
+                size='hero'
+              />
+            </div>
+            <div className='media-guide-wrap' data-open={guideOpen}>
+              <div className='guide-card media-guide'>{guideSummary}</div>
+              <button
+                type='button'
+                className='guide-expand'
+                aria-expanded={guideOpen}
+                onClick={() => setGuideOpen((v) => !v)}
+              >
+                {guideOpen
+                  ? t('workspace.common.collapse')
+                  : t('workspace.common.expand')}
+                <ChevronDown size={12} aria-hidden='true' />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {groupedTasks.map((group) => (
+          <div key={group.label} className='task-group'>
+            <div className='date-separator'>
+              <span>{group.label}</span>
+            </div>
+            {group.items.map((task) => (
+              <StudioTaskCard
+                key={task.id}
+                task={task}
+                selected={selectedIds.includes(task.id)}
+                locale={locale}
+                isCancelling={cancelMutation.isPending}
+                isSavingAsset={saveAssetMutation.isPending}
+                isDeleting={batchDeleteMutation.isPending}
+                onToggleSelect={() =>
+                  setSelectedIds((prev) =>
+                    prev.includes(task.id)
+                      ? prev.filter((id) => id !== task.id)
+                      : [...prev, task.id]
+                  )
+                }
+                onCancel={() => cancelMutation.mutate(task.id)}
+                onReEdit={() => props.onReEdit(task)}
+                onRegenerate={() => props.onRegenerate(task)}
+                onSaveAsset={(idx, name) =>
+                  saveAssetMutation.mutate({
+                    taskId: task.id,
+                    outputIndex: idx,
+                    name,
+                  })
+                }
+                onDelete={() => batchDeleteMutation.mutate([task.id])}
+              />
+            ))}
+          </div>
+        ))}
+        <div style={{ height: 20 }} />
+      </div>
+
+      {tasks.length > 0 ? (
+        <div className='task-select-bar'>
+          <label>
+            <input
+              type='checkbox'
+              checked={allSelected}
+              aria-label={t('workspace.tasks.selectAll')}
+              onChange={() =>
+                setSelectedIds(
+                  allSelected ? [] : tasks.map((item) => item.id)
+                )
+              }
+            />
+            {t('workspace.tasks.selectAll')}
+          </label>
+          <span>
+            {t('workspace.profile.selectedCount', {
+              count: selectedIds.length,
+            })}
+          </span>
+          <button
+            type='button'
+            className='mini-button'
+            disabled={selectedIds.length === 0}
+            onClick={handleBatchDownload}
+          >
+            <Download size={11} aria-hidden='true' />{' '}
+            {t('workspace.tasks.batchDownload', {
+              count: formatNumber(selectedIds.length, locale),
+            })}
+          </button>
+          <button
+            type='button'
+            className='mini-button'
+            data-tone='danger'
+            disabled={selectedIds.length === 0 || batchDeleteMutation.isPending}
+            onClick={() => setConfirmBatchDelete(true)}
+          >
+            <Trash2 size={11} aria-hidden='true' />{' '}
+            {t('workspace.tasks.batchDelete', {
+              count: formatNumber(selectedIds.length, locale),
+            })}
+          </button>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmBatchDelete}
+        onOpenChange={setConfirmBatchDelete}
+        destructive
+        isLoading={batchDeleteMutation.isPending}
+        title={t('workspace.tasks.batchDelete', {
+          count: formatNumber(selectedIds.length, locale),
+        })}
+        desc={t('workspace.tasks.clearAllDesc')}
+        handleConfirm={() => {
+          if (selectedIds.length > 0) {
+            batchDeleteMutation.mutate(selectedIds)
+          }
+        }}
+      />
+    </>
+  )
+}

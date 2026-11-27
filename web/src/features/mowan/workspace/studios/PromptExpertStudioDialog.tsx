@@ -33,7 +33,6 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -44,6 +43,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import { ReferenceAssetPickerDialog } from '../assets'
+import { PrototypeDialog as Dialog } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import {
   createPromptExpert,

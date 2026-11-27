@@ -20,46 +20,91 @@ import { useState } from 'react'
 
 import { cn } from '@/lib/utils'
 
+import { resolveModelBrandIcon } from './model-icon-resolver'
+
+function vendorHue(seed: string): number {
+  let hash = 0
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 360
+  }
+  return hash
+}
+
 export interface ModelAvatarProps {
   iconUrl?: string | null
   displayName: string
+  modelName?: string
+  vendor?: string
+  size?: 'tiny' | 'small' | 'normal' | 'hero'
   className?: string
   badgeNew?: boolean
 }
 
+function resolveAvatarSizeClass(size: ModelAvatarProps['size']): string {
+  switch (size) {
+    case 'tiny':
+      return 'size-5 rounded-[6px] text-[10px]'
+    case 'small':
+      return 'size-6 rounded-[7px] text-[10px]'
+    case 'hero':
+      return 'size-24 rounded-[22px] text-2xl'
+    default:
+      return ''
+  }
+}
+
 /**
- * Shared model icon avatar with graceful initial-letter fallback when `icon_url`
- * is empty or fails to load (A3/A4).
+ * Shared prototype-styled model icon avatar with admin `icon_url` priority,
+ * built-in brand SVG matching, and graceful initial-letter fallback (A3/A4).
  */
 export function ModelAvatar(props: ModelAvatarProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
-  const trimmedUrl = props.iconUrl?.trim() ?? ''
-  const showImage = Boolean(trimmedUrl) && failedUrl !== trimmedUrl
+  const explicitUrl = props.iconUrl?.trim() ?? ''
+  const inferredUrl =
+    explicitUrl ||
+    resolveModelBrandIcon(props.displayName, props.modelName, props.vendor) ||
+    ''
+  const showImage = Boolean(inferredUrl) && failedUrl !== inferredUrl
   const initial = props.displayName.trim().slice(0, 1).toUpperCase() || '?'
+  const hue = vendorHue(props.vendor || props.displayName)
+  const sizeClass = resolveAvatarSizeClass(props.size)
+  let dataSize: string | undefined
+  if (props.size === 'small' || props.size === 'tiny') {
+    dataSize = props.size
+  }
 
   return (
-    <div
+    <span
       data-slot='workspace-model-avatar'
+      data-size={dataSize}
+      style={
+        showImage
+          ? undefined
+          : {
+              background: `linear-gradient(145deg, hsl(${hue}, 58%, 34%), hsl(${(hue + 28) % 360}, 62%, 22%))`,
+              color: '#f8fafc',
+            }
+      }
       className={cn(
-        'relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-xs font-bold text-sky-500',
+        'model-icon inline-flex shrink-0 items-center justify-center overflow-hidden font-bold',
+        showImage && 'model-icon-image',
+        sizeClass,
         props.className
       )}
     >
       {showImage ? (
         <img
-          src={trimmedUrl}
+          src={inferredUrl}
           alt={props.displayName}
-          onError={() => setFailedUrl(trimmedUrl)}
-          className='size-full rounded-[inherit] object-cover'
+          onError={() => setFailedUrl(inferredUrl)}
+          className='model-icon-img size-full object-cover'
         />
       ) : (
         <span aria-hidden='true'>{initial}</span>
       )}
       {props.badgeNew ? (
-        <span className='absolute -top-1 -right-1 rounded bg-amber-500 px-1 text-[9px] leading-tight font-bold text-slate-950'>
-          NEW
-        </span>
+        <span className='model-new-badge'>NEW</span>
       ) : null}
-    </div>
+    </span>
   )
 }

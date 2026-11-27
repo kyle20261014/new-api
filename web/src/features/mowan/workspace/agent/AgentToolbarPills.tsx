@@ -17,14 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Brain, Sparkles, Wrench } from 'lucide-react'
+import { Brain, Settings2, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { ChatComposerSlotContext } from '../chat/extensions'
 import { AdvancedSettingsDialog } from './AdvancedSettingsDialog'
@@ -59,6 +58,9 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
   })
 
   const activeSkills = localSkillsSummary ?? activeSkillsQuery.data ?? null
+  const resident = activeSkills?.resident ?? null
+  const onDemandCount = activeSkills?.on_demand_count ?? 0
+  const hasActiveSkills = Boolean(resident) || onDemandCount > 0
 
   useEffect(() => {
     const onOpenAdv = (event: Event) => {
@@ -74,72 +76,84 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
     }
   }, [])
 
+  const isAvatarUrl = Boolean(
+    resident?.avatar &&
+    (resident.avatar.startsWith('http://') ||
+      resident.avatar.startsWith('https://') ||
+      resident.avatar.startsWith('/'))
+  )
+
   return (
-    <span className='inline-flex flex-wrap items-center gap-1.5'>
-      {/* Advanced Settings Pill (29 settings) */}
-      <Button
+    <>
+      {/* Prototype `.tool-pill[data-tool='advanced']` */}
+      <button
         type='button'
-        size='sm'
-        variant='outline'
+        className='tool-pill'
+        data-tool='advanced'
         data-testid='composer-advanced-settings-pill'
         onClick={() => {
           setAdvScrollToRow(undefined)
           setAdvMultiModel(false)
           setAdvOpen(true)
         }}
-        className='h-7 gap-1 rounded-full px-2.5 text-xs'
       >
-        <Wrench className='size-3.5 text-sky-500' aria-hidden='true' />
+        <Settings2 size={13} aria-hidden='true' />
         <span>{t('workspace.advancedSettings.pillLabel')}</span>
-      </Button>
+      </button>
 
-      {/* Long-Term Memory Pill */}
-      <Button
+      {/* Prototype `.tool-pill[data-tool='memory']` */}
+      <button
         type='button'
-        size='sm'
-        variant='outline'
+        className='tool-pill'
+        data-tool='memory'
         data-testid='composer-memory-pill'
         onClick={() => setMemoryOpen(true)}
-        className='h-7 gap-1 rounded-full px-2.5 text-xs'
       >
-        <Brain className='size-3.5 text-purple-500' aria-hidden='true' />
+        <Brain size={13} aria-hidden='true' />
         <span>{t('workspace.memory.pillLabel')}</span>
-      </Button>
+      </button>
 
-      {/* Skills Plaza Pill — live displays active Resident skill + On-Demand count! */}
-      <Button
+      {/* Prototype `.tool-pill.jsby-btn[data-tool='skills']` */}
+      <button
         type='button'
-        size='sm'
-        variant='outline'
+        className={cn('tool-pill jsby-btn', hasActiveSkills && 'is-active')}
+        data-tool='skills'
         data-testid='composer-skills-pill'
+        title={
+          resident
+            ? `${t('workspace.skills.residentBadge')} · ${resident.name}`
+            : t('workspace.skills.pillLabel')
+        }
         onClick={() => setSkillsOpen(true)}
-        className='h-7 gap-1 rounded-full px-2.5 text-xs'
       >
-        {activeSkills?.resident ? (
+        {resident ? (
           <>
-            <span aria-hidden='true'>
-              {activeSkills.resident.avatar || '✨'}
+            <span className='jsby-btn-avatar' aria-hidden='true'>
+              {isAvatarUrl ? (
+                <img src={resident.avatar} alt='' />
+              ) : (
+                resident.avatar || resident.name.slice(0, 1)
+              )}
             </span>
-            <span className='max-w-[96px] truncate'>
-              {activeSkills.resident.name}
-            </span>
+            <span className='jsby-btn-text'>{resident.name}</span>
           </>
         ) : (
           <>
-            <Sparkles className='size-3.5 text-amber-500' aria-hidden='true' />
-            <span>{t('workspace.skills.pillLabel')}</span>
+            <Sparkles size={13} className='jsby-btn-icon' aria-hidden='true' />
+            <span className='jsby-btn-text'>
+              {t('workspace.skills.pillLabel')}
+            </span>
           </>
         )}
-        {(activeSkills?.on_demand_count ?? 0) > 0 ? (
-          <Badge
-            variant='secondary'
+        {onDemandCount > 0 ? (
+          <span
             data-testid='composer-skills-ondemand-badge'
-            className='ml-0.5 px-1.5 py-0 text-[10px]'
+            className='jsby-btn-count'
           >
-            +{formatNumber(activeSkills?.on_demand_count ?? 0, locale)}
-          </Badge>
+            +{formatNumber(onDemandCount, locale)}
+          </span>
         ) : null}
-      </Button>
+      </button>
 
       <AdvancedSettingsDialog
         open={advOpen}
@@ -160,6 +174,6 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
         activeModelName={props.ctx.model.model_name}
         onActiveSkillsChanged={setLocalSkillsSummary}
       />
-    </span>
+    </>
   )
 }

@@ -17,22 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  Columns2,
+  ArrowUp,
+  Clapperboard,
   CornerDownLeft,
   Eraser,
   FileAudio,
   FileText,
-  FileVideo,
-  FolderOpen,
   Gauge,
-  Image as ImageIcon,
+  HelpCircle,
+  Layers,
   Maximize2,
   Mic,
   Paperclip,
-  Quote,
-  Send,
   Square,
-  StickyNote,
+  Users,
   X,
 } from 'lucide-react'
 import {
@@ -42,13 +40,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -63,7 +59,7 @@ import {
 import { ReferenceAssetPickerDialog } from '../assets/ReferenceAssetPickerDialog'
 import { TextAssetPickerDialog } from '../assets/TextAssetPickerDialog'
 import type { AssetKind, MessageAttachmentRef } from '../assets/types'
-import { BillingRuleModal } from '../components/shared'
+import { BillingRuleModal, PrototypeDialog } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceModelItem } from '../types'
 import { transcribeWorkspaceAudio } from './api'
@@ -91,12 +87,39 @@ export interface ChatComposerProps {
   onStop: () => void
   onOpenAssetsHub: () => void
   onOpenCompare: () => void
+  onOpenGuide?: () => void
+}
+
+function renderAttachmentThumb(att: MessageAttachmentRef) {
+  if (att.kind === 'image' && att.url) {
+    return <img src={att.url} alt={att.name} />
+  }
+  if (att.kind === 'video') {
+    return (
+      <span className='attachment-file-icon'>
+        <Clapperboard size={14} aria-hidden='true' />
+      </span>
+    )
+  }
+  if (att.kind === 'audio') {
+    return (
+      <span className='attachment-file-icon'>
+        <FileAudio size={14} aria-hidden='true' />
+      </span>
+    )
+  }
+  return (
+    <span className='attachment-file-icon'>
+      <FileText size={14} aria-hidden='true' />
+    </span>
+  )
 }
 
 export function ChatComposer(props: ChatComposerProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const [attachHoverOpen, setAttachHoverOpen] = useState(false)
   const [refPickerOpen, setRefPickerOpen] = useState(false)
@@ -120,8 +143,10 @@ export function ChatComposer(props: ChatComposerProps) {
   const voiceIntentRef = useRef<VoiceIntent>('idle')
   const voiceSessionSeqRef = useRef(0)
   const recordTimerRef = useRef<number | null>(null)
+  const holdPressTimerRef = useRef<number | null>(null)
 
   const limits = props.model.attachment_limits
+  const maxAttachCount = limits.max_count || 10
   const supportedTypes = useMemo<AssetKind[]>(
     () => getSupportedAttachmentKinds(limits),
     [limits]
@@ -140,10 +165,26 @@ export function ChatComposer(props: ChatComposerProps) {
 
   const composerSlots = getChatComposerSlots()
 
+  // Auto-resize textarea height like prototype Composer.tsx
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    const rootFontSize =
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize) ||
+      16
+    const maxHeight = 13.1875 * rootFontSize
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(maxHeight, Math.max(64, el.scrollHeight))}px`
+  }, [props.draft.text])
+
   const stopTracks = useCallback(() => {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current)
       recordTimerRef.current = null
+    }
+    if (holdPressTimerRef.current !== null) {
+      window.clearTimeout(holdPressTimerRef.current)
+      holdPressTimerRef.current = null
     }
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
@@ -155,6 +196,10 @@ export function ChatComposer(props: ChatComposerProps) {
   }, [])
 
   const cancelVoiceRecording = useCallback(() => {
+    if (holdPressTimerRef.current !== null) {
+      window.clearTimeout(holdPressTimerRef.current)
+      holdPressTimerRef.current = null
+    }
     if (voiceIntentRef.current !== 'holding' && !recording) return
     voiceIntentRef.current = 'cancelled'
     cancelledVoiceRef.current = true
@@ -173,11 +218,14 @@ export function ChatComposer(props: ChatComposerProps) {
   }, [recording, stopTracks, t])
 
   const finishVoiceRecording = useCallback(() => {
+    if (holdPressTimerRef.current !== null) {
+      window.clearTimeout(holdPressTimerRef.current)
+      holdPressTimerRef.current = null
+    }
     if (voiceIntentRef.current !== 'holding' && !recording) return
     voiceIntentRef.current = 'released'
     setVoiceActive(false)
     if (!recording) {
-      // Pointer released before getUserMedia resolved: resolved stream will stop immediately.
       return
     }
     cancelledVoiceRef.current = false
@@ -217,8 +265,6 @@ export function ChatComposer(props: ChatComposerProps) {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: true,
       })
-      // Race guard (A7-MODERATE-2): if pointerUp/pointerLeave/Esc/unmount happened before
-      // getUserMedia resolved, stop all tracks immediately and never start MediaRecorder!
       if (
         voiceSessionSeqRef.current !== sessionId ||
         voiceIntentRef.current !== 'holding'
@@ -288,6 +334,20 @@ export function ChatComposer(props: ChatComposerProps) {
     }
   }
 
+  const handleShellPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (recording || event.button !== 0 || transcribing || props.isStreaming) {
+      return
+    }
+    if (holdPressTimerRef.current !== null) {
+      window.clearTimeout(holdPressTimerRef.current)
+    }
+    holdPressTimerRef.current = window.setTimeout(() => {
+      holdPressTimerRef.current = null
+      textareaRef.current?.blur()
+      void startVoiceRecording()
+    }, 450)
+  }
+
   // Cancel pending or active voice recording on Escape
   useEffect(() => {
     if (!voiceActive && !recording) return
@@ -339,8 +399,12 @@ export function ChatComposer(props: ChatComposerProps) {
     }
   }
 
+  const canSubmit =
+    (props.draft.text.trim().length > 0 ||
+      props.draft.attachments.length > 0) &&
+    !overTokenLimit
+
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // CRITICAL A7 IME GUARD: never submit while composing CJK characters!
     const native = event.nativeEvent as globalThis.KeyboardEvent & {
       keyCode?: number
     }
@@ -353,22 +417,17 @@ export function ChatComposer(props: ChatComposerProps) {
     if (props.enterToSend) {
       if (!event.shiftKey && !withModifier) {
         event.preventDefault()
-        if (!props.isStreaming && !overTokenLimit && canSubmit) {
+        if (!props.isStreaming && canSubmit) {
           props.onSend()
         }
       }
     } else if (withModifier) {
       event.preventDefault()
-      if (!props.isStreaming && !overTokenLimit && canSubmit) {
+      if (!props.isStreaming && canSubmit) {
         props.onSend()
       }
     }
   }
-
-  const canSubmit =
-    (props.draft.text.trim().length > 0 ||
-      props.draft.attachments.length > 0) &&
-    !overTokenLimit
 
   const openFullscreen = () => {
     setFullscreenDraft(props.draft.text)
@@ -382,130 +441,300 @@ export function ChatComposer(props: ChatComposerProps) {
     }))
   }
 
+  const placeholderText = t('workspace.stage.inputPlaceholder', {
+    model: props.model.display_name,
+  })
+
+  let voiceLabel = t('workspace.chat.voiceHoldBtn')
+  if (transcribing) {
+    voiceLabel = t('workspace.chat.voiceTranscribing')
+  } else if (recording) {
+    voiceLabel = t('workspace.chat.voiceReleaseToSend')
+  }
+
   return (
     <>
-      <div className='mowan-workspace-card rounded-2xl border p-3.5 shadow-sm'>
-        {/* Top Composer Toolbar */}
-        <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-1.5'>
-            {/* Model-aware `+ 附件 0/N` Button with Hover/Focus Capability Popover (A7) */}
-            <div
-              className='relative inline-flex'
+      <div className='composer-wrap'>
+        {/* Outer Left Asset Library Rail Button (matches prototype `.composer-asset-rail`) */}
+        <button
+          type='button'
+          className='rail-button composer-asset-rail mode-action-button ext-asset-btn'
+          data-tip={t('workspace.assets.openLibraryBtn')}
+          aria-label={t('workspace.assets.openLibraryBtn')}
+          title={t('workspace.assets.openLibraryBtn')}
+          onClick={props.onOpenAssetsHub}
+        >
+          <Layers size={12} strokeWidth={3} aria-hidden='true' />
+        </button>
+
+        {/* Outer Left Action Rail (Reference Picker + Compare Models) */}
+        <div className='composer-rail'>
+          <button
+            type='button'
+            className='rail-button'
+            aria-label={t('workspace.chat.pickRefAssetBtn')}
+            title={t('workspace.chat.pickRefAssetBtn')}
+            onClick={() => setRefPickerOpen(true)}
+          >
+            <Paperclip size={15} aria-hidden='true' />
+          </button>
+          {props.canCompare ? (
+            <button
+              type='button'
+              className='rail-button'
+              aria-label={t('workspace.compare.openBtn')}
+              title={t('workspace.compare.openBtn')}
+              onClick={props.onOpenCompare}
+            >
+              <Users size={15} aria-hidden='true' />
+            </button>
+          ) : null}
+        </div>
+
+        {/* Prototype Main Floating Composer Card */}
+        <div className='composer' data-chat='true'>
+          {/* Removable Quoted Message Bar */}
+          {props.draft.quotedMessage ? (
+            <div className='quote-bar' data-testid='composer-quote-chip'>
+              <span>{props.draft.quotedMessage.content}</span>
+              <button
+                type='button'
+                className='icon-button'
+                aria-label={t('workspace.chat.removeQuoteAria')}
+                onClick={() =>
+                  props.onDraftChange((prev) => ({
+                    ...prev,
+                    quotedMessage: null,
+                  }))
+                }
+              >
+                <X size={12} aria-hidden='true' />
+              </button>
+            </div>
+          ) : null}
+
+          {/* Attached Files Strip */}
+          {props.draft.attachments.length > 0 ? (
+            <div className='attachment-strip'>
+              {props.draft.attachments.map((att) => (
+                <div className='attachment-card' key={att.asset_id}>
+                  {renderAttachmentThumb(att)}
+                  <div className='attachment-info'>
+                    <div className='attachment-name'>{att.name}</div>
+                    <div className='attachment-size'>
+                      {formatAssetBytes(att.size_bytes, locale)}
+                    </div>
+                  </div>
+                  <button
+                    type='button'
+                    className='attachment-remove'
+                    aria-label={t('workspace.chat.removeAttachmentAria', {
+                      name: att.name,
+                    })}
+                    onClick={() => removeAttachment(att.asset_id)}
+                  >
+                    <X size={11} aria-hidden='true' />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Top Input Row: Tilted Attachment Slot + Textarea Shell + Text Asset Button */}
+          <div className='composer-top'>
+            <button
+              type='button'
+              className='composer-left-slot'
+              disabled={uploadingFile}
+              data-testid='composer-attach-btn'
+              aria-label={t('workspace.stage.attachmentBadge', {
+                current: formatNumber(props.draft.attachments.length, locale),
+                max: formatNumber(maxAttachCount, locale),
+              })}
               onMouseEnter={() => setAttachHoverOpen(true)}
               onMouseLeave={() => setAttachHoverOpen(false)}
+              onFocus={() => setAttachHoverOpen(true)}
+              onBlur={() => setAttachHoverOpen(false)}
+              onClick={() => fileInputRef.current?.click()}
             >
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                disabled={uploadingFile}
-                data-testid='composer-attach-btn'
-                onFocus={() => setAttachHoverOpen(true)}
-                onBlur={() => setAttachHoverOpen(false)}
-                onClick={() => fileInputRef.current?.click()}
-                className='h-7 gap-1 rounded-full px-2.5 text-xs'
-              >
-                <Paperclip className='size-3.5' aria-hidden='true' />
-                <span>
-                  {t('workspace.stage.attachmentBadge', {
-                    current: formatNumber(
-                      props.draft.attachments.length,
-                      locale
-                    ),
-                    max: formatNumber(limits.max_count || 10, locale),
-                  })}
-                </span>
-              </Button>
-
               {attachHoverOpen ? (
-                <div
+                <span
                   role='tooltip'
                   data-testid='attachment-capability-popover'
-                  className='border-border bg-popover text-popover-foreground absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border p-3 text-xs shadow-xl'
+                  className='composer-attach-tooltip'
+                  style={{
+                    opacity: 1,
+                    visibility: 'visible',
+                    transform: 'translateX(-50%) translateY(0)',
+                  }}
                 >
-                  <div className='text-foreground mb-1 font-semibold'>
-                    {t('workspace.stage.attachmentHelpTitle')}
-                  </div>
-                  <p className='text-muted-foreground leading-relaxed'>
+                  <span className='composer-attach-tooltip-title'>
+                    {t('workspace.stage.attachmentHelpTitle')} (
+                    {formatNumber(props.draft.attachments.length, locale)}/
+                    {formatNumber(maxAttachCount, locale)})
+                  </span>
+                  <span className='composer-attach-tooltip-meta'>
                     {t('workspace.stage.attachmentHelpTypes', {
                       types: supportedTypes.join(', '),
                     })}
-                  </p>
-                  <p className='text-muted-foreground mt-1 leading-relaxed'>
+                  </span>
+                  <span className='composer-attach-tooltip-meta'>
                     {t('workspace.stage.attachmentHelpCounts', {
                       imageMax: formatNumber(limits.max_image_count, locale),
                       docMax: formatNumber(limits.max_doc_count, locale),
                       singleMb: formatNumber(limits.max_single_mb, locale),
                       totalMb: formatNumber(limits.max_total_mb, locale),
                     })}
-                  </p>
-                </div>
+                  </span>
+                </span>
+              ) : null}
+              <span className='composer-left-box'>
+                <span className='composer-left-plus'>+</span>
+                <span className='composer-left-label'>
+                  {t('workspace.stage.attachmentShort')}
+                </span>
+                <span className='composer-left-count'>
+                  {formatNumber(props.draft.attachments.length, locale)}/
+                  {formatNumber(maxAttachCount, locale)}
+                </span>
+              </span>
+            </button>
+
+            {/* Mobile Attachment Slot */}
+            <div
+              className='mobile-ref-card'
+              role='button'
+              tabIndex={0}
+              aria-label={t('workspace.stage.attachmentShort')}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  fileInputRef.current?.click()
+                }
+              }}
+            >
+              <span className='mobile-ref-plus'>+</span>
+              <span>{t('workspace.stage.attachmentShort')}</span>
+              <span>
+                {formatNumber(props.draft.attachments.length, locale)}/
+                {formatNumber(maxAttachCount, locale)}
+              </span>
+              <button
+                type='button'
+                className='mobile-ref-asset'
+                aria-label={t('workspace.chat.pickRefAssetBtn')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setRefPickerOpen(true)
+                }}
+              >
+                <Layers size={11} strokeWidth={3.8} aria-hidden='true' />
+              </button>
+            </div>
+
+            {/* Dual-Line Voice Hold Hint + Auto-Sizing Prompt Textarea */}
+            <div
+              className='composer-input-shell'
+              data-recording={recording}
+              onPointerDown={handleShellPointerDown}
+              onPointerUp={finishVoiceRecording}
+              onPointerLeave={() => {
+                if (holdPressTimerRef.current !== null) {
+                  window.clearTimeout(holdPressTimerRef.current)
+                  holdPressTimerRef.current = null
+                }
+                if (voiceIntentRef.current === 'holding' || recording) {
+                  cancelVoiceRecording()
+                }
+              }}
+              onPointerCancel={cancelVoiceRecording}
+            >
+              {props.draft.text.length === 0 ? (
+                <span
+                  className='composer-placeholder'
+                  id='ws-composer-voice-hint'
+                >
+                  {recording ? (
+                    <span className='composer-voice-hint'>
+                      {t('workspace.chat.voiceRecordingStatus', {
+                        seconds: formatNumber(recordSeconds, locale),
+                      })}{' '}
+                      · {t('workspace.chat.voiceCancelHint')}
+                    </span>
+                  ) : (
+                    <>
+                      <span className='composer-voice-hint'>
+                        {transcribing
+                          ? t('workspace.chat.voiceTranscribing')
+                          : t('workspace.chat.voiceHoldBtn')}
+                      </span>
+                      <span className='composer-placeholder-main'>
+                        {placeholderText}
+                      </span>
+                    </>
+                  )}
+                </span>
               ) : null}
 
-              <input
-                ref={fileInputRef}
-                data-testid='composer-file-input'
-                type='file'
-                className='hidden'
+              <textarea
+                ref={textareaRef}
+                data-testid='chat-composer-textarea'
+                className='composer-input'
+                value={props.draft.text}
+                rows={2}
+                aria-label={placeholderText}
+                aria-describedby='ws-composer-voice-hint'
+                placeholder={placeholderText}
                 onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  if (file) void validateAndAttachFile(file)
-                  e.target.value = ''
+                  const val = e.target.value
+                  props.onDraftChange((prev) => ({ ...prev, text: val }))
                 }}
+                onKeyDown={handleTextareaKeyDown}
               />
             </div>
 
-            <Button
+            {/* Inner Right Text Asset Quick Picker */}
+            <button
               type='button'
-              size='sm'
-              variant='outline'
-              onClick={() => setRefPickerOpen(true)}
-              className='h-7 gap-1 rounded-full px-2.5 text-xs'
-            >
-              <ImageIcon className='size-3.5' aria-hidden='true' />
-              <span className='hidden sm:inline'>
-                {t('workspace.chat.pickRefAssetBtn')}
-              </span>
-            </Button>
-
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
+              className='composer-asset-button shurukuang-asset-btn'
+              aria-label={t('workspace.chat.pickTextAssetBtn')}
+              title={t('workspace.chat.pickTextAssetBtn')}
               onClick={() => setTextPickerOpen(true)}
-              className='h-7 gap-1 rounded-full px-2.5 text-xs'
             >
-              <StickyNote className='size-3.5' aria-hidden='true' />
-              <span className='hidden sm:inline'>
-                {t('workspace.chat.pickTextAssetBtn')}
-              </span>
-            </Button>
+              <Layers size={13} strokeWidth={3.2} aria-hidden='true' />
+            </button>
+          </div>
 
-            <Button
-              type='button'
-              size='sm'
-              variant='ghost'
-              onClick={props.onOpenAssetsHub}
-              className='mowan-workspace-muted h-7 gap-1 rounded-full px-2.5 text-xs'
-            >
-              <FolderOpen className='size-3.5' aria-hidden='true' />
-              <span className='hidden md:inline'>
-                {t('workspace.assets.openLibraryBtn')}
-              </span>
-            </Button>
+          {/* Live Recording Banner (when text is non-empty) or Token Limit Warning */}
+          {recording && props.draft.text.length > 0 ? (
+            <div className='composer-hint' role='status' data-warn='true'>
+              {t('workspace.chat.voiceRecordingStatus', {
+                seconds: formatNumber(recordSeconds, locale),
+              })}{' '}
+              · {t('workspace.chat.voiceCancelHint')}
+            </div>
+          ) : null}
 
-            <SmartRoutingPicker model={props.model} />
+          {overTokenLimit ? (
+            <div className='composer-hint' data-warn='true'>
+              ~{formatNumber(estimatedTokens, locale)} tokens (
+              {t('workspace.chat.overTokenLimitShort')})
+            </div>
+          ) : null}
 
-            {/* Dynamic Model Speed Tier Capsule (A7) */}
-            {speedTiers.length >= 2 ? (
+          {/* Dynamic Model Speed Tier Row */}
+          {speedTiers.length >= 2 ? (
+            <div className='param-row'>
               <div
                 data-testid='speed-tier-capsule'
                 role='group'
                 aria-label={t('workspace.chat.speedTierAria')}
-                className='border-border bg-muted/40 inline-flex h-7 items-center gap-0.5 rounded-full border p-0.5 text-[11px]'
+                className='inline-flex items-center gap-1'
               >
                 <Gauge
-                  className='text-muted-foreground ml-1.5 size-3'
+                  size={12}
+                  className='text-muted-foreground mr-0.5'
                   aria-hidden='true'
                 />
                 {speedTiers.map((tier) => {
@@ -515,47 +744,31 @@ export function ChatComposer(props: ChatComposerProps) {
                       key={tier.id}
                       type='button'
                       aria-pressed={active}
+                      className={cn(
+                        'param-pill',
+                        active && '!border-sky-500/50 !text-sky-400'
+                      )}
                       onClick={() =>
                         props.onDraftChange((prev) => ({
                           ...prev,
                           speedTier: tier.id,
                         }))
                       }
-                      className={cn(
-                        'rounded-full px-2 py-0.5 transition-colors',
-                        active
-                          ? 'bg-background text-foreground font-medium shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
                     >
                       {tier.label}
                     </button>
                   )
                 })}
               </div>
-            ) : null}
+            </div>
+          ) : null}
 
-            {props.canCompare ? (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={props.onOpenCompare}
-                className='h-7 gap-1 rounded-full px-2.5 text-xs'
-              >
-                <Columns2
-                  className='size-3.5 text-sky-500'
-                  aria-hidden='true'
-                />
-                <span className='hidden sm:inline'>
-                  {t('workspace.compare.openBtn')}
-                </span>
-              </Button>
-            ) : null}
+          {/* Prototype Bottom Tool-Pills Row (Smart Routing + Advanced Settings + Memory + Skills) */}
+          <div className='composer-toolbar'>
+            <SmartRoutingPicker model={props.model} />
 
-            {/* Wave 3 Extension Slots (Advanced Settings, Memory, Skills) */}
             {composerSlots.map((slot) => (
-              <span key={slot.id}>
+              <span key={slot.id} className='contents'>
                 {slot.render({
                   model: props.model,
                   conversationId: props.conversationId,
@@ -568,143 +781,34 @@ export function ChatComposer(props: ChatComposerProps) {
                 })}
               </span>
             ))}
+
+            {props.draft.text && !overTokenLimit ? (
+              <span className='mowan-workspace-muted ml-auto text-[11px]'>
+                ~{formatNumber(estimatedTokens, locale)} tokens
+              </span>
+            ) : null}
           </div>
 
+          {/* Floating Top-Right `按 token 计费 ⓘ` Pill matching Prototype `.estimated-cost.chat-cost` */}
           <BillingRuleModal
+            triggerClassName='estimated-cost chat-cost'
             triggerLabel={t('workspace.billing.tokenRuleButton')}
             title={t('workspace.billing.tokenModalTitle')}
             description={t('workspace.billing.tokenModalSubtitle')}
           />
-        </div>
 
-        {/* Removable Quoted Message Chip (A7) */}
-        {props.draft.quotedMessage ? (
-          <div
-            data-testid='composer-quote-chip'
-            className='border-border/80 bg-muted/40 mb-2 flex items-center justify-between gap-2 rounded-lg border-l-2 border-l-sky-500 px-2.5 py-1.5 text-xs'
-          >
-            <div className='text-muted-foreground flex min-w-0 items-center gap-1.5'>
-              <Quote
-                className='size-3 shrink-0 text-sky-500'
-                aria-hidden='true'
-              />
-              <span className='truncate'>
-                {props.draft.quotedMessage.content}
-              </span>
-            </div>
+          {/* Outer-Right 4 Circular Action Buttons (matches prototype `.composer-actions`) */}
+          <div className='composer-actions'>
             <button
               type='button'
-              aria-label={t('workspace.chat.removeQuoteAria')}
-              onClick={() =>
-                props.onDraftChange((prev) => ({
-                  ...prev,
-                  quotedMessage: null,
-                }))
-              }
-              className='text-muted-foreground hover:text-foreground shrink-0'
-            >
-              <X className='size-3.5' aria-hidden='true' />
-            </button>
-          </div>
-        ) : null}
-
-        {/* Attached Asset Chips */}
-        {props.draft.attachments.length > 0 ? (
-          <div className='mb-2 flex flex-wrap gap-1.5'>
-            {props.draft.attachments.map((att) => (
-              <span
-                key={att.asset_id}
-                className='border-border bg-muted/40 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs'
-              >
-                {att.kind === 'image' ? (
-                  <ImageIcon
-                    className='size-3 text-sky-500'
-                    aria-hidden='true'
-                  />
-                ) : null}
-                {att.kind === 'video' ? (
-                  <FileVideo
-                    className='size-3 text-purple-500'
-                    aria-hidden='true'
-                  />
-                ) : null}
-                {att.kind === 'audio' ? (
-                  <FileAudio
-                    className='size-3 text-emerald-500'
-                    aria-hidden='true'
-                  />
-                ) : null}
-                {att.kind !== 'image' &&
-                att.kind !== 'video' &&
-                att.kind !== 'audio' ? (
-                  <FileText
-                    className='size-3 text-amber-500'
-                    aria-hidden='true'
-                  />
-                ) : null}
-                <span className='max-w-[140px] truncate'>{att.name}</span>
-                <span className='text-muted-foreground text-[10px]'>
-                  {formatAssetBytes(att.size_bytes, locale)}
-                </span>
-                <button
-                  type='button'
-                  aria-label={t('workspace.chat.removeAttachmentAria', {
-                    name: att.name,
-                  })}
-                  onClick={() => removeAttachment(att.asset_id)}
-                  className='text-muted-foreground hover:text-destructive'
-                >
-                  <X className='size-3' aria-hidden='true' />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-
-        {/* Prompt Textarea */}
-        <Textarea
-          data-testid='chat-composer-textarea'
-          value={props.draft.text}
-          onChange={(e) => {
-            const val = e.target.value
-            props.onDraftChange((prev) => ({ ...prev, text: val }))
-          }}
-          onKeyDown={handleTextareaKeyDown}
-          placeholder={t('workspace.stage.inputPlaceholder', {
-            model: props.model.display_name,
-          })}
-          aria-label={t('workspace.stage.inputPlaceholder', {
-            model: props.model.display_name,
-          })}
-          className='min-h-[84px] resize-none border-0 bg-transparent px-1 py-1.5 text-sm shadow-none focus-visible:ring-0'
-        />
-
-        {/* Voice Recording Indicator */}
-        {recording ? (
-          <div
-            role='status'
-            className='mb-2 flex items-center justify-between rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-600 dark:text-rose-300'
-          >
-            <span className='inline-flex items-center gap-2 font-medium'>
-              <span className='inline-block size-2 animate-ping rounded-full bg-rose-500' />
-              {t('workspace.chat.voiceRecordingStatus', {
-                seconds: formatNumber(recordSeconds, locale),
-              })}
-            </span>
-            <span>{t('workspace.chat.voiceCancelHint')}</span>
-          </div>
-        ) : null}
-
-        {/* Bottom Actions Bar */}
-        <div className='border-border/60 mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5'>
-          <div className='flex flex-wrap items-center gap-1.5'>
-            {/* Long-Press Voice-to-Text Button (A7) */}
-            <Button
-              type='button'
-              size='sm'
-              variant={recording ? 'destructive' : 'ghost'}
-              disabled={transcribing || props.isStreaming}
               data-testid='voice-stt-btn'
+              disabled={transcribing || props.isStreaming}
+              className={cn(
+                'rail-button composer-round-action select-none',
+                recording && '!border-rose-500 !bg-rose-500/20 !text-rose-400'
+              )}
+              aria-label={voiceLabel}
+              title={voiceLabel}
               onPointerDown={() => {
                 void startVoiceRecording()
               }}
@@ -715,116 +819,120 @@ export function ChatComposer(props: ChatComposerProps) {
                 }
               }}
               onPointerCancel={cancelVoiceRecording}
-              className='mowan-workspace-muted h-7 gap-1 rounded-full px-2.5 text-xs select-none'
             >
-              <Mic className='size-3.5' aria-hidden='true' />
-              <span>
-                {(() => {
-                  if (transcribing) return t('workspace.chat.voiceTranscribing')
-                  if (recording) return t('workspace.chat.voiceReleaseToSend')
-                  return t('workspace.chat.voiceHoldBtn')
-                })()}
-              </span>
-            </Button>
+              <Mic size={13} aria-hidden='true' />
+            </button>
 
-            {/* Enter-to-Send Toggle */}
-            <Button
+            <button
               type='button'
-              variant='ghost'
-              size='sm'
-              onClick={() => props.onToggleEnterToSend(!props.enterToSend)}
-              className='mowan-workspace-muted h-7 gap-1 rounded-full px-2.5 text-xs'
-            >
-              <CornerDownLeft className='size-3.5' aria-hidden='true' />
-              <span>
-                {props.enterToSend
+              className='rail-button composer-round-action composer-enter-action'
+              data-active={!props.enterToSend}
+              aria-label={
+                props.enterToSend
                   ? t('workspace.stage.enterToSend')
-                  : t('workspace.stage.enterNewline')}
-              </span>
-            </Button>
-
-            {/* Fullscreen Prompt Editor Trigger (A7) */}
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={openFullscreen}
-              aria-label={t('workspace.chat.fullscreenOpenAria')}
-              className='mowan-workspace-muted h-7 gap-1 rounded-full px-2 text-xs'
+                  : t('workspace.stage.enterNewline')
+              }
+              title={
+                props.enterToSend
+                  ? t('workspace.stage.enterToSend')
+                  : t('workspace.stage.enterNewline')
+              }
+              onClick={() => props.onToggleEnterToSend(!props.enterToSend)}
             >
-              <Maximize2 className='size-3.5' aria-hidden='true' />
-            </Button>
+              <CornerDownLeft size={13} aria-hidden='true' />
+            </button>
 
-            {props.draft.text || props.draft.attachments.length > 0 ? (
-              <Button
-                type='button'
-                variant='ghost'
-                size='sm'
-                onClick={() =>
-                  props.onDraftChange((prev) => ({
-                    ...prev,
-                    text: '',
-                    attachments: [],
-                    quotedMessage: null,
-                  }))
-                }
-                aria-label={t('workspace.stage.clearDraft')}
-                className='mowan-workspace-muted h-7 gap-1 rounded-full px-2 text-xs'
-              >
-                <Eraser className='size-3.5' aria-hidden='true' />
-              </Button>
-            ) : null}
+            <button
+              type='button'
+              className='rail-button composer-round-action composer-fullscreen-action'
+              aria-label={t('workspace.chat.fullscreenOpenAria')}
+              title={t('workspace.chat.fullscreenOpenAria')}
+              onClick={openFullscreen}
+            >
+              <Maximize2 size={13} aria-hidden='true' />
+            </button>
 
-            {/* Live Token Estimate */}
-            {props.draft.text ? (
-              <span
-                className={cn(
-                  'px-1.5 text-[11px]',
-                  overTokenLimit
-                    ? 'text-destructive font-semibold'
-                    : 'mowan-workspace-muted'
-                )}
-              >
-                ~{formatNumber(estimatedTokens, locale)} tokens
-                {overTokenLimit
-                  ? ` (${t('workspace.chat.overTokenLimitShort')})`
-                  : ''}
-              </span>
-            ) : null}
+            <button
+              type='button'
+              className='rail-button composer-round-action composer-clear-action'
+              aria-label={t('workspace.stage.clearDraft')}
+              title={t('workspace.stage.clearDraft')}
+              onClick={() =>
+                props.onDraftChange((prev) => ({
+                  ...prev,
+                  text: '',
+                  attachments: [],
+                  quotedMessage: null,
+                }))
+              }
+            >
+              <Eraser size={13} aria-hidden='true' />
+            </button>
           </div>
 
-          {props.isStreaming ? (
-            <Button
+          {/* Prototype Floating Glowing Guide FAB (`.yhsc-fab`) */}
+          {props.onOpenGuide ? (
+            <button
               type='button'
-              size='sm'
-              variant='destructive'
-              onClick={props.onStop}
-              className='h-8 gap-1.5 rounded-full px-4 text-xs'
+              className='yhsc-fab'
+              aria-label={t('workspace.guide.title')}
+              onClick={props.onOpenGuide}
             >
-              <Square className='size-3 fill-current' aria-hidden='true' />
-              <span>{t('workspace.chat.stopBtn')}</span>
-            </Button>
-          ) : (
-            <Button
-              type='button'
-              size='sm'
-              disabled={!canSubmit}
-              onClick={props.onSend}
-              className='h-8 gap-1.5 rounded-full px-4 text-xs'
-            >
-              <Send className='size-3.5' aria-hidden='true' />
-              <span>{t('workspace.stage.sendBtn')}</span>
-            </Button>
-          )}
+              <span className='yhsc-fab-halo' aria-hidden='true' />
+              <span className='yhsc-fab-core'>
+                <span className='yhsc-fab-shine' aria-hidden='true' />
+                <span className='yhsc-fab-label'>
+                  {t('workspace.guide.title')}
+                </span>
+                <span className='yhsc-fab-icon-wrap'>
+                  <HelpCircle
+                    className='yhsc-fab-icon'
+                    size={20}
+                    aria-hidden='true'
+                  />
+                </span>
+              </span>
+            </button>
+          ) : null}
+
+          {/* Prototype Circular Send / Stop Button (`.composer-send`) */}
+          <button
+            type='button'
+            className='composer-send'
+            data-stop={props.isStreaming}
+            disabled={!props.isStreaming && !canSubmit}
+            aria-label={
+              props.isStreaming
+                ? t('workspace.chat.stopBtn')
+                : t('workspace.stage.sendBtn')
+            }
+            onClick={props.isStreaming ? props.onStop : props.onSend}
+          >
+            {props.isStreaming ? (
+              <Square size={12} fill='currentColor' aria-hidden='true' />
+            ) : (
+              <ArrowUp size={16} aria-hidden='true' />
+            )}
+          </button>
         </div>
+
+        <input
+          ref={fileInputRef}
+          data-testid='composer-file-input'
+          type='file'
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) void validateAndAttachFile(file)
+            e.target.value = ''
+          }}
+        />
       </div>
 
       {/* Fullscreen Prompt Editor Modal (Esc/Cancel discards without mutating draft!) */}
-      <Dialog
+      <PrototypeDialog
         open={fullscreenOpen}
-        onOpenChange={(open) => {
-          setFullscreenOpen(open)
-        }}
+        onOpenChange={setFullscreenOpen}
         title={t('workspace.chat.fullscreenTitle')}
         description={t('workspace.chat.fullscreenStats', {
           chars: formatNumber(fullscreenDraft.length, locale),
@@ -833,15 +941,16 @@ export function ChatComposer(props: ChatComposerProps) {
         contentClassName='sm:max-w-3xl'
         footer={
           <>
-            <Button
+            <button
               type='button'
-              variant='outline'
+              className='secondary-button'
               onClick={() => setFullscreenOpen(false)}
             >
               {t('workspace.common.cancel')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
+              className='primary-button'
               onClick={() => {
                 props.onDraftChange((prev) => ({
                   ...prev,
@@ -851,12 +960,13 @@ export function ChatComposer(props: ChatComposerProps) {
               }}
             >
               {t('workspace.chat.fullscreenSaveBtn')}
-            </Button>
+            </button>
           </>
         }
       >
-        <Textarea
+        <textarea
           data-testid='fullscreen-editor-textarea'
+          className='form-textarea min-h-[340px] w-full text-sm leading-relaxed'
           value={fullscreenDraft}
           onChange={(e) => setFullscreenDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -865,19 +975,16 @@ export function ChatComposer(props: ChatComposerProps) {
               setFullscreenOpen(false)
             }
           }}
-          className='min-h-[340px] text-sm leading-relaxed'
-          placeholder={t('workspace.stage.inputPlaceholder', {
-            model: props.model.display_name,
-          })}
+          placeholder={placeholderText}
         />
-      </Dialog>
+      </PrototypeDialog>
 
       {/* Reference Asset Picker */}
       <ReferenceAssetPickerDialog
         open={refPickerOpen}
         onOpenChange={setRefPickerOpen}
         allowedKinds={supportedTypes}
-        maxSelect={limits.max_count || 10}
+        maxSelect={maxAttachCount}
         initialSelectedIds={props.draft.attachments.map((a) => a.asset_id)}
         onConfirm={(picked) => {
           const refs: MessageAttachmentRef[] = picked.map(assetToAttachmentRef)

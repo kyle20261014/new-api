@@ -28,9 +28,10 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+
+import { PrototypeDialog as Dialog } from '../components/shared'
 
 export interface WebSandboxCardProps {
   title: string

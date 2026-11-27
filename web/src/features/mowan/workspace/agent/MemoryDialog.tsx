@@ -19,9 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   AlertTriangle,
   Brain,
-  History,
-  Image as ImageIcon,
+  ChevronRight,
+  ImagePlus,
   MessageCircleQuestion,
+  Moon,
   Pencil,
   Plus,
   RotateCcw,
@@ -36,17 +37,13 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { uploadWorkspaceAsset } from '../assets/api'
+import { PrototypeDialog } from '../components/shared'
 import {
   createUserMemory,
   deleteUserMemory,
@@ -82,15 +79,6 @@ function formatTimestamp(ts: number, locale: string): string {
   }
 }
 
-/**
- * Long-Term Memory Dialog (A18):
- * - Free category filtering + search + inline Add / Edit / Delete + attached reference image
- * - Top warning banner when `长期记忆` is OFF in Advanced Settings
- * - Guided Conversational Interview (`让 AI 采访我`) with Confirmation Modal explaining
- *   5 dimensions, automatic skipping of already-remembered facts, and normal model billing
- * - `整理记录` tab: manual `立即整理`, status badges, before/after counts, and
- *   strictly incremental `回滚到整理前` rollback preserving post-tidy new memories!
- */
 function tidyStatusVariant(
   status: MemoryTidyLogItem['status']
 ): 'default' | 'destructive' | 'secondary' {
@@ -99,6 +87,10 @@ function tidyStatusVariant(
   return 'secondary'
 }
 
+/**
+ * Prototype-exact Long-Term Memory Dialog (`.memory-dialog` / `.memory-panel` /
+ * `.memory-tidy-entry` / `.memory-gradient-button`) wired to real memory APIs (A18).
+ */
 export function MemoryDialog(props: MemoryDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language) ?? 'en'
@@ -111,7 +103,6 @@ export function MemoryDialog(props: MemoryDialogProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
 
-  // Inline create form
   const [creating, setCreating] = useState(false)
   const [newCategory, setNewCategory] = useState('')
   const [newContent, setNewContent] = useState('')
@@ -120,12 +111,10 @@ export function MemoryDialog(props: MemoryDialogProps) {
   const [uploadingImg, setUploadingImg] = useState(false)
   const createFileRef = useRef<HTMLInputElement>(null)
 
-  // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editCategory, setEditCategory] = useState('')
   const [editContent, setEditContent] = useState('')
 
-  // Modals & action loading
   const [interviewConfirmOpen, setInterviewConfirmOpen] = useState(false)
   const [startingInterview, setStartingInterview] = useState(false)
   const [runningTidy, setRunningTidy] = useState(false)
@@ -303,320 +292,409 @@ export function MemoryDialog(props: MemoryDialogProps) {
 
   return (
     <>
-      <Dialog
+      <PrototypeDialog
         open={props.open}
         onOpenChange={props.onOpenChange}
-        title={
-          <div className='flex flex-wrap items-center justify-between gap-2 pr-6'>
-            <span className='inline-flex items-center gap-2'>
-              <Brain className='size-4 text-purple-500' aria-hidden='true' />
-              <span>{t('workspace.memory.dialogTitle')}</span>
-              <Badge variant='secondary' className='text-[10px]'>
-                {formatNumber(memories.length, locale)}
-              </Badge>
-            </span>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              data-testid='memory-interview-btn'
-              onClick={() => setInterviewConfirmOpen(true)}
-              className='h-7 gap-1.5 rounded-full px-3 text-xs'
-            >
-              <MessageCircleQuestion
-                className='size-3.5 text-purple-500'
-                aria-hidden='true'
-              />
-              <span>{t('workspace.memory.interviewBtn')}</span>
-            </Button>
-          </div>
-        }
+        title={t('workspace.memory.dialogTitle')}
         description={t('workspace.memory.dialogDesc')}
-        contentClassName='sm:max-w-3xl'
-        contentHeight='68vh'
-      >
-        <div className='space-y-4 text-xs'>
-          {/* Top notice banner when Long-Term Memory switch is OFF in Advanced Settings */}
-          {!memoryEnabled ? (
-            <div
-              data-testid='memory-disabled-banner'
-              role='status'
-              className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
-            >
-              <span className='inline-flex items-center gap-1.5'>
-                <AlertTriangle className='size-4 shrink-0' aria-hidden='true' />
-                <span>{t('workspace.memory.disabledBanner')}</span>
-              </span>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => {
-                  props.onOpenChange(false)
-                  dispatchOpenAdvancedSettings({
-                    scrollToRow: 'long_term_memory',
-                  })
-                }}
-                className='h-7 text-xs'
-              >
-                {t('workspace.memory.openAdvancedSettingsBtn')}
-              </Button>
-            </div>
-          ) : null}
-
-          <Tabs
-            value={activeTab}
-            onValueChange={(v) => setActiveTab(v as 'memories' | 'tidy')}
+        headerIcon={
+          <span className='memory-head-icon'>
+            <Brain size={17} aria-hidden='true' />
+          </span>
+        }
+        headingClassName='memory-head-copy'
+        headerActions={
+          <button
+            type='button'
+            className='memory-add'
+            data-testid='memory-add-btn'
+            onClick={() => {
+              setCreating((v) => !v)
+              setActiveTab('memories')
+            }}
           >
-            <TabsList>
-              <TabsTrigger value='memories' data-testid='memory-tab-list'>
-                <Brain className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.memory.tabList')}</span>
-              </TabsTrigger>
-              <TabsTrigger value='tidy' data-testid='memory-tab-tidy'>
-                <History className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.memory.tabTidyLogs')}</span>
-              </TabsTrigger>
-            </TabsList>
+            <Plus size={12} aria-hidden='true' /> {t('workspace.memory.addBtn')}
+          </button>
+        }
+        titleClassName='memory-head-slot'
+        headerClassName='memory-head-wrap'
+        contentClassName='memory-dialog sm:max-w-[520px]'
+        bodyClassName='memory-body'
+      >
+        {/* Top notice banner when Long-Term Memory switch is OFF */}
+        {!memoryEnabled ? (
+          <div
+            data-testid='memory-disabled-banner'
+            role='status'
+            className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300'
+          >
+            <span className='inline-flex items-center gap-1.5'>
+              <AlertTriangle size={14} aria-hidden='true' />
+              <span>{t('workspace.memory.disabledBanner')}</span>
+            </span>
+            <button
+              type='button'
+              className='secondary-button !px-2.5 !py-1 !text-[11px]'
+              onClick={() => {
+                props.onOpenChange(false)
+                dispatchOpenAdvancedSettings({
+                  scrollToRow: 'long_term_memory',
+                })
+              }}
+            >
+              {t('workspace.memory.openAdvancedSettingsBtn')}
+            </button>
+          </div>
+        ) : null}
 
-            {/* Tab 1: Memory Entries CRUD */}
-            <TabsContent value='memories' className='mt-3 space-y-3'>
-              <div className='flex flex-wrap items-center gap-2'>
-                <div className='relative min-w-[180px] flex-1'>
-                  <Search
-                    className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-                    aria-hidden='true'
-                  />
-                  <Input
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={t('workspace.memory.searchPlaceholder')}
-                    className='h-8 pl-8 text-xs'
-                  />
-                </div>
-                <Button
-                  type='button'
-                  size='sm'
-                  data-testid='memory-add-btn'
-                  onClick={() => setCreating((v) => !v)}
-                  className='h-8 gap-1 text-xs'
-                >
-                  <Plus className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.memory.addBtn')}</span>
-                </Button>
-              </div>
+        {/* Prototype Tidy Records Entry Bar (switches between List & Tidy Logs) */}
+        <button
+          type='button'
+          data-testid='memory-tab-tidy'
+          className='memory-tidy-entry'
+          onClick={() =>
+            setActiveTab((cur) => (cur === 'tidy' ? 'memories' : 'tidy'))
+          }
+        >
+          <Moon size={14} className='memory-tidy-icon' aria-hidden='true' />
+          <strong>{t('workspace.memory.tabTidyLogs')}</strong>
+          <span>
+            {activeTab === 'tidy'
+              ? t('workspace.memory.tabList')
+              : `${formatNumber(tidyLogs.length, locale)} · ${t('workspace.memory.tidyNowBtn')}`}
+          </span>
+          <ChevronRight
+            size={14}
+            className='memory-tidy-chevron'
+            aria-hidden='true'
+          />
+        </button>
 
-              {/* Free category chips */}
-              {categories.length > 0 ? (
-                <div className='flex flex-wrap gap-1.5'>
+        {/* Tab 2: Memory Tidy Logs & Incremental Rollback */}
+        {activeTab === 'tidy' ? (
+          <div className='memory-tidy-view'>
+            <div className='memory-tidy-copy'>
+              <strong>{t('workspace.memory.tabTidyLogs')}</strong>
+              <p>{t('workspace.memory.tidyRulesDesc')}</p>
+            </div>
+            <div className='flex items-center gap-2'>
+              <button
+                type='button'
+                data-testid='memory-tidy-now-btn'
+                className='memory-gradient-button'
+                disabled={runningTidy}
+                onClick={() => void handleRunTidy()}
+              >
+                <Sparkles size={13} aria-hidden='true' />
+                <span>{t('workspace.memory.tidyNowBtn')}</span>
+              </button>
+              <button
+                type='button'
+                data-testid='memory-tab-list'
+                className='secondary-button'
+                onClick={() => setActiveTab('memories')}
+              >
+                {t('workspace.memory.tabList')}
+              </button>
+            </div>
+
+            <div className='memory-records'>
+              {tidyLogs.length === 0 ? (
+                <p className='memory-empty-note'>
+                  {t('workspace.memory.tidyLogsEmpty')}
+                </p>
+              ) : (
+                tidyLogs.map((log) => (
+                  <div
+                    className='memory-record'
+                    key={log.id}
+                    data-testid={`memory-tidy-log-${log.id}`}
+                  >
+                    <div className='min-w-0 flex-1 space-y-1'>
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        <Badge
+                          variant={tidyStatusVariant(log.status)}
+                          className='px-1.5 py-0 text-[10px]'
+                        >
+                          {t(`workspace.memory.tidyStatus.${log.status}`)}
+                        </Badge>
+                        <span className='memory-record-meta'>
+                          {formatTimestamp(log.created_at, locale)} ·{' '}
+                          {t(`workspace.memory.tidyTrigger.${log.trigger}`)}
+                        </span>
+                      </div>
+                      <div className='memory-record-summary'>{log.summary}</div>
+                      <span className='memory-record-meta'>
+                        {t('workspace.memory.tidyCountDelta', {
+                          before: formatNumber(log.before_count, locale),
+                          after: formatNumber(log.after_count, locale),
+                        })}
+                      </span>
+                    </div>
+                    {log.status === 'succeeded' ? (
+                      <button
+                        type='button'
+                        className='text-button shrink-0'
+                        data-testid={`memory-rollback-btn-${log.id}`}
+                        disabled={rollingBackId === log.id}
+                        onClick={() => setRollbackTarget(log)}
+                      >
+                        <RotateCcw size={11} aria-hidden='true' />{' '}
+                        {t('workspace.memory.rollbackBtn')}
+                      </button>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Inline Create Form */}
+            {creating ? (
+              <div className='memory-form' data-testid='memory-create-form'>
+                <input
+                  className='form-input'
+                  data-testid='memory-create-category'
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder={t('workspace.memory.categoryPlaceholder')}
+                  aria-label={t('workspace.memory.categoryPlaceholder')}
+                />
+                <textarea
+                  className='form-textarea'
+                  data-testid='memory-create-content'
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  placeholder={t('workspace.memory.contentPlaceholder')}
+                  aria-label={t('workspace.memory.contentPlaceholder')}
+                />
+                <div className='memory-form-actions'>
+                  <label className='memory-image-button'>
+                    <ImagePlus size={12} aria-hidden='true' />{' '}
+                    {t('workspace.memory.attachImageBtn')}
+                    <input
+                      ref={createFileRef}
+                      type='file'
+                      accept='image/*'
+                      hidden
+                      disabled={uploadingImg}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) void handleUploadImage(f)
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
                   <button
                     type='button'
-                    onClick={() => setCategoryFilter('all')}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
-                      categoryFilter === 'all'
-                        ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground hover:bg-accent'
-                    }`}
+                    className='memory-gradient-button'
+                    data-testid='memory-create-submit'
+                    disabled={!newContent.trim()}
+                    onClick={() => void handleCreate()}
                   >
-                    {t('workspace.memory.categoryAll')}
+                    {t('workspace.memory.saveEntryBtn')}
                   </button>
-                  {categories.map((cat) => (
-                    <button
-                      key={cat}
-                      type='button'
-                      onClick={() => setCategoryFilter(cat)}
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
-                        categoryFilter === cat
-                          ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                          : 'border-border text-muted-foreground hover:bg-accent'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                  <button
+                    type='button'
+                    className='secondary-button'
+                    onClick={() => {
+                      setCreating(false)
+                      setNewImageAssetId('')
+                      setNewImageUrl('')
+                    }}
+                  >
+                    {t('workspace.common.cancel')}
+                  </button>
                 </div>
-              ) : null}
+                {newImageUrl ? (
+                  <div className='flex items-center gap-2'>
+                    <img
+                      src={newImageUrl}
+                      alt=''
+                      className='memory-form-image'
+                    />
+                    <button
+                      type='button'
+                      className='icon-button'
+                      aria-label={t('workspace.memory.removeImageAria')}
+                      onClick={() => {
+                        setNewImageAssetId('')
+                        setNewImageUrl('')
+                      }}
+                    >
+                      <X size={12} aria-hidden='true' />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
-              {/* Inline Add Form */}
-              {creating ? (
-                <div
-                  data-testid='memory-create-form'
-                  className='border-border bg-muted/30 space-y-2.5 rounded-xl border p-3'
-                >
-                  <Input
-                    data-testid='memory-create-category'
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
-                    placeholder={t('workspace.memory.categoryPlaceholder')}
-                    className='h-8 text-xs'
-                  />
-                  <Textarea
-                    data-testid='memory-create-content'
-                    value={newContent}
-                    onChange={(e) => setNewContent(e.target.value)}
-                    placeholder={t('workspace.memory.contentPlaceholder')}
-                    className='min-h-[72px] text-xs'
-                  />
-                  <div className='flex flex-wrap items-center justify-between gap-2'>
-                    <div className='flex items-center gap-2'>
-                      <input
-                        ref={createFileRef}
-                        type='file'
-                        accept='image/*'
-                        className='hidden'
-                        onChange={(e) => {
-                          const f = e.target.files?.[0]
-                          if (f) void handleUploadImage(f)
-                          e.target.value = ''
-                        }}
-                      />
-                      <Button
+            {/* Search & Category Filter Row when memories exist */}
+            {memories.length > 0 ? (
+              <div className='mb-2.5 space-y-2'>
+                <div className='flex items-center gap-2'>
+                  <label className='model-search flex-1'>
+                    <Search size={13} aria-hidden='true' />
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={t('workspace.memory.searchPlaceholder')}
+                      aria-label={t('workspace.memory.searchPlaceholder')}
+                    />
+                  </label>
+                  <button
+                    type='button'
+                    data-testid='memory-interview-btn'
+                    className='memory-gradient-button shrink-0 !px-3 !py-1.5 !text-xs'
+                    onClick={() => setInterviewConfirmOpen(true)}
+                  >
+                    <MessageCircleQuestion size={13} aria-hidden='true' />
+                    <span>{t('workspace.memory.interviewBtn')}</span>
+                  </button>
+                </div>
+
+                {categories.length > 0 ? (
+                  <div className='flex flex-wrap gap-1.5'>
+                    <button
+                      type='button'
+                      onClick={() => setCategoryFilter('all')}
+                      className={`jngc-cat ${categoryFilter === 'all' ? 'active' : ''}`}
+                    >
+                      {t('workspace.memory.categoryAll')}
+                    </button>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat}
                         type='button'
-                        size='sm'
-                        variant='outline'
-                        disabled={uploadingImg}
-                        onClick={() => createFileRef.current?.click()}
-                        className='h-7 gap-1 text-[11px]'
+                        onClick={() => setCategoryFilter(cat)}
+                        className={`jngc-cat ${categoryFilter === cat ? 'active' : ''}`}
                       >
-                        <ImageIcon className='size-3' aria-hidden='true' />
-                        <span>{t('workspace.memory.attachImageBtn')}</span>
-                      </Button>
-                      {newImageUrl ? (
-                        <span className='inline-flex items-center gap-1'>
-                          <img
-                            src={newImageUrl}
-                            alt=''
-                            className='size-7 rounded object-cover'
-                          />
-                          <button
-                            type='button'
-                            onClick={() => {
-                              setNewImageAssetId('')
-                              setNewImageUrl('')
-                            }}
-                            aria-label={t('workspace.memory.removeImageAria')}
-                            className='text-muted-foreground hover:text-destructive'
-                          >
-                            <X className='size-3' aria-hidden='true' />
-                          </button>
-                        </span>
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Prototype Radial-Violet Memory Panel */}
+            <div
+              className='memory-panel'
+              data-empty={filteredMemories.length === 0}
+            >
+              {(() => {
+                if (loading && memories.length === 0) {
+                  return (
+                    <div className='memory-empty'>
+                      <p>{t('workspace.memory.loading')}</p>
+                    </div>
+                  )
+                }
+                if (filteredMemories.length === 0) {
+                  return (
+                    <div className='memory-empty'>
+                      <span className='memory-empty-icon'>
+                        <Sparkles size={19} aria-hidden='true' />
+                      </span>
+                      <strong>{t('workspace.memory.dialogTitle')}</strong>
+                      <p>{t('workspace.memory.emptyState')}</p>
+                      {memories.length === 0 ? (
+                        <button
+                          type='button'
+                          data-testid='memory-interview-btn'
+                          className='memory-gradient-button memory-interview-cta'
+                          onClick={() => setInterviewConfirmOpen(true)}
+                        >
+                          <MessageCircleQuestion size={13} aria-hidden='true' />
+                          <span>{t('workspace.memory.interviewBtn')}</span>
+                        </button>
                       ) : null}
                     </div>
-                    <div className='flex items-center gap-1.5'>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='ghost'
-                        onClick={() => setCreating(false)}
-                      >
-                        {t('workspace.common.cancel')}
-                      </Button>
-                      <Button
-                        type='button'
-                        size='sm'
-                        data-testid='memory-create-submit'
-                        disabled={!newContent.trim()}
-                        onClick={() => void handleCreate()}
-                      >
-                        {t('workspace.memory.saveEntryBtn')}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Memory Items List */}
-              {loading && memories.length === 0 && (
-                <div className='text-muted-foreground py-8 text-center'>
-                  {t('workspace.memory.loading')}
-                </div>
-              )}
-              {(!loading || memories.length > 0) &&
-                filteredMemories.length === 0 && (
-                  <div className='border-border text-muted-foreground rounded-xl border border-dashed p-8 text-center'>
-                    <p>{t('workspace.memory.emptyState')}</p>
-                  </div>
-                )}
-              {filteredMemories.length > 0 && (
-                <div className='space-y-2'>
-                  {filteredMemories.map((item) => {
-                    const isProtected =
-                      item.source === 'manual' || item.user_edited
-                    const isEditing = editingId === item.id
-                    return (
-                      <div
-                        key={item.id}
-                        data-testid={`memory-item-${item.id}`}
-                        className='border-border bg-card rounded-xl border p-3'
-                      >
-                        {isEditing ? (
-                          <div className='space-y-2'>
-                            <Input
-                              value={editCategory}
-                              onChange={(e) => setEditCategory(e.target.value)}
-                              className='h-8 text-xs'
-                            />
-                            <Textarea
-                              value={editContent}
-                              onChange={(e) => setEditContent(e.target.value)}
-                              className='min-h-[64px] text-xs'
-                            />
-                            <div className='flex justify-end gap-1.5'>
-                              <Button
-                                type='button'
-                                size='sm'
-                                variant='ghost'
-                                onClick={() => setEditingId(null)}
+                  )
+                }
+                return (
+                  <div className='memory-cards'>
+                    {filteredMemories.map((item) => {
+                      const isProtected =
+                        item.source === 'manual' || item.user_edited
+                      const isEditing = editingId === item.id
+                      return (
+                        <div
+                          className='memory-card'
+                          key={item.id}
+                          data-testid={`memory-item-${item.id}`}
+                        >
+                          <div className='flex flex-wrap items-center gap-1.5'>
+                            <span className='memory-category'>
+                              {item.category}
+                            </span>
+                            <span className='jngc-tag tag-cat'>
+                              {t(`workspace.memory.source.${item.source}`)}
+                            </span>
+                            {isProtected ? (
+                              <span
+                                data-testid={`memory-protected-${item.id}`}
+                                className='gjsz-fee-tag tag-free inline-flex items-center gap-0.5'
                               >
-                                {t('workspace.common.cancel')}
-                              </Button>
-                              <Button
-                                type='button'
-                                size='sm'
-                                onClick={() => void handleSaveEdit(item.id)}
-                              >
-                                {t('workspace.memory.saveEntryBtn')}
-                              </Button>
-                            </div>
+                                <ShieldCheck size={10} aria-hidden='true' />
+                                <span>
+                                  {t('workspace.memory.protectedBadge')}
+                                </span>
+                              </span>
+                            ) : null}
                           </div>
-                        ) : (
-                          <>
-                            <div className='mb-1.5 flex items-center justify-between gap-2'>
-                              <div className='flex flex-wrap items-center gap-1.5'>
-                                <Badge
-                                  variant='secondary'
-                                  className='px-1.5 py-0 text-[10px]'
-                                >
-                                  {item.category}
-                                </Badge>
-                                <Badge
-                                  variant='outline'
-                                  className='px-1.5 py-0 text-[10px]'
-                                >
-                                  {t(`workspace.memory.source.${item.source}`)}
-                                </Badge>
-                                {isProtected ? (
-                                  <Badge
-                                    variant='secondary'
-                                    data-testid={`memory-protected-${item.id}`}
-                                    className='gap-0.5 bg-emerald-500/15 px-1.5 py-0 text-[10px] text-emerald-700 dark:text-emerald-300'
-                                  >
-                                    <ShieldCheck
-                                      className='size-2.5'
-                                      aria-hidden='true'
-                                    />
-                                    <span>
-                                      {t('workspace.memory.protectedBadge')}
-                                    </span>
-                                  </Badge>
-                                ) : null}
-                              </div>
-                              <div className='flex items-center gap-1'>
-                                <Button
+
+                          {isEditing ? (
+                            <div className='memory-edit'>
+                              <input
+                                className='form-input'
+                                value={editCategory}
+                                onChange={(e) =>
+                                  setEditCategory(e.target.value)
+                                }
+                              />
+                              <textarea
+                                className='form-textarea'
+                                value={editContent}
+                                onChange={(e) => setEditContent(e.target.value)}
+                              />
+                              <div className='memory-form-actions'>
+                                <button
                                   type='button'
-                                  size='icon'
-                                  variant='ghost'
-                                  className='size-6'
+                                  className='memory-gradient-button'
+                                  onClick={() => void handleSaveEdit(item.id)}
+                                >
+                                  {t('workspace.memory.saveEntryBtn')}
+                                </button>
+                                <button
+                                  type='button'
+                                  className='secondary-button'
+                                  onClick={() => setEditingId(null)}
+                                >
+                                  {t('workspace.common.cancel')}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className='memory-content whitespace-pre-wrap'>
+                                {item.content}
+                              </div>
+                              {item.image_url ? (
+                                <img
+                                  src={item.image_url}
+                                  alt=''
+                                  className='memory-card-image'
+                                />
+                              ) : null}
+                              <div className='memory-actions'>
+                                <span className='memory-record-meta mr-auto'>
+                                  {formatTimestamp(item.updated_at, locale)}
+                                </span>
+                                <button
+                                  type='button'
+                                  className='text-button'
                                   aria-label={t('workspace.memory.editAria')}
                                   onClick={() => {
                                     setEditingId(item.id)
@@ -624,128 +702,29 @@ export function MemoryDialog(props: MemoryDialogProps) {
                                     setEditContent(item.content)
                                   }}
                                 >
-                                  <Pencil
-                                    className='size-3'
-                                    aria-hidden='true'
-                                  />
-                                </Button>
-                                <Button
+                                  <Pencil size={10} aria-hidden='true' />
+                                </button>
+                                <button
                                   type='button'
-                                  size='icon'
-                                  variant='ghost'
-                                  className='text-muted-foreground hover:text-destructive size-6'
+                                  className='text-button'
                                   aria-label={t('workspace.memory.deleteAria')}
                                   onClick={() => setDeleteTarget(item)}
                                 >
-                                  <Trash2
-                                    className='size-3'
-                                    aria-hidden='true'
-                                  />
-                                </Button>
+                                  <Trash2 size={10} aria-hidden='true' />
+                                </button>
                               </div>
-                            </div>
-                            <p className='text-foreground leading-relaxed whitespace-pre-wrap'>
-                              {item.content}
-                            </p>
-                            {item.image_url ? (
-                              <img
-                                src={item.image_url}
-                                alt=''
-                                className='mt-2 max-h-28 rounded-lg object-cover'
-                              />
-                            ) : null}
-                            <div className='text-muted-foreground mt-1.5 text-[10px]'>
-                              {formatTimestamp(item.updated_at, locale)}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </TabsContent>
-
-            {/* Tab 2: Memory Tidy Logs & Incremental Rollback */}
-            <TabsContent value='tidy' className='mt-3 space-y-3'>
-              <div className='border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3'>
-                <p className='text-muted-foreground max-w-lg text-xs leading-relaxed'>
-                  {t('workspace.memory.tidyRulesDesc')}
-                </p>
-                <Button
-                  type='button'
-                  size='sm'
-                  data-testid='memory-tidy-now-btn'
-                  disabled={runningTidy}
-                  onClick={() => void handleRunTidy()}
-                  className='gap-1.5 text-xs'
-                >
-                  <Sparkles className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.memory.tidyNowBtn')}</span>
-                </Button>
-              </div>
-
-              {tidyLogs.length === 0 ? (
-                <div className='border-border text-muted-foreground rounded-xl border border-dashed p-8 text-center'>
-                  {t('workspace.memory.tidyLogsEmpty')}
-                </div>
-              ) : (
-                <div className='space-y-2'>
-                  {tidyLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      data-testid={`memory-tidy-log-${log.id}`}
-                      className='border-border bg-card space-y-2 rounded-xl border p-3'
-                    >
-                      <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <div className='flex flex-wrap items-center gap-1.5'>
-                          <Badge
-                            variant={tidyStatusVariant(log.status)}
-                            className='px-1.5 py-0 text-[10px]'
-                          >
-                            {t(`workspace.memory.tidyStatus.${log.status}`)}
-                          </Badge>
-                          <span className='text-muted-foreground text-[11px]'>
-                            {formatTimestamp(log.created_at, locale)} ·{' '}
-                            {t(`workspace.memory.tidyTrigger.${log.trigger}`)}
-                          </span>
+                            </>
+                          )}
                         </div>
-                        <span className='text-muted-foreground text-[11px] font-medium'>
-                          {t('workspace.memory.tidyCountDelta', {
-                            before: formatNumber(log.before_count, locale),
-                            after: formatNumber(log.after_count, locale),
-                          })}
-                        </span>
-                      </div>
-
-                      <p className='text-foreground text-xs leading-relaxed'>
-                        {log.summary}
-                      </p>
-
-                      {log.status === 'succeeded' ? (
-                        <div className='flex justify-end'>
-                          <Button
-                            type='button'
-                            size='sm'
-                            variant='outline'
-                            data-testid={`memory-rollback-btn-${log.id}`}
-                            disabled={rollingBackId === log.id}
-                            onClick={() => setRollbackTarget(log)}
-                            className='h-7 gap-1 text-xs'
-                          >
-                            <RotateCcw className='size-3' aria-hidden='true' />
-                            <span>{t('workspace.memory.rollbackBtn')}</span>
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </TabsContent>
-          </Tabs>
-        </div>
-      </Dialog>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
+            </div>
+          </>
+        )}
+      </PrototypeDialog>
 
       {/* Guided Conversational Interview Confirmation Modal (A18) */}
       <ConfirmDialog
