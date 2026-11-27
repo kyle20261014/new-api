@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "標準",
     "workspace.imageStudio.qualityLabel": "画質",
     "workspace.imageStudio.ratioLabel": "アスペクト比",
+    "workspace.imageStudio.refCardShort": "参考画像",
     "workspace.imageStudio.referenceLabel": "参照画像 ({{current}}/{{max}})",
     "workspace.imageStudio.removeRefAria": "参照画像を削除",
     "workspace.imageStudio.resolutionLabel": "解像度",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "失敗時のみ次に安価なチャネルへ順番にフォイルオーバー",
     "workspace.routing.savedToast": "ルーティング設定を保存しました",
     "workspace.routing.scenarioLabel": "最適な用途",
+    "workspace.routing.selectChannelTitle": "チャネルを選択",
     "workspace.routing.settlementRuleBody": "自動フェイルオーバー発生時は、実際に成功応答を返したチャネルの価格で最終精算されます。",
     "workspace.routing.settlementRuleTitle": "マルチチャネル精算ルール",
     "workspace.routing.settlementShortNotice": "優先チャネル：{{firstChannel}}・実際の応答チャネル単価で精算されます。",
+    "workspace.routing.smartSectionTitle": "スマートルーティング",
     "workspace.routing.speedAdvantage": "最小の初回応答遅延と高速なストリーミング出力を実現",
     "workspace.routing.speedScenario": "リアルタイム対話、ライブデモ、高速コーディング補助",
     "workspace.routing.speedStep1": "参加チャネルの直近 1 時間の応答レイテンシを計測",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "必須スロット「{{slot}}」に素材を設定してください",
     "workspace.videoStudio.pickSlotAssetBtn": "素材を選択",
     "workspace.videoStudio.promptPlaceholder": "動き、カメラテンポ、光の変化、音の雰囲気を記述してください…",
+    "workspace.videoStudio.refCardShort": "素材",
     "workspace.videoStudio.removeSlotAria": "スロット素材を削除",
     "workspace.videoStudio.slotDurationExceededError": "参照音声・動画が上限の{{max}}秒を超えています",
     "workspace.videoStudio.slotEmptyHint": "素材ライブラリから選択または即時アップロードできます。",
@@ -9578,8 +9582,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム",
-    "workspace.imageStudio.refCardShort": "参考画像",
-    "workspace.videoStudio.refCardShort": "素材"
+    "Zoom": "ズーム"
   }
 }

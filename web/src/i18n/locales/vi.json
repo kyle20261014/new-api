@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "Tiêu chuẩn",
     "workspace.imageStudio.qualityLabel": "Chất lượng",
     "workspace.imageStudio.ratioLabel": "Tỷ lệ",
+    "workspace.imageStudio.refCardShort": "Ảnh mẫu",
     "workspace.imageStudio.referenceLabel": "Ảnh tham chiếu ({{current}}/{{max}})",
     "workspace.imageStudio.removeRefAria": "Xóa ảnh tham chiếu",
     "workspace.imageStudio.resolutionLabel": "Độ phân giải",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "Chỉ chuyển sang kênh giá thấp kế tiếp nếu kênh đầu gặp sự cố",
     "workspace.routing.savedToast": "Đã lưu cài đặt điều phối",
     "workspace.routing.scenarioLabel": "Phù hợp cho",
+    "workspace.routing.selectChannelTitle": "Chọn kênh",
     "workspace.routing.settlementRuleBody": "Nếu chuyển dự phòng sang kênh khác, chi phí cuối cùng luôn tính theo đơn giá của kênh thực sự phản hồi.",
     "workspace.routing.settlementRuleTitle": "Quy tắc quyết toán đa kênh",
     "workspace.routing.settlementShortNotice": "Ưu tiên: {{firstChannel}} · Tính phí theo kênh phản hồi thực tế.",
+    "workspace.routing.smartSectionTitle": "Điều phối thông minh",
     "workspace.routing.speedAdvantage": "Độ trễ phản hồi đầu tiên thấp nhất và luồng xuất mượt mà",
     "workspace.routing.speedScenario": "Hội thoại thời gian thực, trình diễn trực tiếp và lập trình tương tác",
     "workspace.routing.speedStep1": "Đo độ trễ phản hồi thực tế trong 1 giờ qua của các kênh",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "Vui lòng đính kèm tệp bắt buộc cho ô: {{slot}}",
     "workspace.videoStudio.pickSlotAssetBtn": "Chọn tệp",
     "workspace.videoStudio.promptPlaceholder": "Mô tả hành động, nhịp máy quay, ánh sáng và âm thanh…",
+    "workspace.videoStudio.refCardShort": "Tư liệu",
     "workspace.videoStudio.removeSlotAria": "Xóa tệp khỏi ô",
     "workspace.videoStudio.slotDurationExceededError": "Thời lượng tệp tham chiếu vượt quá giới hạn {{max}} giây",
     "workspace.videoStudio.slotEmptyHint": "Chọn từ thư viện tài nguyên hoặc tải lên ngay.",
@@ -9578,8 +9582,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "workspace.imageStudio.refCardShort": "Ảnh mẫu",
-    "workspace.videoStudio.refCardShort": "Tư liệu"
+    "Zoom": "Zoom"
   }
 }

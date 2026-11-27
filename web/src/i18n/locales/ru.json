@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "Стандарт",
     "workspace.imageStudio.qualityLabel": "Качество",
     "workspace.imageStudio.ratioLabel": "Пропорции",
+    "workspace.imageStudio.refCardShort": "Реф.",
     "workspace.imageStudio.referenceLabel": "Референсы ({{current}}/{{max}})",
     "workspace.imageStudio.removeRefAria": "Удалить референс",
     "workspace.imageStudio.resolutionLabel": "Разрешение",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "Переход к следующему по цене каналу только при ошибке",
     "workspace.routing.savedToast": "Настройки маршрутизации сохранены",
     "workspace.routing.scenarioLabel": "Сценарии",
+    "workspace.routing.selectChannelTitle": "Выбор канала",
     "workspace.routing.settlementRuleBody": "При переключении на резервный канал расчёт всегда выполняется по тарифу канала, давшего успешный ответ.",
     "workspace.routing.settlementRuleTitle": "Правило расчёта при смене канала",
     "workspace.routing.settlementShortNotice": "Приоритет: {{firstChannel}} · Расчёт по цене ответившего канала.",
+    "workspace.routing.smartSectionTitle": "Умная маршрутизация",
     "workspace.routing.speedAdvantage": "Минимальная задержка первого токена и высокая скорость ответа",
     "workspace.routing.speedScenario": "Интерактивные ассистенты, живые демо и быстрый кодинг",
     "workspace.routing.speedStep1": "Измерение реальной задержки каналов за последний час",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "Добавьте обязательный материал для слота: {{slot}}",
     "workspace.videoStudio.pickSlotAssetBtn": "Выбрать файл",
     "workspace.videoStudio.promptPlaceholder": "Опишите действие, ритм камеры, свет и звук…",
+    "workspace.videoStudio.refCardShort": "Медиа",
     "workspace.videoStudio.removeSlotAria": "Удалить материал",
     "workspace.videoStudio.slotDurationExceededError": "Длительность медиа превышает лимит {{max}}с",
     "workspace.videoStudio.slotEmptyHint": "Выберите из библиотеки или загрузите напрямую.",
@@ -9578,8 +9582,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "workspace.imageStudio.refCardShort": "Реф.",
-    "workspace.videoStudio.refCardShort": "Медиа"
+    "Zoom": "Zoom"
   }
 }

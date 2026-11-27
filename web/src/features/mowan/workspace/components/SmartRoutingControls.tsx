@@ -79,6 +79,13 @@ function formatChannelLatency(
   return `${formatNumber(Number((latencyMs / 1000).toFixed(2)), locale)} s`
 }
 
+function getSuccessRateClassName(successRate: number | null): string {
+  if (successRate === null) return 'rate-none'
+  if (successRate >= 90) return 'rate-high'
+  if (successRate >= 70) return 'rate-medium'
+  return 'rate-low'
+}
+
 export interface SmartRoutingGuideDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -481,7 +488,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
         >
           <div {...SCOPE_POPUP} className='popup-header'>
             <PopoverTitle {...SCOPE_POPUP} className='popup-title'>
-              {t('workspace.routing.pickerTitle')}
+              {t('workspace.routing.selectChannelTitle')}
             </PopoverTitle>
             <button
               {...SCOPE_POPUP}
@@ -501,7 +508,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
             <div {...SCOPE_POPUP} className='smart-header'>
               <span {...SCOPE_POPUP} className='smart-title'>
                 <ShieldCheck size={16} aria-hidden='true' />
-                {t('workspace.routing.pickerTitle')}
+                {t('workspace.routing.smartSectionTitle')}
               </span>
               <span {...SCOPE_POPUP} className='smart-badge'>
                 {t('workspace.routing.autoFailoverBadge')}
@@ -610,6 +617,18 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
             {participatingChannels.map((ch) => {
               const isManualSelected =
                 activeStrategy === 'manual' && view?.manual_channel_id === ch.id
+              const uiLang = i18n.resolvedLanguage || i18n.language
+              const sections = resolveWorkspaceQuoteSections(
+                ch.quote,
+                t,
+                uiLang
+              )
+              const inlineSummary = formatWorkspaceQuoteInlineSummary(
+                ch.quote,
+                t,
+                uiLang,
+                t('workspace.routing.noData')
+              )
               return (
                 <button
                   key={ch.id}
@@ -633,7 +652,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                       <span {...SCOPE_CARD} className='channel-stats'>
                         <span
                           {...SCOPE_CARD}
-                          className='stat-item success-rate rate-high'
+                          className={`stat-item success-rate ${getSuccessRateClassName(ch.success_rate)}`}
                         >
                           {ch.success_rate !== null
                             ? `★ ${formatNumber(ch.success_rate, locale)}%`
@@ -654,20 +673,39 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                     </span>
                     <span
                       {...SCOPE_CARD}
-                      className='channel-price'
-                      title={formatWorkspaceQuoteInlineSummary(
-                        ch.quote,
-                        t,
-                        i18n.resolvedLanguage || i18n.language,
-                        t('workspace.routing.noData')
-                      )}
+                      className='ws-channel-quote'
+                      title={inlineSummary}
                     >
-                      ⚡{' '}
-                      {formatWorkspaceQuoteInlineSummary(
-                        ch.quote,
-                        t,
-                        i18n.resolvedLanguage || i18n.language,
-                        t('workspace.routing.noData')
+                      {sections.length > 0 ? (
+                        sections.map((section) => {
+                          const sectionKey = `${section.heading || 'base'}-${section.rows.map((r) => `${r.label}:${r.value}`).join('|')}`
+                          return (
+                            <span
+                              key={sectionKey}
+                              {...SCOPE_CARD}
+                              className='io-line'
+                            >
+                              {section.heading ? (
+                                <span {...SCOPE_CARD} className='tier-title'>
+                                  {section.heading}
+                                </span>
+                              ) : null}
+                              <span
+                                {...SCOPE_CARD}
+                                className='channel-price io-line'
+                              >
+                                ⚡{' '}
+                                {section.rows
+                                  .map((row) => `${row.label}: ${row.value}`)
+                                  .join(' · ')}
+                              </span>
+                            </span>
+                          )
+                        })
+                      ) : (
+                        <span {...SCOPE_CARD} className='channel-price io-line'>
+                          {t('workspace.routing.noData')}
+                        </span>
                       )}
                     </span>
                   </span>

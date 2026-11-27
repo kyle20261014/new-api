@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "Standard",
     "workspace.imageStudio.qualityLabel": "Quality",
     "workspace.imageStudio.ratioLabel": "Aspect Ratio",
+    "workspace.imageStudio.refCardShort": "Ref",
     "workspace.imageStudio.referenceLabel": "Reference Images ({{current}}/{{max}})",
     "workspace.imageStudio.removeRefAria": "Remove reference image",
     "workspace.imageStudio.resolutionLabel": "Resolution",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "Step up to the next lowest-priced channel only if the first fails",
     "workspace.routing.savedToast": "Routing preferences updated",
     "workspace.routing.scenarioLabel": "Best For",
+    "workspace.routing.selectChannelTitle": "Select Channel",
     "workspace.routing.settlementRuleBody": "When automatic failover switches to a backup channel, final billing is always calculated using the actual responding channel’s unit price.",
     "workspace.routing.settlementRuleTitle": "Multi-Channel Settlement Rule",
     "workspace.routing.settlementShortNotice": "Primary channel: {{firstChannel}} · Settled at the actual responding channel price.",
+    "workspace.routing.smartSectionTitle": "Smart Routing",
     "workspace.routing.speedAdvantage": "Delivers the fastest first-token and completion responsiveness",
     "workspace.routing.speedScenario": "Real-time conversational assistants, live demos, and interactive coding",
     "workspace.routing.speedStep1": "Measure rolling 1-hour response latency across participating channels",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "Please attach required asset for slot: {{slot}}",
     "workspace.videoStudio.pickSlotAssetBtn": "Pick Asset",
     "workspace.videoStudio.promptPlaceholder": "Describe action, camera pacing, lighting transitions, and audio cues...",
+    "workspace.videoStudio.refCardShort": "Media",
     "workspace.videoStudio.removeSlotAria": "Remove slot asset",
     "workspace.videoStudio.slotDurationExceededError": "Uploaded audio/video reference exceeds the {{max}}s maximum limit",
     "workspace.videoStudio.slotEmptyHint": "Select from Asset Library or instant upload.",
@@ -9578,8 +9582,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "workspace.imageStudio.refCardShort": "Ref",
-    "workspace.videoStudio.refCardShort": "Media"
+    "Zoom": "Zoom"
   }
 }

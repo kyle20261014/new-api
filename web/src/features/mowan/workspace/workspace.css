@@ -499,15 +499,17 @@ html[data-theme='light'] .composer .tool-pill[data-tool='skills'] {
   background: rgba(124, 58, 237, 0.1) !important;
 }
 
-/* Opaque Smart Routing Popover so composer content never bleeds through */
+/* Opaque prototype-exact Smart Routing Popover surface */
 .channel-popup[data-v-4bb8674a] {
-  background: #151821 !important;
+  background-color: var(--color-2, #1b1c21) !important;
+  border: 0.0625rem solid var(--w-8, rgba(255, 255, 255, 0.08)) !important;
   backdrop-filter: none !important;
   z-index: 60 !important;
 }
 
 html[data-theme='light'] .channel-popup[data-v-4bb8674a] {
-  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.1) !important;
 }
 
 /* Keep focus ring strictly on outer .composer:focus-within, never inner textarea/inputs */
@@ -569,12 +571,66 @@ html[data-theme='light'] .channel-popup[data-v-4bb8674a] {
   }
 }
 
-/* Keep Smart Routing channel price tidy on one line with full pricing in native title tooltip */
-.channel-popup .qudao-ka .channel-price {
-  display: block;
+/* Keep Smart Routing channel cards overflow-safe with readable multi-tier pricing */
+.channel-popup[data-v-4bb8674a] .channel-list {
+  overflow-x: hidden;
+}
+
+.channel-popup[data-v-4bb8674a] .channel-item {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 0.0625rem solid transparent;
+}
+
+.channel-popup[data-v-4bb8674a] .channel-item-selected {
+  border-color: var(--c-primary-30, rgba(0, 202, 224, 0.3));
+}
+
+.channel-popup[data-v-4bb8674a] .qudao-ka .channel-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.channel-popup[data-v-4bb8674a] .qudao-ka .ws-channel-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.channel-popup[data-v-4bb8674a] .qudao-ka .tier-title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.1875rem;
+  margin-bottom: 0;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.channel-popup[data-v-4bb8674a]
+  .qudao-ka
+  .ws-channel-quote
+  > .io-line:first-child
+  > .tier-title:first-child {
+  margin-top: 0;
+}
+
+.channel-popup[data-v-4bb8674a] .qudao-ka .channel-price {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* Compact prototype-aligned parameter capsules inside Image/Video/Audio studios */

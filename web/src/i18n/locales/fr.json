@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "Standard",
     "workspace.imageStudio.qualityLabel": "Qualité",
     "workspace.imageStudio.ratioLabel": "Format",
+    "workspace.imageStudio.refCardShort": "Réf.",
     "workspace.imageStudio.referenceLabel": "Références ({{current}}/{{max}})",
     "workspace.imageStudio.removeRefAria": "Retirer la référence",
     "workspace.imageStudio.resolutionLabel": "Résolution",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "Passer au tarif suivant uniquement en cas de défaillance",
     "workspace.routing.savedToast": "Préférences de routage enregistrées",
     "workspace.routing.scenarioLabel": "Cas d’usage",
+    "workspace.routing.selectChannelTitle": "Choisir un canal",
     "workspace.routing.settlementRuleBody": "En cas de basculement automatique, la facturation finale applique toujours le tarif du canal ayant effectivement répondu.",
     "workspace.routing.settlementRuleTitle": "Règle de facturation multi-canaux",
     "workspace.routing.settlementShortNotice": "Canal principal : {{firstChannel}} · Facturé au tarif du canal répondant.",
+    "workspace.routing.smartSectionTitle": "Routage intelligent",
     "workspace.routing.speedAdvantage": "Offre la latence la plus basse et un streaming ultra-fluide",
     "workspace.routing.speedScenario": "Assistants temps réel, démonstrations et programmation interactive",
     "workspace.routing.speedStep1": "Mesurer la latence réelle sur 1 heure des canaux participants",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "Veuillez fournir le fichier requis pour : {{slot}}",
     "workspace.videoStudio.pickSlotAssetBtn": "Choisir fichier",
     "workspace.videoStudio.promptPlaceholder": "Décrivez l’action, le rythme de caméra et l’ambiance…",
+    "workspace.videoStudio.refCardShort": "Média",
     "workspace.videoStudio.removeSlotAria": "Retirer le fichier",
     "workspace.videoStudio.slotDurationExceededError": "La durée du média dépasse la limite de {{max}}s",
     "workspace.videoStudio.slotEmptyHint": "Choisissez dans la bibliothèque ou importez directement.",
@@ -9578,8 +9582,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "workspace.imageStudio.refCardShort": "Réf.",
-    "workspace.videoStudio.refCardShort": "Média"
+    "Zoom": "Zoom"
   }
 }

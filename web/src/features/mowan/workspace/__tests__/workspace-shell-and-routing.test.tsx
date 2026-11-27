@@ -394,10 +394,19 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     })
     expect(routingTrigger).toBeInTheDocument()
 
-    // Open SmartRoutingPicker -> open "What is Smart Routing?" guide modal -> shows all 4 strategies
+    // Open SmartRoutingPicker -> distinct popup header ("Select Channel") & smart section title ("Smart Routing"), and accurate success-rate tone classes
     fireEvent.click(routingTrigger)
+    expect(await screen.findByText('Select Channel')).toBeInTheDocument()
+    expect(screen.getByText('Smart Routing')).toBeInTheDocument()
+    expect(screen.getByText('★ 99.5%')).toHaveClass('rate-high')
+    const backupBtn = screen.getByRole('button', { name: /OpenAI Backup/i })
+    expect(within(backupBtn).getAllByText('No samples')[0]).toHaveClass(
+      'rate-none'
+    )
+
+    // Open "What is Smart Routing?" guide modal -> shows all 4 strategies
     fireEvent.click(
-      await screen.findByRole('button', { name: 'What is Smart Routing?' })
+      screen.getByRole('button', { name: 'What is Smart Routing?' })
     )
     expect(await screen.findByText('Price Priority')).toBeInTheDocument()
     expect(screen.getByText('Speed Priority')).toBeInTheDocument()

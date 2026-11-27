@@ -8869,6 +8869,7 @@
     "workspace.imageStudio.qualities.standard": "标准",
     "workspace.imageStudio.qualityLabel": "画质等级",
     "workspace.imageStudio.ratioLabel": "画幅比例",
+    "workspace.imageStudio.refCardShort": "参考图",
     "workspace.imageStudio.referenceLabel": "参考图（{{current}}/{{max}}）",
     "workspace.imageStudio.removeRefAria": "移除参考图",
     "workspace.imageStudio.resolutionLabel": "分辨率",
@@ -9190,9 +9191,11 @@
     "workspace.routing.priceStep3": "仅当最低价渠道异常时，按价格由低到高依次顺延重试",
     "workspace.routing.savedToast": "调度与渠道设置已保存",
     "workspace.routing.scenarioLabel": "适用场景",
+    "workspace.routing.selectChannelTitle": "选择渠道",
     "workspace.routing.settlementRuleBody": "自动策略下展示首选渠道参考价；若发生故障切换，系统严格按最终成功响应渠道的真实价格进行结算。",
     "workspace.routing.settlementRuleTitle": "多渠道结算说明",
     "workspace.routing.settlementShortNotice": "当前首选：{{firstChannel}} · 故障切换时按实际响应渠道价格结算。",
+    "workspace.routing.smartSectionTitle": "智能调度",
     "workspace.routing.speedAdvantage": "获得更低的首字延迟（TTFT）与更流畅的流式输出体验",
     "workspace.routing.speedScenario": "实时交互对话、在线演示与高频结对编程场景",
     "workspace.routing.speedStep1": "持续采集各参与渠道近 1 小时的真实响应耗时表现",
@@ -9463,6 +9466,7 @@
     "workspace.videoStudio.missingSlotError": "请先为必填槽位上传或选择素材：{{slot}}",
     "workspace.videoStudio.pickSlotAssetBtn": "选择素材",
     "workspace.videoStudio.promptPlaceholder": "描述画面动作、镜头节奏、光影变化与声音氛围…",
+    "workspace.videoStudio.refCardShort": "素材",
     "workspace.videoStudio.removeSlotAria": "移除槽位素材",
     "workspace.videoStudio.slotDurationExceededError": "参考音视频时长超过 {{max}} 秒上限",
     "workspace.videoStudio.slotEmptyHint": "可从素材库选择或即时上传。",
@@ -9578,8 +9582,6 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放",
-    "workspace.imageStudio.refCardShort": "参考图",
-    "workspace.videoStudio.refCardShort": "素材"
+    "Zoom": "缩放"
   }
 }
