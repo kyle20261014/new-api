@@ -634,6 +634,11 @@ func einoMessagesToOpenAI(msgs []*schema.Message) []map[string]any {
 			}
 		}
 		if len(m.ToolCalls) > 0 {
+			// DeepSeek thinking models (e.g. deepseek-flash, deepseek-v4-pro) require
+			// assistant tool-call turns to pass reasoning_content back verbatim.
+			if m.Role == schema.Assistant && m.ReasoningContent != "" {
+				item["reasoning_content"] = m.ReasoningContent
+			}
 			calls := make([]map[string]any, 0, len(m.ToolCalls))
 			for _, tc := range m.ToolCalls {
 				tType := tc.Type

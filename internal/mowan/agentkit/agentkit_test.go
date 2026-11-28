@@ -1901,3 +1901,106 @@ func TestGenerateDocumentCurrentTurnImageAssetIDAndCrossUserIsolation(t *testing
 	otherBytes := runWithAsset(assetB.ID)
 	assert.NotContains(t, string(otherBytes), "ppt/media/", "another user's private image_asset_id must NEVER be embedded")
 }
+
+func TestWebSearchDefaultCountFetchFullURLAndReasoningContentInToolLoop(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 995, "deepseek_web_tools_user", common.RoleCommonUser)
+
+	prevRelay := getToolChatRelayExecutor()
+	prevSearch := getWebSearchExecutor()
+	prevFetch := getWebFetchExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetWebSearchExecutor(prevSearch)
+		SetWebFetchExecutor(prevFetch)
+	})
+
+	longURL := "https://api-docs.deepseek.com/zh-cn/api/create-response/very/long/path/with/parameters?section=tools&version=2026-11&anchor=web-search-fetch-details"
+	require.Greater(t, len(longURL), 80)
+
+	var gotSearchCount int
+	var gotFetchURL string
+	SetWebSearchExecutor(func(_ context.Context, req WebSearchRequest) (*WebSearchResult, error) {
+		gotSearchCount = req.Count
+		return &WebSearchResult{
+			RawJSON: `{"results":[{"title":"Responses API | DeepSeek API Docs","site_name":"DeepSeek","url":"` + longURL + `","summary":"Official DeepSeek API docs summary."}]}`,
+		}, nil
+	})
+	SetWebFetchExecutor(func(_ context.Context, req WebFetchRequest) (*WebFetchResult, error) {
+		gotFetchURL = req.URL
+		return &WebFetchResult{
+			Title:   "Responses API | DeepSeek API Docs",
+			Content: "Fetched page body content.",
+			RawJSON: `{"title":"Responses API | DeepSeek API Docs","content":"Fetched page body content."}`,
+		}, nil
+	})
+
+	var step atomic.Int32
+	var turn2HadReasoning bool
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		switch step.Add(1) {
+		case 1:
+			raw := `{"choices":[{"delta":{"reasoning_content":"First search DeepSeek docs.","tool_calls":[{"index":0,"id":"call_s1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"DeepSeek API docs\"}"}}]}}]}`
+			require.NoError(t, req.OnRawSSELine([]byte(raw)))
+			return &InternalToolChatRelayResult{ChannelID: 18, ChannelName: "DeepSeek Official"}, nil
+		case 2:
+			var payload struct {
+				Messages []map[string]any `json:"messages"`
+			}
+			require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+			for _, m := range payload.Messages {
+				if m["role"] == "assistant" && m["tool_calls"] != nil {
+					if rc, ok := m["reasoning_content"].(string); ok && rc == "First search DeepSeek docs." {
+						turn2HadReasoning = true
+					}
+				}
+			}
+			fetchArgs, _ := common.Marshal(map[string]string{"url": longURL})
+			chunk, _ := common.Marshal(map[string]any{
+				"choices": []map[string]any{{
+					"delta": map[string]any{
+						"reasoning_content": "Now fetch the full doc page.",
+						"tool_calls": []map[string]any{{
+							"index": 0, "id": "call_f1", "type": "function",
+							"function": map[string]any{"name": "web_fetch", "arguments": string(fetchArgs)},
+						}},
+					},
+				}},
+			})
+			require.NoError(t, req.OnRawSSELine(chunk))
+			return &InternalToolChatRelayResult{ChannelID: 18, ChannelName: "DeepSeek Official"}, nil
+		default:
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Done reading DeepSeek docs."}}]}`)))
+			return &InternalToolChatRelayResult{ChannelID: 18, ChannelName: "DeepSeek Official"}, nil
+		}
+	})
+
+	s := DefaultUserAdvancedSettings(user.Id)
+	s.WebSearch = true
+	s.WebFetch = true
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:          user.Id,
+		ConversationID:  "conv_ds_web",
+		AssistantMsgID:  "msg_ds_web",
+		ModelName:       "deepseek-flash",
+		Settings:        ComputeEffectiveSettings(s, false),
+		InitialMessages: []*schema.Message{schema.UserMessage("Search and fetch DeepSeek docs")},
+		DB:              db,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 5, gotSearchCount, "omitted web_search count must default to 5, not 1")
+	assert.Equal(t, longURL, gotFetchURL)
+	assert.True(t, turn2HadReasoning, "assistant tool-call turn must pass reasoning_content back to upstream API")
+	assert.Equal(t, "Done reading DeepSeek docs.", res.Content)
+
+	require.Len(t, res.ToolEvents, 2)
+	assert.Equal(t, "web_search", res.ToolEvents[0].Name)
+	require.Len(t, res.ToolEvents[0].Sources, 1)
+	assert.Equal(t, longURL, res.ToolEvents[0].Sources[0].URL)
+	assert.Equal(t, "api-docs.deepseek.com", res.ToolEvents[0].Sources[0].Domain)
+
+	assert.Equal(t, "web_fetch", res.ToolEvents[1].Name)
+	require.Len(t, res.ToolEvents[1].Sources, 1)
+	assert.Equal(t, longURL, res.ToolEvents[1].Sources[0].URL, "web_fetch source URL must not be truncated")
+	assert.Equal(t, "Responses API | DeepSeek API Docs", res.ToolEvents[1].DisplayArgs)
+}

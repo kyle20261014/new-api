@@ -102,6 +102,26 @@ type ResolvedUserRouting struct {
 	OrderedCandidateGroups []string
 }
 
+func isWorkspaceHiddenToolModel(modelName string, endpoints []constant.EndpointType) bool {
+	switch strings.TrimSpace(modelName) {
+	case constant.DeepSeekSearchModel, constant.DeepSeekFetchModel:
+		return true
+	}
+	if len(endpoints) == 0 {
+		return false
+	}
+	for _, ep := range endpoints {
+		switch ep {
+		case constant.EndpointTypeDeepSeekToolsSearch,
+			constant.EndpointTypeDeepSeekToolsFetch,
+			constant.EndpointTypeOpenAIAlphaSearch:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func inferWorkspaceCategory(modelName, tags string, endpoints []constant.EndpointType, catalogCat string) string {
 	switch catalogCat {
 	case "image", "video", "audio":
@@ -536,6 +556,9 @@ func ListPermittedWorkspaceModels(ctx context.Context, db *gorm.DB, userID int) 
 		for _, ch := range chs {
 			channelTypes = append(channelTypes, ch.Type)
 			endpoints = append(endpoints, common.GetEndpointTypesByChannelType(ch.Type, name)...)
+		}
+		if isWorkspaceHiddenToolModel(name, endpoints) {
+			continue
 		}
 
 		fm := fullMetaByName[name]

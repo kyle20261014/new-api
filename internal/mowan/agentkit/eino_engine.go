@@ -924,7 +924,13 @@ func buildAgentTools(
 				if fn == nil {
 					return "", errors.New("web search tool channel is not configured on gateway")
 				}
-				res, err := fn(ctx, WebSearchRequest{UserID: in.UserID, Query: args.Query, Count: clampInt(args.Count, 1, 10)})
+				searchCount := args.Count
+				if searchCount <= 0 {
+					searchCount = 5
+				} else {
+					searchCount = clampInt(searchCount, 1, 10)
+				}
+				res, err := fn(ctx, WebSearchRequest{UserID: in.UserID, Query: args.Query, Count: searchCount})
 				if err != nil {
 					return "", err
 				}
@@ -2455,7 +2461,16 @@ func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) To
 		rec.Sources = sources
 		rec.ItemCount = len(sources)
 	case "web_fetch":
-		rawURL := rec.DisplayArgs
+		rawURL := ""
+		var fetchArgs struct {
+			URL string `json:"url"`
+		}
+		if common.UnmarshalJsonStr(argsJSON, &fetchArgs) == nil {
+			rawURL = strings.TrimSpace(fetchArgs.URL)
+		}
+		if rawURL == "" {
+			rawURL = rec.DisplayArgs
+		}
 		title := ""
 		if strings.HasPrefix(rawResultStr, "Title:") {
 			firstLine, _, _ := strings.Cut(rawResultStr, "\n")

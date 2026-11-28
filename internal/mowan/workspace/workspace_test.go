@@ -1092,3 +1092,38 @@ func TestGetModelRoutingViewMultiGroupStrategies(t *testing.T) {
 	assert.Equal(t, 1, manualView.Channels[0].PriorityRank)
 	assert.Equal(t, 1, manualView.EffectiveFirstChannel.PriorityRank)
 }
+
+func TestListPermittedWorkspaceModelsHidesDeepSeekToolRoutingModels(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+
+	user := model.User{
+		Id:       709,
+		Username: "ds_tools_catalog_user",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	ch := model.Channel{
+		Id:     709,
+		Name:   "DeepSeek Official",
+		Type:   constant.ChannelTypeDeepSeek,
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "deepseek-flash,deepseek-v4-pro," + constant.DeepSeekSearchModel + "," + constant.DeepSeekFetchModel,
+	}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(db))
+
+	items, _, err := ListPermittedWorkspaceModels(context.Background(), db, user.Id)
+	require.NoError(t, err)
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		names = append(names, it.ModelName)
+	}
+	assert.Contains(t, names, "deepseek-flash")
+	assert.Contains(t, names, "deepseek-v4-pro")
+	assert.NotContains(t, names, constant.DeepSeekSearchModel)
+	assert.NotContains(t, names, constant.DeepSeekFetchModel)
+}
