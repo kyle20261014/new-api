@@ -38,11 +38,13 @@ import {
   adminGetFeedbacks,
   adminGetHelpArticles,
   adminGetSiteMessages,
+  adminGetRelayDefaults,
   adminGetSupportConfig,
   adminGetWorkspaceModels,
   adminReplyComplaint,
   adminReplyFeedback,
   adminUpdateHelpArticle,
+  adminUpdateRelayDefaults,
   adminUpdateSupportConfig,
   adminUpsertWorkspaceModelMeta,
 } from '@/features/mowan/workspace/api'
@@ -71,6 +73,7 @@ type AdminTab =
   | 'experts'
   | 'skills'
   | 'voiceFees'
+  | 'relayDefaults'
   | 'help'
   | 'messages'
   | 'tickets'
@@ -85,6 +88,7 @@ export function WorkspaceAdminPage() {
     { id: 'experts', labelKey: 'workspace.admin.tabExperts' },
     { id: 'skills', labelKey: 'workspace.admin.tabSkills' },
     { id: 'voiceFees', labelKey: 'workspace.admin.tabVoiceFees' },
+    { id: 'relayDefaults', labelKey: 'workspace.admin.tabRelayDefaults' },
     { id: 'help', labelKey: 'workspace.admin.tabHelp' },
     { id: 'messages', labelKey: 'workspace.admin.tabMessages' },
     { id: 'tickets', labelKey: 'workspace.admin.tabTickets' },
@@ -144,6 +148,7 @@ export function WorkspaceAdminPage() {
         {tab === 'experts' ? <AdminPromptExpertsSection /> : null}
         {tab === 'skills' ? <AdminSkillsSection /> : null}
         {tab === 'voiceFees' ? <AdminVoiceCloneFeesSection /> : null}
+        {tab === 'relayDefaults' ? <AdminRelayDefaultsSection /> : null}
         {tab === 'help' ? <AdminHelpSection /> : null}
         {tab === 'messages' ? <AdminMessagesSection /> : null}
         {tab === 'tickets' ? <AdminTicketsSection /> : null}
@@ -950,6 +955,86 @@ function AdminSupportSection() {
       <div className='flex justify-end'>
         <Button
           type='button'
+          disabled={saveMutation.isPending}
+          onClick={() => saveMutation.mutate()}
+        >
+          {t('workspace.common.save')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function AdminRelayDefaultsSection() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const defaultsQuery = useQuery({
+    queryKey: ['workspace-admin', 'relay-defaults'],
+    queryFn: ({ signal }) => adminGetRelayDefaults(signal),
+  })
+
+  const [retries, setRetries] = useState(2)
+
+  useEffect(() => {
+    if (typeof defaultsQuery.data?.default_failover_retries === 'number') {
+      setRetries(defaultsQuery.data.default_failover_retries)
+    }
+  }, [defaultsQuery.data])
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      adminUpdateRelayDefaults({
+        default_failover_retries: Math.min(5, Math.max(0, Math.round(retries))),
+      }),
+    onSuccess: (saved) => {
+      setRetries(saved.default_failover_retries)
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace-admin', 'relay-defaults'],
+      })
+      toast.success(t('workspace.admin.savedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  return (
+    <div className='border-border bg-card max-w-2xl space-y-4 rounded-xl border p-4 text-xs'>
+      <div>
+        <h2 className='text-sm font-semibold'>
+          {t('workspace.admin.relayDefaultsTitle')}
+        </h2>
+        <p className='text-muted-foreground mt-1'>
+          {t('workspace.admin.relayDefaultsDesc')}
+        </p>
+      </div>
+      <label className='block space-y-1.5'>
+        <span className='font-medium'>
+          {t('workspace.admin.relayDefaultFailoverLabel')}
+        </span>
+        <div className='flex items-center gap-2'>
+          <Input
+            type='number'
+            min={0}
+            max={5}
+            step={1}
+            data-testid='admin-default-failover-retries'
+            className='w-28'
+            value={retries}
+            onChange={(e) => {
+              const parsed = Number(e.target.value)
+              if (Number.isNaN(parsed)) return
+              setRetries(Math.min(5, Math.max(0, Math.round(parsed))))
+            }}
+          />
+          <span className='text-muted-foreground'>0–5</span>
+        </div>
+        <p className='text-muted-foreground'>
+          {t('workspace.admin.relayDefaultFailoverHint')}
+        </p>
+      </label>
+      <div className='flex justify-end'>
+        <Button
+          type='button'
+          data-testid='admin-save-relay-defaults'
           disabled={saveMutation.isPending}
           onClick={() => saveMutation.mutate()}
         >

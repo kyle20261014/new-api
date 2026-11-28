@@ -30,7 +30,33 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const routingPlanKey = "mowan_routing_plan"
+const (
+	routingPlanKey              = "mowan_routing_plan"
+	WorkspaceInternalRelayKey   = "mowan_workspace_internal_relay"
+	WorkspaceSessionKeyCtxKey   = "mowan_workspace_session_key"
+	WorkspaceRetryLimitCtxKey   = "mowan_workspace_retry_limit"
+	MaxWorkspaceFailoverRetries = 5
+)
+
+// EffectiveRelayRetryLimit returns the retry count for a single relay request.
+// External API calls strictly use common.RetryTimes. Workspace internal relays
+// may supply a bounded override (0..MaxWorkspaceFailoverRetries) when not manually pinned.
+func EffectiveRelayRetryLimit(c *gin.Context) int {
+	if c != nil && c.GetBool(WorkspaceInternalRelayKey) {
+		if raw, ok := c.Get(WorkspaceRetryLimitCtxKey); ok {
+			if n, ok := raw.(int); ok {
+				if n < 0 {
+					return 0
+				}
+				if n > MaxWorkspaceFailoverRetries {
+					return MaxWorkspaceFailoverRetries
+				}
+				return n
+			}
+		}
+	}
+	return max(0, common.RetryTimes)
+}
 
 type routingBinding struct {
 	Group     string
@@ -82,7 +108,7 @@ func RoutingPlanFor(c *gin.Context) *RoutingPlan {
 	if _, err := rand.Read(id[:]); err != nil {
 		panic(fmt.Errorf("routing request identity: %w", err))
 	}
-	p := &RoutingPlan{RequestID: hex.EncodeToString(id[:]), Budget: max(1, 1+common.RetryTimes), Tried: map[int]bool{}, Keys: map[string]bool{}, StartedAt: time.Now()}
+	p := &RoutingPlan{RequestID: hex.EncodeToString(id[:]), Budget: max(1, 1+EffectiveRelayRetryLimit(c)), Tried: map[int]bool{}, Keys: map[string]bool{}, StartedAt: time.Now()}
 	if origin := diagnosticRelayOrigin(c); origin != nil {
 		p.RequestID = origin.request
 	}
@@ -107,11 +133,13 @@ func isAllowedPlaygroundRoutingPath(c *gin.Context) bool {
 	if p == "/pg/chat/completions" {
 		return true
 	}
-	if !c.GetBool("mowan_workspace_internal_relay") {
+	if !c.GetBool(WorkspaceInternalRelayKey) {
 		return false
 	}
 	switch p {
 	case "/v1/chat/completions",
+		"/v1/messages",
+		"/v1/responses",
 		"/v1/images/generations",
 		"/v1/images/edits",
 		"/v1/videos",
@@ -121,7 +149,8 @@ func isAllowedPlaygroundRoutingPath(c *gin.Context) bool {
 		"/mj/submit/imagine":
 		return true
 	default:
-		return strings.HasPrefix(p, "/v1/videos/") && strings.HasSuffix(p, "/remix")
+		return strings.HasPrefix(p, "/v1beta/models/") ||
+			(strings.HasPrefix(p, "/v1/videos/") && strings.HasSuffix(p, "/remix"))
 	}
 }
 

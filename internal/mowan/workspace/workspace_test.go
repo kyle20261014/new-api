@@ -1127,3 +1127,44 @@ func TestListPermittedWorkspaceModelsHidesDeepSeekToolRoutingModels(t *testing.T
 	assert.NotContains(t, names, constant.DeepSeekSearchModel)
 	assert.NotContains(t, names, constant.DeepSeekFetchModel)
 }
+
+func TestAdminRelayDefaultsCRUDAndValidation(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+
+	// Default value is 2 when unset.
+	def, err := LoadChatRelayDefaults(db)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultWorkspaceFailoverRetries, def.DefaultFailoverRetries)
+
+	// Out-of-range values rejected.
+	require.Error(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: -1}))
+	require.Error(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: 6}))
+
+	// Valid updates persisted and reloaded across restarts.
+	require.NoError(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: 0}))
+	loaded0, err := LoadChatRelayDefaults(db)
+	require.NoError(t, err)
+	assert.Equal(t, 0, loaded0.DefaultFailoverRetries)
+
+	require.NoError(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: 4}))
+	loaded4, err := LoadChatRelayDefaults(db)
+	require.NoError(t, err)
+	assert.Equal(t, 4, loaded4.DefaultFailoverRetries)
+
+	// Usage SSE payload includes cache read/write tokens and relay protocol when present.
+	msg := &WorkspaceMessage{
+		ID:               "msg_cache_1",
+		PromptTokens:     200,
+		CompletionTokens: 50,
+		TotalTokens:      250,
+		Meta: JSONAnyMap{
+			"cache_read_tokens":     1800,
+			"cache_creation_tokens": 500,
+			"relay_protocol":        ChatProtocolClaudeMessages,
+		},
+	}
+	payload := buildUsageSSEPayload(msg)
+	assert.Equal(t, 1800, payload["cache_read_tokens"])
+	assert.Equal(t, 500, payload["cache_creation_tokens"])
+	assert.Equal(t, ChatProtocolClaudeMessages, payload["relay_protocol"])
+}

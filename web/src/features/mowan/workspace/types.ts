@@ -238,6 +238,10 @@ export interface HelpArticleItem {
   updated_at: number
 }
 
+export interface WorkspaceChatRelayDefaults {
+  default_failover_retries: number
+}
+
 export interface AdminModelMetaRecord {
   id: number
   model_name: string

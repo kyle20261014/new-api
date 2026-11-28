@@ -1141,19 +1141,26 @@ func runSingleCompareColumn(
 	payloadBytes, _ := common.Marshal(payloadMap)
 
 	var (
-		contentBuf   strings.Builder
-		reasoningBuf strings.Builder
-		splitter     ThinkTagSplitter
-		promptTok    = estPromptTok
-		compTok      = 0
-		reasonTok    = 0
-		totalTok     = 0
-		streamErr    = ""
+		contentBuf    strings.Builder
+		reasoningBuf  strings.Builder
+		splitter      ThinkTagSplitter
+		promptTok     = estPromptTok
+		compTok       = 0
+		reasonTok     = 0
+		cacheReadTok  = 0
+		cacheWriteTok = 0
+		totalTok      = 0
+		streamErr     = ""
 	)
 
+	relayDefaults, _ := LoadChatRelayDefaults(model.DB)
+	failoverRetries := relayDefaults.DefaultFailoverRetries
 	relayRes, relayErr := executor(runCtx, InternalChatRelayRequest{
 		UserID:           userID,
 		ModelName:        modelItem.ModelName,
+		Protocol:         ChatProtocolOpenAIChat,
+		SessionKey:       fmt.Sprintf("compare:%s:%s", runID, modelItem.ModelName),
+		FailoverRetries:  &failoverRetries,
 		RoutingStrategy:  routing.Strategy,
 		ManualChannelID:  routing.ManualChannelID,
 		ParticipatingIDs: routing.ParticipatingChannels,
@@ -1185,6 +1192,11 @@ func runSingleCompareColumn(
 				}
 				if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > 0 {
 					reasonTok = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+				}
+				if chunk.Usage.PromptTokensDetails != nil && chunk.Usage.PromptTokensDetails.CachedTokens > 0 {
+					cacheReadTok = chunk.Usage.PromptTokensDetails.CachedTokens
+				} else if chunk.Usage.PromptCacheHitTokens > 0 {
+					cacheReadTok = chunk.Usage.PromptCacheHitTokens
 				}
 			}
 			for _, choice := range chunk.Choices {
@@ -1258,6 +1270,12 @@ func runSingleCompareColumn(
 		if relayRes.ReasoningTokens > 0 {
 			reasonTok = relayRes.ReasoningTokens
 		}
+		if relayRes.CacheReadTokens > 0 {
+			cacheReadTok = relayRes.CacheReadTokens
+		}
+		if relayRes.CacheCreationTokens > 0 {
+			cacheWriteTok = relayRes.CacheCreationTokens
+		}
 		if relayRes.TotalTokens > 0 {
 			totalTok = relayRes.TotalTokens
 		}
@@ -1295,7 +1313,7 @@ func runSingleCompareColumn(
 	gen.FinishedAt = time.Now().Unix()
 	_ = model.DB.WithContext(context.Background()).Save(&gen).Error
 
-	emit("usage", map[string]any{
+	usageEvent := map[string]any{
 		"run_id":            runID,
 		"column_index":      colIdx,
 		"model_name":        modelItem.ModelName,
@@ -1307,7 +1325,15 @@ func runSingleCompareColumn(
 		"channel_id":        channelID,
 		"channel_name":      channelName,
 		"latency_ms":        latencyMS,
-	})
+		"relay_protocol":    ChatProtocolOpenAIChat,
+	}
+	if cacheReadTok > 0 {
+		usageEvent["cache_read_tokens"] = cacheReadTok
+	}
+	if cacheWriteTok > 0 {
+		usageEvent["cache_creation_tokens"] = cacheWriteTok
+	}
+	emit("usage", usageEvent)
 	emit(eventName, map[string]any{
 		"run_id":            runID,
 		"column_index":      colIdx,

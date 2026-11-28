@@ -183,6 +183,20 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
     ? '🔒••••'
     : formatQuotaWithCurrency(msg.quota_cost, { locale })
 
+  const cacheReadTokens = Number(msg.meta?.cache_read_tokens ?? 0)
+  const cacheCreationTokens = Number(msg.meta?.cache_creation_tokens ?? 0)
+  const relayProtocol =
+    typeof msg.meta?.relay_protocol === 'string' ? msg.meta.relay_protocol : ''
+  const cacheHitRatePct = (() => {
+    if (cacheReadTokens <= 0) return 0
+    const denom =
+      relayProtocol === 'claude_messages'
+        ? msg.prompt_tokens + cacheReadTokens + cacheCreationTokens
+        : Math.max(msg.prompt_tokens, cacheReadTokens)
+    if (denom <= 0) return 0
+    return Math.min(100, Math.round((cacheReadTokens / denom) * 1000) / 10)
+  })()
+
   const formattedTime = (() => {
     const ts = msg.created_at > 1e12 ? msg.created_at : msg.created_at * 1000
     if (!ts) return ''
@@ -693,6 +707,27 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                   {t('workspace.chat.usageReasoningTokens')}:{' '}
                 </span>
                 <strong>{formatNumber(msg.reasoning_tokens, locale)}</strong>
+              </div>
+            ) : null}
+            {cacheReadTokens > 0 ? (
+              <div data-testid={`usage-cache-read-${msg.id}`}>
+                <span className='mowan-workspace-muted'>
+                  {t('workspace.chat.usageCacheReadTokens')}:{' '}
+                </span>
+                <strong>
+                  {formatNumber(cacheReadTokens, locale)}
+                  {cacheHitRatePct > 0
+                    ? ` (${formatNumber(cacheHitRatePct, locale)}%)`
+                    : ''}
+                </strong>
+              </div>
+            ) : null}
+            {cacheCreationTokens > 0 ? (
+              <div data-testid={`usage-cache-write-${msg.id}`}>
+                <span className='mowan-workspace-muted'>
+                  {t('workspace.chat.usageCacheCreationTokens')}:{' '}
+                </span>
+                <strong>{formatNumber(cacheCreationTokens, locale)}</strong>
               </div>
             ) : null}
             <div>

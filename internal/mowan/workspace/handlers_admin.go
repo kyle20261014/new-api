@@ -500,3 +500,25 @@ func AdminUpdateSupportConfig(c *gin.Context) {
 	}
 	common.ApiSuccess(c, cfg)
 }
+
+func AdminGetRelayDefaults(c *gin.Context) {
+	cfg, err := LoadChatRelayDefaults(model.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load workspace relay defaults"))
+		return
+	}
+	common.ApiSuccess(c, cfg)
+}
+
+func AdminUpdateRelayDefaults(c *gin.Context) {
+	var cfg ChatRelayDefaults
+	if err := common.DecodeJson(c.Request.Body, &cfg); err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Invalid workspace relay defaults payload"))
+		return
+	}
+	if err := SaveChatRelayDefaults(model.DB.WithContext(c.Request.Context()), cfg); err != nil {
+		writeWorkspaceBadRequest(c, err)
+		return
+	}
+	common.ApiSuccess(c, cfg)
+}

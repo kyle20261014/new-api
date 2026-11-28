@@ -103,6 +103,8 @@ var accessTokenHelperRoutes = map[string]authz.Permission{
 	"PUT /api/mowan/admin/workspace/feedbacks/:id/reply":                 authz.WorkspaceAdminWrite,
 	"GET /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminRead,
 	"PUT /api/mowan/admin/workspace/support":                             authz.WorkspaceAdminWrite,
+	"GET /api/mowan/admin/workspace/relay-defaults":                      authz.WorkspaceAdminRead,
+	"PUT /api/mowan/admin/workspace/relay-defaults":                      authz.WorkspaceAdminWrite,
 	"GET /api/mowan/admin/workspace/skills":                              authz.WorkspaceAdminRead,
 	"POST /api/mowan/admin/workspace/skills":                             authz.WorkspaceAdminWrite,
 	"PUT /api/mowan/admin/workspace/skills/:id":                          authz.WorkspaceAdminWrite,

@@ -48,6 +48,10 @@ func executeAgentKitToolChatRelay(ctx context.Context, req agentkit.InternalTool
 	res, err := executeWorkspaceChatRelay(ctx, workspace.InternalChatRelayRequest{
 		UserID:           req.UserID,
 		ModelName:        req.ModelName,
+		Protocol:         req.Protocol,
+		SessionKey:       req.SessionKey,
+		FailoverRetries:  req.FailoverRetries,
+		Headers:          req.Headers,
 		RoutingStrategy:  req.RoutingStrategy,
 		ManualChannelID:  req.ManualChannelID,
 		ParticipatingIDs: req.ParticipatingIDs,
@@ -60,16 +64,18 @@ func executeAgentKitToolChatRelay(ctx context.Context, req agentkit.InternalTool
 		return nil, err
 	}
 	return &agentkit.InternalToolChatRelayResult{
-		ChannelID:        res.ChannelID,
-		ChannelName:      res.ChannelName,
-		UsingGroup:       res.UsingGroup,
-		PromptTokens:     res.PromptTokens,
-		CompletionTokens: res.CompletionTokens,
-		ReasoningTokens:  res.ReasoningTokens,
-		TotalTokens:      res.TotalTokens,
-		QuotaCost:        res.QuotaCost,
-		ErrorMessage:     res.ErrorMessage,
-		StatusCode:       res.StatusCode,
+		ChannelID:           res.ChannelID,
+		ChannelName:         res.ChannelName,
+		UsingGroup:          res.UsingGroup,
+		PromptTokens:        res.PromptTokens,
+		CompletionTokens:    res.CompletionTokens,
+		ReasoningTokens:     res.ReasoningTokens,
+		CacheReadTokens:     res.CacheReadTokens,
+		CacheCreationTokens: res.CacheCreationTokens,
+		TotalTokens:         res.TotalTokens,
+		QuotaCost:           res.QuotaCost,
+		ErrorMessage:        res.ErrorMessage,
+		StatusCode:          res.StatusCode,
 	}, err
 }
 

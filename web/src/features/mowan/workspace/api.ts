@@ -530,6 +530,30 @@ export async function adminUpdateSupportConfig(
   return body.data
 }
 
+export async function adminGetRelayDefaults(
+  signal?: AbortSignal
+): Promise<{ default_failover_retries: number }> {
+  const res = await api.get<ApiResponse<{ default_failover_retries: number }>>(
+    '/api/mowan/admin/workspace/relay-defaults',
+    { signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing relay defaults')
+  return body.data
+}
+
+export async function adminUpdateRelayDefaults(payload: {
+  default_failover_retries: number
+}): Promise<{ default_failover_retries: number }> {
+  const res = await api.put<ApiResponse<{ default_failover_retries: number }>>(
+    '/api/mowan/admin/workspace/relay-defaults',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing updated relay defaults')
+  return body.data
+}
+
 export async function adminGetPromptExperts(
   kind?: PromptExpertKind | 'all',
   signal?: AbortSignal

@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -72,7 +73,8 @@ func (w *streamingRelayWriter) Write(p []byte) (int, error) {
 	}
 	if !w.isSSE {
 		// Re-check in case upstream wrote SSE framing without Content-Type header yet.
-		if bytes.HasPrefix(bytes.TrimSpace(p), []byte("data:")) {
+		trimmed := bytes.TrimSpace(p)
+		if bytes.HasPrefix(trimmed, []byte("data:")) || bytes.HasPrefix(trimmed, []byte("event:")) {
 			w.isSSE = true
 		}
 	}
@@ -144,6 +146,23 @@ func extractRelayErrorMessage(raw []byte, fallbackStatus int) string {
 	return fmt.Sprintf("upstream gateway error (HTTP %d)", fallbackStatus)
 }
 
+func resolveWorkspaceRelayEndpoint(protocol, modelName string) (routePattern string, requestURI string, format types.RelayFormat, defaultHeaders map[string]string) {
+	switch strings.TrimSpace(protocol) {
+	case workspace.ChatProtocolClaudeMessages:
+		return "/v1/messages", "/v1/messages", types.RelayFormatClaude, map[string]string{
+			"anthropic-version": "2023-06-01",
+		}
+	case workspace.ChatProtocolOpenAIResponses:
+		return "/v1/responses", "/v1/responses", types.RelayFormatOpenAIResponses, nil
+	case workspace.ChatProtocolGeminiNative:
+		escaped := url.PathEscape(strings.TrimSpace(modelName))
+		reqURI := fmt.Sprintf("/v1beta/models/%s:streamGenerateContent?alt=sse", escaped)
+		return "/v1beta/models/*path", reqURI, types.RelayFormatGemini, nil
+	default:
+		return "/v1/chat/completions", "/v1/chat/completions", types.RelayFormatOpenAI, nil
+	}
+}
+
 func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRelayRequest) (*workspace.InternalChatRelayResult, error) {
 	user, err := model.GetUserById(req.UserID, false)
 	if err != nil {
@@ -153,12 +172,23 @@ func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRe
 		return nil, errors.New("user account is disabled")
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/pg/chat/completions", bytes.NewReader(req.PayloadJSON))
+	routePattern, requestURI, relayFormat, defaultHeaders := resolveWorkspaceRelayEndpoint(req.Protocol, req.ModelName)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURI, bytes.NewReader(req.PayloadJSON))
 	if err != nil {
 		return nil, err
 	}
-	httpReq.RequestURI = "/pg/chat/completions"
+	httpReq.RequestURI = requestURI
 	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range defaultHeaders {
+		if strings.TrimSpace(v) != "" {
+			httpReq.Header.Set(k, v)
+		}
+	}
+	for k, v := range req.Headers {
+		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+			httpReq.Header.Set(k, v)
+		}
+	}
 	httpReq.RemoteAddr = "127.0.0.1:0"
 
 	// Build temporary smart routing policy matching user's saved model routing preferences (A3/A6).
@@ -195,11 +225,17 @@ func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRe
 	writer := newStreamingRelayWriter(req.OnRawSSELine)
 
 	engine := gin.New()
-	engine.POST("/pg/chat/completions",
+	engine.POST(routePattern,
 		middleware.BodyStorageCleanup(),
 		func(c *gin.Context) {
 			c.Set("id", user.Id)
 			c.Set("role", user.Role)
+			c.Set(service.WorkspaceInternalRelayKey, true)
+			if req.ManualChannelID == nil || *req.ManualChannelID <= 0 {
+				if sessKey := strings.TrimSpace(req.SessionKey); sessKey != "" {
+					c.Set(service.WorkspaceSessionKeyCtxKey, sessKey)
+				}
+			}
 			c.Set(common.RequestIdKey, common.GetUUID())
 			user.ToBaseUser().WriteContext(c)
 			_ = middleware.SetupContextForToken(c, &model.Token{
@@ -219,18 +255,24 @@ func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRe
 			constraints := service.GetChannelConstraints(c)
 			if req.ManualChannelID != nil && *req.ManualChannelID > 0 {
 				// Manual lock: single attempt on chosen channel with zero failover (A3).
+				c.Set(service.WorkspaceRetryLimitCtxKey, 0)
 				constraints.AddPin(hostdto.ChannelPin{
 					ChannelId: *req.ManualChannelID,
 					Source:    hostdto.PinSourceToken,
 					Rank:      hostdto.PinRankToken,
 					RetryMode: hostdto.PinRetrySingleAttempt,
 				})
-			} else if len(req.ParticipatingIDs) > 0 {
-				// Enforce user-configured participating channel subset!
-				constraints.AddFilter(hostdto.ChannelFilter{
-					Kind:              hostdto.FilterAllowedChannelIDs,
-					AllowedChannelIDs: req.ParticipatingIDs,
-				})
+			} else {
+				if req.FailoverRetries != nil {
+					c.Set(service.WorkspaceRetryLimitCtxKey, *req.FailoverRetries)
+				}
+				if len(req.ParticipatingIDs) > 0 {
+					// Enforce user-configured participating channel subset!
+					constraints.AddFilter(hostdto.ChannelFilter{
+						Kind:              hostdto.FilterAllowedChannelIDs,
+						AllowedChannelIDs: req.ParticipatingIDs,
+					})
+				}
 			}
 
 			if routingRow != nil && (req.ManualChannelID == nil || *req.ManualChannelID <= 0) {
@@ -256,12 +298,18 @@ func executeWorkspaceChatRelay(ctx context.Context, req workspace.InternalChatRe
 			if v := c.GetInt("mowan_settled_reasoning_tokens"); v > 0 {
 				res.ReasoningTokens = v
 			}
+			if v := c.GetInt("mowan_settled_cache_read_tokens"); v > 0 {
+				res.CacheReadTokens = v
+			}
+			if v := c.GetInt("mowan_settled_cache_creation_tokens"); v > 0 {
+				res.CacheCreationTokens = v
+			}
 		},
 		middleware.SystemPerformanceCheck(),
 		middleware.RoutingModelRequestRateLimit(),
 		middleware.Distribute(),
 		func(c *gin.Context) {
-			Relay(c, types.RelayFormatOpenAI)
+			Relay(c, relayFormat)
 		},
 	)
 

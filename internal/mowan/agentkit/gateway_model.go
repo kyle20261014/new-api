@@ -1,7 +1,6 @@
 package agentkit
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +23,10 @@ import (
 type InternalToolChatRelayRequest struct {
 	UserID           int
 	ModelName        string
+	Protocol         string
+	SessionKey       string
+	FailoverRetries  *int
+	Headers          map[string]string
 	RoutingStrategy  string
 	ManualChannelID  *int
 	ParticipatingIDs []int
@@ -34,16 +37,18 @@ type InternalToolChatRelayRequest struct {
 }
 
 type InternalToolChatRelayResult struct {
-	ChannelID        int
-	ChannelName      string
-	UsingGroup       string
-	PromptTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
-	TotalTokens      int
-	QuotaCost        int64
-	ErrorMessage     string
-	StatusCode       int
+	ChannelID           int
+	ChannelName         string
+	UsingGroup          string
+	PromptTokens        int
+	CompletionTokens    int
+	ReasoningTokens     int
+	CacheReadTokens     int
+	CacheCreationTokens int
+	TotalTokens         int
+	QuotaCost           int64
+	ErrorMessage        string
+	StatusCode          int
 }
 
 type InternalToolChatRelayFunc func(ctx context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error)
@@ -197,9 +202,13 @@ type openAIToolStreamChunk struct {
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens            int `json:"prompt_tokens"`
-		CompletionTokens        int `json:"completion_tokens"`
-		TotalTokens             int `json:"total_tokens"`
+		PromptTokens         int `json:"prompt_tokens"`
+		CompletionTokens     int `json:"completion_tokens"`
+		TotalTokens          int `json:"total_tokens"`
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+		PromptTokensDetails  *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 		CompletionTokensDetails *struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details"`
@@ -214,22 +223,27 @@ type openAIToolStreamChunk struct {
 // ============================================================================
 
 type GatewayChatModelConfig struct {
-	UserID       int
-	ModelName    string
-	SpeedTier    string
-	Routing      *workspace.ResolvedUserRouting
-	RelayFunc    InternalToolChatRelayFunc
-	OnUsageEvent func(usage GatewayCallUsage)
+	UserID          int
+	ConversationID  string
+	ModelName       string
+	SpeedTier       string
+	FailoverRetries *int
+	Routing         *workspace.ResolvedUserRouting
+	RelayFunc       InternalToolChatRelayFunc
+	OnUsageEvent    func(usage GatewayCallUsage)
 }
 
 type GatewayCallUsage struct {
-	PromptTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
-	TotalTokens      int
-	QuotaCost        int64
-	ChannelID        int
-	ChannelName      string
+	PromptTokens        int
+	CompletionTokens    int
+	ReasoningTokens     int
+	CacheReadTokens     int
+	CacheCreationTokens int
+	RelayProtocol       string
+	TotalTokens         int
+	QuotaCost           int64
+	ChannelID           int
+	ChannelName         string
 }
 
 type GatewayChatModel struct {
@@ -294,6 +308,7 @@ func (m *GatewayChatModel) Generate(ctx context.Context, input []*schema.Message
 		toolByIdx    = map[int]*schema.ToolCall{}
 		finishReason string
 		usageMeta    *schema.TokenUsage
+		nativeExtra  map[string]any
 	)
 	for {
 		chunk, rErr := sr.Recv()
@@ -308,6 +323,14 @@ func (m *GatewayChatModel) Generate(ctx context.Context, input []*schema.Message
 		}
 		contentBuf.WriteString(chunk.Content)
 		reasoningBuf.WriteString(chunk.ReasoningContent)
+		if len(chunk.Extra) > 0 {
+			if nativeExtra == nil {
+				nativeExtra = map[string]any{}
+			}
+			for k, v := range chunk.Extra {
+				nativeExtra[k] = v
+			}
+		}
 		for _, tc := range chunk.ToolCalls {
 			idx := 0
 			if tc.Index != nil {
@@ -363,6 +386,7 @@ func (m *GatewayChatModel) Generate(ctx context.Context, input []*schema.Message
 		Content:          contentBuf.String(),
 		ReasoningContent: reasoningBuf.String(),
 		ToolCalls:        toolCalls,
+		Extra:            nativeExtra,
 		ResponseMeta: &schema.ResponseMeta{
 			FinishReason: finishReason,
 			Usage:        usageMeta,
@@ -393,30 +417,29 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		activeTools = commonOpts.Tools
 	}
 
-	payloadMap := map[string]any{
-		"model":    modelName,
-		"messages": einoMessagesToOpenAI(input),
-		"stream":   true,
-		"stream_options": map[string]any{
-			"include_usage": true,
-		},
-	}
-	if len(activeTools) > 0 {
-		payloadMap["tools"] = einoToolsToOpenAI(activeTools)
-		payloadMap["tool_choice"] = "auto"
-	}
-	if m.cfg.SpeedTier == "turbo" || m.cfg.SpeedTier == "fast" || m.cfg.SpeedTier == "priority" {
-		payloadMap["service_tier"] = "priority"
-	} else if m.cfg.SpeedTier == "flex" {
-		payloadMap["service_tier"] = "flex"
-	}
+	protocol := ResolveChatProtocol(modelName)
+	maxTokens := 0
 	if commonOpts.MaxTokens != nil && *commonOpts.MaxTokens > 0 {
-		payloadMap["max_tokens"] = *commonOpts.MaxTokens
+		maxTokens = *commonOpts.MaxTokens
+	}
+	payloadBytes, err := buildProtocolPayload(protocol, protocolBuildRequest{
+		UserID:         m.cfg.UserID,
+		ConversationID: m.cfg.ConversationID,
+		ModelName:      modelName,
+		SpeedTier:      m.cfg.SpeedTier,
+		MaxTokens:      maxTokens,
+		Messages:       input,
+		Tools:          activeTools,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal gateway relay payload (%s): %w", protocol, err)
 	}
 
-	payloadBytes, err := common.Marshal(payloadMap)
-	if err != nil {
-		return nil, fmt.Errorf("marshal gateway relay payload: %w", err)
+	var reqHeaders map[string]string
+	if protocol == ChatProtocolClaudeMessages {
+		reqHeaders = map[string]string{
+			"anthropic-version": "2023-06-01",
+		}
 	}
 
 	sr, sw := schema.Pipe[*schema.Message](32)
@@ -430,13 +453,15 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		defer sw.Close()
 
 		var (
-			splitter     workspace.ThinkTagSplitter
-			promptTok    int
-			compTok      int
-			reasonTok    int
-			totalTok     int
-			streamErrMsg string
-			finishReason string
+			promptTok     int
+			compTok       int
+			reasonTok     int
+			cacheReadTok  int
+			cacheWriteTok int
+			totalTok      int
+			streamErrMsg  string
+			finishReason  string
+			nativeExtra   map[string]any
 		)
 
 		var strat string
@@ -450,9 +475,66 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 			orderedGroups = m.cfg.Routing.OrderedCandidateGroups
 		}
 
+		parser := newProtocolStreamParser(protocol, protocolStreamCallbacks{
+			OnReasoningDelta: func(delta string) {
+				sw.Send(&schema.Message{
+					Role:             schema.Assistant,
+					ReasoningContent: delta,
+				}, nil)
+			},
+			OnContentDelta: func(delta string) {
+				sw.Send(&schema.Message{
+					Role:    schema.Assistant,
+					Content: delta,
+				}, nil)
+			},
+			OnToolCallDelta: func(tc schema.ToolCall) {
+				sw.Send(&schema.Message{
+					Role:      schema.Assistant,
+					ToolCalls: []schema.ToolCall{tc},
+				}, nil)
+			},
+			OnNativeState: func(key string, value any) {
+				if nativeExtra == nil {
+					nativeExtra = map[string]any{}
+				}
+				nativeExtra[key] = value
+			},
+			OnFinishReason: func(reason string) {
+				finishReason = reason
+			},
+			OnUsage: func(u protocolUsage) {
+				if u.PromptTokens > 0 {
+					promptTok = u.PromptTokens
+				}
+				if u.CompletionTokens > 0 {
+					compTok = u.CompletionTokens
+				}
+				if u.ReasoningTokens > 0 {
+					reasonTok = u.ReasoningTokens
+				}
+				if u.CacheReadTokens > 0 {
+					cacheReadTok = u.CacheReadTokens
+				}
+				if u.CacheCreationTokens > 0 {
+					cacheWriteTok = u.CacheCreationTokens
+				}
+				if u.TotalTokens > 0 {
+					totalTok = u.TotalTokens
+				}
+			},
+			OnError: func(msg string) {
+				streamErrMsg = msg
+			},
+		})
+
 		res, relayErr := relayFn(ctx, InternalToolChatRelayRequest{
 			UserID:           m.cfg.UserID,
 			ModelName:        modelName,
+			Protocol:         protocol,
+			SessionKey:       BuildWorkspaceSessionKey(m.cfg.ConversationID),
+			FailoverRetries:  m.cfg.FailoverRetries,
+			Headers:          reqHeaders,
 			RoutingStrategy:  strat,
 			ManualChannelID:  manualID,
 			ParticipatingIDs: partIDs,
@@ -460,105 +542,21 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 			SpeedTier:        m.cfg.SpeedTier,
 			PayloadJSON:      payloadBytes,
 			OnRawSSELine: func(rawLine []byte) error {
-				trimmed := bytes.TrimSpace(rawLine)
-				if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
-					return nil
-				}
-				var chunk openAIToolStreamChunk
-				if uErr := common.Unmarshal(trimmed, &chunk); uErr != nil {
-					return nil
-				}
-				if chunk.Error != nil && chunk.Error.Message != "" {
-					streamErrMsg = chunk.Error.Message
-					return nil
-				}
-				if chunk.Usage != nil {
-					if chunk.Usage.PromptTokens > 0 {
-						promptTok = chunk.Usage.PromptTokens
-					}
-					if chunk.Usage.CompletionTokens > 0 {
-						compTok = chunk.Usage.CompletionTokens
-					}
-					if chunk.Usage.TotalTokens > 0 {
-						totalTok = chunk.Usage.TotalTokens
-					}
-					if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > 0 {
-						reasonTok = chunk.Usage.CompletionTokensDetails.ReasoningTokens
-					}
-				}
-				for _, choice := range chunk.Choices {
-					if choice.FinishReason != "" {
-						finishReason = choice.FinishReason
-					}
-					rText := choice.Delta.ReasoningContent
-					if rText == "" {
-						rText = choice.Delta.Reasoning
-					}
-					if rText == "" {
-						rText = choice.Message.ReasoningContent
-					}
-					cRaw := choice.Delta.Content
-					if cRaw == "" {
-						cRaw = choice.Message.Content
-					}
-					var rSplit, cSplit string
-					if cRaw != "" {
-						rSplit, cSplit = splitter.Feed(cRaw)
-					}
-					combinedReasoning := rText + rSplit
-
-					rawCalls := choice.Delta.ToolCalls
-					if len(rawCalls) == 0 {
-						rawCalls = choice.Message.ToolCalls
-					}
-					var einoCalls []schema.ToolCall
-					for i, tc := range rawCalls {
-						idx := i
-						if tc.Index != nil {
-							idx = *tc.Index
-						}
-						idxCopy := idx
-						tType := tc.Type
-						if tType == "" {
-							tType = "function"
-						}
-						einoCalls = append(einoCalls, schema.ToolCall{
-							Index: &idxCopy,
-							ID:    tc.ID,
-							Type:  tType,
-							Function: schema.FunctionCall{
-								Name:      tc.Function.Name,
-								Arguments: tc.Function.Arguments,
-							},
-						})
-					}
-					if combinedReasoning != "" || cSplit != "" || len(einoCalls) > 0 {
-						sw.Send(&schema.Message{
-							Role:             schema.Assistant,
-							Content:          cSplit,
-							ReasoningContent: combinedReasoning,
-							ToolCalls:        einoCalls,
-						}, nil)
-					}
-				}
+				parser.Feed(rawLine)
 				return nil
 			},
 		})
 
-		remR, remC := splitter.Flush()
-		if remR != "" || remC != "" {
-			sw.Send(&schema.Message{
-				Role:             schema.Assistant,
-				Content:          remC,
-				ReasoningContent: remR,
-			}, nil)
-		}
+		parser.Flush()
 
 		usage := GatewayCallUsage{
-			PromptTokens:     promptTok,
-			CompletionTokens: compTok,
-			ReasoningTokens:  reasonTok,
-			TotalTokens:      totalTok,
+			PromptTokens:        promptTok,
+			CompletionTokens:    compTok,
+			ReasoningTokens:     reasonTok,
+			CacheReadTokens:     cacheReadTok,
+			CacheCreationTokens: cacheWriteTok,
+			RelayProtocol:       protocol,
+			TotalTokens:         totalTok,
 		}
 		if res != nil {
 			if res.PromptTokens > 0 {
@@ -569,6 +567,12 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 			}
 			if res.ReasoningTokens > 0 {
 				usage.ReasoningTokens = res.ReasoningTokens
+			}
+			if res.CacheReadTokens > 0 {
+				usage.CacheReadTokens = res.CacheReadTokens
+			}
+			if res.CacheCreationTokens > 0 {
+				usage.CacheCreationTokens = res.CacheCreationTokens
 			}
 			if res.TotalTokens > 0 {
 				usage.TotalTokens = res.TotalTokens
@@ -585,7 +589,8 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 		}
 
 		sw.Send(&schema.Message{
-			Role: schema.Assistant,
+			Role:  schema.Assistant,
+			Extra: nativeExtra,
 			ResponseMeta: &schema.ResponseMeta{
 				FinishReason: finishReason,
 				Usage: &schema.TokenUsage{
@@ -609,54 +614,60 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	return sr, nil
 }
 
-func einoMessagesToOpenAI(msgs []*schema.Message) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs))
-	for _, m := range msgs {
-		if m == nil {
-			continue
-		}
-		item := map[string]any{
-			"role": string(m.Role),
-		}
-		if m.Extra != nil {
-			if rawContent, ok := m.Extra["openai_content"]; ok {
-				item["content"] = rawContent
-			} else {
-				item["content"] = m.Content
-			}
+func einoMessageToOpenAIItem(m *schema.Message) map[string]any {
+	if m == nil {
+		return nil
+	}
+	item := map[string]any{
+		"role": string(m.Role),
+	}
+	if m.Extra != nil {
+		if rawContent, ok := m.Extra["openai_content"]; ok {
+			item["content"] = rawContent
 		} else {
 			item["content"] = m.Content
 		}
-		if m.Role == schema.Tool {
-			item["tool_call_id"] = m.ToolCallID
-			if m.ToolName != "" {
-				item["name"] = m.ToolName
-			}
+	} else {
+		item["content"] = m.Content
+	}
+	if m.Role == schema.Tool {
+		item["tool_call_id"] = m.ToolCallID
+		if m.ToolName != "" {
+			item["name"] = m.ToolName
 		}
-		if len(m.ToolCalls) > 0 {
-			// DeepSeek thinking models (e.g. deepseek-flash, deepseek-v4-pro) require
-			// assistant tool-call turns to pass reasoning_content back verbatim.
-			if m.Role == schema.Assistant && m.ReasoningContent != "" {
-				item["reasoning_content"] = m.ReasoningContent
-			}
-			calls := make([]map[string]any, 0, len(m.ToolCalls))
-			for _, tc := range m.ToolCalls {
-				tType := tc.Type
-				if tType == "" {
-					tType = "function"
-				}
-				calls = append(calls, map[string]any{
-					"id":   tc.ID,
-					"type": tType,
-					"function": map[string]any{
-						"name":      tc.Function.Name,
-						"arguments": tc.Function.Arguments,
-					},
-				})
-			}
-			item["tool_calls"] = calls
+	}
+	if len(m.ToolCalls) > 0 {
+		// DeepSeek thinking models (e.g. deepseek-flash, deepseek-v4-pro) require
+		// assistant tool-call turns to pass reasoning_content back verbatim.
+		if m.Role == schema.Assistant && m.ReasoningContent != "" {
+			item["reasoning_content"] = m.ReasoningContent
 		}
-		out = append(out, item)
+		calls := make([]map[string]any, 0, len(m.ToolCalls))
+		for _, tc := range m.ToolCalls {
+			tType := tc.Type
+			if tType == "" {
+				tType = "function"
+			}
+			calls = append(calls, map[string]any{
+				"id":   tc.ID,
+				"type": tType,
+				"function": map[string]any{
+					"name":      tc.Function.Name,
+					"arguments": tc.Function.Arguments,
+				},
+			})
+		}
+		item["tool_calls"] = calls
+	}
+	return item
+}
+
+func einoMessagesToOpenAI(msgs []*schema.Message) []map[string]any {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		if item := einoMessageToOpenAIItem(m); item != nil {
+			out = append(out, item)
+		}
 	}
 	return out
 }

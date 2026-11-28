@@ -474,6 +474,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		if billingUsage != nil && billingUsage.CompletionTokenDetails.ReasoningTokens > 0 {
 			ctx.Set("mowan_settled_reasoning_tokens", billingUsage.CompletionTokenDetails.ReasoningTokens)
 		}
+		if summary.CacheTokens > 0 {
+			ctx.Set("mowan_settled_cache_read_tokens", summary.CacheTokens)
+		}
+		if cacheWrite := cacheWriteTokensTotal(summary); cacheWrite > 0 {
+			ctx.Set("mowan_settled_cache_creation_tokens", cacheWrite)
+		}
 	}
 
 	logModel := summary.ModelName

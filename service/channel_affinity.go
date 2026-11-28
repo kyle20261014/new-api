@@ -578,6 +578,78 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 		userAgent = c.Request.UserAgent()
 	}
 
+	// Internal workspace relays reuse this affinity cache in "prefer" mode so
+	// multi-turn chats and ReAct loops keep channel stickiness for prompt caching
+	// without ever accidentally matching external CLI "strict" rules or header templates.
+	if c != nil && c.GetBool(WorkspaceInternalRelayKey) {
+		wsSessionKey := strings.TrimSpace(c.GetString(WorkspaceSessionKeyCtxKey))
+		if wsSessionKey == "" {
+			return 0, false
+		}
+		const wsRuleName = "mowan_workspace_session"
+		ttlSeconds := setting.DefaultTTLSeconds
+		if ttlSeconds <= 0 {
+			ttlSeconds = 3600
+		}
+		wsRule := operation_setting.ChannelAffinityRule{
+			Name:              wsRuleName,
+			SessionMode:       "prefer",
+			IncludeRuleName:   true,
+			IncludeModelName:  true,
+			IncludeUsingGroup: true,
+		}
+		cacheKeySuffix := buildChannelAffinityCacheKeySuffix(wsRule, modelName, usingGroup, wsSessionKey)
+		if IsSmartRouting(c) {
+			cacheKeySuffix = strconv.Itoa(c.GetInt("id")) + ":" + strconv.Itoa(c.GetInt("token_id")) + ":" + affinityFingerprint(modelName) + ":" + cacheKeySuffix
+		} else {
+			cacheKeySuffix = strconv.Itoa(c.GetInt("id")) + ":" + cacheKeySuffix
+		}
+		cacheKeyFull := channelAffinityCacheNamespace + ":" + cacheKeySuffix
+		if IsSmartRouting(c) {
+			cacheKeyFull = cacheKeySuffix
+		}
+		state.SessionMode = "prefer"
+		state.SessionModeSource = "workspace_session"
+		state.RuleName = wsRuleName
+		setChannelAffinityContext(c, channelAffinityMeta{
+			CacheKey:       cacheKeyFull,
+			TTLSeconds:     ttlSeconds,
+			RuleName:       wsRuleName,
+			SkipRetry:      false,
+			ParamTemplate:  nil,
+			KeySourceType:  "context_string",
+			KeySourceKey:   WorkspaceSessionKeyCtxKey,
+			KeyHint:        buildChannelAffinityKeyHint(wsSessionKey),
+			KeyFingerprint: affinityFingerprint(wsSessionKey),
+			UsingGroup:     usingGroup,
+			ModelName:      modelName,
+			RequestPath:    path,
+		})
+		state.AddEvent(PolicyEvent{Decision: PolicyDecision{Action: "match", Reason: "session_rule_matched", Source: "workspace_session"}})
+		if IsSmartRouting(c) {
+			binding, found, err := getSmartAffinityCache().Get(cacheKeySuffix)
+			if err != nil {
+				common.SysError(common.LogText("smart affinity read failed: %v", err))
+				return 0, false
+			}
+			if found {
+				RoutingPlanFor(c).Binding = binding
+				return binding.ChannelID, true
+			}
+			return 0, false
+		}
+		cache := getChannelAffinityCache()
+		channelID, found, err := cache.Get(cacheKeySuffix)
+		if err != nil {
+			common.SysError(common.LogText("channel affinity cache get failed: key=%s, err=%v", cacheKeyFull, err))
+			return 0, false
+		}
+		if found {
+			return channelID, true
+		}
+		return 0, false
+	}
+
 	for _, rule := range setting.Rules {
 		if !matchAnyRegexCached(rule.ModelRegex, modelName) {
 			continue

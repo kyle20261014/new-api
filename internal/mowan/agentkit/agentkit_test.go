@@ -405,7 +405,7 @@ func TestEinoReActGraphToolLoopSharedQuotaAndBudgetWrapUp(t *testing.T) {
 			UserID:          user.Id,
 			ConversationID:  "conv_react_1",
 			AssistantMsgID:  "msg_asst_1",
-			ModelName:       "gpt-4o",
+			ModelName:       "deepseek-chat",
 			ModelContextWin: 128_000,
 			Settings:        eff,
 			InitialMessages: []*schema.Message{
@@ -478,7 +478,7 @@ func TestEinoReActGraphToolLoopSharedQuotaAndBudgetWrapUp(t *testing.T) {
 			UserID:          user.Id,
 			ConversationID:  "conv_budget_1",
 			AssistantMsgID:  "msg_budget_1",
-			ModelName:       "gpt-4o",
+			ModelName:       "deepseek-chat",
 			ModelContextWin: 1_000_000,
 			Settings:        eff,
 			InitialMessages: []*schema.Message{
@@ -1001,8 +1001,9 @@ func TestBeforePromptBuildHookDocAutoSummaryStripInlinedAndPreserveMultimodal(t 
 	var summarizerCalls atomic.Int32
 	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
 		summarizerCalls.Add(1)
-		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"- Covers Architecture and Security sections."}}]}`)))
-		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":300,"completion_tokens":15,"total_tokens":315}}`)))
+		assert.Equal(t, ChatProtocolOpenAIResponses, req.Protocol)
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"- Covers Architecture and Security sections."}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":300,"output_tokens":15,"total_tokens":315}}}`)))
 		return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 25}, nil
 	})
 
@@ -1141,7 +1142,7 @@ func TestLayer2TruncationDropsOrphanToolMessages(t *testing.T) {
 		UserID:          user.Id,
 		ConversationID:  "conv_orphan",
 		AssistantMsgID:  "msg_orphan",
-		ModelName:       "gpt-4o",
+		ModelName:       "deepseek-chat",
 		ModelContextWin: 600,
 		Settings:        eff,
 		InitialMessages: []*schema.Message{
@@ -1451,12 +1452,14 @@ func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
 	callNum := 0
 	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
 		callNum++
+		assert.Equal(t, ChatProtocolOpenAIResponses, req.Protocol)
 		if callNum == 1 {
 			largeBody := strings.Repeat("<circle cx='10' cy='10' r='5'/>", 40)
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_web_1","type":"function","function":{"name":"render_webpage","arguments":"{\"title\":\"Pelican\",\"html\":\"<!DOCTYPE html><html><body><svg>"}}]}}]}`)))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"`+largeBody+`"}}]}}]}`)))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"</svg></body></html>\"}"}}]}}]}`)))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":1057,"completion_tokens":2334,"total_tokens":3391}}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_web_1","type":"function_call","call_id":"call_web_1","name":"render_webpage","arguments":""}}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.function_call_arguments.delta","item_id":"fc_web_1","output_index":0,"delta":"{\"title\":\"Pelican\",\"html\":\"<!DOCTYPE html><html><body><svg>"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.function_call_arguments.delta","item_id":"fc_web_1","output_index":0,"delta":"`+largeBody+`"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.function_call_arguments.delta","item_id":"fc_web_1","output_index":0,"delta":"</svg></body></html>\"}"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":1057,"output_tokens":2334,"total_tokens":3391}}}`)))
 			return &InternalToolChatRelayResult{
 				ChannelID:        11,
 				ChannelName:      "roi claude+gpt",
@@ -1466,8 +1469,8 @@ func TestRunAgentReActGraphToolCallProgressAndCleanCancelUsage(t *testing.T) {
 				QuotaCost:        12727,
 			}, nil
 		}
-		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"已生成交互动画。"}}]}`)))
-		require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":30,"total_tokens":1230}}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"已生成交互动画。"}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":1200,"output_tokens":30,"total_tokens":1230}}}`)))
 		return &InternalToolChatRelayResult{ChannelID: 11, ChannelName: "roi claude+gpt", QuotaCost: 500}, nil
 	})
 
@@ -1684,34 +1687,37 @@ func TestGenerateDocumentTwoStageSpecAndMultiPagePPTX(t *testing.T) {
 		switch n {
 		case 1:
 			// Stage 1: model requests PPTX format manual only (progressive disclosure)
-			raw, _ := common.Marshal(map[string]any{
-				"choices": []map[string]any{{
-					"delta": map[string]any{
-						"tool_calls": []map[string]any{{
-							"index": 0,
-							"id":    "call_doc_spec",
-							"type":  "function",
-							"function": map[string]any{
-								"name":      "generate_document",
-								"arguments": `{"format":"pptx"}`,
-							},
-						}},
-					},
-				}},
+			assert.Equal(t, ChatProtocolOpenAIResponses, req.Protocol)
+			rawAdded, _ := common.Marshal(map[string]any{
+				"type":         "response.output_item.added",
+				"output_index": 0,
+				"item": map[string]any{
+					"type":    "function_call",
+					"id":      "fc_doc_spec",
+					"call_id": "call_doc_spec",
+					"name":    "generate_document",
+				},
 			})
-			require.NoError(t, req.OnRawSSELine(raw))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"total_tokens":112}}`)))
+			rawArgs, _ := common.Marshal(map[string]any{
+				"type":         "response.function_call_arguments.done",
+				"item_id":      "fc_doc_spec",
+				"output_index": 0,
+				"arguments":    `{"format":"pptx"}`,
+			})
+			require.NoError(t, req.OnRawSSELine(rawAdded))
+			require.NoError(t, req.OnRawSSELine(rawArgs))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":100,"output_tokens":12,"total_tokens":112}}}`)))
 			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 100}, nil
 		case 2:
-			// Assert Stage 1 tool result returned spec_loaded + manual back to the model
+			// Assert Stage 1 tool result returned spec_loaded + manual back to the model via Responses function_call_output
 			var payload struct {
-				Messages []map[string]any `json:"messages"`
+				Input []map[string]any `json:"input"`
 			}
 			require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
 			foundSpec := false
-			for _, m := range payload.Messages {
-				if m["role"] == "tool" && m["tool_call_id"] == "call_doc_spec" {
-					contentStr, _ := m["content"].(string)
+			for _, m := range payload.Input {
+				if m["type"] == "function_call_output" && m["call_id"] == "call_doc_spec" {
+					contentStr, _ := m["output"].(string)
 					if strings.Contains(contentStr, `"spec_loaded":true`) && strings.Contains(contentStr, "cards-grid") {
 						foundSpec = true
 					}
@@ -1720,27 +1726,29 @@ func TestGenerateDocumentTwoStageSpecAndMultiPagePPTX(t *testing.T) {
 			assert.True(t, foundSpec, "stage 1 must deliver PPTX format manual to the model")
 
 			// Stage 2: model submits complete 3-slide payload
-			raw, _ := common.Marshal(map[string]any{
-				"choices": []map[string]any{{
-					"delta": map[string]any{
-						"tool_calls": []map[string]any{{
-							"index": 0,
-							"id":    "call_doc_gen",
-							"type":  "function",
-							"function": map[string]any{
-								"name":      "generate_document",
-								"arguments": string(stage2ArgsRaw),
-							},
-						}},
-					},
-				}},
+			rawAdded, _ := common.Marshal(map[string]any{
+				"type":         "response.output_item.added",
+				"output_index": 0,
+				"item": map[string]any{
+					"type":    "function_call",
+					"id":      "fc_doc_gen",
+					"call_id": "call_doc_gen",
+					"name":    "generate_document",
+				},
 			})
-			require.NoError(t, req.OnRawSSELine(raw))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":420,"completion_tokens":310,"total_tokens":730}}`)))
+			rawArgs, _ := common.Marshal(map[string]any{
+				"type":         "response.function_call_arguments.done",
+				"item_id":      "fc_doc_gen",
+				"output_index": 0,
+				"arguments":    string(stage2ArgsRaw),
+			})
+			require.NoError(t, req.OnRawSSELine(rawAdded))
+			require.NoError(t, req.OnRawSSELine(rawArgs))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":420,"output_tokens":310,"total_tokens":730}}}`)))
 			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 300}, nil
 		default:
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"已为你生成 3 页演示稿 Demo演示_三页样张.pptx。"}}]}`)))
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"已为你生成 3 页演示稿 Demo演示_三页样张.pptx。"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":500,"output_tokens":20,"total_tokens":520}}}`)))
 			return &InternalToolChatRelayResult{ChannelID: 1, QuotaCost: 150}, nil
 		}
 	})
@@ -1864,20 +1872,29 @@ func TestGenerateDocumentCurrentTurnImageAssetIDAndCrossUserIsolation(t *testing
 		require.NoError(t, mErr)
 		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
 			if step.Add(1) == 1 {
-				raw, _ := common.Marshal(map[string]any{
-					"choices": []map[string]any{{
-						"delta": map[string]any{
-							"tool_calls": []map[string]any{{
-								"index": 0, "id": "call_img_ppt", "type": "function",
-								"function": map[string]any{"name": "generate_document", "arguments": string(argsRaw)},
-							}},
-						},
-					}},
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type":         "response.output_item.added",
+					"output_index": 0,
+					"item": map[string]any{
+						"type":    "function_call",
+						"id":      "fc_img_ppt",
+						"call_id": "call_img_ppt",
+						"name":    "generate_document",
+					},
 				})
-				require.NoError(t, req.OnRawSSELine(raw))
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type":         "response.function_call_arguments.done",
+					"item_id":      "fc_img_ppt",
+					"output_index": 0,
+					"arguments":    string(argsRaw),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
 				return &InternalToolChatRelayResult{ChannelID: 1}, nil
 			}
-			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"done"}}]}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"done"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
 			return &InternalToolChatRelayResult{ChannelID: 1}, nil
 		})
 		s := DefaultUserAdvancedSettings(userA.Id)

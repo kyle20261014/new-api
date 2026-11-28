@@ -44,6 +44,10 @@ const (
 	MaxTaskBudget        = 3_000_000
 	DefaultTaskBudget    = 1_000_000
 
+	FailoverRetriesFollowDefault = -1
+	MinFailoverRetries           = workspace.MinWorkspaceFailoverRetries
+	MaxFailoverRetries           = workspace.MaxWorkspaceFailoverRetries
+
 	DeepResearchMaxSearchCount = 20
 	DeepResearchMaxToolLoops   = 60
 
@@ -59,6 +63,8 @@ type EffectiveSettings struct {
 	EffectiveDocChunkThreshold  int  `json:"effective_doc_chunk_threshold"`
 	EffectiveToolChunkThreshold int  `json:"effective_tool_chunk_threshold"`
 	EffectiveHistoryTurns       int  `json:"effective_history_turns"`
+	EffectiveFailoverRetries    int  `json:"effective_failover_retries"`
+	AdminDefaultFailoverRetries int  `json:"admin_default_failover_retries"`
 }
 
 func DefaultUserAdvancedSettings(userID int) UserAdvancedSettings {
@@ -96,6 +102,7 @@ func DefaultUserAdvancedSettings(userID int) UserAdvancedSettings {
 		MaxToolLoops:       DefaultToolLoops,
 		MaxSubmitTokens:    DefaultSubmitTokens,
 		TaskTokenBudget:    DefaultTaskBudget,
+		FailoverRetries:    FailoverRetriesFollowDefault,
 	}
 }
 
@@ -161,11 +168,25 @@ func EffectiveHistoryTurns(s UserAdvancedSettings) int {
 	return AutoHistoryNoRec
 }
 
+// ResolveEffectiveFailoverRetries computes the bounded workspace failover retry count:
+// userVal < 0 follows adminDefault; userVal >= 0 uses userVal clamped to [0, 5].
+func ResolveEffectiveFailoverRetries(userVal, adminDefault int) int {
+	adminClamped := clampInt(adminDefault, MinFailoverRetries, MaxFailoverRetries)
+	if userVal < 0 {
+		return adminClamped
+	}
+	return clampInt(userVal, MinFailoverRetries, MaxFailoverRetries)
+}
+
 // ComputeEffectiveSettings derives runtime settings WITHOUT mutating saved settings.
 // In single-model mode with DeepResearch ON, forcibly takes over 4 rows:
 // (1) WebSearch=true, (2) MaxSearchCount=20, (3) WebFetch=true, (4) MaxToolLoops=60.
 // In multi-model compare mode, DeepResearch is disabled.
 func ComputeEffectiveSettings(saved UserAdvancedSettings, multiModel bool) EffectiveSettings {
+	return ComputeEffectiveSettingsWithAdminDefault(saved, multiModel, workspace.DefaultWorkspaceFailoverRetries)
+}
+
+func ComputeEffectiveSettingsWithAdminDefault(saved UserAdvancedSettings, multiModel bool, adminDefaultFailover int) EffectiveSettings {
 	eff := EffectiveSettings{
 		UserAdvancedSettings: saved,
 	}
@@ -182,6 +203,8 @@ func ComputeEffectiveSettings(saved UserAdvancedSettings, multiModel bool) Effec
 	eff.EffectiveDocChunkThreshold = EffectiveChunkThreshold(eff.DocChunkThreshold, eff.MaxSubmitTokens)
 	eff.EffectiveToolChunkThreshold = EffectiveChunkThreshold(eff.ToolChunkThreshold, eff.MaxSubmitTokens)
 	eff.EffectiveHistoryTurns = EffectiveHistoryTurns(eff.UserAdvancedSettings)
+	eff.AdminDefaultFailoverRetries = clampInt(adminDefaultFailover, MinFailoverRetries, MaxFailoverRetries)
+	eff.EffectiveFailoverRetries = ResolveEffectiveFailoverRetries(eff.FailoverRetries, eff.AdminDefaultFailoverRetries)
 	return eff
 }
 
@@ -239,6 +262,12 @@ func NormalizeAndValidateSettings(s *UserAdvancedSettings) error {
 	}
 	s.ToolChunkThreshold = clampInt(s.ToolChunkThreshold, MinChunkThreshold, min(MaxChunkThreshold, s.MaxSubmitTokens))
 
+	if s.FailoverRetries < 0 {
+		s.FailoverRetries = FailoverRetriesFollowDefault
+	} else if s.FailoverRetries > MaxFailoverRetries {
+		s.FailoverRetries = MaxFailoverRetries
+	}
+
 	return nil
 }
 
@@ -289,7 +318,7 @@ func SaveAdvancedSettings(db *gorm.DB, s *UserAdvancedSettings) error {
 			"video_gen", "max_video_gen", "video_gen_models_json",
 			"audio_gen", "max_audio_gen", "audio_gen_models_json",
 			"doc_gen", "media_process", "mindmap", "chart", "webpage",
-			"max_tool_loops", "max_submit_tokens", "task_token_budget", "updated_at",
+			"max_tool_loops", "max_submit_tokens", "task_token_budget", "failover_retries", "updated_at",
 		}),
 	}).Create(s).Error
 }
