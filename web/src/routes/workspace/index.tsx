@@ -17,15 +17,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { WorkspaceApp } from '@/features/mowan/workspace'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
+const workspaceSearchSchema = z.object({
+  view: z.enum(['llm', 'agents', 'inspiration']).optional().catch(undefined),
+  tab: z
+    .enum(['all', 'chat', 'image', 'video', 'audio', 'mine'])
+    .optional()
+    .catch(undefined),
+  model: z.string().optional().catch(undefined),
+  audioMode: z.enum(['tts', 'music']).optional().catch(undefined),
+  agent: z.string().optional().catch(undefined),
+})
+
 function WorkspaceRoutePage() {
   const navigate = useNavigate()
+  const search = Route.useSearch()
   return (
     <WorkspaceApp
+      initialView={search.view}
+      initialTab={search.tab}
+      initialModel={search.model}
+      initialAudioMode={search.audioMode}
+      initialAgentId={search.agent}
       onNavigateToConsole={() => {
         void navigate({ to: '/dashboard' })
       }}
@@ -34,6 +52,7 @@ function WorkspaceRoutePage() {
 }
 
 export const Route = createFileRoute('/workspace/')({
+  validateSearch: workspaceSearchSchema,
   beforeLoad: async ({ location }) => {
     await resolveAuthentication()
     const { auth } = useAuthStore.getState()

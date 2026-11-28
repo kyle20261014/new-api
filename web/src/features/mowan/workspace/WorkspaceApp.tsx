@@ -57,6 +57,7 @@ import {
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
 import { resolveWorkspacePalette } from './lib/theme'
 import { MediaProcessorHost } from './media-tools'
+import { resolveAudioSubMode } from './studios/studio-schemas'
 import { TaskPanel } from './studios/TaskPanel'
 import type {
   AuthorizedTopMenuItemId,
@@ -122,7 +123,9 @@ const DEFAULT_SUPPORT: SupportConfig = {
 function readStoredActiveModel(): string {
   if (typeof window === 'undefined') return ''
   try {
-    return window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY) ?? ''
+    return (
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY) ?? ''
+    )
   } catch {
     return ''
   }
@@ -155,6 +158,11 @@ function clearPersistedConversation(): void {
 
 export interface WorkspaceAppProps {
   onNavigateToConsole?: () => void
+  initialView?: Exclude<WorkspaceMainView, 'profile'>
+  initialTab?: WorkspaceCategoryTab
+  initialModel?: string
+  initialAudioMode?: 'tts' | 'music'
+  initialAgentId?: string
 }
 
 export function WorkspaceApp(props?: WorkspaceAppProps) {
@@ -166,15 +174,54 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     i18n.resolvedLanguage || i18n.language
   )
 
-  const [mainView, setMainView] = useState<WorkspaceMainView>('llm')
-  const [previousView, setPreviousView] =
-    useState<Exclude<WorkspaceMainView, 'profile'>>('llm')
-  const [categoryTab, setCategoryTab] = useState<WorkspaceCategoryTab>('all')
-  const [selectedModelName, setSelectedModelName] = useState(
-    readStoredActiveModel
+  const initialView: Exclude<WorkspaceMainView, 'profile'> =
+    props?.initialView ?? 'llm'
+  const initialTab: WorkspaceCategoryTab = props?.initialTab ?? 'all'
+  const normalizedInitialModel = props?.initialModel?.trim() ?? ''
+  const initialAudioMode = props?.initialAudioMode
+  const hasExplicitModelOrCategoryTarget = Boolean(
+    normalizedInitialModel ||
+    initialAudioMode ||
+    (props?.initialTab &&
+      props.initialTab !== 'all' &&
+      props.initialTab !== 'mine')
   )
-  const [activeAgentId, setActiveAgentId] = useState('ppt')
+  const deepLinkKey = JSON.stringify([
+    props?.initialView ?? null,
+    props?.initialTab ?? null,
+    normalizedInitialModel || null,
+    props?.initialAudioMode ?? null,
+    props?.initialAgentId ?? null,
+  ])
+
+  const [mainView, setMainView] = useState<WorkspaceMainView>(initialView)
+  const [previousView, setPreviousView] =
+    useState<Exclude<WorkspaceMainView, 'profile'>>(initialView)
+  const [categoryTab, setCategoryTab] =
+    useState<WorkspaceCategoryTab>(initialTab)
+  const [requestedAudioMode, setRequestedAudioMode] = useState<
+    'tts' | 'music' | undefined
+  >(initialAudioMode)
+  const [selectedModelName, setSelectedModelName] = useState(() => {
+    if (normalizedInitialModel) {
+      if (normalizedInitialModel !== readStoredActiveModel()) {
+        clearPersistedConversation()
+      }
+      return normalizedInitialModel
+    }
+    if (hasExplicitModelOrCategoryTarget) {
+      clearPersistedConversation()
+      return ''
+    }
+    return readStoredActiveModel()
+  })
+  const [activeAgentId, setActiveAgentId] = useState(() =>
+    props?.initialAgentId
+      ? resolveWorkspaceAgentId(props.initialAgentId)
+      : 'ppt'
+  )
   const [sessionEpoch, setSessionEpoch] = useState(1)
+  const deepLinkKeyRef = useRef(deepLinkKey)
 
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === 'undefined') return false
@@ -322,11 +369,74 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     handleUpdatePrefs({ locale: stored })
   }
 
+  useEffect(() => {
+    if (deepLinkKeyRef.current === deepLinkKey) return
+    deepLinkKeyRef.current = deepLinkKey
+    setMainView(initialView)
+    setPreviousView(initialView)
+    setCategoryTab(initialTab)
+    setRequestedAudioMode(initialAudioMode)
+    if (props?.initialAgentId) {
+      setActiveAgentId(resolveWorkspaceAgentId(props.initialAgentId))
+    }
+    if (normalizedInitialModel) {
+      if (normalizedInitialModel !== readStoredActiveModel()) {
+        clearPersistedConversation()
+      }
+      setSelectedModelName(normalizedInitialModel)
+      persistActiveModel(normalizedInitialModel)
+    } else if (hasExplicitModelOrCategoryTarget) {
+      clearPersistedConversation()
+      setSelectedModelName('')
+    }
+  }, [
+    deepLinkKey,
+    hasExplicitModelOrCategoryTarget,
+    initialAudioMode,
+    initialTab,
+    initialView,
+    normalizedInitialModel,
+    props?.initialAgentId,
+  ])
+
   const activeModel = useMemo(() => {
     if (models.length === 0) return null
-    const exact = models.find((m) => m.model_name === selectedModelName)
-    return exact ?? models[0]
-  }, [models, selectedModelName])
+    if (selectedModelName) {
+      const exact = models.find((m) => m.model_name === selectedModelName)
+      if (exact) return exact
+      const lower = selectedModelName.toLowerCase()
+      const caseInsensitive = models.find(
+        (m) => m.model_name.toLowerCase() === lower
+      )
+      if (caseInsensitive) return caseInsensitive
+    }
+    if (
+      categoryTab === 'chat' ||
+      categoryTab === 'image' ||
+      categoryTab === 'video' ||
+      categoryTab === 'audio'
+    ) {
+      if (categoryTab === 'audio' && requestedAudioMode) {
+        const subMatch = models.find(
+          (m) =>
+            m.category === 'audio' &&
+            resolveAudioSubMode(m) === requestedAudioMode
+        )
+        if (subMatch) return subMatch
+      }
+      const categoryMatch = models.find((m) => m.category === categoryTab)
+      if (categoryMatch) return categoryMatch
+    }
+    return models[0]
+  }, [categoryTab, models, requestedAudioMode, selectedModelName])
+
+  useEffect(() => {
+    if (!activeModel || !hasExplicitModelOrCategoryTarget) return
+    persistActiveModel(activeModel.model_name)
+    if (!selectedModelName) {
+      setSelectedModelName(activeModel.model_name)
+    }
+  }, [activeModel, hasExplicitModelOrCategoryTarget, selectedModelName])
 
   const activeModelName = activeModel?.model_name ?? ''
   const activeCategory = activeModel?.category ?? 'chat'
@@ -340,17 +450,20 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     if (modelName !== activeModelName) {
       clearPersistedConversation()
     }
+    setRequestedAudioMode(undefined)
     setSelectedModelName(modelName)
     persistActiveModel(modelName)
   }
 
   const handleConversationSyncModel = (modelName: string) => {
+    setRequestedAudioMode(undefined)
     setSelectedModelName(modelName)
     persistActiveModel(modelName)
   }
 
   // When switching category tabs in sidebar, auto-select the first available model of that category (matching prototype)
   const handleSelectCategoryTab = (tab: WorkspaceCategoryTab) => {
+    setRequestedAudioMode(undefined)
     setCategoryTab(tab)
     if (
       tab === 'chat' ||
@@ -483,8 +596,11 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       else root.setAttribute('data-tint', prevTint)
       if (prevTintPage) root.style.setProperty('--tint-page', prevTintPage)
       else root.style.removeProperty('--tint-page')
-      if (prevCustomBg) root.style.setProperty('--mowan-custom-bg', prevCustomBg)
-      else root.style.removeProperty('--mowan-custom-bg')
+      if (prevCustomBg) {
+        root.style.setProperty('--mowan-custom-bg', prevCustomBg)
+      } else {
+        root.style.removeProperty('--mowan-custom-bg')
+      }
       if (prevCustomImg) {
         root.style.setProperty('--mowan-custom-bg-image', prevCustomImg)
       } else {
@@ -542,8 +658,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const username = authUser?.username || 'user'
   const userQuota = authUser?.quota ?? 0
 
-  const topbarWorkspaceMode =
-    mainView === 'llm' ? 'models' : mainView
+  const topbarWorkspaceMode = mainView === 'llm' ? 'models' : mainView
 
   if (bootstrapQuery.isLoading) {
     return (
@@ -689,11 +804,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               {t('workspace.studios.taskListTitle')}
             </button>
           ) : (
-            <button
-              type='button'
-              className='new-chat'
-              onClick={handleNewChat}
-            >
+            <button type='button' className='new-chat' onClick={handleNewChat}>
               <Plus size={18} strokeWidth={3.333} aria-hidden='true' />{' '}
               {t('workspace.topbar.newChat')}
             </button>
@@ -840,11 +951,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               {t('workspace.studios.taskListTitle')}
             </button>
           ) : null}
-          <button
-            type='button'
-            role='menuitem'
-            onClick={handleOpenConsole}
-          >
+          <button type='button' role='menuitem' onClick={handleOpenConsole}>
             {t('workspace.tiles.openApi')}
           </button>
           <button

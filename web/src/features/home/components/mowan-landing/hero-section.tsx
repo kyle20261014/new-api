@@ -27,7 +27,6 @@ import { useHomepageModels } from './model-catalog'
 
 export interface HeroSectionProps {
   onExploreClick?: () => void
-  onCreateClick?: () => void
 }
 
 const HERO_CHIP_COORDS = [
@@ -82,13 +81,8 @@ export function HeroSection(props: HeroSectionProps) {
         {/* CTAs button group reusing project Button with exact styles */}
         <div className='xc-buttons'>
           <Button
-            type='button'
-            onClick={() =>
-              props.onCreateClick
-                ? props.onCreateClick()
-                : handleScrollTo('create')
-            }
-            className='xc-outline'
+            render={<Link to='/workspace' />}
+            className='xc-outline no-underline'
           >
             <span>{t('mowan.hero.cta.start', '开始创作')}</span>
             <ArrowRight className='size-4' />
@@ -131,14 +125,9 @@ export function HeroSection(props: HeroSectionProps) {
             <Button
               key={model.id}
               variant='ghost'
-              type='button'
-              onClick={() =>
-                props.onCreateClick
-                  ? props.onCreateClick()
-                  : handleScrollTo('create')
-              }
+              render={<Link to='/workspace' search={{ model: model.id }} />}
               title={model.name}
-              className='xc-chip xc-floating'
+              className='xc-chip xc-floating no-underline'
               style={
                 {
                   left: `${coord.x}%`,

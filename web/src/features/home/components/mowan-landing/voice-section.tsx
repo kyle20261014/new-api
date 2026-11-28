@@ -16,27 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 
-export interface VoiceSectionProps {
-  onCreateClick?: () => void
-}
-
-export function VoiceSection(props: VoiceSectionProps) {
+export function VoiceSection() {
   const { t } = useTranslation()
-
-  const handleStartVoice = () => {
-    if (props.onCreateClick) {
-      props.onCreateClick()
-    } else {
-      const el = document.querySelector<HTMLElement>('#create')
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth' })
-      }
-    }
-  }
 
   return (
     <section id='voice' data-xc-section='voice' className='xc-section xc-voice'>
@@ -50,14 +36,35 @@ export function VoiceSection(props: VoiceSectionProps) {
           )}
         </p>
         <div className='xc-buttons'>
-          <span className='xc-glass'>
+          <Button
+            variant='ghost'
+            render={
+              <Link
+                to='/workspace'
+                search={{ tab: 'audio', audioMode: 'tts' }}
+              />
+            }
+            className='xc-glass no-underline'
+          >
             {t('mowan.create.cat.audio', '语音合成')}
-          </span>
-          <span className='xc-glass'>
+          </Button>
+          <Button
+            variant='ghost'
+            render={
+              <Link
+                to='/workspace'
+                search={{ tab: 'audio', audioMode: 'music' }}
+              />
+            }
+            className='xc-glass no-underline'
+          >
             {t('mowan.voice.tabMusic', '音乐生成')}
-          </span>
+          </Button>
         </div>
-        <Button type='button' onClick={handleStartVoice} className='xc-outline'>
+        <Button
+          render={<Link to='/workspace' search={{ tab: 'audio' }} />}
+          className='xc-outline no-underline'
+        >
           {t('mowan.voice.cta', '立即体验')} →
         </Button>
       </div>

@@ -53,8 +53,8 @@ import ruLocale from '@/i18n/locales/ru.json'
 import viLocale from '@/i18n/locales/vi.json'
 import zhTWLocale from '@/i18n/locales/zh-TW.json'
 import zhLocale from '@/i18n/locales/zh.json'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { CreateSection } from '../components/mowan-landing/create-section'
 import { INSPIRATION_GALLERY } from '../components/mowan-landing/data'
 import { FooterSection } from '../components/mowan-landing/footer-section'
 import { ParticleRibbon } from '../components/mowan-landing/loader-particle-ribbon'
@@ -212,6 +212,16 @@ function createTestRouter(homeComponent = Home) {
     path: '/console',
     component: () => <div>Console Page</div>,
   })
+  const workspaceRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/workspace',
+    component: () => <div>Workspace Page</div>,
+  })
+  const pricingRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/pricing',
+    component: () => <div>Pricing Page</div>,
+  })
 
   return createRouter({
     routeTree: rootRoute.addChildren([
@@ -219,6 +229,8 @@ function createTestRouter(homeComponent = Home) {
       signInRoute,
       signUpRoute,
       consoleRoute,
+      workspaceRoute,
+      pricingRoute,
       createRoute({
         getParentRoute: () => rootRoute,
         path: '/dashboard',
@@ -267,6 +279,7 @@ describe('Home Page & Mowan AI Landing Feature', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    useAuthStore.getState().auth.reset()
   })
 
   test('renders default Mowan AI landing page with all 5 sections when no custom content is configured', async () => {
@@ -297,7 +310,7 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     expect(screen.getByText(/说出你想要的/i)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /进入工作台，写下你的灵感/i })
-    ).toBeInTheDocument()
+    ).toHaveAttribute('href', '/workspace')
     expect(screen.getByText('✦')).toBeInTheDocument()
 
     // Models Section (03)
@@ -313,7 +326,7 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     expect(screen.getByLabelText(/分节导航/i)).toBeInTheDocument()
   })
 
-  test('supports interactive placeholder feedback on create capsule and category clicks', async () => {
+  test('routes homepage workspace CTAs, capabilities, models, voice, inspiration, and footer links directly to /workspace', async () => {
     vi.mocked(hooks.useHomePageContent).mockReturnValue({
       content: '',
       isLoaded: true,
@@ -321,18 +334,136 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     })
 
     const router = createTestRouter()
-    renderWithProviders(<RouterProvider router={router} />)
+    const { container } = renderWithProviders(
+      <RouterProvider router={router} />
+    )
+    await screen.findByRole('heading', { level: 1 })
 
-    // Click on create section capsule button
-    const capsuleBtn = await screen.findByRole('button', {
-      name: /进入工作台，写下你的灵感/i,
-    })
-    fireEvent.click(capsuleBtn)
-
-    // Placeholder mode feedback appears
+    // Hero primary CTA & floating model chips
+    const heroSection = container.querySelector('#hero') as HTMLElement
     expect(
-      await screen.findByText(/功能即将推出，敬请期待！/i)
-    ).toBeInTheDocument()
+      within(heroSection).getByRole('button', { name: /开始创作/i })
+    ).toHaveAttribute('href', '/workspace')
+    expect(
+      within(heroSection).getByRole('button', { name: /catalog-chat/i })
+    ).toHaveAttribute('href', '/workspace?model=catalog-chat')
+
+    // Create section capsule & 4 capability tabs
+    const createSection = container.querySelector('#create') as HTMLElement
+    expect(
+      within(createSection).getByRole('button', {
+        name: /进入工作台，写下你的灵感/i,
+      })
+    ).toHaveAttribute('href', '/workspace')
+    expect(
+      within(createSection).getByRole('button', { name: /智能对话/i })
+    ).toHaveAttribute('href', '/workspace?tab=chat')
+    expect(
+      within(createSection).getByRole('button', { name: /图像创作/i })
+    ).toHaveAttribute('href', '/workspace?tab=image')
+    expect(
+      within(createSection).getByRole('button', { name: /视频生成/i })
+    ).toHaveAttribute('href', '/workspace?tab=video')
+    expect(
+      within(createSection).getByRole('button', { name: /语音合成/i })
+    ).toHaveAttribute('href', '/workspace?tab=audio')
+
+    // Models section CTA
+    const modelsSection = container.querySelector('#models') as HTMLElement
+    expect(
+      within(modelsSection).getByRole('button', {
+        name: /看看它能做什么|探索全部模型/i,
+      })
+    ).toHaveAttribute('href', '/workspace?tab=all')
+
+    // Voice section sub-mode pills & CTA
+    const voiceSection = container.querySelector('#voice') as HTMLElement
+    expect(
+      within(voiceSection).getByRole('button', { name: /语音合成/i })
+    ).toHaveAttribute('href', '/workspace?tab=audio&audioMode=tts')
+    expect(
+      within(voiceSection).getByRole('button', { name: /音乐生成/i })
+    ).toHaveAttribute('href', '/workspace?tab=audio&audioMode=music')
+    expect(
+      within(voiceSection).getByRole('button', {
+        name: /开始声音创作|立即体验/i,
+      })
+    ).toHaveAttribute('href', '/workspace?tab=audio')
+
+    // Inspiration section bottom CTA
+    const inspirationSection = container.querySelector(
+      '#inspiration'
+    ) as HTMLElement
+    expect(
+      within(inspirationSection).getByRole('button', { name: /立即登录查看/i })
+    ).toHaveAttribute('href', '/workspace?view=inspiration')
+
+    // Footer product & open platform links
+    const footer = container.querySelector('#footer') as HTMLElement
+    expect(
+      within(footer).getByRole('link', { name: /智能对话/i })
+    ).toHaveAttribute('href', '/workspace?tab=chat')
+    expect(
+      within(footer).getByRole('link', { name: /图像创作/i })
+    ).toHaveAttribute('href', '/workspace?tab=image')
+    expect(
+      within(footer).getByRole('link', { name: /视频生成/i })
+    ).toHaveAttribute('href', '/workspace?tab=video')
+    expect(
+      within(footer).getByRole('link', { name: /语音合成/i })
+    ).toHaveAttribute('href', '/workspace?tab=audio')
+    expect(
+      within(footer).getByRole('link', { name: /AI 智能体/i })
+    ).toHaveAttribute('href', '/workspace?view=agents')
+    expect(
+      within(footer).getByRole('link', { name: /模型价格/i })
+    ).toHaveAttribute('href', '/pricing')
+
+    // Clicking create capsule navigates to /workspace
+    fireEvent.click(
+      within(createSection).getByRole('button', {
+        name: /进入工作台，写下你的灵感/i,
+      })
+    )
+    expect(await screen.findByText('Workspace Page')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+  })
+
+  test('shows header workspace shortcut and authenticated inspiration CTA when signed in', async () => {
+    vi.mocked(hooks.useHomePageContent).mockReturnValue({
+      content: '',
+      isLoaded: true,
+      isUrl: false,
+    })
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'tester',
+      display_name: 'Tester',
+      role: 1,
+      quota: 1000,
+    })
+
+    const testI18n = await createIsolatedI18n()
+    const router = createTestRouter()
+    const { container } = renderWithProviders(
+      <RouterProvider router={router} />,
+      { i18nInstance: testI18n }
+    )
+    await screen.findByRole('heading', { level: 1 })
+
+    const header = container.querySelector('header') as HTMLElement
+    expect(
+      within(header).getByRole('button', {
+        name: testI18n.t('mowan.nav.workspace'),
+      })
+    ).toHaveAttribute('href', '/workspace')
+
+    const inspiration = container.querySelector('#inspiration') as HTMLElement
+    expect(
+      within(inspiration).getByRole('button', {
+        name: testI18n.t('mowan.inspiration.exploreBtn'),
+      })
+    ).toHaveAttribute('href', '/workspace?view=inspiration')
   })
 
   test('shows an accessible standalone loader without navigation while homepage content is pending', async () => {
@@ -709,17 +840,20 @@ describe('Home Page & Mowan AI Landing Feature', () => {
       expect(cards).toHaveLength(8)
     })
 
-    // Gallery cards are interactive buttons with accessible names and placeholder feedback
+    // Gallery cards are accessible links navigating to the workspace inspiration plaza
     const allCards =
-      container.querySelectorAll<HTMLButtonElement>('.xc-pubu-card')
+      container.querySelectorAll<HTMLAnchorElement>('.xc-pubu-card')
     expect(allCards).toHaveLength(40)
     allCards.forEach((card) => {
-      expect(card.tagName).toBe('BUTTON')
+      expect(card.tagName).toBe('A')
       expect(card.getAttribute('aria-label')).toBeTruthy()
+      expect(card.getAttribute('href')).toBe('/workspace?view=inspiration')
     })
 
     fireEvent.click(allCards[0])
-    expect(await screen.findByRole('status')).toBeInTheDocument()
+    expect(await screen.findByText('Workspace Page')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+    expect(router.state.location.searchStr).toBe('?view=inspiration')
   })
 
   test('adapts inspiration gallery column counts and balanced cards across responsive viewports', async () => {
@@ -956,7 +1090,7 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'smooth' })
   })
 
-  test('supports capability clicks in create section and displays localized status feedback', async () => {
+  test('navigates to category-filtered workspace when clicking a capability pill in create section', async () => {
     vi.mocked(hooks.useHomePageContent).mockReturnValue({
       content: '',
       isLoaded: true,
@@ -972,14 +1106,16 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     const createSection = container.querySelector('#create')
     expect(createSection).toBeInTheDocument()
 
-    const capabilityButtons = within(createSection as HTMLElement).getAllByRole(
-      'button'
+    const imageCapLink = within(createSection as HTMLElement).getByRole(
+      'button',
+      { name: /图像创作/i }
     )
-    expect(capabilityButtons.length).toBeGreaterThan(1)
+    expect(imageCapLink).toHaveAttribute('href', '/workspace?tab=image')
 
-    // Click on capability button
-    fireEvent.click(capabilityButtons[1])
-    expect(await screen.findByRole('status')).toBeInTheDocument()
+    fireEvent.click(imageCapLink)
+    expect(await screen.findByText('Workspace Page')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+    expect(router.state.location.searchStr).toBe('?tab=image')
   })
 
   test('verifies header single-layer fixed layout, semantic structure, and hero visual hierarchy', async () => {
@@ -1024,6 +1160,7 @@ describe('Home Page & Mowan AI Landing Feature', () => {
       'mowan.nav.create',
       'mowan.nav.inspiration',
       'mowan.nav.api',
+      'mowan.nav.workspace',
       'mowan.hero.title1',
       'mowan.hero.title2',
       'mowan.hero.subtitle',
@@ -1032,6 +1169,8 @@ describe('Home Page & Mowan AI Landing Feature', () => {
       'mowan.hero.giftPromo',
       'mowan.hero.scrollDown',
       'mowan.inspiration.unlockBtn',
+      'mowan.inspiration.exploreText',
+      'mowan.inspiration.exploreBtn',
       'mowan.create.feedback',
       'mowan.create.placeholder',
       'mowan.footer.copyright',
@@ -1076,32 +1215,13 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     for (const loc of supportedLocales) {
       await isolatedI18n.changeLanguage(loc)
 
-      // 1. CreateSection capability button click
-      const { container, unmount } = render(
-        <I18nextProvider i18n={isolatedI18n}>
-          <CreateSection />
-        </I18nextProvider>
-      )
-      const buttons = container.querySelectorAll('.xc-capabilities button')
-      expect(buttons.length).toBeGreaterThan(0)
-
-      fireEvent.click(buttons[0])
-
-      const feedback = await screen.findByRole('status')
-      expect(feedback).toBeInTheDocument()
-      expect(feedback.textContent).not.toContain('{{')
-      expect(feedback.textContent).not.toContain('}}')
-      expect(feedback.textContent?.trim().length).toBeGreaterThan(0)
-      unmount()
-
-      // 2. Footer link placeholder click
       mockToast.mockClear()
-      const { unmount: unmountFooter } = render(
-        <I18nextProvider i18n={isolatedI18n}>
-          <FooterSection />
-        </I18nextProvider>
+      const footerRouter = createTestRouter(FooterSection)
+      const { unmount: unmountFooter } = renderWithProviders(
+        <RouterProvider router={footerRouter} />,
+        { i18nInstance: isolatedI18n }
       )
-      const privacyLink = screen.getByRole('link', {
+      const privacyLink = await screen.findByRole('link', {
         name: isolatedI18n.t('mowan.footer.privacy'),
       })
       fireEvent.click(privacyLink)
@@ -1136,24 +1256,29 @@ describe('Home Page & Mowan AI Landing Feature', () => {
 
     // Primary group chips are focusable (tabIndex 0)
     const primaryChips = lanes[0].querySelectorAll(
-      '.xc-model-group:not([aria-hidden="true"]) button'
+      '.xc-model-group:not([aria-hidden="true"]) a'
     )
     expect(primaryChips.length).toBeGreaterThan(0)
     expect(primaryChips[0]).toHaveAttribute('tabIndex', '0')
+    expect(primaryChips[0]).toHaveAttribute(
+      'href',
+      '/workspace?model=catalog-chat'
+    )
 
     // Duplicate group chips are aria-hidden with tabIndex -1
     const duplicateGroups = container.querySelectorAll(
       '.xc-model-group[aria-hidden="true"]'
     )
     expect(duplicateGroups.length).toBe(2)
-    const duplicateChips = duplicateGroups[0].querySelectorAll('button')
+    const duplicateChips = duplicateGroups[0].querySelectorAll('a')
     expect(duplicateChips[0]).toHaveAttribute('tabIndex', '-1')
     expect(duplicateChips[0]).toHaveAttribute('aria-hidden', 'true')
 
-    // Duplicate chips open the same model experience as the visible chips.
+    // Duplicate chips navigate to the same workspace model as visible chips.
     fireEvent.click(duplicateChips[0])
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(await screen.findByText('Workspace Page')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+    expect(router.state.location.searchStr).toBe('?model=catalog-chat')
   })
 
   test('validates particle-scene lifecycle, 3-layer Points generation, shader stages, hidden pause, and disposal', () => {
@@ -1322,7 +1447,11 @@ describe('Home Page & Mowan AI Landing Feature', () => {
 
   test('renders the translated music label when the voice section language changes', async () => {
     const instance = await createIsolatedI18n()
-    renderWithProviders(<VoiceSection />, { i18nInstance: instance })
+    const voiceRouter = createTestRouter(VoiceSection)
+    renderWithProviders(<RouterProvider router={voiceRouter} />, {
+      i18nInstance: instance,
+    })
+    await screen.findByRole('heading', { level: 2 })
 
     for (const [locale, label] of [
       ['en', 'Music Generation'],
