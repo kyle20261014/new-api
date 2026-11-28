@@ -134,6 +134,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const [draft, setDraft] = useState<UserAdvancedSettings>(
     DEFAULT_ADVANCED_SETTINGS
   )
+  const [adminDefaultFailover, setAdminDefaultFailover] = useState(2)
   const draftRef = useRef<UserAdvancedSettings>(draft)
   useEffect(() => {
     draftRef.current = draft
@@ -180,10 +181,19 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       const loaded: UserAdvancedSettings = {
         ...DEFAULT_ADVANCED_SETTINGS,
         ...res.settings,
+        failover_retries:
+          typeof res.settings.failover_retries === 'number'
+            ? res.settings.failover_retries
+            : -1,
         image_gen_models: res.settings.image_gen_models ?? [],
         video_gen_models: res.settings.video_gen_models ?? [],
         audio_gen_models: res.settings.audio_gen_models ?? [],
       }
+      const admDef =
+        res.limits?.admin_default_failover_retries ??
+        res.effective?.admin_default_failover_retries ??
+        2
+      setAdminDefaultFailover(clamp(admDef, 0, 5))
       setDraft(loaded)
       setBaselineSnap(snapshotSettings(loaded))
     } catch (err) {
@@ -1586,6 +1596,75 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                     data-testid='adv-inc-task_token_budget'
                     disabled={draft.task_token_budget >= 3_000_000}
                     onClick={() => adjustTaskBudget(1)}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {/* 30. Failover Auto-Retry Count (admin default + user override) */}
+              <div className='gjsz-row' data-adv-row='failover_retries'>
+                <div className='gjsz-row-main'>
+                  <span className='gjsz-row-label'>
+                    {t(
+                      'workspace.advancedSettings.items.failover_retries.label'
+                    )}
+                  </span>
+                  {renderHelp('failover_retries', 'top')}
+                </div>
+                <div className='stepper'>
+                  <button
+                    type='button'
+                    data-testid='adv-dec-failover_retries'
+                    disabled={(draft.failover_retries ?? -1) <= -1}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        failover_retries: clamp(
+                          (p.failover_retries ?? -1) - 1,
+                          -1,
+                          5
+                        ),
+                      }))
+                    }
+                  >
+                    −
+                  </button>
+                  <span
+                    data-testid='adv-val-failover_retries'
+                    className='stepper-value'
+                  >
+                    {(() => {
+                      const val = draft.failover_retries ?? -1
+                      if (val < 0) {
+                        return t(
+                          'workspace.advancedSettings.failoverFollowDefault',
+                          { count: adminDefaultFailover }
+                        )
+                      }
+                      if (val === 0) {
+                        return t('workspace.advancedSettings.failoverDisabled')
+                      }
+                      return t(
+                        'workspace.advancedSettings.failoverCustomCount',
+                        { count: val }
+                      )
+                    })()}
+                  </span>
+                  <button
+                    type='button'
+                    data-testid='adv-inc-failover_retries'
+                    disabled={(draft.failover_retries ?? -1) >= 5}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        failover_retries: clamp(
+                          (p.failover_retries ?? -1) + 1,
+                          -1,
+                          5
+                        ),
+                      }))
+                    }
                   >
                     +
                   </button>

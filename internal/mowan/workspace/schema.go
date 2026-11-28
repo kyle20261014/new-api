@@ -213,7 +213,76 @@ type WorkspaceSetting struct {
 
 func (WorkspaceSetting) TableName() string { return "mowan_workspace_settings" }
 
-const SettingKeyCustomerSupport = "customer_support"
+const (
+	SettingKeyCustomerSupport   = "customer_support"
+	SettingKeyChatRelayDefaults = "chat_relay_defaults"
+
+	ChatProtocolOpenAIChat      = "openai_chat"
+	ChatProtocolClaudeMessages  = "claude_messages"
+	ChatProtocolOpenAIResponses = "openai_responses"
+	ChatProtocolGeminiNative    = "gemini_native"
+
+	MinWorkspaceFailoverRetries     = 0
+	MaxWorkspaceFailoverRetries     = 5
+	DefaultWorkspaceFailoverRetries = 2
+)
+
+type ChatRelayDefaults struct {
+	DefaultFailoverRetries int `json:"default_failover_retries"`
+}
+
+func DefaultChatRelayDefaults() ChatRelayDefaults {
+	return ChatRelayDefaults{
+		DefaultFailoverRetries: DefaultWorkspaceFailoverRetries,
+	}
+}
+
+func LoadChatRelayDefaults(db *gorm.DB) (ChatRelayDefaults, error) {
+	if db == nil {
+		return DefaultChatRelayDefaults(), nil
+	}
+	var row WorkspaceSetting
+	err := db.First(&row, "setting_key = ?", SettingKeyChatRelayDefaults).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || strings.TrimSpace(row.ValueJSON) == "" {
+		return DefaultChatRelayDefaults(), nil
+	}
+	if err != nil {
+		return DefaultChatRelayDefaults(), err
+	}
+	var cfg ChatRelayDefaults
+	if err := common.UnmarshalJsonStr(row.ValueJSON, &cfg); err != nil {
+		return DefaultChatRelayDefaults(), nil
+	}
+	if cfg.DefaultFailoverRetries < MinWorkspaceFailoverRetries {
+		cfg.DefaultFailoverRetries = MinWorkspaceFailoverRetries
+	}
+	if cfg.DefaultFailoverRetries > MaxWorkspaceFailoverRetries {
+		cfg.DefaultFailoverRetries = MaxWorkspaceFailoverRetries
+	}
+	return cfg, nil
+}
+
+func SaveChatRelayDefaults(db *gorm.DB, cfg ChatRelayDefaults) error {
+	if db == nil {
+		return errors.New("workspace database unavailable")
+	}
+	if cfg.DefaultFailoverRetries < MinWorkspaceFailoverRetries || cfg.DefaultFailoverRetries > MaxWorkspaceFailoverRetries {
+		return common.NewMessage("default_failover_retries must be between 0 and 5")
+	}
+	encoded, err := common.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	row := WorkspaceSetting{
+		SettingKey: SettingKeyChatRelayDefaults,
+		ValueJSON:  string(encoded),
+		UpdatedAt:  time.Now().Unix(),
+	}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_json", "updated_at"}),
+	}).Create(&row).Error
+}
 
 type SupportChannel struct {
 	Name  string `json:"name"`

@@ -140,6 +140,9 @@ function createInitialColumn(
     promptTokens: 0,
     completionTokens: 0,
     reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    relayProtocol: '',
     totalTokens: 0,
     quotaCost: 0,
     latencyMs: 0,
@@ -634,6 +637,9 @@ export function CompareDialog(props: CompareDialogProps) {
                         promptTokens: 0,
                         completionTokens: 0,
                         reasoningTokens: 0,
+                        cacheReadTokens: 0,
+                        cacheCreationTokens: 0,
+                        relayProtocol: '',
                         totalTokens: 0,
                         quotaCost: 0,
                         latencyMs: 0,
@@ -696,6 +702,16 @@ export function CompareDialog(props: CompareDialogProps) {
                       reasoningTokens: Number(
                         d.reasoning_tokens ?? col.reasoningTokens
                       ),
+                      cacheReadTokens: Number(
+                        d.cache_read_tokens ?? col.cacheReadTokens ?? 0
+                      ),
+                      cacheCreationTokens: Number(
+                        d.cache_creation_tokens ?? col.cacheCreationTokens ?? 0
+                      ),
+                      relayProtocol:
+                        typeof d.relay_protocol === 'string'
+                          ? d.relay_protocol
+                          : col.relayProtocol,
                       totalTokens: Number(d.total_tokens ?? col.totalTokens),
                       quotaCost: Number(d.quota_cost ?? col.quotaCost),
                       latencyMs: Number(d.latency_ms ?? col.latencyMs),
@@ -1465,6 +1481,59 @@ export function CompareDialog(props: CompareDialogProps) {
                                   ) : null}
                                 </div>
                               </header>
+
+                              {isUsageOpen &&
+                              (col.totalTokens > 0 || col.quotaCost > 0) ? (
+                                <div className='border-border/50 bg-muted/25 flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-[11px]'>
+                                  <span>
+                                    {t('workspace.chat.usagePromptTokens')}:{' '}
+                                    <strong>
+                                      {formatNumber(col.promptTokens, locale)}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    {t('workspace.chat.usageCompletionTokens')}:{' '}
+                                    <strong>
+                                      {formatNumber(
+                                        col.completionTokens,
+                                        locale
+                                      )}
+                                    </strong>
+                                  </span>
+                                  {(col.cacheReadTokens ?? 0) > 0 ? (
+                                    <span>
+                                      {t('workspace.chat.usageCacheReadTokens')}
+                                      :{' '}
+                                      <strong>
+                                        {formatNumber(
+                                          col.cacheReadTokens ?? 0,
+                                          locale
+                                        )}
+                                      </strong>
+                                    </span>
+                                  ) : null}
+                                  {(col.cacheCreationTokens ?? 0) > 0 ? (
+                                    <span>
+                                      {t(
+                                        'workspace.chat.usageCacheCreationTokens'
+                                      )}
+                                      :{' '}
+                                      <strong>
+                                        {formatNumber(
+                                          col.cacheCreationTokens ?? 0,
+                                          locale
+                                        )}
+                                      </strong>
+                                    </span>
+                                  ) : null}
+                                  {col.channelName ? (
+                                    <span>
+                                      {t('workspace.chat.usageChannel')}:{' '}
+                                      <strong>{col.channelName}</strong>
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ) : null}
 
                               <div
                                 className={`ka-content ${isCollapsed ? 'collapsed' : ''}`}

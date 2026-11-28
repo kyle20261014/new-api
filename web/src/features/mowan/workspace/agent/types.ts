@@ -54,10 +54,11 @@ export interface UserAdvancedSettings {
   mindmap: boolean
   chart: boolean
   webpage: boolean
-  // Consumption Control (3)
+  // Consumption & Stability Control (4)
   max_tool_loops: number
   max_submit_tokens: number
   task_token_budget: number
+  failover_retries?: number // -1 = follow admin default, 0..5 = custom
   updated_at: number
 }
 
@@ -66,6 +67,8 @@ export interface EffectiveAdvancedSettings extends UserAdvancedSettings {
   effective_doc_chunk_threshold: number
   effective_tool_chunk_threshold: number
   effective_history_turns: number
+  effective_failover_retries?: number
+  admin_default_failover_retries?: number
 }
 
 export interface AdvancedSettingsLimits {
@@ -81,6 +84,9 @@ export interface AdvancedSettingsLimits {
   max_submit_tokens: number
   min_task_token_budget: number
   max_task_token_budget: number
+  min_failover_retries?: number
+  max_failover_retries?: number
+  admin_default_failover_retries?: number
 }
 
 export interface AdvancedSettingsResponse {
@@ -313,6 +319,7 @@ export const DEFAULT_ADVANCED_SETTINGS: UserAdvancedSettings = {
   max_tool_loops: 30,
   max_submit_tokens: 500_000,
   task_token_budget: 1_000_000,
+  failover_retries: -1,
   updated_at: 0,
 }
 

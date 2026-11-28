@@ -963,28 +963,41 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           if (ev.event === 'usage') {
             const id = String(d.message_id || liveAsstId)
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      prompt_tokens: Number(d.prompt_tokens ?? m.prompt_tokens),
-                      completion_tokens: Number(
-                        d.completion_tokens ?? m.completion_tokens
-                      ),
-                      reasoning_tokens: Number(
-                        d.reasoning_tokens ?? m.reasoning_tokens
-                      ),
-                      total_tokens: Number(d.total_tokens ?? m.total_tokens),
-                      quota_cost: Number(d.quota_cost ?? m.quota_cost),
-                      channel_id: Number(d.channel_id ?? m.channel_id),
-                      channel_name:
-                        typeof d.channel_name === 'string'
-                          ? d.channel_name
-                          : m.channel_name,
-                      latency_ms: Number(d.latency_ms ?? m.latency_ms),
-                    }
-                  : m
-              )
+              prev.map((m) => {
+                if (m.id !== id) return m
+                const nextMeta = { ...m.meta }
+                if (typeof d.cache_read_tokens === 'number' && d.cache_read_tokens > 0) {
+                  nextMeta.cache_read_tokens = d.cache_read_tokens
+                }
+                if (
+                  typeof d.cache_creation_tokens === 'number' &&
+                  d.cache_creation_tokens > 0
+                ) {
+                  nextMeta.cache_creation_tokens = d.cache_creation_tokens
+                }
+                if (typeof d.relay_protocol === 'string' && d.relay_protocol) {
+                  nextMeta.relay_protocol = d.relay_protocol
+                }
+                return {
+                  ...m,
+                  prompt_tokens: Number(d.prompt_tokens ?? m.prompt_tokens),
+                  completion_tokens: Number(
+                    d.completion_tokens ?? m.completion_tokens
+                  ),
+                  reasoning_tokens: Number(
+                    d.reasoning_tokens ?? m.reasoning_tokens
+                  ),
+                  total_tokens: Number(d.total_tokens ?? m.total_tokens),
+                  quota_cost: Number(d.quota_cost ?? m.quota_cost),
+                  channel_id: Number(d.channel_id ?? m.channel_id),
+                  channel_name:
+                    typeof d.channel_name === 'string'
+                      ? d.channel_name
+                      : m.channel_name,
+                  latency_ms: Number(d.latency_ms ?? m.latency_ms),
+                  meta: nextMeta,
+                }
+              })
             )
             return
           }
@@ -1061,7 +1074,14 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             const finalMsg = d.message as WorkspaceMessageItem | undefined
             if (finalMsg) {
               setMessages((prev) =>
-                prev.map((m) => (m.id === finalMsg.id ? finalMsg : m))
+                prev.map((m) =>
+                  m.id === finalMsg.id
+                    ? {
+                        ...finalMsg,
+                        meta: { ...m.meta, ...finalMsg.meta },
+                      }
+                    : m
+                )
               )
             }
             setStreamingMsgId(null)

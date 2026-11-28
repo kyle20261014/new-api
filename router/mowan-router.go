@@ -107,6 +107,8 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	handlePermissionRoute(wsAdmin, http.MethodPut, "/feedbacks/:id/reply", authz.WorkspaceAdminWrite, workspace.AdminReplyFeedback)
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/support", authz.WorkspaceAdminRead, workspace.AdminGetSupportConfig)
 	handlePermissionRoute(wsAdmin, http.MethodPut, "/support", authz.WorkspaceAdminWrite, workspace.AdminUpdateSupportConfig)
+	handlePermissionRoute(wsAdmin, http.MethodGet, "/relay-defaults", authz.WorkspaceAdminRead, workspace.AdminGetRelayDefaults)
+	handlePermissionRoute(wsAdmin, http.MethodPut, "/relay-defaults", authz.WorkspaceAdminWrite, workspace.AdminUpdateRelayDefaults)
 	handlePermissionRoute(wsAdmin, http.MethodGet, "/prompt-experts", authz.WorkspaceAdminRead, studios.AdminListPromptExperts)
 	handlePermissionRoute(wsAdmin, http.MethodPost, "/prompt-experts", authz.WorkspaceAdminWrite, studios.AdminCreatePromptExpert)
 	handlePermissionRoute(wsAdmin, http.MethodPut, "/prompt-experts/:id", authz.WorkspaceAdminWrite, studios.AdminUpdatePromptExpert)

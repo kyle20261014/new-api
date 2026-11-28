@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -608,4 +610,101 @@ func TestBeginRoutingSendAcceptsTrimmedSingleChannelKey(t *testing.T) {
 	common.SetContextKey(c, constant.ContextKeyChannelKey, trimmedKey)
 
 	require.NoError(t, BeginRoutingSend(c))
+}
+
+func TestIsAllowedPlaygroundRoutingPath_WorkspaceNativeProtocols(t *testing.T) {
+	paths := []string{
+		"/v1/messages",
+		"/v1/responses",
+		"/v1beta/models/gemini-2.5-pro:streamGenerateContent",
+		"/v1/chat/completions",
+	}
+	for _, p := range paths {
+		cExternal, _ := gin.CreateTestContext(httptest.NewRecorder())
+		cExternal.Request = httptest.NewRequest(http.MethodPost, p, nil)
+		assert.False(t, isAllowedPlaygroundRoutingPath(cExternal), "path %s must be blocked without internal workspace flag", p)
+
+		cInternal, _ := gin.CreateTestContext(httptest.NewRecorder())
+		cInternal.Request = httptest.NewRequest(http.MethodPost, p, nil)
+		cInternal.Set(WorkspaceInternalRelayKey, true)
+		assert.True(t, isAllowedPlaygroundRoutingPath(cInternal), "path %s must be allowed with internal workspace flag", p)
+	}
+}
+
+func TestEffectiveRelayRetryLimit_IsolatesWorkspaceFromExternalAPI(t *testing.T) {
+	prev := common.RetryTimes
+	t.Cleanup(func() { common.RetryTimes = prev })
+	common.RetryTimes = 0
+
+	extCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	extCtx.Set(WorkspaceRetryLimitCtxKey, 4) // must be ignored without WorkspaceInternalRelayKey
+	assert.Equal(t, 0, EffectiveRelayRetryLimit(extCtx))
+
+	wsCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	wsCtx.Set(WorkspaceInternalRelayKey, true)
+	wsCtx.Set(WorkspaceRetryLimitCtxKey, 2)
+	assert.Equal(t, 2, EffectiveRelayRetryLimit(wsCtx))
+
+	wsCtx.Set(WorkspaceRetryLimitCtxKey, 99)
+	assert.Equal(t, MaxWorkspaceFailoverRetries, EffectiveRelayRetryLimit(wsCtx))
+
+	wsCtx.Set(WorkspaceRetryLimitCtxKey, -3)
+	assert.Equal(t, 0, EffectiveRelayRetryLimit(wsCtx))
+
+	// When workspace does not override, falls back to common.RetryTimes
+	wsDefaultCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	wsDefaultCtx.Set(WorkspaceInternalRelayKey, true)
+	common.RetryTimes = 3
+	assert.Equal(t, 3, EffectiveRelayRetryLimit(wsDefaultCtx))
+}
+
+func TestWorkspaceSessionAffinity_UsesPreferModeAndSkipsCLIStrictRules(t *testing.T) {
+	db, newCtx := setupRoutingPlanTest(t)
+	createChannelSelectAutoGroupsChannel(t, db, 4101, "vip", "claude-sonnet-4-6")
+	createChannelSelectAutoGroupsChannel(t, db, 4102, "vip", "claude-sonnet-4-6")
+	model.InitChannelCache()
+
+	// Seed a workspace internal /v1/messages request carrying metadata.user_id (which would normally hit
+	// the legacy "claude cli trace" strict rule with SkipRetryOnFailure=true!).
+	c1 := newCtx()
+	c1.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-6","metadata":{"user_id":"mowan_ws_u1_abc"}}`))
+	c1.Set(WorkspaceInternalRelayKey, true)
+	c1.Set(WorkspaceSessionKeyCtxKey, "conv:ws_conv_1")
+	c1.Set(WorkspaceRetryLimitCtxKey, 2)
+
+	_, found := GetPreferredChannelByAffinity(c1, "claude-sonnet-4-6", "smart")
+	assert.False(t, found)
+	assert.Equal(t, "prefer", RequestPolicy(c1).SessionMode, "workspace session must ALWAYS use prefer mode, never CLI strict")
+	assert.False(t, ShouldSkipRetryAfterChannelAffinityFailure(c1), "workspace prefer mode must allow failover retry")
+	_, appliedTpl := ApplyChannelAffinityOverrideTemplate(c1, nil)
+	assert.False(t, appliedTpl, "workspace session must not apply CLI header passthrough template")
+
+	// Simulate successful completion on channel 4102 -> records smart affinity binding
+	common.SetContextKey(c1, constant.ContextKeyUsingGroup, "vip")
+	c1.Set("channel_id", 4102)
+	RequestPolicy(c1).Successful = true
+	RecordChannelAffinity(c1, 4102)
+
+	// Second request in same conversation MUST hit channel 4102 via prefer affinity!
+	c2 := newCtx()
+	c2.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-6","metadata":{"user_id":"mowan_ws_u1_abc"}}`))
+	c2.Set(WorkspaceInternalRelayKey, true)
+	c2.Set(WorkspaceSessionKeyCtxKey, "conv:ws_conv_1")
+	c2.Set(WorkspaceRetryLimitCtxKey, 2)
+
+	boundID, found2 := GetPreferredChannelByAffinity(c2, "claude-sonnet-4-6", "smart")
+	assert.True(t, found2)
+	assert.Equal(t, 4102, boundID)
+	assert.Equal(t, "prefer", RequestPolicy(c2).SessionMode)
+	assert.False(t, ShouldSkipRetryAfterChannelAffinityFailure(c2))
+	assert.Equal(t, 3, RoutingPlanFor(c2).Budget, "RoutingPlan Budget must respect workspace retry limit override (1+2)")
+
+	// Different model in same conversation (cross-model transfer) must NOT reuse claude's binding!
+	c3 := newCtx()
+	c3.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.6-sol","prompt_cache_key":"mowan_ws_xyz"}`))
+	c3.Set(WorkspaceInternalRelayKey, true)
+	c3.Set(WorkspaceSessionKeyCtxKey, "conv:ws_conv_1")
+	_, found3 := GetPreferredChannelByAffinity(c3, "gpt-5.6-sol", "smart")
+	assert.False(t, found3)
+	assert.Equal(t, "prefer", RequestPolicy(c3).SessionMode, "workspace /v1/responses must also avoid codex cli trace strict rule")
 }

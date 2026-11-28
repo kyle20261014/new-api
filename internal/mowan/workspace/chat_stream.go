@@ -30,10 +30,14 @@ const (
 	maxInlineTextDocBytes      = 512 * 1024 // 512 KB inline text excerpt when Wave-2 docproc is not attached
 )
 
-// InternalChatRelayRequest carries a fully validated chat completions request into the real gateway Relay.
+// InternalChatRelayRequest carries a fully validated chat request into the real gateway Relay.
 type InternalChatRelayRequest struct {
 	UserID           int
 	ModelName        string
+	Protocol         string // openai_chat | claude_messages | openai_responses | gemini_native (empty defaults to openai_chat)
+	SessionKey       string // stable conversation session key for prefer channel affinity
+	FailoverRetries  *int   // optional bounded workspace failover retries (0..5); ignored when ManualChannelID is set
+	Headers          map[string]string
 	RoutingStrategy  string
 	ManualChannelID  *int
 	ParticipatingIDs []int
@@ -45,16 +49,18 @@ type InternalChatRelayRequest struct {
 
 // InternalChatRelayResult returns real channel attribution and settled billing/usage from gateway Relay.
 type InternalChatRelayResult struct {
-	ChannelID        int
-	ChannelName      string
-	UsingGroup       string
-	PromptTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
-	TotalTokens      int
-	QuotaCost        int64
-	ErrorMessage     string
-	StatusCode       int
+	ChannelID           int
+	ChannelName         string
+	UsingGroup          string
+	PromptTokens        int
+	CompletionTokens    int
+	ReasoningTokens     int
+	CacheReadTokens     int
+	CacheCreationTokens int
+	TotalTokens         int
+	QuotaCost           int64
+	ErrorMessage        string
+	StatusCode          int
 }
 
 type InternalChatRelayFunc func(ctx context.Context, req InternalChatRelayRequest) (*InternalChatRelayResult, error)
@@ -139,18 +145,21 @@ type ChatHookContext struct {
 }
 
 type ChatHookResult struct {
-	Content          string
-	ReasoningContent string
-	PromptTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
-	TotalTokens      int
-	QuotaCost        int64
-	ChannelID        int
-	ChannelName      string
-	Status           string
-	ErrorMessage     string
-	ExtraMeta        map[string]any
+	Content             string
+	ReasoningContent    string
+	PromptTokens        int
+	CompletionTokens    int
+	ReasoningTokens     int
+	CacheReadTokens     int
+	CacheCreationTokens int
+	RelayProtocol       string
+	TotalTokens         int
+	QuotaCost           int64
+	ChannelID           int
+	ChannelName         string
+	Status              string
+	ErrorMessage        string
+	ExtraMeta           map[string]any
 }
 
 // ChatExecutionHooks enables Wave 3 (chat-agent-enhancements / eino agentkit) to plug
@@ -547,9 +556,13 @@ type openAIStreamChunk struct {
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens            int `json:"prompt_tokens"`
-		CompletionTokens        int `json:"completion_tokens"`
-		TotalTokens             int `json:"total_tokens"`
+		PromptTokens         int `json:"prompt_tokens"`
+		CompletionTokens     int `json:"completion_tokens"`
+		TotalTokens          int `json:"total_tokens"`
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+		PromptTokensDetails  *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 		CompletionTokensDetails *struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details"`
@@ -712,17 +725,7 @@ func SendMessageStream(c *gin.Context) {
 					"delta":      existingAsst.Content,
 				})
 			}
-			_ = writeSSEEvent(c.Writer, "usage", map[string]any{
-				"message_id":        existingAsst.ID,
-				"prompt_tokens":     existingAsst.PromptTokens,
-				"completion_tokens": existingAsst.CompletionTokens,
-				"reasoning_tokens":  existingAsst.ReasoningTokens,
-				"total_tokens":      existingAsst.TotalTokens,
-				"quota_cost":        existingAsst.QuotaCost,
-				"channel_id":        existingAsst.ChannelID,
-				"channel_name":      existingAsst.ChannelName,
-				"latency_ms":        existingAsst.LatencyMS,
-			})
+			_ = writeSSEEvent(c.Writer, "usage", buildUsageSSEPayload(&existingAsst))
 			termEvent := "done"
 			switch existingAsst.Status {
 			case "interrupted":
@@ -1244,16 +1247,18 @@ func SendMessageStream(c *gin.Context) {
 		}
 
 		var (
-			contentBuf   strings.Builder
-			reasoningBuf strings.Builder
-			splitter     ThinkTagSplitter
-			lastSavedAt  = time.Now()
-			lastSavedLen = 0
-			promptTok    = estimatedInputTokens
-			compTok      = 0
-			reasonTok    = 0
-			totalTok     = 0
-			streamErrMsg = ""
+			contentBuf    strings.Builder
+			reasoningBuf  strings.Builder
+			splitter      ThinkTagSplitter
+			lastSavedAt   = time.Now()
+			lastSavedLen  = 0
+			promptTok     = estimatedInputTokens
+			compTok       = 0
+			reasonTok     = 0
+			cacheReadTok  = 0
+			cacheWriteTok = 0
+			totalTok      = 0
+			streamErrMsg  = ""
 		)
 
 		checkpointDB := func() {
@@ -1293,9 +1298,14 @@ func SendMessageStream(c *gin.Context) {
 			})
 		}
 
+		relayDefaults, _ := LoadChatRelayDefaults(db)
+		failoverRetries := relayDefaults.DefaultFailoverRetries
 		relayResult, relayErr := executor(runCtx, InternalChatRelayRequest{
 			UserID:           userID,
 			ModelName:        conv.ModelName,
+			Protocol:         ChatProtocolOpenAIChat,
+			SessionKey:       "conv:" + conv.ID,
+			FailoverRetries:  &failoverRetries,
 			RoutingStrategy:  routing.Strategy,
 			ManualChannelID:  routing.ManualChannelID,
 			ParticipatingIDs: routing.ParticipatingChannels,
@@ -1327,6 +1337,11 @@ func SendMessageStream(c *gin.Context) {
 					}
 					if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > 0 {
 						reasonTok = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+					}
+					if chunk.Usage.PromptTokensDetails != nil && chunk.Usage.PromptTokensDetails.CachedTokens > 0 {
+						cacheReadTok = chunk.Usage.PromptTokensDetails.CachedTokens
+					} else if chunk.Usage.PromptCacheHitTokens > 0 {
+						cacheReadTok = chunk.Usage.PromptCacheHitTokens
 					}
 				}
 				for _, choice := range chunk.Choices {
@@ -1386,6 +1401,12 @@ func SendMessageStream(c *gin.Context) {
 			if relayResult.ReasoningTokens > 0 {
 				reasonTok = relayResult.ReasoningTokens
 			}
+			if relayResult.CacheReadTokens > 0 {
+				cacheReadTok = relayResult.CacheReadTokens
+			}
+			if relayResult.CacheCreationTokens > 0 {
+				cacheWriteTok = relayResult.CacheCreationTokens
+			}
 			if relayResult.TotalTokens > 0 {
 				totalTok = relayResult.TotalTokens
 			}
@@ -1413,6 +1434,16 @@ func SendMessageStream(c *gin.Context) {
 		asstMsg.CompletionTokens = compTok
 		asstMsg.ReasoningTokens = reasonTok
 		asstMsg.TotalTokens = totalTok
+		if asstMsg.Meta == nil {
+			asstMsg.Meta = JSONAnyMap{}
+		}
+		asstMsg.Meta["relay_protocol"] = ChatProtocolOpenAIChat
+		if cacheReadTok > 0 {
+			asstMsg.Meta["cache_read_tokens"] = cacheReadTok
+		}
+		if cacheWriteTok > 0 {
+			asstMsg.Meta["cache_creation_tokens"] = cacheWriteTok
+		}
 		asstMsg.UpdatedAt = time.Now().Unix()
 
 		gen.PromptTokens = promptTok
@@ -1473,17 +1504,7 @@ func SendMessageStream(c *gin.Context) {
 			}
 		}
 
-		_ = bridge.writeEvent("usage", map[string]any{
-			"message_id":        asstMsg.ID,
-			"prompt_tokens":     asstMsg.PromptTokens,
-			"completion_tokens": asstMsg.CompletionTokens,
-			"reasoning_tokens":  asstMsg.ReasoningTokens,
-			"total_tokens":      asstMsg.TotalTokens,
-			"quota_cost":        asstMsg.QuotaCost,
-			"channel_id":        asstMsg.ChannelID,
-			"channel_name":      asstMsg.ChannelName,
-			"latency_ms":        asstMsg.LatencyMS,
-		})
+		_ = bridge.writeEvent("usage", buildUsageSSEPayload(&asstMsg))
 		payload := map[string]any{
 			"conversation_id": conv.ID,
 			"message":         asstMsg,
@@ -1566,6 +1587,24 @@ func finalizeHookExecution(
 			}
 			asstMsg.Meta[k] = v
 		}
+		if res.CacheReadTokens > 0 {
+			if asstMsg.Meta == nil {
+				asstMsg.Meta = JSONAnyMap{}
+			}
+			asstMsg.Meta["cache_read_tokens"] = res.CacheReadTokens
+		}
+		if res.CacheCreationTokens > 0 {
+			if asstMsg.Meta == nil {
+				asstMsg.Meta = JSONAnyMap{}
+			}
+			asstMsg.Meta["cache_creation_tokens"] = res.CacheCreationTokens
+		}
+		if strings.TrimSpace(res.RelayProtocol) != "" {
+			if asstMsg.Meta == nil {
+				asstMsg.Meta = JSONAnyMap{}
+			}
+			asstMsg.Meta["relay_protocol"] = strings.TrimSpace(res.RelayProtocol)
+		}
 		if res.ErrorMessage != "" {
 			gen.ErrorMessage = strings.TrimSpace(res.ErrorMessage)
 		}
@@ -1636,17 +1675,7 @@ func finalizeHookExecution(
 		}
 	}
 	if bridge != nil {
-		_ = bridge.writeEvent("usage", map[string]any{
-			"message_id":        asstMsg.ID,
-			"prompt_tokens":     asstMsg.PromptTokens,
-			"completion_tokens": asstMsg.CompletionTokens,
-			"reasoning_tokens":  asstMsg.ReasoningTokens,
-			"total_tokens":      asstMsg.TotalTokens,
-			"quota_cost":        asstMsg.QuotaCost,
-			"channel_id":        asstMsg.ChannelID,
-			"channel_name":      asstMsg.ChannelName,
-			"latency_ms":        asstMsg.LatencyMS,
-		})
+		_ = bridge.writeEvent("usage", buildUsageSSEPayload(asstMsg))
 		SignMessageMediaURLs(asstMsg, asstMsg.UserID)
 		ev := "done"
 		if asstMsg.Status == "interrupted" {
@@ -1663,6 +1692,50 @@ func finalizeHookExecution(
 		}
 		_ = bridge.writeEvent(ev, payload)
 	}
+}
+
+func metaIntValue(meta JSONAnyMap, key string) int {
+	if meta == nil {
+		return 0
+	}
+	raw, ok := meta[key]
+	if !ok || raw == nil {
+		return 0
+	}
+	switch v := raw.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func buildUsageSSEPayload(msg *WorkspaceMessage) map[string]any {
+	out := map[string]any{
+		"message_id":        msg.ID,
+		"prompt_tokens":     msg.PromptTokens,
+		"completion_tokens": msg.CompletionTokens,
+		"reasoning_tokens":  msg.ReasoningTokens,
+		"total_tokens":      msg.TotalTokens,
+		"quota_cost":        msg.QuotaCost,
+		"channel_id":        msg.ChannelID,
+		"channel_name":      msg.ChannelName,
+		"latency_ms":        msg.LatencyMS,
+	}
+	if v := metaIntValue(msg.Meta, "cache_read_tokens"); v > 0 {
+		out["cache_read_tokens"] = v
+	}
+	if v := metaIntValue(msg.Meta, "cache_creation_tokens"); v > 0 {
+		out["cache_creation_tokens"] = v
+	}
+	if proto, ok := msg.Meta["relay_protocol"].(string); ok && strings.TrimSpace(proto) != "" {
+		out["relay_protocol"] = strings.TrimSpace(proto)
+	}
+	return out
 }
 
 func persistAssistantError(asstMsg *WorkspaceMessage, gen *WorkspaceGeneration, msg string, elapsed time.Duration) {

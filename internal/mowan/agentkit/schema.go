@@ -52,10 +52,11 @@ type UserAdvancedSettings struct {
 	Chart          bool                      `gorm:"not null" json:"chart"`
 	Webpage        bool                      `gorm:"not null" json:"webpage"`
 
-	// Consumption Control (3 items)
+	// Consumption & Stability Control (4 items)
 	MaxToolLoops    int   `gorm:"not null;default:30" json:"max_tool_loops"`
 	MaxSubmitTokens int   `gorm:"not null;default:500000" json:"max_submit_tokens"`
 	TaskTokenBudget int   `gorm:"not null;default:1000000" json:"task_token_budget"`
+	FailoverRetries int   `gorm:"not null;default:-1" json:"failover_retries"` // -1 = follow admin default, 0..5 = custom retries
 	UpdatedAt       int64 `gorm:"autoUpdateTime" json:"updated_at"`
 }
 

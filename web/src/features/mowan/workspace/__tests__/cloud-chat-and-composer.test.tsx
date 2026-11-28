@@ -1343,4 +1343,97 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       )
     }
   })
+
+  it('displays cache hit tokens, protocol-aware hit rate %, and cache write tokens in usage details (both live SSE and persisted reload)', async () => {
+    const baseMsg = {
+      conversation_id: 'conv_cache_1',
+      user_id: 10,
+      turn_index: 1,
+      role: 'assistant' as const,
+      status: 'complete' as const,
+      content: 'Cached reply',
+      reasoning_content: '',
+      attachments: [],
+      reasoning_tokens: 0,
+      quota_cost: 1200,
+      channel_id: 11,
+      channel_name: 'Primary',
+      latency_ms: 350,
+      created_at: 1700001001,
+      updated_at: 1700001002,
+    }
+
+    render(
+      <div>
+        {/* Claude native: prompt_tokens (uncached)=200, cache_read=1600, cache_creation=200 => 1600 / 2000 = 80% */}
+        <ChatMessageCard
+          message={{
+            ...baseMsg,
+            id: 'msg_claude_cache',
+            origin_message_id: 'msg_claude_cache',
+            model_name: 'claude-sonnet-4-6',
+            prompt_tokens: 200,
+            completion_tokens: 100,
+            total_tokens: 300,
+            meta: {
+              relay_protocol: 'claude_messages',
+              cache_read_tokens: 1600,
+              cache_creation_tokens: 200,
+            },
+          }}
+          model={MODEL_A}
+          privacyMode={false}
+          isStreaming={false}
+          isLatestAssistant
+          onQuote={vi.fn()}
+          onEditResend={vi.fn()}
+          onRegenerate={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        {/* OpenAI/DeepSeek: prompt_tokens (inclusive)=1000, cache_read=750 => 750 / 1000 = 75% */}
+        <ChatMessageCard
+          message={{
+            ...baseMsg,
+            id: 'msg_openai_cache',
+            origin_message_id: 'msg_openai_cache',
+            model_name: 'gpt-5.6-sol',
+            prompt_tokens: 1000,
+            completion_tokens: 100,
+            total_tokens: 1100,
+            meta: {
+              relay_protocol: 'openai_responses',
+              cache_read_tokens: 750,
+            },
+          }}
+          model={MODEL_B}
+          privacyMode={false}
+          isStreaming={false}
+          isLatestAssistant
+          onQuote={vi.fn()}
+          onEditResend={vi.fn()}
+          onRegenerate={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </div>
+    )
+
+    fireEvent.click(screen.getByTestId('usage-toggle-msg_claude_cache'))
+    const claudeCacheRead = await screen.findByTestId(
+      'usage-cache-read-msg_claude_cache'
+    )
+    expect(claudeCacheRead).toHaveTextContent('1,600 (80%)')
+    const claudeCacheWrite = screen.getByTestId(
+      'usage-cache-write-msg_claude_cache'
+    )
+    expect(claudeCacheWrite).toHaveTextContent('200')
+
+    fireEvent.click(screen.getByTestId('usage-toggle-msg_openai_cache'))
+    const openaiCacheRead = await screen.findByTestId(
+      'usage-cache-read-msg_openai_cache'
+    )
+    expect(openaiCacheRead).toHaveTextContent('750 (75%)')
+    expect(
+      screen.queryByTestId('usage-cache-write-msg_openai_cache')
+    ).not.toBeInTheDocument()
+  })
 })

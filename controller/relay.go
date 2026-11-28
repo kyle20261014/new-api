@@ -175,7 +175,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
-	retryLimit := common.RetryTimes
+	retryLimit := service.EffectiveRelayRetryLimit(c)
 	if service.IsSmartRouting(c) {
 		retryLimit = max(0, retryLimit)
 	}
@@ -577,7 +577,7 @@ func executeTaskSubmissionWith(
 		Retry:       common.GetPointer(0),
 	}
 
-	retryLimit := common.RetryTimes
+	retryLimit := service.EffectiveRelayRetryLimit(c)
 	if service.IsSmartRouting(c) {
 		retryLimit = max(0, retryLimit)
 	}

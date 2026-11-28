@@ -104,6 +104,9 @@ export interface CompareColumnState {
   promptTokens: number
   completionTokens: number
   reasoningTokens: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
+  relayProtocol?: string
   totalTokens: number
   quotaCost: number
   latencyMs: number

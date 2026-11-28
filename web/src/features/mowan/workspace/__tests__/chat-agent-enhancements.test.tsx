@@ -141,6 +141,11 @@ function makeSettingsResponse(
         Math.floor(settings.max_submit_tokens * 0.7)
       ),
       effective_history_turns: settings.history_recall ? 4 : 10,
+      admin_default_failover_retries: 2,
+      effective_failover_retries:
+        (settings.failover_retries ?? -1) < 0
+          ? 2
+          : (settings.failover_retries ?? 0),
     },
     limits: {
       max_search_count: 20,
@@ -155,6 +160,7 @@ function makeSettingsResponse(
       max_submit_tokens: 1_000_000,
       min_task_token_budget: 500_000,
       max_task_token_budget: 3_000_000,
+      max_failover_retries: 5,
     },
   }
 }
@@ -404,6 +410,61 @@ describe('AdvancedSettingsDialog — 29 settings, ? HelpPopovers, 4 guards & lon
     expect(
       screen.getByTestId('adv-val-max_submit_tokens').textContent
     ).toContain('240,000')
+  })
+
+  it('renders failover_retries stepper with follow-default (-1), off (0), custom (1..5), ? HelpPopover, and persists selection', async () => {
+    vi.spyOn(agentApi, 'getAdvancedSettings').mockResolvedValue(
+      makeSettingsResponse({ failover_retries: -1 })
+    )
+    const saveSpy = vi
+      .spyOn(agentApi, 'saveAdvancedSettings')
+      .mockImplementation(async (s) => makeSettingsResponse(s))
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AdvancedSettingsDialog open onOpenChange={() => {}} />
+      </QueryClientProvider>
+    )
+
+    const val = await screen.findByTestId('adv-val-failover_retries')
+    expect(val.textContent).toBe(
+      i18n.t('workspace.advancedSettings.failoverFollowDefault', { count: 2 })
+    )
+    expect(screen.getByTestId('adv-dec-failover_retries')).toBeDisabled()
+
+    // Open ? HelpPopover on failover_retries row
+    const row = document.querySelector('[data-adv-row="failover_retries"]')
+    const helpBtn = row?.querySelector('button.adv-help-trigger')
+    expect(helpBtn).not.toBeNull()
+    if (helpBtn) {
+      fireEvent.click(helpBtn)
+    }
+    expect(
+      screen.getByText(
+        i18n.t('workspace.advancedSettings.items.failover_retries.help')
+      )
+    ).toBeInTheDocument()
+    closeAllHelpPopovers()
+
+    // Step -1 -> 0 (Disabled) -> 1 -> 2 -> 3
+    const incBtn = screen.getByTestId('adv-inc-failover_retries')
+    fireEvent.click(incBtn)
+    expect(val.textContent).toBe(
+      i18n.t('workspace.advancedSettings.failoverDisabled')
+    )
+    fireEvent.click(incBtn)
+    fireEvent.click(incBtn)
+    fireEvent.click(incBtn)
+    expect(val.textContent).toBe(
+      i18n.t('workspace.advancedSettings.failoverCustomCount', { count: 3 })
+    )
+
+    fireEvent.click(screen.getByTestId('adv-save-btn'))
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ failover_retries: 3 })
+      )
+    })
   })
 })
 

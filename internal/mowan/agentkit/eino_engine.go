@@ -353,39 +353,45 @@ type AgentRunInput struct {
 }
 
 type AgentRunResult struct {
-	Content          string
-	ReasoningContent string
-	PromptTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
-	TotalTokens      int
-	QuotaCost        int64
-	ChannelID        int
-	ChannelName      string
-	ToolLoopsUsed    int
-	BudgetWrapUp     bool
-	Artifacts        []StructuredArtifact
-	ToolEvents       []ToolCallRecord
+	Content             string
+	ReasoningContent    string
+	PromptTokens        int
+	CompletionTokens    int
+	ReasoningTokens     int
+	CacheReadTokens     int
+	CacheCreationTokens int
+	RelayProtocol       string
+	TotalTokens         int
+	QuotaCost           int64
+	ChannelID           int
+	ChannelName         string
+	ToolLoopsUsed       int
+	BudgetWrapUp        bool
+	Artifacts           []StructuredArtifact
+	ToolEvents          []ToolCallRecord
 }
 
 type reactGraphState struct {
-	messages         []*schema.Message
-	lastAssistant    *schema.Message
-	contentBuf       strings.Builder
-	reasoningBuf     strings.Builder
-	toolLoopsUsed    int
-	budgetExhausted  bool
-	wrapUpDone       bool
-	promptTokens     int
-	completionTokens int
-	reasoningTokens  int
-	totalTokens      int
-	quotaCost        int64
-	channelID        int
-	channelName      string
-	artifacts        []StructuredArtifact
-	toolEvents       []ToolCallRecord
-	mu               sync.Mutex
+	messages            []*schema.Message
+	lastAssistant       *schema.Message
+	contentBuf          strings.Builder
+	reasoningBuf        strings.Builder
+	toolLoopsUsed       int
+	budgetExhausted     bool
+	wrapUpDone          bool
+	promptTokens        int
+	completionTokens    int
+	reasoningTokens     int
+	cacheReadTokens     int
+	cacheCreationTokens int
+	relayProtocol       string
+	totalTokens         int
+	quotaCost           int64
+	channelID           int
+	channelName         string
+	artifacts           []StructuredArtifact
+	toolEvents          []ToolCallRecord
+	mu                  sync.Mutex
 }
 
 func (st *reactGraphState) recordUsage(u GatewayCallUsage) {
@@ -394,6 +400,11 @@ func (st *reactGraphState) recordUsage(u GatewayCallUsage) {
 	st.promptTokens += u.PromptTokens
 	st.completionTokens += u.CompletionTokens
 	st.reasoningTokens += u.ReasoningTokens
+	st.cacheReadTokens += u.CacheReadTokens
+	st.cacheCreationTokens += u.CacheCreationTokens
+	if u.RelayProtocol != "" {
+		st.relayProtocol = u.RelayProtocol
+	}
 	if u.TotalTokens > 0 {
 		st.totalTokens += u.TotalTokens
 	} else {
@@ -430,19 +441,22 @@ func (st *reactGraphState) snapshotResult() *AgentRunResult {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return &AgentRunResult{
-		Content:          st.contentBuf.String(),
-		ReasoningContent: st.reasoningBuf.String(),
-		PromptTokens:     st.promptTokens,
-		CompletionTokens: st.completionTokens,
-		ReasoningTokens:  st.reasoningTokens,
-		TotalTokens:      st.totalTokens,
-		QuotaCost:        st.quotaCost,
-		ChannelID:        st.channelID,
-		ChannelName:      st.channelName,
-		ToolLoopsUsed:    st.toolLoopsUsed,
-		BudgetWrapUp:     st.budgetExhausted,
-		Artifacts:        append([]StructuredArtifact(nil), st.artifacts...),
-		ToolEvents:       append([]ToolCallRecord(nil), st.toolEvents...),
+		Content:             st.contentBuf.String(),
+		ReasoningContent:    st.reasoningBuf.String(),
+		PromptTokens:        st.promptTokens,
+		CompletionTokens:    st.completionTokens,
+		ReasoningTokens:     st.reasoningTokens,
+		CacheReadTokens:     st.cacheReadTokens,
+		CacheCreationTokens: st.cacheCreationTokens,
+		RelayProtocol:       st.relayProtocol,
+		TotalTokens:         st.totalTokens,
+		QuotaCost:           st.quotaCost,
+		ChannelID:           st.channelID,
+		ChannelName:         st.channelName,
+		ToolLoopsUsed:       st.toolLoopsUsed,
+		BudgetWrapUp:        st.budgetExhausted,
+		Artifacts:           append([]StructuredArtifact(nil), st.artifacts...),
+		ToolEvents:          append([]ToolCallRecord(nil), st.toolEvents...),
 	}
 }
 
@@ -480,12 +494,19 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 	baseChatModel := in.ChatModel
 	var gwModel *GatewayChatModel
 	if baseChatModel == nil {
+		effRetries := in.Settings.EffectiveFailoverRetries
+		if in.Settings.FailoverRetries < 0 && in.Settings.AdminDefaultFailoverRetries == 0 && effRetries == 0 {
+			relayDefaults, _ := workspace.LoadChatRelayDefaults(in.DB)
+			effRetries = ResolveEffectiveFailoverRetries(in.Settings.FailoverRetries, relayDefaults.DefaultFailoverRetries)
+		}
 		gwModel = NewGatewayChatModel(GatewayChatModelConfig{
-			UserID:       in.UserID,
-			ModelName:    in.ModelName,
-			SpeedTier:    in.SpeedTier,
-			Routing:      in.Routing,
-			OnUsageEvent: state.recordUsage,
+			UserID:          in.UserID,
+			ConversationID:  in.ConversationID,
+			ModelName:       in.ModelName,
+			SpeedTier:       in.SpeedTier,
+			FailoverRetries: &effRetries,
+			Routing:         in.Routing,
+			OnUsageEvent:    state.recordUsage,
 		})
 		baseChatModel = gwModel
 	} else if gm, ok := baseChatModel.(*GatewayChatModel); ok {
@@ -528,16 +549,21 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 		rawOpenAI := einoMessagesToOpenAI(st.messages)
 		keptRaw, _, _ := ApplyContextWindowBudget(in.ModelName, rawOpenAI, in.Settings.MaxSubmitTokens, in.ModelContextWin)
 		if len(keptRaw) < len(st.messages) {
-			// Retain system messages + suffix matching keptRaw length while preserving ToolCalls metadata.
-			var sysMsgs, nonSys []*schema.Message
+			// Retain leading system messages at the front (protecting static cache prefix)
+			// and any trailing mid-loop system directives at the end while preserving ToolCalls metadata.
+			var leadingSys, nonSys, trailingSys []*schema.Message
+			seenNonSys := false
 			for _, m := range st.messages {
-				if m.Role == schema.System {
-					sysMsgs = append(sysMsgs, m)
+				if m.Role == schema.System && !seenNonSys {
+					leadingSys = append(leadingSys, m)
+				} else if m.Role == schema.System {
+					trailingSys = append(trailingSys, m)
 				} else {
+					seenNonSys = true
 					nonSys = append(nonSys, m)
 				}
 			}
-			keepNonSys := max(1, len(keptRaw)-len(sysMsgs))
+			keepNonSys := max(1, len(keptRaw)-len(leadingSys)-len(trailingSys))
 			if keepNonSys < len(nonSys) {
 				nonSys = nonSys[len(nonSys)-keepNonSys:]
 			}
@@ -545,7 +571,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			for len(nonSys) > 1 && nonSys[0].Role == schema.Tool {
 				nonSys = nonSys[1:]
 			}
-			st.messages = append(sysMsgs, nonSys...)
+			st.messages = append(append(leadingSys, nonSys...), trailingSys...)
 		}
 		return st, nil
 	})
@@ -581,6 +607,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			toolByIdx     = map[int]*schema.ToolCall{}
 			toolProgress  = map[int]*toolProgressTrack{}
 			turnUsage     *schema.TokenUsage
+			turnExtra     map[string]any
 		)
 		for {
 			chunk, rErr := sr.Recv()
@@ -592,6 +619,14 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			}
 			if chunk == nil {
 				continue
+			}
+			if len(chunk.Extra) > 0 {
+				if turnExtra == nil {
+					turnExtra = map[string]any{}
+				}
+				for k, v := range chunk.Extra {
+					turnExtra[k] = v
+				}
 			}
 			if chunk.ReasoningContent != "" {
 				turnReasoning.WriteString(chunk.ReasoningContent)
@@ -700,6 +735,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			Content:          turnContent.String(),
 			ReasoningContent: turnReasoning.String(),
 			ToolCalls:        toolCalls,
+			Extra:            turnExtra,
 		}
 		st.lastAssistant = asst
 		st.messages = append(st.messages, asst)
@@ -1754,7 +1790,8 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 			multiModel = mm
 		}
 	}
-	eff := ComputeEffectiveSettings(saved, multiModel)
+	relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
+	eff := ComputeEffectiveSettingsWithAdminDefault(saved, multiModel, relayDefaults.DefaultFailoverRetries)
 
 	// 1. Load active skills (1 resident + up to 30 on-demand).
 	resident, onDemand, _ := GetActiveSkillsRawForExecution(ctx, model.DB, hctx.UserID)
@@ -1803,7 +1840,8 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 
 	var docSummarizer DocSummarizerFunc
 	if eff.DocAutoSummary && getToolChatRelayExecutor() != nil {
-		docSummarizer = buildGatewayDocSummarizer(hctx.UserID, hctx.Conversation.ModelName, hctx.Routing)
+		effRetries := eff.EffectiveFailoverRetries
+		docSummarizer = buildGatewayDocSummarizer(hctx.UserID, hctx.Conversation.ModelName, hctx.Routing, &effRetries)
 	}
 
 	var docInjections []string
@@ -1862,11 +1900,15 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	currentUserMsg = assembleUserMessageWithMedia(currentUserMsg, userText, mediaParts)
 
 	// Assemble final system + filtered history (text only!) + current user message.
+	// Keep static system prompt separated from per-turn dynamic recalled memory in ExtraParams
+	// so native protocol builders can keep the static prefix cache-stable across turns.
 	rebuilt := make([]map[string]any, 0, len(selectedHistory)+3)
-	sysCombined := strings.TrimSpace(strings.Join([]string{
+	staticSys := strings.TrimSpace(strings.Join([]string{
 		strings.TrimSpace(hctx.SystemPrompt),
-		buildCapabilityDirectives(eff, resident, onDemand, recalledText),
+		buildCapabilityDirectives(eff, resident, onDemand, ""),
 	}, "\n\n"))
+	dynamicMem := strings.TrimSpace(recalledText)
+	sysCombined := strings.TrimSpace(strings.Join([]string{staticSys, dynamicMem}, "\n\n"))
 	if sysCombined != "" {
 		rebuilt = append(rebuilt, map[string]any{"role": "system", "content": sysCombined})
 	}
@@ -1906,15 +1948,22 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	}
 	hctx.ExtraParams["_agentkit_effective_settings"] = eff
 	hctx.ExtraParams["_agentkit_on_demand_skills"] = onDemand
+	hctx.ExtraParams["_agentkit_static_system"] = staticSys
+	hctx.ExtraParams["_agentkit_dynamic_memory"] = dynamicMem
 	return nil
 }
 
-func buildGatewayDocSummarizer(userID int, modelName string, routing *workspace.ResolvedUserRouting) DocSummarizerFunc {
+func buildGatewayDocSummarizer(userID int, modelName string, routing *workspace.ResolvedUserRouting, failoverRetries ...*int) DocSummarizerFunc {
+	var retries *int
+	if len(failoverRetries) > 0 {
+		retries = failoverRetries[0]
+	}
 	return func(ctx context.Context, filename string, docText string) (string, error) {
 		chatModel := NewGatewayChatModel(GatewayChatModelConfig{
-			UserID:    userID,
-			ModelName: modelName,
-			Routing:   routing,
+			UserID:          userID,
+			ModelName:       modelName,
+			FailoverRetries: retries,
+			Routing:         routing,
 		})
 		resp, err := chatModel.Generate(ctx, []*schema.Message{
 			schema.SystemMessage("You summarize uploaded documents concisely for downstream context retrieval. Produce a clear, factual 3-6 bullet summary capturing key topics, entities, metrics, and structure."),
@@ -2177,12 +2226,17 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		if err != nil {
 			return nil, false, nil
 		}
-		eff = ComputeEffectiveSettings(saved, false)
+		relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
+		eff = ComputeEffectiveSettingsWithAdminDefault(saved, false, relayDefaults.DefaultFailoverRetries)
 	}
 	onDemand, _ := hctx.ExtraParams["_agentkit_on_demand_skills"].([]WorkspaceSkill)
+	staticSys, _ := hctx.ExtraParams["_agentkit_static_system"].(string)
+	dynamicMem, _ := hctx.ExtraParams["_agentkit_dynamic_memory"].(string)
 
-	// Convert prepared OpenAI messages into Eino schema.Messages (preserving multimodal user parts in Extra).
+	// Convert prepared OpenAI messages into Eino schema.Messages (preserving multimodal user parts
+	// and static/dynamic system prefix split in Extra).
 	einoMsgs := make([]*schema.Message, 0, len(hctx.OpenAIMessages))
+	attachedSysSplit := false
 	for _, m := range hctx.OpenAIMessages {
 		roleStr, _ := m["role"].(string)
 		role := schema.RoleType(roleStr)
@@ -2192,6 +2246,14 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		} else {
 			sm.Content = messageTextForTokenCount(m)
 			sm.Extra = map[string]any{"openai_content": m["content"]}
+		}
+		if role == schema.System && !attachedSysSplit && (staticSys != "" || dynamicMem != "") {
+			if sm.Extra == nil {
+				sm.Extra = map[string]any{}
+			}
+			sm.Extra[extraKeyStaticSystem] = staticSys
+			sm.Extra[extraKeyDynamicSystem] = dynamicMem
+			attachedSysSplit = true
 		}
 		einoMsgs = append(einoMsgs, sm)
 	}
@@ -2251,18 +2313,21 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 	}
 
 	return &workspace.ChatHookResult{
-		Content:          res.Content,
-		ReasoningContent: res.ReasoningContent,
-		PromptTokens:     res.PromptTokens,
-		CompletionTokens: res.CompletionTokens,
-		ReasoningTokens:  res.ReasoningTokens,
-		TotalTokens:      res.TotalTokens,
-		QuotaCost:        res.QuotaCost,
-		ChannelID:        res.ChannelID,
-		ChannelName:      res.ChannelName,
-		Status:           status,
-		ErrorMessage:     errMsg,
-		ExtraMeta:        extraMeta,
+		Content:             res.Content,
+		ReasoningContent:    res.ReasoningContent,
+		PromptTokens:        res.PromptTokens,
+		CompletionTokens:    res.CompletionTokens,
+		ReasoningTokens:     res.ReasoningTokens,
+		CacheReadTokens:     res.CacheReadTokens,
+		CacheCreationTokens: res.CacheCreationTokens,
+		RelayProtocol:       res.RelayProtocol,
+		TotalTokens:         res.TotalTokens,
+		QuotaCost:           res.QuotaCost,
+		ChannelID:           res.ChannelID,
+		ChannelName:         res.ChannelName,
+		Status:              status,
+		ErrorMessage:        errMsg,
+		ExtraMeta:           extraMeta,
 	}, true, retErr
 }
 

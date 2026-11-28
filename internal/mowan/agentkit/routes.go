@@ -93,23 +93,27 @@ func HandleGetSettings(c *gin.Context) {
 		return
 	}
 	multiModel := strings.EqualFold(strings.TrimSpace(c.Query("multi_model")), "true")
-	eff := ComputeEffectiveSettings(settings, multiModel)
+	relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
+	eff := ComputeEffectiveSettingsWithAdminDefault(settings, multiModel, relayDefaults.DefaultFailoverRetries)
 	common.ApiSuccess(c, gin.H{
 		"settings":  settings,
 		"effective": eff,
 		"limits": gin.H{
-			"max_search_count":      MaxSearchCount,
-			"max_history_turns":     MaxHistoryTurns,
-			"min_chunk_threshold":   MinChunkThreshold,
-			"max_chunk_threshold":   MaxChunkThreshold,
-			"max_image_gen":         MaxImageGen,
-			"max_video_gen":         MaxVideoGen,
-			"max_audio_gen":         MaxAudioGen,
-			"max_tool_loops":        MaxToolLoops,
-			"min_submit_tokens":     MinSubmitTokens,
-			"max_submit_tokens":     MaxSubmitTokens,
-			"min_task_token_budget": MinTaskBudget,
-			"max_task_token_budget": MaxTaskBudget,
+			"max_search_count":               MaxSearchCount,
+			"max_history_turns":              MaxHistoryTurns,
+			"min_chunk_threshold":            MinChunkThreshold,
+			"max_chunk_threshold":            MaxChunkThreshold,
+			"max_image_gen":                  MaxImageGen,
+			"max_video_gen":                  MaxVideoGen,
+			"max_audio_gen":                  MaxAudioGen,
+			"max_tool_loops":                 MaxToolLoops,
+			"min_submit_tokens":              MinSubmitTokens,
+			"max_submit_tokens":              MaxSubmitTokens,
+			"min_task_token_budget":          MinTaskBudget,
+			"max_task_token_budget":          MaxTaskBudget,
+			"min_failover_retries":           MinFailoverRetries,
+			"max_failover_retries":           MaxFailoverRetries,
+			"admin_default_failover_retries": relayDefaults.DefaultFailoverRetries,
 		},
 	})
 }
@@ -120,7 +124,11 @@ func HandlePutSettings(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
 		return
 	}
-	var payload UserAdvancedSettings
+	// Default FailoverRetries to -1 (follow admin default) before decoding so older
+	// callers omitting this field preserve follow-default semantics rather than forcing 0.
+	payload := UserAdvancedSettings{
+		FailoverRetries: FailoverRetriesFollowDefault,
+	}
 	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
 		writeAgentError(c, common.NewMessage("Invalid advanced settings payload"))
 		return
@@ -130,7 +138,8 @@ func HandlePutSettings(c *gin.Context) {
 		writeAgentError(c, err)
 		return
 	}
-	eff := ComputeEffectiveSettings(payload, false)
+	relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
+	eff := ComputeEffectiveSettingsWithAdminDefault(payload, false, relayDefaults.DefaultFailoverRetries)
 	common.ApiSuccess(c, gin.H{
 		"settings":  payload,
 		"effective": eff,
@@ -148,9 +157,10 @@ func HandleResetSettings(c *gin.Context) {
 		writeAgentError(c, err)
 		return
 	}
+	relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
 	common.ApiSuccess(c, gin.H{
 		"settings":  defaults,
-		"effective": ComputeEffectiveSettings(defaults, false),
+		"effective": ComputeEffectiveSettingsWithAdminDefault(defaults, false, relayDefaults.DefaultFailoverRetries),
 	})
 }
 
