@@ -1794,3 +1794,110 @@ func TestGenerateDocumentTwoStageSpecAndMultiPagePPTX(t *testing.T) {
 	assert.Contains(t, parsed.Text, "四大核心能力一览")
 	assert.Contains(t, parsed.Text, "谢谢观看")
 }
+
+func TestGenerateDocumentCurrentTurnImageAssetIDAndCrossUserIsolation(t *testing.T) {
+	if !docproc.DefaultEngine().PptxGen.Available() {
+		t.Skip("PptxGenJS renderer not available in this environment")
+	}
+
+	db := setupAgentKitTestDB(t)
+	userA := seedAgentTestUser(t, db, 995, "pptx_img_owner", common.RoleCommonUser)
+	userB := seedAgentTestUser(t, db, 996, "pptx_img_other", common.RoleCommonUser)
+	prevRelay := getToolChatRelayExecutor()
+	prevBlob := workspace.DefaultBlobStore()
+	testBlob, bErr := workspace.NewLocalFSBlobStore(t.TempDir())
+	require.NoError(t, bErr)
+	workspace.SetDefaultBlobStore(testBlob)
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		workspace.SetDefaultBlobStore(prevBlob)
+	})
+
+	// Valid 1x1 PNG bytes
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x50,
+		0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9, 0x8c, 0x21, 0x00, 0x00,
+		0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	assetA, err := workspace.SaveAssetRecord(context.Background(), db, testBlob, workspace.SaveAssetInput{
+		UserID: userA.Id, Filename: "arch_a.png", DeclaredContentType: "image/png", Name: "arch_a.png", Data: pngBytes,
+	})
+	require.NoError(t, err)
+	assetB, err := workspace.SaveAssetRecord(context.Background(), db, testBlob, workspace.SaveAssetInput{
+		UserID: userB.Id, Filename: "secret_b.png", DeclaredContentType: "image/png", Name: "secret_b.png", Data: pngBytes,
+	})
+	require.NoError(t, err)
+
+	// 1. beforePromptBuildHook must expose current-turn attached image asset_id so model can pass image_asset_id!
+	hctx := &workspace.ChatHookContext{
+		UserID:       userA.Id,
+		Conversation: &workspace.WorkspaceConversation{ID: "conv_img_hint", ModelName: "gpt-6.1-sol"},
+		UserMessage:  &workspace.WorkspaceMessage{ID: "msg_u_img", Role: "user", Content: "把这张图放进PPT"},
+		Attachments:  []workspace.MessageAttachmentRef{{AssetID: assetA.ID, Kind: "image", Name: "arch_a.png"}},
+		OpenAIMessages: []map[string]any{
+			{"role": "user", "content": "把这张图放进PPT"},
+		},
+	}
+	require.NoError(t, beforePromptBuildHook(context.Background(), hctx))
+	lastMsg := hctx.OpenAIMessages[len(hctx.OpenAIMessages)-1]
+	assert.Contains(t, fmt.Sprint(lastMsg["content"]), assetA.ID, "current-turn image attachment must expose asset_id to LLM")
+
+	// 2. User A embedding own assetA embeds media inside PPTX; referencing User B's assetB must be ignored!
+	runWithAsset := func(targetAssetID string) []byte {
+		var step atomic.Int32
+		argsRaw, mErr := common.Marshal(map[string]any{
+			"format": "pptx",
+			"title":  "Image Embed Test",
+			"slides": []map[string]any{
+				{
+					"layout":         "image-text",
+					"title":          "架构图文页",
+					"bullets":        []string{"测试图片归属校验"},
+					"image_asset_id": targetAssetID,
+					"image_caption":  "嵌入图注",
+				},
+			},
+		})
+		require.NoError(t, mErr)
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			if step.Add(1) == 1 {
+				raw, _ := common.Marshal(map[string]any{
+					"choices": []map[string]any{{
+						"delta": map[string]any{
+							"tool_calls": []map[string]any{{
+								"index": 0, "id": "call_img_ppt", "type": "function",
+								"function": map[string]any{"name": "generate_document", "arguments": string(argsRaw)},
+							}},
+						},
+					}},
+				})
+				require.NoError(t, req.OnRawSSELine(raw))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			}
+			require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"done"}}]}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1}, nil
+		})
+		s := DefaultUserAdvancedSettings(userA.Id)
+		s.DocGen = true
+		res, runErr := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID: userA.Id, ConversationID: "conv_img_ppt", AssistantMsgID: "msg_a_img",
+			ModelName: "gpt-6.1-sol", Settings: ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("生成图文PPT")},
+			DB:              db,
+		})
+		require.NoError(t, runErr)
+		require.Len(t, res.Artifacts, 1)
+		_, data, rErr := workspace.ReadAssetBytes(context.Background(), db, testBlob, userA.Id, res.Artifacts[0].File.AssetID, 10*1024*1024)
+		require.NoError(t, rErr)
+		return data
+	}
+
+	ownBytes := runWithAsset(assetA.ID)
+	assert.Contains(t, string(ownBytes), "ppt/media/", "owner's own image_asset_id must be embedded into PPTX")
+
+	otherBytes := runWithAsset(assetB.ID)
+	assert.NotContains(t, string(otherBytes), "ppt/media/", "another user's private image_asset_id must NEVER be embedded")
+}

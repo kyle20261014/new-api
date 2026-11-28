@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -487,5 +488,228 @@ func DocumentFormatManual(format string) string {
 			cleanFmt = "txt"
 		}
 		return fmt.Sprintf("# 文档生成规范手册（%s）\n- 必填：format=%q, title, plain_text（完整结构化正文内容），可选 filename。", cleanFmt, cleanFmt)
+	}
+}
+
+// UnmarshalGenerateDocRequest parses LLM-emitted JSON arguments for generate_document
+// tolerantly: coerces numeric/boolean scalars into strings for text fields (e.g. table.rows,
+// badge, step, categories) and parses numeric strings (e.g. "38.5" or "38.5%") into float64
+// for chart series values so large multi-slide payloads do not fail strict type checks.
+func UnmarshalGenerateDocRequest(argsJSON string) (GenerateDocRequest, error) {
+	var req GenerateDocRequest
+	if err := common.UnmarshalJsonStr(argsJSON, &req); err == nil {
+		return req, nil
+	}
+	var raw map[string]any
+	if err := common.UnmarshalJsonStr(argsJSON, &raw); err != nil {
+		return GenerateDocRequest{}, fmt.Errorf("malformed JSON: %w", err)
+	}
+	normalizeGenerateDocMap(raw)
+	cleaned, err := common.Marshal(raw)
+	if err != nil {
+		return GenerateDocRequest{}, err
+	}
+	if err := common.Unmarshal(cleaned, &req); err != nil {
+		return GenerateDocRequest{}, err
+	}
+	return req, nil
+}
+
+func coerceAnyString(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	default:
+		return fmt.Sprint(x)
+	}
+}
+
+func coerceStringSlice(v any) []string {
+	switch x := v.(type) {
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, item := range x {
+			if s := coerceAnyString(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		if strings.TrimSpace(x) != "" {
+			return []string{strings.TrimSpace(x)}
+		}
+	}
+	return nil
+}
+
+func coerceFloat64(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case string:
+		cleaned := strings.TrimSpace(strings.TrimSuffix(strings.ReplaceAll(x, ",", ""), "%"))
+		if f, err := strconv.ParseFloat(cleaned, 64); err == nil {
+			return f
+		}
+	}
+	return 0
+}
+
+func coerceTableMap(m map[string]any) {
+	if h, ok := m["headers"]; ok {
+		m["headers"] = coerceStringSlice(h)
+	}
+	if rows, ok := m["rows"].([]any); ok {
+		normRows := make([][]string, 0, len(rows))
+		for _, r := range rows {
+			if rowArr, ok := r.([]any); ok {
+				rowStrs := make([]string, 0, len(rowArr))
+				for _, cell := range rowArr {
+					rowStrs = append(rowStrs, coerceAnyString(cell))
+				}
+				normRows = append(normRows, rowStrs)
+			} else if s := coerceAnyString(r); s != "" {
+				normRows = append(normRows, []string{s})
+			}
+		}
+		m["rows"] = normRows
+	}
+}
+
+func normalizeGenerateDocMap(raw map[string]any) {
+	for _, k := range []string{"action", "format", "filename", "title", "subtitle", "author", "footer_text", "theme_preset", "style_preset", "primary_color", "accent_color", "background_color", "plain_text"} {
+		if v, ok := raw[k]; ok && v != nil {
+			raw[k] = coerceAnyString(v)
+		}
+	}
+	if slides, ok := raw["slides"].([]any); ok {
+		for _, sAny := range slides {
+			sm, ok := sAny.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, k := range []string{"layout", "kicker", "title", "subtitle", "meta", "notes", "image_asset_id", "image_base64", "image_caption"} {
+				if v, exists := sm[k]; exists && v != nil {
+					sm[k] = coerceAnyString(v)
+				}
+			}
+			for _, k := range []string{"bullets", "paragraphs"} {
+				if v, exists := sm[k]; exists {
+					sm[k] = coerceStringSlice(v)
+				}
+			}
+			for _, arrKey := range []string{"cards", "metrics"} {
+				if list, ok := sm[arrKey].([]any); ok {
+					for _, item := range list {
+						if cm, ok := item.(map[string]any); ok {
+							for _, ck := range []string{"badge", "tag", "title", "value", "label", "delta", "description", "accent"} {
+								if v, exists := cm[ck]; exists && v != nil {
+									cm[ck] = coerceAnyString(v)
+								}
+							}
+						}
+					}
+				}
+			}
+			if cols, ok := sm["columns"].([]any); ok {
+				for _, item := range cols {
+					if cm, ok := item.(map[string]any); ok {
+						for _, ck := range []string{"title", "tag"} {
+							if v, exists := cm[ck]; exists && v != nil {
+								cm[ck] = coerceAnyString(v)
+							}
+						}
+						if v, exists := cm["items"]; exists {
+							cm["items"] = coerceStringSlice(v)
+						}
+					}
+				}
+			}
+			if steps, ok := sm["steps"].([]any); ok {
+				for _, item := range steps {
+					if stm, ok := item.(map[string]any); ok {
+						for _, sk := range []string{"step", "date", "stage", "title", "description"} {
+							if v, exists := stm[sk]; exists && v != nil {
+								stm[sk] = coerceAnyString(v)
+							}
+						}
+					}
+				}
+			}
+			if tbl, ok := sm["table"].(map[string]any); ok {
+				coerceTableMap(tbl)
+			}
+			if ch, ok := sm["chart"].(map[string]any); ok {
+				for _, ck := range []string{"chart_type", "title", "takeaway"} {
+					if v, exists := ch[ck]; exists && v != nil {
+						ch[ck] = coerceAnyString(v)
+					}
+				}
+				if v, exists := ch["categories"]; exists {
+					ch["categories"] = coerceStringSlice(v)
+				}
+				if ser, ok := ch["series"].([]any); ok {
+					for _, item := range ser {
+						if sr, ok := item.(map[string]any); ok {
+							if v, exists := sr["name"]; exists && v != nil {
+								sr["name"] = coerceAnyString(v)
+							}
+							if vals, ok := sr["values"].([]any); ok {
+								nums := make([]float64, 0, len(vals))
+								for _, nv := range vals {
+									nums = append(nums, coerceFloat64(nv))
+								}
+								sr["values"] = nums
+							}
+						}
+					}
+				}
+			}
+			if qStr, ok := sm["quote"].(string); ok {
+				sm["quote"] = map[string]any{"text": qStr}
+			} else if qm, ok := sm["quote"].(map[string]any); ok {
+				for _, qk := range []string{"text", "author", "role"} {
+					if v, exists := qm[qk]; exists && v != nil {
+						qm[qk] = coerceAnyString(v)
+					}
+				}
+			}
+		}
+	}
+	if sections, ok := raw["sections"].([]any); ok {
+		for _, item := range sections {
+			if sec, ok := item.(map[string]any); ok {
+				if v, exists := sec["heading"]; exists && v != nil {
+					sec["heading"] = coerceAnyString(v)
+				}
+				for _, k := range []string{"paragraphs", "bullets"} {
+					if v, exists := sec[k]; exists {
+						sec[k] = coerceStringSlice(v)
+					}
+				}
+				if tbl, ok := sec["table"].(map[string]any); ok {
+					coerceTableMap(tbl)
+				}
+			}
+		}
+	}
+	if sheets, ok := raw["sheets"].([]any); ok {
+		for _, item := range sheets {
+			if sh, ok := item.(map[string]any); ok {
+				if v, exists := sh["name"]; exists && v != nil {
+					sh["name"] = coerceAnyString(v)
+				}
+				coerceTableMap(sh)
+			}
+		}
 	}
 }

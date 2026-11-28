@@ -399,9 +399,9 @@ function drawCanvasChrome(pres, slide, theme, opts) {
     })
   }
   slide.addText(`${slideNum} / ${totalSlides}`, {
-    x: 11.4,
+    x: 11.15,
     y: 6.97,
-    w: 1.21,
+    w: 1.26,
     h: 0.24,
     align: 'right',
     fontFace: DEFAULT_FONT,
@@ -568,18 +568,67 @@ function renderSectionSlide(pres, slide, theme, spec, ctx) {
   drawCanvasChrome(pres, slide, theme, { ...ctx, isContent: false, isDarkSurface: true })
 
   const sectionNum = cleanText(spec.kicker) || String(ctx.slideNum).padStart(2, '0')
-  slide.addText(sectionNum, {
-    x: 1.0,
-    y: 1.55,
-    w: 3.0,
-    h: 1.1,
-    fontFace: DEFAULT_FONT,
-    fontSize: 54,
-    bold: true,
-    color: theme.accent,
-    margin: 0,
-    isTextBox: true,
-  })
+  const numWithLabel = sectionNum.match(/^(\d{1,2})\s*[/·\-—|:]\s*(.+)$/)
+  if (numWithLabel) {
+    // e.g. "01 / FROM ACCESS TO GOVERNANCE" -> giant "01" + sleek tracked label beside it
+    slide.addText(numWithLabel[1], {
+      x: 1.0,
+      y: 1.5,
+      w: 1.45,
+      h: 1.0,
+      fontFace: DEFAULT_FONT,
+      fontSize: 52,
+      bold: true,
+      color: theme.accent,
+      margin: 0,
+      valign: 'middle',
+      isTextBox: true,
+    })
+    const labelText = numWithLabel[2].trim().toUpperCase()
+    slide.addText(labelText, {
+      x: 2.55,
+      y: 1.82,
+      w: 9.2,
+      h: 0.42,
+      fontFace: DEFAULT_FONT,
+      fontSize: fitFontSize(labelText, 9.2, 0.42, 13.5, 10),
+      bold: true,
+      color: theme.closingMuted,
+      charSpacing: 1.8,
+      margin: 0,
+      valign: 'middle',
+      isTextBox: true,
+    })
+  } else if (visualUnits(sectionNum) <= 5) {
+    slide.addText(sectionNum, {
+      x: 1.0,
+      y: 1.55,
+      w: 3.5,
+      h: 1.05,
+      fontFace: DEFAULT_FONT,
+      fontSize: 54,
+      bold: true,
+      color: theme.accent,
+      margin: 0,
+      isTextBox: true,
+    })
+  } else {
+    const kickerText = sectionNum.toUpperCase()
+    slide.addText(kickerText, {
+      x: 1.0,
+      y: 2.08,
+      w: 10.8,
+      h: 0.48,
+      fontFace: DEFAULT_FONT,
+      fontSize: fitFontSize(kickerText, 10.8, 0.48, 15, 11),
+      bold: true,
+      color: theme.accent,
+      charSpacing: 2.0,
+      margin: 0,
+      valign: 'middle',
+      isTextBox: true,
+    })
+  }
 
   const title = cleanText(spec.title) || 'Section'
   const titlePt = fitFontSize(title, 10.8, 1.3, 38, 24, 1.2)
@@ -667,9 +716,11 @@ function renderCardsGridSlide(pres, slide, theme, spec, ctx) {
   const gapX = cols >= 4 ? 0.22 : 0.32
   const gapY = 0.28
   const cardW = (areaW - gapX * (cols - 1)) / cols
-  const cardH = Math.min(rows === 1 ? 4.4 : 2.35, (areaH - gapY * (rows - 1)) / rows)
+  const hasAnyValue = visible.some((c) => Boolean(cleanText(c.value)))
+  const singleRowMaxH = hasAnyValue ? 3.85 : 3.25
+  const cardH = Math.min(rows === 1 ? singleRowMaxH : 2.35, (areaH - gapY * (rows - 1)) / rows)
   const totalGridH = cardH * rows + gapY * (rows - 1)
-  const startY = areaY + Math.max(0, (areaH - totalGridH) * 0.25)
+  const startY = areaY + Math.max(0, (areaH - totalGridH) * (rows === 1 ? 0.36 : 0.22))
 
   visible.forEach((card, i) => {
     const r = Math.floor(i / cols)
@@ -757,57 +808,57 @@ function renderCardsGridSlide(pres, slide, theme, spec, ctx) {
       })
     }
 
-    let cursorY = y + 0.78
+    let cursorY = rows > 1 && cleanText(card.value) ? y + 0.68 : y + 0.78
 
     // Optional hero value inside card
     const val = cleanText(card.value)
     if (val) {
-      const valH = rows === 1 ? 0.72 : 0.44
+      const valH = rows === 1 ? 0.72 : 0.38
       slide.addText(val, {
         x: x + 0.22,
         y: cursorY,
         w: cardW - 0.44,
         h: valH,
         fontFace: DEFAULT_FONT,
-        fontSize: fitFontSize(val, cardW - 0.44, valH, rows === 1 ? 30 : 21, 14, 1.15),
+        fontSize: fitFontSize(val, cardW - 0.44, valH, rows === 1 ? 30 : 19, 13, 1.12),
         bold: true,
         color: barColor,
         margin: 0,
         isTextBox: true,
       })
-      cursorY += valH + 0.06
+      cursorY += valH + (rows === 1 ? 0.06 : 0.04)
     }
 
     // Card title
     const cTitle = cleanText(card.title)
     if (cTitle) {
-      const titleH = rows === 1 ? 0.48 : 0.38
+      const titleH = rows === 1 ? 0.48 : 0.34
       slide.addText(cTitle, {
         x: x + 0.22,
         y: cursorY,
         w: cardW - 0.44,
         h: titleH,
         fontFace: DEFAULT_FONT,
-        fontSize: fitFontSize(cTitle, cardW - 0.44, titleH, rows === 1 ? 16.5 : 14.5, 11.5, 1.25),
+        fontSize: fitFontSize(cTitle, cardW - 0.44, titleH, rows === 1 ? 16.5 : 14, 11, 1.22),
         bold: true,
         color: theme.ink,
         margin: 0,
         isTextBox: true,
       })
-      cursorY += titleH + 0.06
+      cursorY += titleH + (rows === 1 ? 0.06 : 0.04)
     }
 
     // Card description
     const cDesc = cleanText(card.description)
     if (cDesc) {
-      const descH = Math.max(0.45, y + cardH - 0.18 - cursorY)
+      const descH = Math.max(0.42, y + cardH - 0.16 - cursorY)
       slide.addText(cDesc, {
         x: x + 0.22,
         y: cursorY,
         w: cardW - 0.44,
         h: descH,
         fontFace: DEFAULT_FONT,
-        fontSize: fitFontSize(cDesc, cardW - 0.44, descH, rows === 1 ? 13 : 11.5, 9.5, 1.35),
+        fontSize: fitFontSize(cDesc, cardW - 0.44, descH, rows === 1 ? 13 : 11, 9, 1.32),
         color: theme.muted,
         margin: 0,
         valign: 'top',
@@ -1347,7 +1398,8 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
     ...bodyRows.map((r) => r.length),
     1
   )
-  const cellFontPt = colCount >= 6 || bodyRows.length >= 8 ? 10.5 : 12
+  const cellFontPt = colCount >= 6 || bodyRows.length >= 6 ? 10 : 11.5
+  const bodyPadY = bodyRows.length >= 6 ? 4 : 5
 
   const pptxRows = []
   if (headers.length > 0) {
@@ -1361,7 +1413,7 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
           color: 'FFFFFF',
           fill: { color: theme.primary },
           valign: 'middle',
-          margin: [6, 8, 6, 8],
+          margin: [5, 7, 5, 7],
         },
       }))
     )
@@ -1380,7 +1432,7 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
           bold: cIdx === 0,
           fill: { color: rIdx % 2 === 1 ? zebraBg : evenBg },
           valign: 'middle',
-          margin: [5, 8, 5, 8],
+          margin: [bodyPadY, 7, bodyPadY, 7],
         },
       }))
     )
@@ -1389,8 +1441,8 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
   const areaX = 0.72
   const areaW = SLIDE_W - 1.44
   const takeaway = cleanText(spec.paragraphs?.[0] || spec.bullets?.[0])
-  const maxTableH = takeaway ? 3.85 : 4.85
-  const rowH = Math.min(0.54, maxTableH / Math.max(1, pptxRows.length))
+  const maxTableH = takeaway ? 3.8 : 4.85
+  const rowH = Math.min(0.5, maxTableH / Math.max(1, pptxRows.length))
 
   slide.addTable(pptxRows, {
     x: areaX,
@@ -1402,8 +1454,8 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
   })
 
   if (takeaway) {
-    const noteY = Math.min(5.78, topY + 0.34 + rowH * pptxRows.length)
-    const noteH = Math.max(0.62, 6.56 - noteY)
+    const noteY = 5.9
+    const noteH = 0.66
     slide.addShape(pres.ShapeType.roundRect, {
       x: areaX,
       y: noteY,
@@ -1419,7 +1471,7 @@ function renderTableSlide(pres, slide, theme, spec, ctx) {
       w: areaW - 0.48,
       h: noteH - 0.16,
       fontFace: DEFAULT_FONT,
-      fontSize: fitFontSize(takeaway, areaW - 0.48, noteH - 0.16, 12.5, 10),
+      fontSize: fitFontSize(takeaway, areaW - 0.48, noteH - 0.16, 12, 9.5),
       color: theme.ink,
       valign: 'middle',
       margin: 0,
@@ -1490,12 +1542,18 @@ function renderChartSlide(pres, slide, theme, spec, ctx) {
     shadow: makeCardShadow(theme.dark),
   })
 
+  const colorSlots = Math.max(chartData.length, isPieLike ? categories.length : 2)
+  const palette = Array.from(
+    { length: colorSlots },
+    (_, idx) => theme.chartColors[idx % theme.chartColors.length]
+  )
+
   const chartOpts = {
     x: chartX + 0.22,
     y: chartY + 0.22,
     w: chartW - 0.44,
     h: chartH - 0.44,
-    chartColors: theme.chartColors.slice(0, Math.max(chartData.length, isPieLike ? categories.length : 2)),
+    chartColors: palette,
     showTitle: Boolean(cleanText(ch.title)),
     title: cleanText(ch.title) || undefined,
     titleColor: theme.ink,
@@ -1508,17 +1566,35 @@ function renderChartSlide(pres, slide, theme, spec, ctx) {
     legendFontSize: 10,
     showValue: !isPieLike,
     showPercent: isPieLike,
-    dataLabelColor: theme.ink,
+    dataLabelColor: isPieLike ? 'FFFFFF' : theme.ink,
     dataLabelFontFace: DEFAULT_FONT,
     dataLabelFontSize: 10,
-    dataLabelPosition: isPieLike ? 'ctr' : 'outEnd',
+  }
+
+  const hasDecimalVal = !isPieLike && chartData.some((s) => s.values.some((v) => !Number.isInteger(v)))
+  if (hasDecimalVal) {
+    chartOpts.dataLabelFormatCode = 'General'
+  }
+
+  // OOXML-compliant dataLabelPosition per chart type (outEnd is ONLY valid on bar/col charts!)
+  if (chartType === pres.ChartType.bar) {
+    chartOpts.barDir = barDir
+    chartOpts.barGrouping = 'clustered'
+    chartOpts.dataLabelPosition = 'outEnd'
+  } else if (chartType === pres.ChartType.line) {
+    chartOpts.dataLabelPosition = 't'
+    chartOpts.lineSize = 2.5
+    chartOpts.lineSmooth = false
+    chartOpts.lineDataSymbol = 'circle'
+    chartOpts.lineDataSymbolSize = 6
+  } else if (chartType === pres.ChartType.pie) {
+    chartOpts.dataLabelPosition = 'ctr'
+  } else if (chartType === pres.ChartType.doughnut) {
+    chartOpts.holeSize = 52
+    // Doughnut charts in OOXML omit dLblPos to avoid schema mismatch across PowerPoint/WPS
   }
 
   if (!isPieLike) {
-    if (chartType === pres.ChartType.bar) {
-      chartOpts.barDir = barDir
-      chartOpts.barGrouping = 'clustered'
-    }
     chartOpts.catAxisLabelColor = theme.muted
     chartOpts.valAxisLabelColor = theme.muted
     chartOpts.catAxisLabelFontFace = DEFAULT_FONT
@@ -1534,6 +1610,7 @@ function renderChartSlide(pres, slide, theme, spec, ctx) {
   if (hasInsights) {
     const panelX = chartX + chartW + 0.3
     const panelW = SLIDE_W - 0.72 - panelX
+    const hasCJK = /[\u4e00-\u9fff]/.test(`${spec.title || ''} ${insights.join(' ')}`)
     slide.addShape(pres.ShapeType.roundRect, {
       x: panelX,
       y: chartY,
@@ -1543,7 +1620,7 @@ function renderChartSlide(pres, slide, theme, spec, ctx) {
       fill: { color: theme.subtleBg },
       line: { color: theme.accent, width: 1, transparency: 70 },
     })
-    slide.addText('核心洞察', {
+    slide.addText(hasCJK ? '核心洞察' : 'Key Insights', {
       x: panelX + 0.24,
       y: chartY + 0.24,
       w: panelW - 0.48,
@@ -1745,11 +1822,35 @@ function renderClosingSlide(pres, slide, theme, spec, ctx) {
   // Deep high-contrast closing slide (fixes Xuelang's dark-on-dark closing text bug!)
   drawCanvasChrome(pres, slide, theme, { ...ctx, isContent: false, isDarkSurface: true })
 
+  const bullets = Array.isArray(spec.bullets)
+    ? spec.bullets.map(cleanText).filter(Boolean).slice(0, 4)
+    : []
+  const kicker = cleanText(spec.kicker)
+  const hasBullets = bullets.length > 0
+  const titleY = hasBullets ? 2.1 : 2.45
+
+  if (kicker) {
+    slide.addText(kicker.toUpperCase(), {
+      x: 1.5,
+      y: titleY - 0.44,
+      w: 10.33,
+      h: 0.32,
+      align: 'center',
+      fontFace: DEFAULT_FONT,
+      fontSize: 11,
+      bold: true,
+      color: theme.accent,
+      charSpacing: 2.2,
+      margin: 0,
+      isTextBox: true,
+    })
+  }
+
   const title = cleanText(spec.title) || '谢谢观看'
   const titlePt = fitFontSize(title, 10.8, 1.15, 38, 24, 1.2)
   slide.addText(title, {
     x: 1.25,
-    y: 2.45,
+    y: titleY,
     w: 10.8,
     h: 1.15,
     align: 'center',
@@ -1763,9 +1864,10 @@ function renderClosingSlide(pres, slide, theme, spec, ctx) {
   })
 
   // Centered accent pill divider (matches Xuelang Slide 3)
+  const dividerY = titleY + 1.26
   slide.addShape(pres.ShapeType.roundRect, {
     x: (SLIDE_W - 0.72) / 2,
-    y: 3.74,
+    y: dividerY,
     w: 0.72,
     h: 0.08,
     rectRadius: 0.5,
@@ -1777,22 +1879,58 @@ function renderClosingSlide(pres, slide, theme, spec, ctx) {
     cleanText(spec.subtitle) ||
     (Array.isArray(spec.paragraphs) && spec.paragraphs.length > 0
       ? cleanText(spec.paragraphs[0])
-      : Array.isArray(spec.bullets) && spec.bullets.length > 0
-        ? spec.bullets.map(cleanText).filter(Boolean).join('  |  ')
-        : '')
+      : '')
+  let nextY = dividerY + 0.28
   if (sub) {
+    const subH = hasBullets ? 0.62 : 0.86
     slide.addText(sub, {
       x: 1.65,
-      y: 4.02,
+      y: nextY,
       w: 10.0,
-      h: 0.82,
+      h: subH,
       align: 'center',
       valign: 'top',
       fontFace: DEFAULT_FONT,
-      fontSize: fitFontSize(sub, 10.0, 0.82, 15.5, 11.5, 1.4),
+      fontSize: fitFontSize(sub, 10.0, subH, 15.5, 11.5, 1.4),
       color: theme.closingMuted,
       margin: 0,
       isTextBox: true,
+    })
+    nextY += subH + 0.2
+  }
+
+  if (hasBullets) {
+    const count = bullets.length
+    const gap = 0.22
+    const maxTotalW = 10.6
+    const pillW = Math.min(3.3, (maxTotalW - gap * (count - 1)) / count)
+    const totalW = pillW * count + gap * (count - 1)
+    const startX = (SLIDE_W - totalW) / 2
+    const pillH = 0.62
+    bullets.forEach((b, idx) => {
+      const px = startX + idx * (pillW + gap)
+      slide.addShape(pres.ShapeType.roundRect, {
+        x: px,
+        y: nextY,
+        w: pillW,
+        h: pillH,
+        rectRadius: 0.14,
+        fill: { color: 'FFFFFF', transparency: 91 },
+        line: { color: theme.accent, width: 1, transparency: 55 },
+      })
+      slide.addText(b, {
+        x: px + 0.14,
+        y: nextY + 0.06,
+        w: pillW - 0.28,
+        h: pillH - 0.12,
+        align: 'center',
+        valign: 'middle',
+        fontFace: DEFAULT_FONT,
+        fontSize: fitFontSize(b, pillW - 0.28, pillH - 0.12, 11.5, 9, 1.25),
+        color: theme.closingInk,
+        margin: 0,
+        isTextBox: true,
+      })
     })
   }
 }

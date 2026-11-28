@@ -554,3 +554,236 @@ func TestSidecarClientJSONContractNoNullCollectionsAndFastAPI422DetailParsing(t 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "body.template_context: Input should be a valid dictionary")
 }
+
+func TestPptxGenJSAllTwelveLayoutsFiveChartsSixThemesAndZeroZipDirEntries(t *testing.T) {
+	eng := NewHybridEngine(nil, nil)
+	if !eng.PptxGen.Available() {
+		t.Skip("PptxGenJS runtime not available")
+	}
+	ctx := context.Background()
+
+	// Valid 1x1 PNG pixel (real PNG header + IHDR + IDAT + IEND)
+	pngB64 := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+	allInOneReq := GenerateDocRequest{
+		Format:      "pptx",
+		Filename:    "AllFeatures_Master_16Pages",
+		Title:       "魔丸 AI 网关 PPT 全功能演示",
+		Subtitle:    "单文件覆盖 12 版式与 5 类图表",
+		Author:      "Mowan QA",
+		ThemePreset: "navy_teal",
+		FooterText:  "All-Features Showcase · 16 Slides",
+		Slides: []PptxSlideSpec{
+			{Layout: "title", Kicker: "SHOWCASE", Title: "魔丸全功能演示", Subtitle: "12 种版式 & 5 类图表", Meta: "2026", Notes: "n1"},
+			{Layout: "section", Kicker: "01", Title: "卡片与数据", Subtitle: "能力矩阵与 KPI", Notes: "n2"},
+			{
+				Layout: "cards-grid", Kicker: "GRID", Title: "四宫格能力",
+				Cards: []PptxCardSpec{
+					{Badge: "01", Tag: "网关", Value: "30+", Title: "多协议接入", Description: "统一适配 OpenAI / Claude / Gemini"},
+					{Badge: "02", Tag: "计费", Value: "0误差", Title: "精准结算", Description: "预扣与自动退款闭环"},
+					{Badge: "03", Tag: "引擎", Value: "12版式", Title: "PptxGenJS", Description: "原生 OOXML 零告警输出"},
+					{Badge: "04", Tag: "记忆", Value: "RRF", Title: "混合召回", Description: "BM25 + 向量混合检索"},
+				},
+				Notes: "n3",
+			},
+			{
+				Layout: "kpi-metrics", Kicker: "KPI", Title: "季度核心指标",
+				Metrics: []PptxCardSpec{
+					{Value: "99.96%", Label: "可用率", Delta: "+0.14%", Description: "多通道高可用"},
+					{Value: "1.85亿", Label: "日均 Token", Delta: "+62%", Description: "高并发流式转发"},
+					{Value: "240ms", Label: "首字延迟", Delta: "-31%", Description: "边缘就近调度"},
+				},
+				Paragraphs: []string{"Q1 吞吐与延迟双双达成目标。"},
+				Notes:      "n4",
+			},
+			{
+				Layout: "two-column", Kicker: "COMPARE", Title: "新旧架构对比",
+				Columns: []PptxColumnSpec{
+					{Title: "旧方案", Tag: "LEGACY", Items: []string{"单页白板", "依赖 Python 侧车"}},
+					{Title: "新方案", Tag: "CURRENT", Highlight: true, Items: []string{"12 语义版式", "Go 直调零侧车"}},
+				},
+				Notes: "n5",
+			},
+			{
+				Layout: "bullets", Kicker: "PRINCIPLES", Title: "六大设计原则",
+				Paragraphs: []string{"把复杂编排收敛为确定性交付。"},
+				Bullets:    []string{"精确页数", "版式多样", "真实数据", "原生图表", "权限闭环", "状态透明"},
+				Notes:      "n6",
+			},
+			{
+				Layout: "timeline", Kicker: "ROADMAP", Title: "产品演进路线",
+				Steps: []PptxStepSpec{
+					{Step: "01", Date: "Q1", Title: "统一网关", Description: "协议适配"},
+					{Step: "02", Date: "Q2", Title: "智能工作台", Description: "Eino 编排"},
+					{Step: "03", Date: "Q3", Title: "文档引擎", Description: "PptxGenJS 落地"},
+					{Step: "04", Date: "Q4", Title: "团队协作", Description: "技能与模板市场"},
+				},
+				Notes: "n7",
+			},
+			{
+				Layout: "table", Kicker: "TABLE", Title: "引擎对比明细",
+				Table: &TableSpec{
+					Headers: []string{"维度", "PptxGenJS", "Python-PPTX"},
+					Rows:    [][]string{{"版式", "12种", "单一"}, {"部署", "0侧车", "需常驻服务"}, {"图表", "原生可编辑", "手写坐标"}},
+				},
+				Paragraphs: []string{"PptxGenJS 综合表现最优。"},
+				Notes:      "n8",
+			},
+			{
+				Layout: "chart", Kicker: "COL", Title: "柱状图测试",
+				Chart: &PptxChartSpec{
+					ChartType:  "col",
+					Title:      "季度调用量",
+					Categories: []string{"Q1", "Q2", "Q3", "Q4"},
+					Series:     []PptxChartSeriesSpec{{Name: "2025", Values: []float64{42, 58, 74, 96}}, {Name: "2026", Values: []float64{78, 105, 138, 182}}},
+					Takeaway:   "同比增长超 80%。",
+				},
+				Notes: "n9",
+			},
+			{
+				Layout: "chart", Kicker: "BAR", Title: "条形图测试",
+				Chart: &PptxChartSpec{
+					ChartType:  "bar",
+					Title:      "场景分布",
+					Categories: []string{"汇报", "路演", "分析"},
+					Series:     []PptxChartSeriesSpec{{Name: "频次", Values: []float64{38.5, 29.2, 24.8}}},
+					Takeaway:   "汇报与路演占比最高。",
+				},
+				Notes: "n10",
+			},
+			{
+				Layout: "chart", Kicker: "LINE", Title: "折线图测试",
+				Chart: &PptxChartSpec{
+					ChartType:  "line",
+					Title:      "延迟趋势",
+					Categories: []string{"1月", "2月", "3月"},
+					Series:     []PptxChartSeriesSpec{{Name: "P95", Values: []float64{340, 285, 238}}},
+					Takeaway:   "持续下降 30%。",
+				},
+				Notes: "n11",
+			},
+			{
+				Layout: "chart", Kicker: "PIE", Title: "饼图测试",
+				Chart: &PptxChartSpec{
+					ChartType:  "pie",
+					Title:      "类型占比",
+					Categories: []string{"PPTX", "DOCX", "IMG"},
+					Series:     []PptxChartSeriesSpec{{Name: "占比", Values: []float64{50, 30, 20}}},
+				},
+				Notes: "n12",
+			},
+			{
+				Layout: "chart", Kicker: "DOUGHNUT", Title: "环形图测试",
+				Chart: &PptxChartSpec{
+					ChartType:  "doughnut",
+					Title:      "主题分布",
+					Categories: []string{"蓝青", "科技", "极简"},
+					Series:     []PptxChartSeriesSpec{{Name: "比例", Values: []float64{45, 35, 20}}},
+				},
+				Notes: "n13",
+			},
+			{
+				Layout: "image-text", Kicker: "IMAGE", Title: "图文混排测试",
+				Paragraphs:   []string{"右侧展示真实 PNG 嵌入效果。"},
+				Bullets:      []string{"支持等比缩放", "支持图注说明"},
+				ImageBase64:  pngB64,
+				ImageCaption: "图 1：测试嵌入图片",
+				Notes:        "n14",
+			},
+			{
+				Layout: "quote",
+				Quote:  &PptxQuoteSpec{Text: "好的引擎让 AI 一键交付可上台演讲的演示稿。", Author: "魔丸团队", Role: "2026"},
+				Notes:  "n15",
+			},
+			{
+				Layout: "closing", Kicker: "DONE", Title: "感谢审阅", Subtitle: "16 页全功能覆盖完成",
+				Bullets: []string{"6套主题", "12种版式", "0告警OOXML"},
+				Notes:   "n16",
+			},
+		},
+	}
+
+	doc, err := eng.GenerateDocument(ctx, allInOneReq)
+	require.NoError(t, err)
+	assert.Equal(t, EnginePptxGenJS, doc.EngineUsed)
+	assert.Equal(t, "AllFeatures_Master_16Pages.pptx", doc.Filename)
+	assert.Equal(t, 16, doc.SlideCount)
+
+	zr, err := zip.NewReader(bytes.NewReader(doc.Data), int64(len(doc.Data)))
+	require.NoError(t, err)
+
+	var slideXMLs, noteXMLs, chartXMLs, mediaFiles int
+	foundLineChartValidPos := false
+	for _, f := range zr.File {
+		assert.False(t, strings.HasSuffix(f.Name, "/"), "ZIP must have zero folder entries: %s", f.Name)
+		switch {
+		case strings.HasPrefix(f.Name, "ppt/slides/slide") && strings.HasSuffix(f.Name, ".xml"):
+			slideXMLs++
+		case strings.HasPrefix(f.Name, "ppt/notesSlides/notesSlide") && strings.HasSuffix(f.Name, ".xml"):
+			noteXMLs++
+		case strings.HasPrefix(f.Name, "ppt/charts/chart") && strings.HasSuffix(f.Name, ".xml"):
+			chartXMLs++
+			rc, rErr := f.Open()
+			require.NoError(t, rErr)
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if bytes.Contains(raw, []byte("<c:lineChart>")) {
+				assert.NotContains(t, string(raw), `val="outEnd"`, "lineChart must never emit invalid outEnd dLblPos")
+				assert.Contains(t, string(raw), `val="t"`)
+				foundLineChartValidPos = true
+			}
+		case strings.HasPrefix(f.Name, "ppt/media/"):
+			mediaFiles++
+		}
+	}
+	assert.Equal(t, 16, slideXMLs)
+	assert.Equal(t, 16, noteXMLs)
+	assert.Equal(t, 5, chartXMLs)
+	assert.GreaterOrEqual(t, mediaFiles, 1, "image-text slide must embed real PNG into ppt/media/")
+	assert.True(t, foundLineChartValidPos, "must contain OOXML-valid lineChart with dLblPos=t")
+
+	// Re-parse generated PPTX and verify slide count & closing bullets text survived
+	parsed, err := eng.ParseDocument(ctx, doc.Filename, doc.Data, ParseOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 16, parsed.PageCount)
+	assert.Contains(t, parsed.Text, "0告警OOXML")
+	assert.Contains(t, parsed.Text, "感谢审阅")
+
+	// Verify all 6 built-in themes + custom hex override generate cleanly with 0 ZIP dir entries
+	for _, preset := range []string{"navy_teal", "dark_tech", "minimal_light", "editorial_warm", "pitch_bold", "gov_red"} {
+		thDoc, thErr := eng.GenerateDocument(ctx, GenerateDocRequest{
+			Format:      "pptx",
+			Title:       "Theme " + preset,
+			ThemePreset: preset,
+			Slides: []PptxSlideSpec{
+				{Layout: "title", Title: "Theme " + preset, Subtitle: "<A & B>"},
+				{Layout: "section", Kicker: "01 / FROM ACCESS TO GOVERNANCE", Title: "Long Kicker Section"},
+				{Layout: "closing", Title: "Done", Subtitle: preset},
+			},
+		})
+		require.NoError(t, thErr, "theme %s must succeed", preset)
+		assert.Equal(t, 3, thDoc.SlideCount)
+	}
+
+	// Verify tolerant LLM JSON unmarshaling handles numeric cells, integer badges/steps, and string chart numbers
+	looseJSON := `{
+		"format":"pptx",
+		"title":"Loose Payload",
+		"slides":[
+			{"layout":"cards-grid","title":"Cards","cards":[{"badge":1,"value":99.5,"title":"Stat","description":"ok"}]},
+			{"layout":"timeline","title":"Steps","steps":[{"step":1,"date":2026,"title":"Launch","description":"go"}]},
+			{"layout":"table","title":"Tbl","table":{"headers":["Scene","Cost"],"rows":[["QA",12.5],["Search",8]]}},
+			{"layout":"chart","title":"Ch","chart":{"chart_type":"col","categories":[2025,2026],"series":[{"name":"Fee","values":["12.0","8.4%"]}]}},
+			{"layout":"quote","quote":"Simple quote string"}
+		]
+	}`
+	parsedReq, uErr := UnmarshalGenerateDocRequest(looseJSON)
+	require.NoError(t, uErr)
+	require.Len(t, parsedReq.Slides, 5)
+	assert.Equal(t, "1", parsedReq.Slides[0].Cards[0].Badge)
+	assert.Equal(t, "99.5", parsedReq.Slides[0].Cards[0].Value)
+	assert.Equal(t, "1", parsedReq.Slides[1].Steps[0].Step)
+	assert.Equal(t, "12.5", parsedReq.Slides[2].Table.Rows[0][1])
+	assert.Equal(t, []float64{12, 8.4}, parsedReq.Slides[3].Chart.Series[0].Values)
+	assert.Equal(t, "Simple quote string", parsedReq.Slides[4].Quote.Text)
+}

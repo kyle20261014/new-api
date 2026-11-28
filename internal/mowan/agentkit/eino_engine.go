@@ -1375,9 +1375,9 @@ func buildAgentTools(
 				}),
 			},
 			run: func(ctx context.Context, argsJSON string) (string, error) {
-				var req docproc.GenerateDocRequest
-				if err := common.UnmarshalJsonStr(argsJSON, &req); err != nil {
-					return "", errors.New("invalid generate_document arguments")
+				req, err := docproc.UnmarshalGenerateDocRequest(argsJSON)
+				if err != nil {
+					return "", fmt.Errorf("invalid generate_document arguments: %v", err)
 				}
 				format := strings.ToLower(strings.TrimSpace(req.Format))
 				if format == "" {
@@ -1803,6 +1803,10 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	var docInjections []string
 	if len(hctx.Attachments) > 0 {
 		for _, att := range hctx.Attachments {
+			if att.Kind == "image" && strings.TrimSpace(att.AssetID) != "" && (eff.DocGen || eff.MediaProcess) {
+				docInjections = append(docInjections, fmt.Sprintf("[Attached image: %s (asset_id=%s) — can be embedded in generate_document PPTX image-text slides via image_asset_id]", att.Name, att.AssetID))
+				continue
+			}
 			if att.Kind != "document" {
 				continue
 			}
