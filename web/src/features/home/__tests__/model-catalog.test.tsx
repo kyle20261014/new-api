@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router'
+import {
   act,
   cleanup,
   fireEvent,
@@ -26,15 +34,6 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/lobe-icon', () => ({
   getLobeIcon: () => <span data-testid='model-icon' />,
   getLobeIconNames: () => ['OpenAI', 'Claude', 'Claude.Color'],
-}))
-vi.mock('@/features/mowan/smart-routing/routing-experience', () => ({
-  RoutingExperience: (props: { model: string; canChat: boolean }) => (
-    <div
-      role='dialog'
-      data-model={props.model}
-      data-chat={String(props.canChat)}
-    />
-  ),
 }))
 
 afterEach(() => {
@@ -202,7 +201,7 @@ test('business failure never becomes a successful empty catalog', async () => {
   }
 })
 
-test('empty, failed and cached catalogs stay honest, and chips pass the real ID and capability', async () => {
+test('empty, failed and cached catalogs stay honest, and chips link directly to the workspace model', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -210,13 +209,31 @@ test('empty, failed and cached catalogs stay honest, and chips pass the real ID 
   api.defaults.adapter = async () => {
     throw new Error('offline')
   }
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  )
+  const rootRoute = createRootRoute({ component: Outlet })
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: ModelsSection,
+  })
+  const workspaceRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/workspace',
+    component: () => <div>Workspace Destination</div>,
+  })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, workspaceRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
   try {
     client.setQueryData(['homepage-models'], [])
-    const view = render(<ModelsSection />, { wrapper })
-    expect(screen.getByText('mowan.models.catalogEmpty')).toBeInTheDocument()
+    const view = render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+    expect(
+      await screen.findByText('mowan.models.catalogEmpty')
+    ).toBeInTheDocument()
     expect(view.container.querySelector('.xc-model-lane')).toBeNull()
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['homepage-models'] })
@@ -235,14 +252,13 @@ test('empty, failed and cached catalogs stay honest, and chips pass the real ID 
         ])
       )
     })
-    fireEvent.click(
-      await screen.findByRole('button', { name: /actual\/model-id/ })
+    const mediaChip = await screen.findByRole('button', {
+      name: /actual\/model-id/,
+    })
+    expect(mediaChip).toHaveAttribute(
+      'href',
+      '/workspace?model=actual%2Fmodel-id'
     )
-    expect(screen.getByRole('dialog')).toHaveAttribute(
-      'data-model',
-      'actual/model-id'
-    )
-    expect(screen.getByRole('dialog')).toHaveAttribute('data-chat', 'false')
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['homepage-models'] })
     })
@@ -264,12 +280,12 @@ test('empty, failed and cached catalogs stay honest, and chips pass the real ID 
         ])
       )
     })
-    fireEvent.click(await screen.findByRole('button', { name: /actual\/chat/ }))
-    expect(screen.getByRole('dialog')).toHaveAttribute(
-      'data-model',
-      'actual/chat'
-    )
-    expect(screen.getByRole('dialog')).toHaveAttribute('data-chat', 'true')
+    const chatChip = await screen.findByRole('button', { name: /actual\/chat/ })
+    expect(chatChip).toHaveAttribute('href', '/workspace?model=actual%2Fchat')
+    fireEvent.click(chatChip)
+    expect(await screen.findByText('Workspace Destination')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+    expect(router.state.location.searchStr).toBe('?model=actual%2Fchat')
   } finally {
     cleanup()
     client.clear()

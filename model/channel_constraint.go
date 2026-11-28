@@ -12,6 +12,7 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
 	dto.FilterResponsesWebSocket,
+	dto.FilterAllowedChannelIDs,
 }
 
 // ChannelSatisfiesFilters reports whether ch passes every filter.
@@ -137,6 +138,11 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 		default:
 			return false
 		}
+	case dto.FilterAllowedChannelIDs:
+		if len(filter.AllowedChannelIDs) == 0 {
+			return true
+		}
+		return slices.Contains(filter.AllowedChannelIDs, ch.Id)
 	default:
 		return true
 	}

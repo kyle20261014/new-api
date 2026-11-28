@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { MessageSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -56,19 +57,33 @@ export function FooterSection() {
         {/* Column 1: Products */}
         <div className='xc-footer-column'>
           <h3>{t('mowan.footer.colProducts', '产品')}</h3>
-          <a href='#create'>{t('mowan.create.cat.chat', '智能对话')}</a>
-          <a href='#create'>{t('mowan.create.cat.image', '图像创作')}</a>
-          <a href='#create'>{t('mowan.create.cat.video', '视频生成')}</a>
-          <a href='#voice'>{t('mowan.create.cat.audio', '语音合成')}</a>
-          <a href='#models'>{t('mowan.footer.agent', 'AI 智能体')}</a>
+          <Link to='/workspace' search={{ tab: 'chat' }}>
+            {t('mowan.create.cat.chat', '智能对话')}
+          </Link>
+          <Link to='/workspace' search={{ tab: 'image' }}>
+            {t('mowan.create.cat.image', '图像创作')}
+          </Link>
+          <Link to='/workspace' search={{ tab: 'video' }}>
+            {t('mowan.create.cat.video', '视频生成')}
+          </Link>
+          <Link to='/workspace' search={{ tab: 'audio' }}>
+            {t('mowan.create.cat.audio', '语音合成')}
+          </Link>
+          <Link to='/workspace' search={{ view: 'agents' }}>
+            {t('mowan.footer.agent', 'AI 智能体')}
+          </Link>
         </div>
 
         {/* Column 2: Open Platform */}
         <div className='xc-footer-column'>
           <h3>{t('mowan.footer.colApi', 'API开放平台')}</h3>
-          <a href='/console'>{t('mowan.footer.apiDocs', 'API 文档')}</a>
-          <a href='/console'>{t('mowan.footer.modelPricing', '模型价格')}</a>
-          <a href='/console'>{t('mowan.footer.apiPlatform', '开发者控制台')}</a>
+          <Link to='/dashboard'>{t('mowan.footer.apiDocs', 'API 文档')}</Link>
+          <Link to='/pricing'>
+            {t('mowan.footer.modelPricing', '模型价格')}
+          </Link>
+          <Link to='/dashboard'>
+            {t('mowan.footer.apiPlatform', '开发者控制台')}
+          </Link>
         </div>
 
         {/* Column 3: About & Legal */}

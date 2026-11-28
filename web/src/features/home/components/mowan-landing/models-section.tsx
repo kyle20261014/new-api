@@ -16,39 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
-import { RoutingExperience } from '@/features/mowan/smart-routing/routing-experience'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { useHomepageModels } from './model-catalog'
 import type { ModelCapsule } from './types'
 
-export interface ModelsSectionProps {
-  onExploreClick?: () => void
-}
-
-function ModelChip(props: {
-  model: ModelCapsule
-  isDuplicate?: boolean
-  onClick?: (model: ModelCapsule) => void
-}) {
+function ModelChip(props: { model: ModelCapsule; isDuplicate?: boolean }) {
   const model = props.model
 
   return (
     <Button
       variant='ghost'
-      type='button'
+      render={<Link to='/workspace' search={{ model: model.id }} />}
       tabIndex={props.isDuplicate ? -1 : 0}
       aria-hidden={props.isDuplicate ? 'true' : undefined}
-      onClick={() => props.onClick?.(model)}
-      className='xc-chip h-auto shrink-0'
+      className='xc-chip h-auto shrink-0 no-underline'
     >
       <span className='xc-model-icon'>{getLobeIcon(model.icon, 26)}</span>
       <span className='xc-model-name whitespace-nowrap'>{model.name}</span>
@@ -61,7 +51,7 @@ function ModelChip(props: {
   )
 }
 
-export function ModelsSection(props: ModelsSectionProps) {
+export function ModelsSection() {
   const { t } = useTranslation()
   const catalog = useHomepageModels()
   const models = catalog.data ?? []
@@ -69,18 +59,6 @@ export function ModelsSection(props: ModelsSectionProps) {
     models.filter((_, i) => i % 2 === 0),
     models.filter((_, i) => i % 2 === 1),
   ]
-  const [selectedModel, setSelectedModel] = useState<ModelCapsule | null>(null)
-
-  const handleScrollTo = (id: string) => {
-    const el = document.querySelector<HTMLElement>(`#${id}`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' })
-    }
-  }
-
-  const handleModelClick = (model: ModelCapsule) => {
-    setSelectedModel(model)
-  }
 
   return (
     <section
@@ -144,11 +122,7 @@ export function ModelsSection(props: ModelsSectionProps) {
                   <div className='xc-model-track'>
                     <div className='xc-model-group'>
                       {row.map((model) => (
-                        <ModelChip
-                          key={`r1-${model.id}`}
-                          model={model}
-                          onClick={handleModelClick}
-                        />
+                        <ModelChip key={`r1-${model.id}`} model={model} />
                       ))}
                     </div>
                     <div className='xc-model-group' aria-hidden='true'>
@@ -157,7 +131,6 @@ export function ModelsSection(props: ModelsSectionProps) {
                           key={`r1-dup-${model.id}`}
                           model={model}
                           isDuplicate
-                          onClick={handleModelClick}
                         />
                       ))}
                     </div>
@@ -168,29 +141,11 @@ export function ModelsSection(props: ModelsSectionProps) {
         </div>
       )}
 
-      {/* Placeholder Feedback */}
-      {selectedModel && (
-        <RoutingExperience
-          key={selectedModel.id}
-          model={selectedModel.id}
-          canChat={selectedModel.canChat}
-          open
-          onOpenChange={(open) => {
-            if (!open) setSelectedModel(null)
-          }}
-        />
-      )}
-
       {/* CTA Button */}
       <div className='mt-8 flex justify-center'>
         <Button
-          type='button'
-          onClick={() =>
-            props.onExploreClick
-              ? props.onExploreClick()
-              : handleScrollTo('create')
-          }
-          className='xc-outline'
+          render={<Link to='/workspace' search={{ tab: 'all' }} />}
+          className='xc-outline no-underline'
         >
           <span>{t('mowan.models.cta', '探索全部模型')}</span>
           <ArrowRight className='size-4' />

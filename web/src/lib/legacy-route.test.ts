@@ -85,6 +85,8 @@ describe('legacy frontend route migration', () => {
     expect(resolveLegacyRoute('/console/removed?page=2#old')).toBe(
       '/dashboard?page=2#old'
     )
+    expect(resolveLegacyRoute('/console/mowan/workspace')).toBe(null)
+    expect(resolveLegacyRoute('/console/mowan/workspace/admin')).toBe(null)
     expect(resolveLegacyRoute('/dashboard')).toBe(null)
     expect(resolveLegacyRoute('/api/status')).toBe(null)
   })

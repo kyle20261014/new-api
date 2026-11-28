@@ -586,3 +586,26 @@ func TestRoutingManualSkipsObservedActiveCongestion(t *testing.T) {
 		})
 	}
 }
+
+func TestBeginRoutingSendAcceptsTrimmedSingleChannelKey(t *testing.T) {
+	db, newCtx := setupRoutingPlanTest(t)
+	createChannelSelectAutoGroupsChannel(t, db, 3991, "vip", "routing-test")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 3991).Update("key", "sk-single-trimmed\n").Error)
+	model.InitChannelCache()
+
+	var ch model.Channel
+	require.NoError(t, db.First(&ch, 3991).Error)
+	trimmedKey, _, keyErr := ch.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	require.Equal(t, "sk-single-trimmed", trimmedKey)
+
+	c := newCtx()
+	selected, _, selectErr := SelectChannelForRequest(c, "routing-test", &RetryParam{Ctx: c, ModelName: "routing-test"})
+	require.Nil(t, selectErr)
+	require.NotNil(t, selected)
+	require.Equal(t, 3991, selected.Id)
+	c.Set("channel_id", selected.Id)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, trimmedKey)
+
+	require.NoError(t, BeginRoutingSend(c))
+}

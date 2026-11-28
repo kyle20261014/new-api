@@ -316,13 +316,10 @@ export function MowanLanding() {
 
       {/* Main Content Sections */}
       <main id='main-content'>
-        <HeroSection
-          onExploreClick={() => handleNavigate('models')}
-          onCreateClick={() => handleNavigate('create')}
-        />
+        <HeroSection onExploreClick={() => handleNavigate('models')} />
         <CreateSection />
-        <ModelsSection onExploreClick={() => handleNavigate('create')} />
-        <VoiceSection onCreateClick={() => handleNavigate('create')} />
+        <ModelsSection />
+        <VoiceSection />
         <InspirationSection />
       </main>
 

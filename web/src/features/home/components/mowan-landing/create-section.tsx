@@ -16,44 +16,32 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 
+const CAPABILITIES = [
+  { id: 'chat', labelKey: 'mowan.create.cat.chat', defaultLabel: '智能对话' },
+  {
+    id: 'image',
+    labelKey: 'mowan.create.cat.image',
+    defaultLabel: '图像创作',
+  },
+  {
+    id: 'video',
+    labelKey: 'mowan.create.cat.video',
+    defaultLabel: '视频生成',
+  },
+  {
+    id: 'audio',
+    labelKey: 'mowan.create.cat.audio',
+    defaultLabel: '语音合成',
+  },
+] as const
+
 export function CreateSection() {
   const { t } = useTranslation()
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null)
-
-  const capabilities = [
-    { id: 'chat', labelKey: 'mowan.create.cat.chat', defaultLabel: '智能对话' },
-    {
-      id: 'image',
-      labelKey: 'mowan.create.cat.image',
-      defaultLabel: '图像创作',
-    },
-    {
-      id: 'video',
-      labelKey: 'mowan.create.cat.video',
-      defaultLabel: '视频生成',
-    },
-    {
-      id: 'audio',
-      labelKey: 'mowan.create.cat.audio',
-      defaultLabel: '语音合成',
-    },
-  ] as const
-
-  const triggerFeedback = (title?: string) => {
-    const finalTitle = title || t('mowan.create.title', '开始创作')
-    setFeedbackMessage(
-      t('mowan.placeholder.notice', {
-        title: finalTitle,
-        defaultValue: `${finalTitle}功能即将推出，敬请期待！`,
-      })
-    )
-    setTimeout(() => setFeedbackMessage(null), 2500)
-  }
 
   return (
     <section
@@ -76,10 +64,9 @@ export function CreateSection() {
       </div>
 
       <Button
-        type='button'
         variant='ghost'
-        onClick={() => triggerFeedback(t('mowan.create.title', '开始创作'))}
-        className='xc-capsule'
+        render={<Link to='/workspace' />}
+        className='xc-capsule no-underline'
         aria-label={t('mowan.create.placeholder', '进入工作台，写下你的灵感')}
       >
         <span>✦</span>
@@ -88,25 +75,18 @@ export function CreateSection() {
       </Button>
 
       <div className='xc-capabilities'>
-        {capabilities.map((cap) => (
+        {CAPABILITIES.map((cap) => (
           <Button
             key={cap.id}
-            type='button'
             variant='ghost'
-            onClick={() => triggerFeedback(t(cap.labelKey, cap.defaultLabel))}
-            className='xc-glass'
+            render={<Link to='/workspace' search={{ tab: cap.id }} />}
+            className='xc-glass no-underline'
           >
             <span className='xc-dot' />
             {t(cap.labelKey, cap.defaultLabel)}
           </Button>
         ))}
       </div>
-
-      {feedbackMessage && (
-        <div role='status' aria-live='polite' className='xc-prompt-feedback'>
-          {feedbackMessage}
-        </div>
-      )}
     </section>
   )
 }

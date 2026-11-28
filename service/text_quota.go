@@ -466,6 +466,15 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
+	if ctx != nil {
+		ctx.Set("mowan_settled_quota", summary.Quota)
+		ctx.Set("mowan_settled_prompt_tokens", summary.PromptTokens)
+		ctx.Set("mowan_settled_completion_tokens", summary.CompletionTokens)
+		ctx.Set("mowan_settled_total_tokens", summary.TotalTokens)
+		if billingUsage != nil && billingUsage.CompletionTokenDetails.ReasoningTokens > 0 {
+			ctx.Set("mowan_settled_reasoning_tokens", billingUsage.CompletionTokenDetails.ReasoningTokens)
+		}
+	}
 
 	logModel := summary.ModelName
 	if strings.HasPrefix(logModel, "gpt-4-gizmo") {

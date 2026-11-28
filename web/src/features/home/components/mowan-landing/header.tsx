@@ -33,11 +33,11 @@ export interface MowanHeaderProps {
 
 export function MowanHeader(props: MowanHeaderProps) {
   const { t } = useTranslation()
-  const { auth } = useAuthStore()
+  const user = useAuthStore((s) => s.auth.user)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
 
-  const isAuthenticated = !!auth.user
+  const isAuthenticated = Boolean(user)
 
   useEffect(() => {
     const handleScroll = () => {
@@ -147,6 +147,13 @@ export function MowanHeader(props: MowanHeaderProps) {
         {isAuthenticated ? (
           <div className='flex items-center gap-2'>
             <Button
+              size='sm'
+              className='hidden h-8 rounded-full bg-cyan-500 px-3.5 text-xs font-medium text-slate-950 shadow-sm shadow-cyan-500/30 hover:bg-cyan-400 sm:inline-flex'
+              render={<Link to='/workspace' />}
+            >
+              {t('mowan.nav.workspace', '工作台')}
+            </Button>
+            <Button
               variant='outline'
               size='sm'
               className='hidden h-8 rounded-full border-white/20 bg-white/5 text-xs text-white hover:bg-white/10 sm:inline-flex'
@@ -239,7 +246,35 @@ export function MowanHeader(props: MowanHeaderProps) {
               <LanguageSwitcher />
             </div>
 
-            {!isAuthenticated && (
+            {isAuthenticated ? (
+              <div className='grid grid-cols-2 gap-2 px-3 pt-2'>
+                <Button
+                  size='sm'
+                  className='rounded-full bg-cyan-500 text-xs font-medium text-slate-950'
+                  render={
+                    <Link
+                      to='/workspace'
+                      onClick={() => setMobileMenuOpen(false)}
+                    />
+                  }
+                >
+                  {t('mowan.nav.workspace', '工作台')}
+                </Button>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='rounded-full border-white/20 bg-white/5 text-xs text-white'
+                  render={
+                    <Link
+                      to='/dashboard'
+                      onClick={() => setMobileMenuOpen(false)}
+                    />
+                  }
+                >
+                  {t('mowan.nav.console', '控制台')}
+                </Button>
+              </div>
+            ) : (
               <div className='grid grid-cols-2 gap-2 px-3 pt-2'>
                 <Button
                   variant='outline'

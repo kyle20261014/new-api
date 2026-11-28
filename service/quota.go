@@ -260,6 +260,9 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
+	if ctx != nil {
+		ctx.Set("mowan_settled_quota", quota)
+	}
 
 	logModel := modelName
 	logContent = append(logContent, extraContent...)
@@ -398,6 +401,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+	}
+	if ctx != nil {
+		ctx.Set("mowan_settled_quota", quota)
 	}
 
 	logModel := billingModelName

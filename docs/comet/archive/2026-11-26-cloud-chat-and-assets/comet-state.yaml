@@ -1,0 +1,181 @@
+schema: comet.native.v4
+name: cloud-chat-and-assets
+language: zh-CN
+phase: archive
+status: done
+state_version: 1
+brief: brief.md
+spec_changes: []
+workspace:
+  isolation: worktree
+  change_branch: comet/supervisor/llm-workspace/cloud-chat-and-assets
+  target_branch: comet/llm-workspace
+  finish: merge
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 1
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A5
+    source: specs/llm-workspace/spec.md
+    text: 私有对象存储与统一用户资产库：实现 LocalFS + S3 兼容 BlobStore 与
+      mowan_workspace_assets，强制校验文件魔数、SVG 清洗、用户归属与分类型大小上限（图 <=20MB / 音 <=50MB /
+      文档 <=100MB / 视频 <=300MB），支持角色/场景/道具语义分类、永久保留的文本资产（<=5000 字）及附件 30
+      天系统定时清理任务，配套主资产弹窗、文本选择器与参考素材选择器。
+    result: passed
+    reason:
+      text: LocalFS + AWS SDK v2 S3 BlobStore, mowan_workspace_assets PG-safe schema,
+        magic-byte MIME validation, strict XML token-level SanitizeSVG +
+        full-payload looksLikeSVG/looksLikeActiveHTML, 20/50/100/300MB caps,
+        owner isolation, Range streaming, semantic tags, permanent <=5000-char
+        text assets, 30-day cleanup system task, and Assets/Text/Reference
+        dialogs with selectedMap verified.
+      truncated: false
+  - id: A6
+    source: specs/llm-workspace/spec.md
+    text: 云端多会话流式对话、思考分流、中断恢复与「按 token 计费 ⓘ」说明：对话持久化至 mowan_conversations /
+      mowan_messages / mowan_generations 并走网关内部 Relay 与智能路由结算，支持
+      client_message_id 幂等防重、POST SSE
+      正文与推理思考折叠分流、中途停止落库保存、断线/刷新查询恢复（不重复发计费请求），以及完整的「按 token 计费
+      ⓘ」原理弹窗（含历史/附件/角色设定输入+本次输出口径说明）与可展开收起的真实 tokens/费用明细。
+    result: passed
+    reason:
+      text: Cloud conversations/messages/generations via real internal Relay + Smart
+        Routing + settled billing, client_message_id idempotency,
+        reasoning/<think> SSE split, /stop & disconnect interrupted persistence
+        with immediate refresh, reload recovery without auto-resending,
+        BillingRuleModal, and privacy-aware usage footer verified.
+      truncated: false
+  - id: A7
+    source: specs/llm-workspace/spec.md
+    text: 多模态聊天输入器、附件规格悬停提示、长按语音转写、全屏编辑与消息交互：+
+      附件按钮悬停动态展示当前模型支持的附件类型及图片/文档上限并拦截未支持类型，按模型隔离保存草稿；支持长按录音调用
+      /v1/audio/transcriptions 语音转文字、Enter 发送/换行切换（防中文输入法误发）、全屏提示词编辑器（Esc
+      放弃不覆盖原稿）、模型专属速度档位切换，以及单条消息复制、引用、编辑重发、重试与删除。
+    result: passed
+    reason:
+      text: + attachment hover limits popover, unified client/server attachment
+        validation across upload and pickers, per-model drafts, token estimate +
+        tokenkit guard, long-press Voice STT with voiceIntentRef race fix and
+        real /v1/audio/transcriptions Distribute+Relay integration, IME-safe
+        Enter, Esc-safe fullscreen editor, speed tier pill, and message actions
+        verified.
+      truncated: false
+  - id: A8
+    source: specs/llm-workspace/spec.md
+    text: 历史会话全生命周期、右侧轮次导航与多模型对比：历史抽屉支持搜索、置顶、重命名、批量删除、跨模型转移、基于 origin_message_id
+      去重的多会话合并及 MD/JSON/TXT/HTML
+      四格式导出；右侧单轮消息列表支持搜索定位、批量导出已选轮次与批量删除；CompareDialog 支持 2–4
+      个已开通聊天模型同题并发流式对比（多模型模式下自动禁用单模型专属深度研究接管）。
+    result: passed
+    reason:
+      text: HistoryDrawer (search, pin, rename, batch delete, transfer,
+        origin_message_id-deduped merge, 4-format export), per-conversation
+        keyed TurnNavigator, 2-4 model concurrent CompareDialog with Deep
+        Research disabled notice/400, 7-locale parity, PAT route rules, and zero
+        regressions verified.
+      truncated: false
+builder_handoff:
+  candidate_id: cf2c36f740261865d47cc8f6039d8257f74583cc
+  identity_provider: skill-coordinated
+  builder_execution_ref: 091b2e98-9ed9-49ee-a523-7333fc0d0c8d
+  iteration: 1
+  summary:
+    text: "Resolved all Verifier findings for cloud-chat-and-assets (A5 & A7 + A6/A8
+      polish): (1) A7 executeWorkspaceAudioTranscribe now uses
+      /v1/audio/transcriptions with internal playground flag in
+      relay/common/relay_info.go and non-mocked
+      TestExecuteWorkspaceAudioTranscribeRealDistributeAndRelay passing real
+      middleware.Distribute + RelayFormatOpenAIAudio; (2) A5 rewrote SanitizeSVG
+      with strict encoding/xml token-level scrubbing + full-payload
+      comment-stripped looksLikeSVG/looksLikeActiveHTML blocking slash-separated
+      on*, >2KB XML comment prefixes, XXE, data:text/html, and entity-obfuscated
+      javascript: URIs; (3) A7 fixed async getUserMedia pointer-release race
+      with voiceIntentRef + 4 Vitest voice scenarios; (4) fixed
+      ReferenceAssetPickerDialog selectedMap & semantic tag localization, picker
+      client attachment validation, handleStop immediate usage refresh,
+      TurnNavigator conversation key reset, and 7-locale i18n suffixes."
+    truncated: false
+  addressed_acceptance_ids:
+    - A5
+    - A6
+    - A7
+    - A8
+  checks: []
+  checks_truncated: false
+  known_limits: []
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-26T22:11:30+08:00
+blockers: []
+verification:
+  candidate_id: cf2c36f740261865d47cc8f6039d8257f74583cc
+  identity_provider: skill-coordinated
+  verifier_execution_ref: 1a0da46c-57f5-4803-b677-78e4e960bded
+  iteration: 1
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks: []
+  reported_checks:
+    - name:
+        text: go-workspace-controller-middleware-tests
+        truncated: false
+      result: passed
+      note:
+        text: GOWORK=off go test ./internal/mowan/workspace/... (16/16),
+          TestExecuteWorkspaceAudioTranscribeRealDistributeAndRelay (live
+          httptest Distribute+RelayFormatOpenAIAudio), ./middleware/... passed
+        truncated: false
+    - name:
+        text: go-3-module-vet-build-test-gofmt
+        truncated: false
+      result: passed
+      note:
+        text: GOWORK=off go vet/build ./... plus relaykit and tokenkit go vet/build/test
+          all exited 0; gofmt clean
+        truncated: false
+    - name:
+        text: web-typecheck-lint-format-i18n-vitest-builds
+        truncated: false
+      result: passed
+      note:
+        text: typecheck (1,828 files), scoped oxlint (50 files, 0 warnings/errors),
+          oxfmt --check (32 files), vitest workspace (8 files / 27 tests),
+          433-key 7-locale parity, 24/24 PAT rules, build & demo:build all
+          passed
+        truncated: false
+  summary:
+    text: Independent R2 read-only verification of cloud-chat-and-assets at
+      cf2c36f740261865d47cc8f6039d8257f74583cc passed across all 4 acceptance
+      items (A5-A8) with zero worktree mutations, verifying strict XML
+      token-level SVG sanitization + full-payload scanning, real
+      /v1/audio/transcriptions Distribute+RelayFormatOpenAIAudio integration,
+      voiceIntentRef async getUserMedia race fix, unified attachment validation,
+      24/24 PAT route parity, and 433-key 7-locale parity.
+    truncated: false
+  risks: []
+  risks_truncated: false
+  completed_at: 2026-11-26T22:11:30+08:00
+history: []
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-26T22:11:30+08:00
