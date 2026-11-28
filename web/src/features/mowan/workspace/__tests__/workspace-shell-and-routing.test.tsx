@@ -616,9 +616,7 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     )
 
     // Restores directly into gpt-6.1-sol (shows SmartRoutingPicker for gpt-6.1-sol and NEVER queries models[0] gpt-4o)
-    expect(
-      await screen.findByText('Single channel answer')
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Single channel answer')).toBeInTheDocument()
     expect(
       await screen.findByRole('button', { name: 'Balanced Optimal' })
     ).toBeInTheDocument()
@@ -653,8 +651,202 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       await screen.findByRole('button', { name: 'Balanced Optimal' })
     ).toBeInTheDocument()
     expect(screen.getByTitle('Claude Sonnet 5.5')).toBeInTheDocument()
+    expect(screen.queryByText('Single channel answer')).not.toBeInTheDocument()
+  })
+
+  it('displays 魔丸 AI as the top-left workspace brand name in zhCN and zhTW and Mowan AI in en', async () => {
+    const prefs: UserPrefs = {
+      user_id: 10,
+      theme_preset: 'dark',
+      custom_bg_color: '',
+      custom_bg_url: '',
+      locale: 'zh',
+      sidebar_collapsed: false,
+      privacy_mode: false,
+      low_balance_alert: false,
+      pinned_models: [],
+      mine_models: [],
+      enter_to_send: true,
+      routing_strategy: 'balanced',
+      manual_channels: {},
+      channel_exclusions: {},
+      updated_at: 1,
+    }
+
+    vi.spyOn(workspaceApi, 'getWorkspaceBootstrap').mockResolvedValue({
+      prefs,
+      models: createSampleModels(),
+      vendors: [{ vendor: 'OpenAI', count: 1 }],
+      support: {
+        online_enabled: true,
+        hours: '09:30 - 22:00',
+        channels: [],
+        contact_wechat: '',
+        contact_email: '',
+        qr_url: '',
+        notice: '',
+      },
+      unread_message_count: 0,
+    })
+    vi.spyOn(workspaceApi, 'getWorkspaceRouting').mockResolvedValue(
+      createSampleRoutingView()
+    )
+
+    i18n.addResourceBundle(
+      'zhCN',
+      'translation',
+      resources.zhCN.translation,
+      true,
+      true
+    )
+    i18n.addResourceBundle(
+      'zhTW',
+      'translation',
+      resources.zhTW.translation,
+      true,
+      true
+    )
+    await i18n.changeLanguage('zhCN')
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceApp />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('魔丸 AI')).toBeInTheDocument()
+    expect(screen.getByAltText('魔丸 AI')).toBeInTheDocument()
+    expect(screen.queryByText('墨玩 AI')).not.toBeInTheDocument()
+
+    await i18n.changeLanguage('zhTW')
+    expect(await screen.findByText('魔丸 AI')).toBeInTheDocument()
+    expect(screen.getByAltText('魔丸 AI')).toBeInTheDocument()
+    expect(screen.queryByText('墨玩 AI')).not.toBeInTheDocument()
+
+    await i18n.changeLanguage('en')
+    expect(await screen.findByText('Mowan AI')).toBeInTheDocument()
+    expect(screen.getByAltText('Mowan AI')).toBeInTheDocument()
+  })
+
+  it('honors initialTab, initialAudioMode, initialModel, and initialView deep-link props without leaking stale chat sessions', async () => {
+    const prefs: UserPrefs = {
+      user_id: 10,
+      theme_preset: 'dark',
+      custom_bg_color: '',
+      custom_bg_url: '',
+      locale: 'en',
+      sidebar_collapsed: false,
+      privacy_mode: false,
+      low_balance_alert: false,
+      pinned_models: [],
+      mine_models: [],
+      enter_to_send: true,
+      routing_strategy: 'balanced',
+      manual_channels: {},
+      channel_exclusions: {},
+      updated_at: 1,
+    }
+    const baseModels = createSampleModels()
+    const ttsModel: WorkspaceModelItem = {
+      ...baseModels[1],
+      model_name: 'cosyvoice-v2',
+      display_name: 'CosyVoice V2',
+      category: 'audio',
+      vendor: 'Alibaba',
+      sort_order: 3,
+    }
+    const musicModel: WorkspaceModelItem = {
+      ...baseModels[1],
+      model_name: 'suno-v4',
+      display_name: 'Suno V4 Music',
+      category: 'audio',
+      vendor: 'Suno',
+      sort_order: 4,
+    }
+
+    vi.spyOn(workspaceApi, 'getWorkspaceBootstrap').mockResolvedValue({
+      prefs,
+      models: [...baseModels, ttsModel, musicModel],
+      vendors: [
+        { vendor: 'OpenAI', count: 1 },
+        { vendor: 'Black Forest Labs', count: 1 },
+        { vendor: 'Alibaba', count: 1 },
+        { vendor: 'Suno', count: 1 },
+      ],
+      support: {
+        online_enabled: true,
+        hours: '09:30 - 22:00',
+        channels: [],
+        contact_wechat: '',
+        contact_email: '',
+        qr_url: '',
+        notice: '',
+      },
+      unread_message_count: 0,
+    })
+    vi.spyOn(workspaceApi, 'getWorkspaceRouting').mockResolvedValue(
+      createSampleRoutingView()
+    )
+
+    // Seed stale chat conversation in sessionStorage
+    window.sessionStorage.setItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY, 'conv_old')
+    window.sessionStorage.setItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY, 'gpt-4o')
+
+    // 1. Deep-link to audio tab + music sub-mode selects Suno V4 and clears stale chat conv
+    const client1 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { unmount: unmountMusic } = render(
+      <QueryClientProvider client={client1}>
+        <WorkspaceApp initialTab='audio' initialAudioMode='music' />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByRole('tab', { name: 'Audio' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await waitFor(() => {
+      expect(
+        window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY)
+      ).toBe('suno-v4')
+    })
     expect(
-      screen.queryByText('Single channel answer')
-    ).not.toBeInTheDocument()
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    ).toBeNull()
+    unmountMusic()
+
+    // 2. Deep-link to specific model (case-insensitive) selects that model directly
+    const client2 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { unmount: unmountModel } = render(
+      <QueryClientProvider client={client2}>
+        <WorkspaceApp initialModel='FLUX-PRO' />
+      </QueryClientProvider>
+    )
+    await waitFor(() => {
+      expect(
+        window.sessionStorage.getItem(WORKSPACE_ACTIVE_MODEL_STORAGE_KEY)
+      ).toBe('flux-pro')
+    })
+    unmountModel()
+
+    // 3. Deep-link to inspiration view activates the Inspiration quick tile
+    const client3 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client3}>
+        <WorkspaceApp initialView='inspiration' />
+      </QueryClientProvider>
+    )
+    const inspirationTile = await screen.findByRole('button', {
+      name: /Inspiration/i,
+    })
+    expect(inspirationTile).toHaveAttribute('data-active', 'true')
   })
 })
