@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
   AudioLines,
   CornerDownLeft,
   Eraser,
   HelpCircle,
-  Loader2,
   Mic,
   Music,
   Plus,
@@ -31,13 +30,14 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { BillingRuleModal, HelpPopover } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
@@ -49,6 +49,11 @@ import { CloneVoiceDialog } from './CloneVoiceDialog'
 import { LyricsGeneratorDialog } from './LyricsGeneratorDialog'
 import { MediaTaskFeed } from './MediaTaskFeed'
 import {
+  buildOptimisticStudioTask,
+  generateClientTaskId,
+  useStudioOptimisticTasksStore,
+} from './optimistic-tasks'
+import {
   AUDIO_MAX_COUNT,
   HAILUO_VALID_BITRATES,
   resolveAudioSubMode,
@@ -56,6 +61,7 @@ import {
   TTS_PITCH_OPTIONS,
   TTS_SFX_OPTIONS,
 } from './studio-schemas'
+import { dispatchStudioTaskAction } from './task-feed-utils'
 import type {
   AudioMusicGeneratePayload,
   AudioTTSGeneratePayload,
@@ -204,40 +210,237 @@ function AudioStudioStageInner(
     [ttsText]
   )
 
-  const musicMutation = useMutation({
-    mutationFn: (payload: AudioMusicGeneratePayload) =>
-      generateStudioMusic(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', 'studios', 'tasks'],
-      })
-      toast.success(t('workspace.audioStudio.musicSubmittedToast'))
-    },
-    onError: (err) => handleServerError(err),
-  })
+  const mountedRef = useRef(true)
+  const activeModelNameRef = useRef(model.model_name)
+  activeModelNameRef.current = model.model_name
+  const submitTickGuardRef = useRef(false)
+  const regenGuardRef = useRef<Record<string, number>>({})
 
-  const ttsMutation = useMutation({
-    mutationFn: (payload: AudioTTSGeneratePayload) =>
-      generateStudioTTS(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', 'studios', 'tasks'],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', 'studios', 'voices'],
-      })
-      toast.success(t('workspace.audioStudio.ttsSubmittedToast'))
-    },
-    onError: (err) => handleServerError(err),
-  })
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const submitMusicOptimistically = (
+    payload: AudioMusicGeneratePayload,
+    restoreSnapshot?: { title: string; lyrics: string; style: string }
+  ) => {
+    const clientTaskId = payload.client_task_id || generateClientTaskId()
+    const payloadWithId: AudioMusicGeneratePayload = {
+      ...payload,
+      client_task_id: clientTaskId,
+    }
+    const localKey = `opt_${clientTaskId}`
+    const targetModel = payloadWithId.model_name || model.model_name
+    const lowerModel = targetModel.toLowerCase()
+    const protocol =
+      lowerModel.includes('music-2.5') ||
+      lowerModel.includes('hailuo') ||
+      lowerModel.includes('minimax')
+        ? 'hailuo_music'
+        : 'suno'
+    const summaryText = payloadWithId.title
+      ? `${payloadWithId.title} — ${payloadWithId.style || payloadWithId.lyrics || ''}`
+      : payloadWithId.style || payloadWithId.lyrics || ''
+
+    const optimisticTask = buildOptimisticStudioTask({
+      localKey,
+      category: 'audio',
+      modelName: targetModel,
+      protocol,
+      prompt: summaryText,
+      params: {
+        mode: payloadWithId.mode,
+        title: payloadWithId.title ?? '',
+        lyrics: payloadWithId.lyrics ?? '',
+        style: payloadWithId.style ?? '',
+        version: payloadWithId.version ?? '',
+        voice_gender: payloadWithId.vocal_gender ?? '',
+        sample_rate: payloadWithId.sample_rate,
+        bitrate: payloadWithId.bitrate,
+        count: payloadWithId.count ?? 1,
+      },
+    })
+
+    const runRequest = () => {
+      void generateStudioMusic(payloadWithId)
+        .then((serverTask) => {
+          useStudioOptimisticTasksStore
+            .getState()
+            .reconcileSuccess(localKey, serverTask, queryClient)
+          toast.success(t('workspace.audioStudio.musicSubmittedToast'))
+        })
+        .catch((err: unknown) => {
+          const errMsg =
+            getServerErrorMessage(err) ||
+            (err instanceof Error ? err.message : String(err))
+          useStudioOptimisticTasksStore
+            .getState()
+            .markFailed(localKey, errMsg)
+          handleServerError(err)
+        })
+    }
+
+    const onRetry = () => {
+      useStudioOptimisticTasksStore.getState().markSubmitting(localKey)
+      runRequest()
+    }
+
+    const onRestore = restoreSnapshot
+      ? () => {
+          if (mountedRef.current) {
+            if (targetModel && targetModel !== activeModelNameRef.current) {
+              setPendingReEditModel(targetModel)
+              props.onSelectModel?.(targetModel)
+            }
+            setSubMode('music')
+            setMusicTitle(restoreSnapshot.title)
+            setLyrics(restoreSnapshot.lyrics)
+            setStyle(restoreSnapshot.style)
+          } else {
+            dispatchStudioTaskAction({
+              action: 'reedit',
+              category: 'audio',
+              task: optimisticTask,
+            })
+          }
+          useStudioOptimisticTasksStore.getState().removeOptimistic(localKey)
+        }
+      : undefined
+
+    useStudioOptimisticTasksStore.getState().addOptimistic({
+      localKey,
+      clientTaskId,
+      category: 'audio',
+      modelName: targetModel,
+      task: optimisticTask,
+      onRetry,
+      onRestore,
+    })
+
+    runRequest()
+  }
+
+  const submitTTSOptimistically = (
+    payload: AudioTTSGeneratePayload,
+    restoreSnapshot?: { text: string }
+  ) => {
+    const clientTaskId = payload.client_task_id || generateClientTaskId()
+    const payloadWithId: AudioTTSGeneratePayload = {
+      ...payload,
+      client_task_id: clientTaskId,
+    }
+    const localKey = `opt_${clientTaskId}`
+    const targetModel = payloadWithId.model_name || model.model_name
+
+    const optimisticTask = buildOptimisticStudioTask({
+      localKey,
+      category: 'audio',
+      modelName: targetModel,
+      protocol: 'tts',
+      prompt: payloadWithId.text,
+      params: {
+        mode: 'tts',
+        voice_id: payloadWithId.voice_id ?? '',
+        cloned_voice_id: payloadWithId.cloned_voice_id ?? '',
+        voice_gender: payloadWithId.voice_gender ?? '',
+        speed: payloadWithId.speed ?? 1.0,
+        pitch: payloadWithId.pitch ?? 'standard',
+        emotion: payloadWithId.emotion ?? 'neutral',
+        sound_effect: payloadWithId.sound_effect ?? 'none',
+        quality_tier: payloadWithId.quality_tier ?? 'hd',
+        output_format: payloadWithId.output_format ?? 'mp3',
+      },
+    })
+
+    const runRequest = () => {
+      void generateStudioTTS(payloadWithId)
+        .then((serverTask) => {
+          useStudioOptimisticTasksStore
+            .getState()
+            .reconcileSuccess(localKey, serverTask, queryClient)
+          if (payloadWithId.cloned_voice_id) {
+            void queryClient.invalidateQueries({
+              queryKey: ['workspace', 'studios', 'voices'],
+            })
+          }
+          toast.success(t('workspace.audioStudio.ttsSubmittedToast'))
+        })
+        .catch((err: unknown) => {
+          const errMsg =
+            getServerErrorMessage(err) ||
+            (err instanceof Error ? err.message : String(err))
+          useStudioOptimisticTasksStore
+            .getState()
+            .markFailed(localKey, errMsg)
+          handleServerError(err)
+        })
+    }
+
+    const onRetry = () => {
+      useStudioOptimisticTasksStore.getState().markSubmitting(localKey)
+      runRequest()
+    }
+
+    const onRestore = restoreSnapshot
+      ? () => {
+          if (mountedRef.current) {
+            if (targetModel && targetModel !== activeModelNameRef.current) {
+              setPendingReEditModel(targetModel)
+              props.onSelectModel?.(targetModel)
+            }
+            setSubMode('tts')
+            setTtsText(restoreSnapshot.text)
+          } else {
+            dispatchStudioTaskAction({
+              action: 'reedit',
+              category: 'audio',
+              task: optimisticTask,
+            })
+          }
+          useStudioOptimisticTasksStore.getState().removeOptimistic(localKey)
+        }
+      : undefined
+
+    useStudioOptimisticTasksStore.getState().addOptimistic({
+      localKey,
+      clientTaskId,
+      category: 'audio',
+      modelName: targetModel,
+      task: optimisticTask,
+      onRetry,
+      onRestore,
+    })
+
+    runRequest()
+  }
 
   const handleSubmitMusic = () => {
-    musicMutation.mutate({
+    if (submitTickGuardRef.current) return
+    const trimmedLyrics = lyrics.trim()
+    const trimmedStyle = style.trim()
+    const trimmedTitle = musicTitle.trim()
+    if (
+      musicMode === 'instrumental'
+        ? !trimmedStyle
+        : !trimmedLyrics && !trimmedStyle
+    ) {
+      return
+    }
+
+    submitTickGuardRef.current = true
+    queueMicrotask(() => {
+      submitTickGuardRef.current = false
+    })
+
+    const payload: AudioMusicGeneratePayload = {
       model_name: model.model_name,
       mode: musicMode,
-      title: musicTitle.trim() || undefined,
-      lyrics: musicMode === 'song' ? lyrics.trim() : undefined,
-      style: style.trim(),
+      title: trimmedTitle || undefined,
+      lyrics: musicMode === 'song' ? trimmedLyrics : undefined,
+      style: trimmedStyle,
       version: musicVersion || undefined,
       vocal_gender: vocalGender || undefined,
       sample_rate: sampleRate,
@@ -246,14 +449,33 @@ function AudioStudioStageInner(
         1,
         Math.min(AUDIO_MAX_COUNT, Math.trunc(musicCount) || 1)
       ),
+    }
+
+    // Match reference site Composer.tsx: clear title/lyrics/style at 0ms while keeping music params.
+    setMusicTitle('')
+    setLyrics('')
+    setStyle('')
+    submitMusicOptimistically(payload, {
+      title: trimmedTitle,
+      lyrics: trimmedLyrics,
+      style: trimmedStyle,
     })
   }
 
   const handleSubmitTTS = () => {
+    if (submitTickGuardRef.current) return
+    const trimmedText = ttsText.trim()
+    if (!trimmedText) return
+
+    submitTickGuardRef.current = true
+    queueMicrotask(() => {
+      submitTickGuardRef.current = false
+    })
+
     const pv = presetVoices.find((v) => v.id === selectedVoiceId)
-    ttsMutation.mutate({
+    const payload: AudioTTSGeneratePayload = {
       model_name: model.model_name,
-      text: ttsText.trim(),
+      text: trimmedText,
       voice_id: selectedClonedVoiceId ? undefined : selectedVoiceId,
       cloned_voice_id: selectedClonedVoiceId || undefined,
       voice_gender: selectedClonedVoiceId ? undefined : pv?.gender,
@@ -263,7 +485,11 @@ function AudioStudioStageInner(
       sound_effect: soundEffect,
       quality_tier: qualityTier,
       output_format: outputFormat,
-    })
+    }
+
+    // Match reference site Composer.tsx: clear TTS text at 0ms while keeping voice & tuning controls.
+    setTtsText('')
+    submitTTSOptimistically(payload, { text: trimmedText })
   }
 
   const handleReEdit = (task: StudioTaskItem) => {
@@ -302,6 +528,9 @@ function AudioStudioStageInner(
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const now = Date.now()
+    if (now - (regenGuardRef.current[task.id] ?? 0) < 600) return
+    regenGuardRef.current[task.id] = now
     const p = task.params ?? {}
     const isTts = task.protocol === 'tts' || p.mode === 'tts'
     handleReEdit(task)
@@ -313,7 +542,7 @@ function AudioStudioStageInner(
       const gender = clonedVoiceId
         ? undefined
         : normalizeStudioGender(p.voice_gender) || pv?.gender || undefined
-      ttsMutation.mutate({
+      submitTTSOptimistically({
         model_name: task.model_name || model.model_name,
         text: String(p.text || task.prompt || '').trim(),
         voice_id: clonedVoiceId ? undefined : voiceId,
@@ -329,7 +558,7 @@ function AudioStudioStageInner(
     } else {
       const mMode = p.mode === 'instrumental' ? 'instrumental' : 'song'
       const gender = normalizeStudioGender(p.voice_gender ?? p.vocal_gender)
-      musicMutation.mutate({
+      submitMusicOptimistically({
         model_name: task.model_name || model.model_name,
         mode: mMode,
         title: String(p.title || '').trim() || undefined,
@@ -352,9 +581,10 @@ function AudioStudioStageInner(
 
   const isMusic = subMode === 'music'
   const musicCanSubmit =
-    (Boolean(lyrics.trim()) || Boolean(style.trim())) &&
-    !musicMutation.isPending
-  const ttsCanSubmit = Boolean(ttsText.trim()) && !ttsMutation.isPending
+    musicMode === 'instrumental'
+      ? Boolean(style.trim())
+      : Boolean(lyrics.trim()) || Boolean(style.trim())
+  const ttsCanSubmit = Boolean(ttsText.trim())
 
   return (
     <div data-testid='audio-studio-stage' className='media-layout'>
@@ -437,7 +667,10 @@ function AudioStudioStageInner(
 
                 <input
                   value={musicTitle}
-                  onChange={(e) => setMusicTitle(e.target.value)}
+                  onChange={(e) => {
+                    submitTickGuardRef.current = false
+                    setMusicTitle(e.target.value)
+                  }}
                   placeholder={t('workspace.audioStudio.songTitlePlaceholder')}
                   className='ws-music-title-input'
                 />
@@ -448,7 +681,10 @@ function AudioStudioStageInner(
                     className='composer-input lyrics-input'
                     disabled={musicMode === 'instrumental'}
                     value={lyrics}
-                    onChange={(e) => setLyrics(e.target.value)}
+                    onChange={(e) => {
+                      submitTickGuardRef.current = false
+                      setLyrics(e.target.value)
+                    }}
                     placeholder={
                       musicMode === 'instrumental'
                         ? t('workspace.audioStudio.instrumentalLyricsDisabled')
@@ -461,7 +697,10 @@ function AudioStudioStageInner(
                     data-testid='audio-style-textarea'
                     className='composer-input'
                     value={style}
-                    onChange={(e) => setStyle(e.target.value)}
+                    onChange={(e) => {
+                      submitTickGuardRef.current = false
+                      setStyle(e.target.value)
+                    }}
                     placeholder={t('workspace.audioStudio.stylePlaceholder')}
                     aria-label={t('workspace.audioStudio.styleColumnTitle')}
                     rows={2}
@@ -619,15 +858,7 @@ function AudioStudioStageInner(
                     title={t('workspace.audioStudio.generateMusicBtn')}
                     onClick={handleSubmitMusic}
                   >
-                    {musicMutation.isPending ? (
-                      <Loader2
-                        size={15}
-                        className='animate-spin'
-                        aria-hidden='true'
-                      />
-                    ) : (
-                      <ArrowUp size={16} aria-hidden='true' />
-                    )}
+                    <ArrowUp size={16} aria-hidden='true' />
                   </button>
                 </div>
               </div>
@@ -647,7 +878,10 @@ function AudioStudioStageInner(
                   data-testid='audio-tts-textarea'
                   className='composer-input'
                   value={ttsText}
-                  onChange={(e) => setTtsText(e.target.value)}
+                  onChange={(e) => {
+                    submitTickGuardRef.current = false
+                    setTtsText(e.target.value)
+                  }}
                   placeholder={t('workspace.audioStudio.ttsPlaceholder')}
                   aria-label={t('workspace.audioStudio.ttsTextLabel')}
                   rows={2}
@@ -875,15 +1109,7 @@ function AudioStudioStageInner(
                     title={t('workspace.audioStudio.synthesizeBtn')}
                     onClick={handleSubmitTTS}
                   >
-                    {ttsMutation.isPending ? (
-                      <Loader2
-                        size={15}
-                        className='animate-spin'
-                        aria-hidden='true'
-                      />
-                    ) : (
-                      <ArrowUp size={16} aria-hidden='true' />
-                    )}
+                    <ArrowUp size={16} aria-hidden='true' />
                   </button>
                 </div>
               </div>

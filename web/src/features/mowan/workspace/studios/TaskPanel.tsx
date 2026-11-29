@@ -27,7 +27,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -46,6 +46,12 @@ import {
   saveTaskOutputToAssets,
 } from './api'
 import { StudioTaskCard } from './MediaTaskFeed'
+import {
+  getStudioTaskPollIntervalForView,
+  mergeStudioTasksForView,
+  upsertServerTaskInCache,
+  useStudioOptimisticTasksStore,
+} from './optimistic-tasks'
 import {
   dispatchStudioTaskAction,
   getTaskDateGroupKey,
@@ -149,24 +155,86 @@ export function TaskPanel(props: TaskPanelProps) {
     ]
   )
 
+  const optimisticEntries = useStudioOptimisticTasksStore((s) => s.entries)
+  const recentlyReconciled = useStudioOptimisticTasksStore(
+    (s) => s.recentlyReconciled
+  )
+  const localKeyByServerId = useStudioOptimisticTasksStore(
+    (s) => s.localKeyByServerId
+  )
+  const removeOptimistic = useStudioOptimisticTasksStore(
+    (s) => s.removeOptimistic
+  )
+  const acknowledgeServerTasks = useStudioOptimisticTasksStore(
+    (s) => s.acknowledgeServerTasks
+  )
+  const forgetServerTasks = useStudioOptimisticTasksStore(
+    (s) => s.forgetServerTasks
+  )
+  const clearOptimisticScope = useStudioOptimisticTasksStore(
+    (s) => s.clearScope
+  )
+
   const tasksQuery = useQuery({
     queryKey: ['workspace', 'studios', 'tasks', queryParams],
     queryFn: ({ signal }) => listStudioTasks(queryParams, signal),
     enabled: queryEnabled,
     refetchInterval: (q) => {
       if (!queryEnabled) return false
-      const items = q.state.data?.items ?? []
-      const hasActive = items.some(
-        (item) => item.status === 'queued' || item.status === 'running'
-      )
-      return hasActive ? 4000 : false
+      return getStudioTaskPollIntervalForView(q.state.data?.items ?? [], {
+        category: props.category,
+        scope,
+        modelName: scope === 'current' ? props.activeModelName : undefined,
+      })
     },
   })
 
-  const tasks = useMemo(
+  const serverItems = useMemo(
     () => tasksQuery.data?.items ?? [],
     [tasksQuery.data?.items]
   )
+
+  useEffect(() => {
+    if (serverItems.length > 0) {
+      acknowledgeServerTasks(serverItems.map((item) => item.id))
+    }
+  }, [serverItems, acknowledgeServerTasks])
+
+  const tasks = useMemo(
+    () =>
+      mergeStudioTasksForView({
+        serverTasks: serverItems,
+        entries: optimisticEntries,
+        recentlyReconciled,
+        localKeyByServerId,
+        category: props.category,
+        scope,
+        modelName: scope === 'current' ? props.activeModelName : undefined,
+        statusFilter,
+        search,
+        sort,
+      }),
+    [
+      serverItems,
+      optimisticEntries,
+      recentlyReconciled,
+      localKeyByServerId,
+      props.category,
+      scope,
+      props.activeModelName,
+      statusFilter,
+      search,
+      sort,
+    ]
+  )
+
+  const optimisticEntryByKey = useMemo(() => {
+    const map = new Map<string, (typeof optimisticEntries)[number]>()
+    for (const entry of optimisticEntries) {
+      map.set(entry.localKey, entry)
+    }
+    return map
+  }, [optimisticEntries])
 
   const groupedTasks = useMemo(() => {
     const groups: Array<{ label: string; items: StudioTaskItem[] }> = []
@@ -198,7 +266,9 @@ export function TaskPanel(props: TaskPanelProps) {
 
   const cancelMutation = useMutation({
     mutationFn: (id: string) => cancelStudioTask(id),
-    onSuccess: () => {
+    onSuccess: (cancelled) => {
+      forgetServerTasks([cancelled.id])
+      upsertServerTaskInCache(cancelled, queryClient)
       invalidateTasks()
       toast.success(t('workspace.tasks.cancelledToast'))
     },
@@ -207,7 +277,8 @@ export function TaskPanel(props: TaskPanelProps) {
 
   const batchDeleteMutation = useMutation({
     mutationFn: (ids: string[]) => batchDeleteStudioTasks(ids),
-    onSuccess: (res) => {
+    onSuccess: (res, ids) => {
+      forgetServerTasks(ids)
       setSelectedIds([])
       invalidateTasks()
       toast.success(
@@ -226,7 +297,12 @@ export function TaskPanel(props: TaskPanelProps) {
         category: props.category,
         model_name: scope === 'current' ? props.activeModelName : undefined,
       }),
-    onSuccess: (res) => {
+    onSuccess: (res, clearScope) => {
+      clearOptimisticScope(
+        clearScope,
+        props.category,
+        scope === 'current' ? props.activeModelName : undefined
+      )
       setClearConfirmScope(null)
       setSelectedIds([])
       invalidateTasks()
@@ -262,14 +338,20 @@ export function TaskPanel(props: TaskPanelProps) {
     )
   }
 
+  const selectableTasks = useMemo(
+    () => tasks.filter((item) => !item._optimistic),
+    [tasks]
+  )
+
   const allSelected =
-    tasks.length > 0 && tasks.every((item) => selectedIds.includes(item.id))
+    selectableTasks.length > 0 &&
+    selectableTasks.every((item) => selectedIds.includes(item.id))
 
   const handleToggleSelectAll = () => {
     if (allSelected) {
       setSelectedIds([])
     } else {
-      setSelectedIds(tasks.map((item) => item.id))
+      setSelectedIds(selectableTasks.map((item) => item.id))
     }
   }
 
@@ -383,29 +465,41 @@ export function TaskPanel(props: TaskPanelProps) {
             <div className='date-separator'>
               <span>{group.label}</span>
             </div>
-            {group.items.map((task) => (
-              <StudioTaskCard
-                key={task.id}
-                task={task}
-                selected={selectedIds.includes(task.id)}
-                locale={locale}
-                isCancelling={cancelMutation.isPending}
-                isSavingAsset={saveAssetMutation.isPending}
-                isDeleting={batchDeleteMutation.isPending}
-                onToggleSelect={() => toggleSelect(task.id)}
-                onCancel={() => cancelMutation.mutate(task.id)}
-                onReEdit={() => handleReEditAction(task)}
-                onRegenerate={() => handleRegenerateAction(task)}
-                onSaveAsset={(idx, name) =>
-                  saveAssetMutation.mutate({
-                    taskId: task.id,
-                    outputIndex: idx,
-                    name,
-                  })
-                }
-                onDelete={() => batchDeleteMutation.mutate([task.id])}
-              />
-            ))}
+            {group.items.map((task) => {
+              const optEntry = task._optimistic
+                ? optimisticEntryByKey.get(task.local_key ?? task.id)
+                : undefined
+              return (
+                <StudioTaskCard
+                  key={localKeyByServerId[task.id] ?? task.local_key ?? task.id}
+                  task={task}
+                  selected={selectedIds.includes(task.id)}
+                  locale={locale}
+                  isCancelling={cancelMutation.isPending}
+                  isSavingAsset={saveAssetMutation.isPending}
+                  isDeleting={batchDeleteMutation.isPending}
+                  onToggleSelect={() => toggleSelect(task.id)}
+                  onCancel={() => cancelMutation.mutate(task.id)}
+                  onReEdit={() => handleReEditAction(task)}
+                  onRegenerate={() => handleRegenerateAction(task)}
+                  onSaveAsset={(idx, name) =>
+                    saveAssetMutation.mutate({
+                      taskId: task.id,
+                      outputIndex: idx,
+                      name,
+                    })
+                  }
+                  onDelete={() => batchDeleteMutation.mutate([task.id])}
+                  onRetryOptimistic={optEntry?.onRetry}
+                  onRestoreOptimistic={optEntry?.onRestore}
+                  onDismissOptimistic={
+                    optEntry
+                      ? () => removeOptimistic(optEntry.localKey)
+                      : undefined
+                  }
+                />
+              )
+            })}
           </div>
         ))}
       </div>

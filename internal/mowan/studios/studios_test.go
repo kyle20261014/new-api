@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -568,4 +570,384 @@ func TestImageModeAndTTSVoiceGenderPersistence(t *testing.T) {
 	assert.Equal(t, "female", ttsTask.Params["voice_gender"])
 	assert.Equal(t, "bright", ttsTask.Params["pitch"])
 	assert.Equal(t, "robotic", ttsTask.Params["sound_effect"])
+}
+
+func performStudioJSONRequest(t *testing.T, userID int, method, path string, handler gin.HandlerFunc, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := common.Marshal(body)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("id", userID)
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	c.Request = req
+	handler(c)
+	return rec
+}
+
+func TestAsyncStudioSubmissionsImmediateAckIdempotencyCancelRefundAndStaleRecovery(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 220, 100_000)
+
+	var (
+		imgCalls     atomic.Int32
+		imgEntered   = make(chan struct{}, 1)
+		releaseImage = make(chan struct{})
+
+		vidEntered   = make(chan struct{}, 1)
+		releaseVideo = make(chan struct{})
+
+		musicCalls atomic.Int32
+		ttsCalls   atomic.Int32
+	)
+
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		Image: func(_ context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error) {
+			imgCalls.Add(1)
+			select {
+			case imgEntered <- struct{}{}:
+			default:
+			}
+			<-releaseImage
+			return &StudioExecutionResult{
+				Protocol: "openai_images",
+				Status:   TaskStatusSucceeded,
+				Progress: 100,
+				Outputs: []StudioTaskOutput{{
+					Kind:  "image",
+					URL:   "https://cdn.example.com/async-img.png",
+					Title: req.ModelName + " #1",
+				}},
+			}, nil
+		},
+		Video: func(_ context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error) {
+			// Simulate gateway creating model.Task and pre-deducting 12,000 quota BEFORE returning GatewayTaskID.
+			gwTask := &model.Task{
+				TaskID:     "gw_late_cancel_1",
+				UserId:     user.Id,
+				Platform:   "doubao",
+				Action:     "video",
+				Status:     model.TaskStatusInProgress,
+				Progress:   "10%",
+				Quota:      12_000,
+				SubmitTime: time.Now().Unix(),
+			}
+			_ = db.Create(gwTask).Error
+			_ = db.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", 88_000).Error
+
+			select {
+			case vidEntered <- struct{}{}:
+			default:
+			}
+			<-releaseVideo
+			return &StudioExecutionResult{
+				GatewayTaskID:    "gw_late_cancel_1",
+				GatewayBilled:    true,
+				Protocol:         "task_plugin",
+				Status:           TaskStatusRunning,
+				Progress:         15,
+				PreDeductedQuota: 12_000,
+			}, nil
+		},
+		AudioMusic: func(_ context.Context, _ AudioMusicSubmitRequest) (*StudioExecutionResult, error) {
+			musicCalls.Add(1)
+			return nil, errors.New("upstream suno busy")
+		},
+		AudioTTS: func(_ context.Context, req AudioTTSSubmitRequest) (*StudioExecutionResult, error) {
+			ttsCalls.Add(1)
+			return &StudioExecutionResult{
+				Protocol: "tts",
+				Status:   TaskStatusSucceeded,
+				Progress: 100,
+				Outputs: []StudioTaskOutput{{
+					Kind:  "audio",
+					URL:   "/api/mowan/workspace/assets/tts-async/content",
+					Title: req.ModelName,
+				}},
+			}, nil
+		},
+	})
+	t.Cleanup(func() {
+		select {
+		case <-releaseImage:
+		default:
+			close(releaseImage)
+		}
+		select {
+		case <-releaseVideo:
+		default:
+			close(releaseVideo)
+		}
+		WaitAllAsyncStudioRunsForTest()
+		ReplaceExecutors(prevExecs)
+	})
+
+	// 1. Zero-orphan rejection on unauthorized model & invalid count.
+	badModelRec := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/image/generate", HandleImageGenerate, map[string]any{
+		"model_name": "unauthorized-image-model",
+		"prompt":     "Should fail before task insert",
+	})
+	require.Equal(t, http.StatusBadRequest, badModelRec.Code)
+	badCountRec := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/image/generate", HandleImageGenerate, map[string]any{
+		"model_name": "gpt-image-1",
+		"prompt":     "Invalid count",
+		"count":      999,
+	})
+	require.Equal(t, http.StatusBadRequest, badCountRec.Code)
+	var orphanCount int64
+	require.NoError(t, db.Model(&StudioTask{}).Where("user_id = ?", user.Id).Count(&orphanCount).Error)
+	assert.Equal(t, int64(0), orphanCount, "validation/permission errors must never create orphan studio tasks")
+
+	// 2. Image async immediate HTTP 200 ack + 5-way concurrent double-click idempotency!
+	const imgClientID = "cli_img_idem_001"
+	const concurrency = 5
+	type httpRes struct {
+		code int
+		id   string
+		st   string
+	}
+	results := make([]httpRes, concurrency)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range concurrency {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			raw, _ := common.Marshal(map[string]any{
+				"model_name":     "gpt-image-1",
+				"prompt":         "Golden sunset lighthouse",
+				"aspect_ratio":   "16:9",
+				"resolution":     "2K",
+				"client_task_id": imgClientID,
+			})
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Set("id", user.Id)
+			req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/studios/image/generate", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			c.Request = req
+			HandleImageGenerate(c)
+			var env struct {
+				Success bool          `json:"success"`
+				Data    StudioTaskDTO `json:"data"`
+			}
+			_ = common.Unmarshal(rec.Body.Bytes(), &env)
+			results[idx] = httpRes{code: rec.Code, id: env.Data.ID, st: env.Data.Status}
+		}()
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	assert.Less(t, elapsed, 2*time.Second, "HandleImageGenerate must return immediately without blocking on upstream generation")
+
+	firstID := results[0].id
+	require.NotEmpty(t, firstID)
+	for i, r := range results {
+		require.Equal(t, http.StatusOK, r.code, "goroutine %d should succeed", i)
+		assert.Equal(t, firstID, r.id, "all concurrent double-clicks must map to the exact same deterministic task ID")
+		assert.Contains(t, []string{TaskStatusQueued, TaskStatusRunning}, r.st)
+	}
+
+	select {
+	case <-imgEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for background image executor")
+	}
+	close(releaseImage)
+	WaitAllAsyncStudioRunsForTest()
+	assert.Equal(t, int32(1), imgCalls.Load(), "image executor must be called strictly once across 5 concurrent double-clicks")
+
+	var doneImg StudioTask
+	require.NoError(t, db.First(&doneImg, "id = ?", firstID).Error)
+	assert.Equal(t, TaskStatusSucceeded, doneImg.Status)
+	assert.Equal(t, 100, doneImg.Progress)
+	doneImgDTO := toStudioTaskDTO(&doneImg)
+	require.Len(t, doneImgDTO.Outputs, 1)
+	assert.Equal(t, "https://cdn.example.com/async-img.png", doneImgDTO.Outputs[0].URL)
+
+	// 3. Video async submission cancelled MID-FLIGHT while gateway task is being created -> zero leaked quota!
+	vidRec := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/video/generate", HandleVideoGenerate, map[string]any{
+		"model_name":     "seedance-2.0",
+		"flow":           "text",
+		"prompt":         "Aerial mountain clouds",
+		"duration":       5,
+		"client_task_id": "cli_vid_cancel_001",
+	})
+	require.Equal(t, http.StatusOK, vidRec.Code)
+	var vidEnv struct {
+		Success bool          `json:"success"`
+		Data    StudioTaskDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(vidRec.Body.Bytes(), &vidEnv))
+	require.Equal(t, TaskStatusQueued, vidEnv.Data.Status)
+
+	select {
+	case <-vidEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for background video executor")
+	}
+
+	// User clicks Cancel BEFORE executeStudioVideo returns GatewayTaskID!
+	cancelledDTO, err := CancelStudioTask(ctx, db, user.Id, vidEnv.Data.ID)
+	require.NoError(t, err)
+	assert.Equal(t, TaskStatusCancelled, cancelledDTO.Status)
+
+	// Now release executeStudioVideo returning GatewayTaskID="gw_late_cancel_1" with PreDeductedQuota=12,000.
+	close(releaseVideo)
+	WaitAllAsyncStudioRunsForTest()
+
+	var reconciledVid StudioTask
+	require.NoError(t, db.First(&reconciledVid, "id = ?", vidEnv.Data.ID).Error)
+	assert.Equal(t, TaskStatusCancelled, reconciledVid.Status, "late upstream response must never overwrite cancelled status")
+	assert.Equal(t, "gw_late_cancel_1", reconciledVid.GatewayTaskID)
+	assert.Equal(t, RefundStatusRefunded, reconciledVid.RefundStatus)
+	assert.Equal(t, int64(12_000), reconciledVid.RefundedQuota)
+
+	var gwRow model.Task
+	require.NoError(t, db.First(&gwRow, "task_id = ?", "gw_late_cancel_1").Error)
+	assert.Equal(t, string(model.TaskStatusFailure), string(gwRow.Status))
+
+	var userAfterRefund model.User
+	require.NoError(t, db.First(&userAfterRefund, user.Id).Error)
+	assert.Equal(t, 100_000, userAfterRefund.Quota, "late cancel must refund pre-deducted gateway quota back to full balance")
+
+	// 4. Audio Music async failure & Audio TTS async success + idempotent replay.
+	musicRec := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/audio/music", HandleMusicGenerate, map[string]any{
+		"model_name":     "suno-v4",
+		"mode":           "song",
+		"title":          "Night Drive",
+		"lyrics":         "[Verse]\nNeon rain",
+		"style":          "Synthwave",
+		"client_task_id": "cli_music_001",
+	})
+	require.Equal(t, http.StatusOK, musicRec.Code)
+	var musicEnv struct {
+		Data StudioTaskDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(musicRec.Body.Bytes(), &musicEnv))
+	assert.Equal(t, TaskStatusQueued, musicEnv.Data.Status)
+
+	ttsRec1 := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/audio/tts", HandleTTSGenerate, map[string]any{
+		"model_name":     "tts-1-hd",
+		"text":           "Async speech synthesis",
+		"voice_id":       "voice-01",
+		"client_task_id": "cli_tts_001",
+	})
+	require.Equal(t, http.StatusOK, ttsRec1.Code)
+	var ttsEnv1 struct {
+		Data StudioTaskDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(ttsRec1.Body.Bytes(), &ttsEnv1))
+	WaitAllAsyncStudioRunsForTest()
+
+	// Replay same client_task_id for TTS must not invoke AudioTTS a second time.
+	ttsRec2 := performStudioJSONRequest(t, user.Id, http.MethodPost, "/api/mowan/workspace/studios/audio/tts", HandleTTSGenerate, map[string]any{
+		"model_name":     "tts-1-hd",
+		"text":           "Async speech synthesis",
+		"voice_id":       "voice-01",
+		"client_task_id": "cli_tts_001",
+	})
+	require.Equal(t, http.StatusOK, ttsRec2.Code)
+	var ttsEnv2 struct {
+		Data StudioTaskDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(ttsRec2.Body.Bytes(), &ttsEnv2))
+	assert.Equal(t, ttsEnv1.Data.ID, ttsEnv2.Data.ID)
+	assert.Equal(t, TaskStatusSucceeded, ttsEnv2.Data.Status)
+	assert.Equal(t, int32(1), ttsCalls.Load())
+	assert.Equal(t, int32(1), musicCalls.Load())
+
+	var failedMusic StudioTask
+	require.NoError(t, db.First(&failedMusic, "id = ?", musicEnv.Data.ID).Error)
+	assert.Equal(t, TaskStatusFailed, failedMusic.Status)
+	assert.Contains(t, failedMusic.UpstreamError, "upstream suno busy")
+
+	// 5. Stale local task (GatewayTaskID == "" and UpdatedAt older than grace window) reconciles cleanly on ListStudioTasks.
+	staleTime := time.Now().Unix() - staleLocalStudioTaskGraceSec - 60
+	staleTask := &StudioTask{
+		ID:        "simg_stale_orphan",
+		UserID:    user.Id,
+		Category:  "image",
+		ModelName: "gpt-image-1",
+		Protocol:  "openai_images",
+		Status:    TaskStatusRunning,
+		Progress:  10,
+		Prompt:    "Interrupted by restart",
+		CreatedAt: staleTime,
+		UpdatedAt: staleTime,
+	}
+	require.NoError(t, db.Create(staleTask).Error)
+	listed, err := ListStudioTasks(ctx, db, user.Id, TaskListQuery{Scope: "all", Category: "image"})
+	require.NoError(t, err)
+	var foundStale *StudioTaskDTO
+	for i := range listed {
+		if listed[i].ID == "simg_stale_orphan" {
+			foundStale = &listed[i]
+			break
+		}
+	}
+	require.NotNil(t, foundStale)
+	assert.Equal(t, TaskStatusFailed, foundStale.Status)
+	assert.Contains(t, foundStale.UpstreamError, "interrupted")
+
+	// 6. Immediate context.Canceled executor on CancelStudioTask MUST NOT race to overwrite status with failed,
+	//    and BatchDeleteStudioTasks MUST cancel in-flight local studio runs.
+	ctxEntered := make(chan struct{})
+	delEntered := make(chan struct{})
+	delCancelled := make(chan struct{})
+	ReplaceExecutors(ExecutorSet{
+		Image: func(runCtx context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error) {
+			if req.Prompt == "Cancel race probe" {
+				close(ctxEntered)
+				<-runCtx.Done()
+				return nil, runCtx.Err()
+			}
+			close(delEntered)
+			<-runCtx.Done()
+			close(delCancelled)
+			return nil, runCtx.Err()
+		},
+	})
+	cancelRaceDTO, err := SubmitImageGenerationAsync(ctx, db, user.Id, ImageGenerateRequest{
+		ModelName:    "gpt-image-1",
+		Prompt:       "Cancel race probe",
+		ClientTaskID: "cli_cancel_race_probe",
+	})
+	require.NoError(t, err)
+	select {
+	case <-ctxEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for cancel race executor")
+	}
+	cancelledRace, err := CancelStudioTask(ctx, db, user.Id, cancelRaceDTO.ID)
+	require.NoError(t, err, "CancelStudioTask must commit status=cancelled before cancelling runCtx")
+	assert.Equal(t, TaskStatusCancelled, cancelledRace.Status)
+	WaitAllAsyncStudioRunsForTest()
+	var afterCancelRace StudioTask
+	require.NoError(t, db.First(&afterCancelRace, "id = ?", cancelRaceDTO.ID).Error)
+	assert.Equal(t, TaskStatusCancelled, afterCancelRace.Status, "background context.Canceled must never overwrite cancelled status with failed")
+
+	delRaceDTO, err := SubmitImageGenerationAsync(ctx, db, user.Id, ImageGenerateRequest{
+		ModelName:    "gpt-image-1",
+		Prompt:       "Delete cancels run",
+		ClientTaskID: "cli_delete_cancels_run",
+	})
+	require.NoError(t, err)
+	select {
+	case <-delEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for delete cancel executor")
+	}
+	deletedCount, err := BatchDeleteStudioTasks(ctx, db, user.Id, []string{delRaceDTO.ID})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deletedCount)
+	select {
+	case <-delCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("BatchDeleteStudioTasks must cancel in-flight active studio run")
+	}
+	WaitAllAsyncStudioRunsForTest()
 }

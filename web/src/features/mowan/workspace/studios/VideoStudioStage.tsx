@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
   Camera,
@@ -24,19 +24,19 @@ import {
   Eraser,
   HelpCircle,
   Layers,
-  Loader2,
   Maximize2,
   Plus,
   Wand2,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { ReferenceAssetPickerDialog, TextAssetPickerDialog } from '../assets'
 import { BillingRuleModal, HelpPopover } from '../components/shared'
@@ -49,7 +49,13 @@ import { CAMERA_PRESET_MAP } from './camera-presets'
 import { CameraDialog } from './CameraDialog'
 import { FullscreenPromptDialog } from './FullscreenPromptDialog'
 import { MediaTaskFeed } from './MediaTaskFeed'
+import {
+  buildOptimisticStudioTask,
+  generateClientTaskId,
+  useStudioOptimisticTasksStore,
+} from './optimistic-tasks'
 import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
+import { dispatchStudioTaskAction } from './task-feed-utils'
 import {
   resolveSmartDurationMaxSec,
   supportsSmartDuration,
@@ -126,19 +132,127 @@ function VideoStudioStageInner(
   )
 
   const isSmartDuration = duration === -1
+  const mountedRef = useRef(true)
+  const activeModelNameRef = useRef(model.model_name)
+  activeModelNameRef.current = model.model_name
+  const submitTickGuardRef = useRef(false)
+  const regenGuardRef = useRef<Record<string, number>>({})
 
-  const generateMutation = useMutation({
-    mutationFn: (payload: VideoGeneratePayload) => generateStudioVideo(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', 'studios', 'tasks'],
-      })
-      toast.success(t('workspace.videoStudio.submittedToast'))
-    },
-    onError: (err) => handleServerError(err),
-  })
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const submitVideoOptimistically = (
+    payload: VideoGeneratePayload,
+    restoreSnapshot?: {
+      prompt: string
+      slotAssets: Record<string, StudioRefAsset[]>
+    }
+  ) => {
+    const clientTaskId = payload.client_task_id || generateClientTaskId()
+    const payloadWithId: VideoGeneratePayload = {
+      ...payload,
+      client_task_id: clientTaskId,
+    }
+    const localKey = `opt_${clientTaskId}`
+    const targetModel = payloadWithId.model_name || model.model_name
+    const isSmart = payloadWithId.duration === -1
+    const smartCap = isSmart
+      ? payloadWithId.smart_duration_max_sec ||
+        resolveSmartDurationMaxSec(targetModel)
+      : 0
+
+    const optimisticTask = buildOptimisticStudioTask({
+      localKey,
+      category: 'video',
+      modelName: targetModel,
+      protocol: 'task_plugin',
+      prompt: payloadWithId.prompt,
+      params: {
+        flow: payloadWithId.flow,
+        mode: payloadWithId.flow,
+        duration: payloadWithId.duration,
+        smart_duration: isSmart,
+        smart_duration_max_sec: smartCap,
+        aspect_ratio: payloadWithId.aspect_ratio,
+        resolution: payloadWithId.resolution,
+        count: payloadWithId.count,
+        version: payloadWithId.version,
+        cameras: payloadWithId.cameras ?? [],
+        reference_link: payloadWithId.reference_link,
+      },
+      referenceAssets: payloadWithId.reference_assets ?? [],
+      smartDuration: isSmart,
+      smartDurationMaxSec: smartCap,
+    })
+
+    const runRequest = () => {
+      void generateStudioVideo(payloadWithId)
+        .then((serverTask) => {
+          useStudioOptimisticTasksStore
+            .getState()
+            .reconcileSuccess(localKey, serverTask, queryClient)
+          toast.success(t('workspace.videoStudio.submittedToast'))
+        })
+        .catch((err: unknown) => {
+          const errMsg =
+            getServerErrorMessage(err) ||
+            (err instanceof Error ? err.message : String(err))
+          useStudioOptimisticTasksStore
+            .getState()
+            .markFailed(localKey, errMsg)
+          handleServerError(err)
+        })
+    }
+
+    const onRetry = () => {
+      useStudioOptimisticTasksStore.getState().markSubmitting(localKey)
+      runRequest()
+    }
+
+    const onRestore = restoreSnapshot
+      ? () => {
+          if (mountedRef.current) {
+            if (targetModel && targetModel !== activeModelNameRef.current) {
+              props.onSelectModel?.(targetModel)
+            }
+            setPrompt(restoreSnapshot.prompt)
+            setSlotAssets(restoreSnapshot.slotAssets)
+          } else {
+            dispatchStudioTaskAction({
+              action: 'reedit',
+              category: 'video',
+              task: {
+                ...optimisticTask,
+                prompt: restoreSnapshot.prompt,
+                reference_assets: payloadWithId.reference_assets ?? [],
+              },
+            })
+          }
+          useStudioOptimisticTasksStore.getState().removeOptimistic(localKey)
+        }
+      : undefined
+
+    useStudioOptimisticTasksStore.getState().addOptimistic({
+      localKey,
+      clientTaskId,
+      category: 'video',
+      modelName: targetModel,
+      task: optimisticTask,
+      onRetry,
+      onRestore,
+    })
+
+    runRequest()
+  }
 
   const handleSubmitCurrent = () => {
+    if (submitTickGuardRef.current) return
+    const trimmedPrompt = prompt.trim()
+    if (!trimmedPrompt && flattenedRefs.length === 0) return
     for (const slot of flowSpec.slots) {
       const items = slotAssets[slot.slot] ?? []
       if (slot.required && items.length === 0) {
@@ -168,10 +282,20 @@ function VideoStudioStageInner(
         }
       }
     }
-    generateMutation.mutate({
+
+    submitTickGuardRef.current = true
+    queueMicrotask(() => {
+      submitTickGuardRef.current = false
+    })
+
+    const savedSlots: Record<string, StudioRefAsset[]> = {}
+    for (const [k, list] of Object.entries(slotAssets)) {
+      savedSlots[k] = [...list]
+    }
+    const payload: VideoGeneratePayload = {
       model_name: model.model_name,
       flow,
-      prompt: prompt.trim(),
+      prompt: trimmedPrompt,
       duration,
       smart_duration_max_sec: isSmartDuration
         ? resolveSmartDurationMaxSec(model.model_name)
@@ -179,8 +303,16 @@ function VideoStudioStageInner(
       aspect_ratio: aspectRatio,
       resolution,
       count,
-      cameras,
-      reference_assets: flattenedRefs,
+      cameras: [...cameras],
+      reference_assets: [...flattenedRefs],
+    }
+
+    // Match reference site Composer.tsx: clear prompt & reference slots at 0ms while keeping parameters.
+    setPrompt('')
+    setSlotAssets({})
+    submitVideoOptimistically(payload, {
+      prompt: trimmedPrompt,
+      slotAssets: savedSlots,
     })
   }
 
@@ -242,15 +374,17 @@ function VideoStudioStageInner(
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const now = Date.now()
+    if (now - (regenGuardRef.current[task.id] ?? 0) < 600) return
+    regenGuardRef.current[task.id] = now
     const payload = buildVideoPayloadFromTask(task)
     handleReEdit(task)
-    generateMutation.mutate(payload)
+    submitVideoOptimistically(payload)
   }
 
   const canSubmit =
     (Boolean(prompt.trim()) || flattenedRefs.length > 0) &&
-    missingRequiredSlots.length === 0 &&
-    !generateMutation.isPending
+    missingRequiredSlots.length === 0
 
   const openFirstSlot = () => {
     const targetSlot = flowSpec.slots[0]
@@ -402,7 +536,10 @@ function VideoStudioStageInner(
               data-testid='video-prompt-textarea'
               className='composer-input'
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                submitTickGuardRef.current = false
+                setPrompt(e.target.value)
+              }}
               placeholder={t('workspace.videoStudio.promptPlaceholder')}
               aria-label={t('workspace.videoStudio.promptPlaceholder')}
               rows={2}
@@ -646,15 +783,7 @@ function VideoStudioStageInner(
                 title={t('workspace.videoStudio.generateBtn')}
                 onClick={handleSubmitCurrent}
               >
-                {generateMutation.isPending ? (
-                  <Loader2
-                    size={15}
-                    className='animate-spin'
-                    aria-hidden='true'
-                  />
-                ) : (
-                  <ArrowUp size={16} aria-hidden='true' />
-                )}
+                <ArrowUp size={16} aria-hidden='true' />
               </button>
             </div>
           </div>

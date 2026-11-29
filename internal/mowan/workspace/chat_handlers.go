@@ -949,7 +949,6 @@ func CompareStreamHandler(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	permittedItems := make([]WorkspaceModelItem, 0, len(uniqueModels))
-	routings := make([]*ResolvedUserRouting, 0, len(uniqueModels))
 	for _, modelName := range uniqueModels {
 		item, err := findPermittedModel(ctx, model.DB, userID, modelName)
 		if err != nil {
@@ -960,13 +959,7 @@ func CompareStreamHandler(c *gin.Context) {
 			writeWorkspaceBadRequest(c, common.NewMessage("All compared models must be chat models"))
 			return
 		}
-		routing, err := ResolveUserModelRouting(ctx, model.DB, userID, modelName)
-		if err != nil {
-			writeWorkspaceBadRequest(c, err)
-			return
-		}
 		permittedItems = append(permittedItems, *item)
-		routings = append(routings, routing)
 	}
 
 	executor := getChatRelayExecutor()
@@ -989,11 +982,10 @@ func CompareStreamHandler(c *gin.Context) {
 	for idx, item := range permittedItems {
 		colIdx := idx
 		modelItem := item
-		routing := routings[idx]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runSingleCompareColumn(ctx, userID, colIdx, modelItem, routing, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, safeEmit)
+			runSingleCompareColumn(ctx, userID, colIdx, modelItem, nil, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, safeEmit)
 		}()
 	}
 	wg.Wait()
@@ -1043,11 +1035,6 @@ func CompareColumnStreamHandler(c *gin.Context) {
 		writeWorkspaceBadRequest(c, common.NewMessage("Compared model must be a chat model"))
 		return
 	}
-	routing, err := ResolveUserModelRouting(ctx, model.DB, userID, req.ModelName)
-	if err != nil {
-		writeWorkspaceBadRequest(c, err)
-		return
-	}
 	executor := getChatRelayExecutor()
 	if executor == nil {
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Gateway chat relay executor is not initialized"))
@@ -1055,7 +1042,7 @@ func CompareColumnStreamHandler(c *gin.Context) {
 	}
 
 	setupSSEHeaders(c)
-	runSingleCompareColumn(ctx, userID, req.ColumnIndex, *item, routing, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, func(event string, data map[string]any) {
+	runSingleCompareColumn(ctx, userID, req.ColumnIndex, *item, nil, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, func(event string, data map[string]any) {
 		if c.Request.Context().Err() == nil {
 			_ = writeSSEEvent(c.Writer, event, data)
 		}
@@ -1089,6 +1076,23 @@ func runSingleCompareColumn(
 		"column_index": colIdx,
 		"model_name":   modelItem.ModelName,
 	})
+
+	if routing == nil {
+		resolvedRouting, routeErr := ResolveUserModelRouting(runCtx, model.DB, userID, modelItem.ModelName)
+		if runCtx.Err() != nil {
+			return
+		}
+		if routeErr != nil {
+			emit("error", map[string]any{
+				"run_id":       runID,
+				"column_index": colIdx,
+				"model_name":   modelItem.ModelName,
+				"error":        routeErr.Error(),
+			})
+			return
+		}
+		routing = resolvedRouting
+	}
 
 	assets, _, attErr := validateMessageAttachments(runCtx, model.DB, userID, modelItem.AttachmentLimits, attachmentIDs)
 	if attErr != nil {

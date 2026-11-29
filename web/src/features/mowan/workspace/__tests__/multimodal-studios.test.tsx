@@ -40,19 +40,27 @@ import {
   DEFAULT_IMAGE_PARAMS,
   estimateTTSBillableChars,
   FALLBACK_PRESET_VOICES,
+  getStudioTaskPollInterval,
+  getStudioTaskPollIntervalForView,
   ImageStudioStage,
   LyricsGeneratorDialog,
   PromptExpertStudioDialog,
+  resetStudioOptimisticTasksStore,
   resolveSmartDurationMaxSec,
   TaskPanel,
   toggleCameraSelection,
+  useStudioOptimisticTasksStore,
   validateCustomAspectRatio,
   VIDEO_FLOW_MAP,
   VIDEO_FLOW_SPECS,
   VideoStudioStage,
   VoicePickerDialog,
+  type AudioMusicGeneratePayload,
+  type AudioTTSGeneratePayload,
+  type ImageGeneratePayload,
   type PromptExpertItem,
   type StudioTaskItem,
+  type VideoGeneratePayload,
 } from '../studios'
 import * as studiosApi from '../studios/api'
 import type { UserPrefs, WorkspaceModelItem } from '../types'
@@ -143,10 +151,12 @@ beforeEach(async () => {
   )
   await i18n.changeLanguage('zhCN')
   useMediaToolsStore.setState({ open: false, prefill: null })
+  resetStudioOptimisticTasksStore()
 })
 
 afterEach(() => {
   cleanup()
+  resetStudioOptimisticTasksStore()
   vi.restoreAllMocks()
 })
 
@@ -1109,5 +1119,347 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
       VIDEO_FLOW_MAP.get('omni')?.slots.find((s) => s.slot === 'referenceImage')
         ?.required
     ).toBe(false)
+  })
+
+  it('0ms optimistic studio submit: clears draft like reference site, preserves DOM node identity on ack, allows concurrent submits, retries with same client_task_id, restores draft, and accelerates polling', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    // 1. Poll interval accelerates to 1500ms for fresh/local tasks, 3000ms for older gateway tasks, false when idle
+    const makeTask = (overrides: Partial<StudioTaskItem>): StudioTaskItem => ({
+      id: 'stk_1',
+      user_id: 1,
+      category: 'image',
+      model_name: 'gpt-image-1',
+      gateway_task_id: '',
+      protocol: 'openai_images',
+      status: 'queued',
+      prompt: 'Test prompt',
+      params: {},
+      outputs: [],
+      reference_assets: [],
+      channel_id: 1,
+      channel_name: 'Primary',
+      pre_deducted_quota: 0,
+      settled_quota: 0,
+      refunded_quota: 0,
+      refund_status: 'none',
+      smart_duration: false,
+      smart_duration_max_sec: 0,
+      actual_duration_sec: 0,
+      upstream_error: '',
+      progress: 5,
+      created_at: nowSec,
+      updated_at: nowSec,
+      finished_at: 0,
+      ...overrides,
+    })
+    expect(getStudioTaskPollInterval([makeTask({ status: 'succeeded' })])).toBe(
+      false
+    )
+    expect(
+      getStudioTaskPollInterval([
+        makeTask({ status: 'running', gateway_task_id: '' }),
+      ])
+    ).toBe(1500)
+    expect(
+      getStudioTaskPollInterval([
+        makeTask({
+          status: 'running',
+          gateway_task_id: 'gw_old',
+          created_at: nowSec - 90,
+        }),
+      ])
+    ).toBe(3000)
+
+    // Stale GET /tasks overwriting React Query cache with [] while task is in recentlyReconciled must keep polling at 1500ms!
+    const staleQc = new QueryClient()
+    useStudioOptimisticTasksStore.getState().reconcileSuccess(
+      'opt_stale_check',
+      makeTask({
+        id: 'simg_recent_only',
+        category: 'image',
+        model_name: 'gpt-image-1',
+        status: 'queued',
+      }),
+      staleQc
+    )
+    expect(
+      getStudioTaskPollIntervalForView([], {
+        category: 'image',
+        scope: 'current',
+        modelName: 'gpt-image-1',
+      })
+    ).toBe(1500)
+    expect(
+      getStudioTaskPollIntervalForView([], {
+        category: 'video',
+        scope: 'current',
+        modelName: 'seedance-2.0',
+      })
+    ).toBe(false)
+    resetStudioOptimisticTasksStore()
+
+    // 2. Image Studio: 0ms optimistic card, instant draft clear, DOM identity preserved across ack, concurrent 2nd submit
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [],
+      total: 0,
+    })
+    let resolveFirstImage!: (task: StudioTaskItem) => void
+    let resolveSecondImage!: (task: StudioTaskItem) => void
+    const imgPayloads: ImageGeneratePayload[] = []
+    const imgSpy = vi
+      .spyOn(studiosApi, 'generateStudioImage')
+      .mockImplementation((payload) => {
+        imgPayloads.push(payload)
+        return new Promise<StudioTaskItem>((resolve) => {
+          if (imgPayloads.length === 1) resolveFirstImage = resolve
+          else resolveSecondImage = resolve
+        })
+      })
+
+    render(
+      <ImageStudioStage
+        activeModel={makeModel('gpt-image-1', 'image')}
+        models={[makeModel('gpt-image-1', 'image')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+
+    const imgTextarea = screen.getByTestId(
+      'image-prompt-textarea'
+    ) as HTMLTextAreaElement
+    fireEvent.change(imgTextarea, { target: { value: 'Neon dragon skyline' } })
+    fireEvent.click(screen.getByTestId('image-generate-submit-btn'))
+
+    // At 0ms (while HTTP is still pending!): draft cleared + optimistic card immediately rendered!
+    expect(imgTextarea.value).toBe('')
+    expect(imgSpy).toHaveBeenCalledTimes(1)
+    const firstClientTaskId = imgPayloads[0]?.client_task_id
+    expect(firstClientTaskId).toBeTruthy()
+    const optCardBefore = screen.getByTestId(
+      `studio-task-card-opt_${firstClientTaskId}`
+    )
+    expect(optCardBefore.textContent).toContain('Neon dragon skyline')
+
+    // User can immediately compose & submit a 2nd task while 1st HTTP ack is still pending!
+    fireEvent.change(imgTextarea, { target: { value: 'Cyber forest dawn' } })
+    const submitBtn = screen.getByTestId(
+      'image-generate-submit-btn'
+    ) as HTMLButtonElement
+    expect(submitBtn.disabled).toBe(false)
+    fireEvent.click(submitBtn)
+    expect(imgSpy).toHaveBeenCalledTimes(2)
+    expect(imgTextarea.value).toBe('')
+
+    // Resolve 1st ack -> reconciles in-place keeping the EXACT SAME DOM article node!
+    resolveFirstImage(
+      makeTask({
+        id: 'simg_real_1',
+        prompt: 'Neon dragon skyline',
+        status: 'queued',
+        progress: 5,
+      })
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-task-card-simg_real_1')).toBeTruthy()
+    })
+    const realCardAfter = screen.getByTestId('studio-task-card-simg_real_1')
+    expect(realCardAfter).toBe(optCardBefore)
+
+    resolveSecondImage(
+      makeTask({
+        id: 'simg_real_2',
+        prompt: 'Cyber forest dawn',
+        status: 'queued',
+      })
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-task-card-simg_real_2')).toBeTruthy()
+    })
+
+    // 3. Failure -> Retry reuses EXACT SAME client_task_id; Restore brings prompt back into textarea!
+    const retryPayloads: ImageGeneratePayload[] = []
+    imgSpy.mockImplementation((payload) => {
+      retryPayloads.push(payload)
+      return Promise.reject(new Error('Quota exceeded'))
+    })
+    fireEvent.change(imgTextarea, { target: { value: 'Retryable masterpiece' } })
+    fireEvent.click(screen.getByTestId('image-generate-submit-btn'))
+    const retryCid = retryPayloads[0]?.client_task_id
+    expect(retryCid).toBeTruthy()
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(`task-optimistic-retry-opt_${retryCid}`)
+      ).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId(`task-optimistic-retry-opt_${retryCid}`))
+    await waitFor(() => {
+      expect(retryPayloads).toHaveLength(2)
+    })
+    expect(retryPayloads[1]?.client_task_id).toBe(retryCid)
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(`task-optimistic-restore-opt_${retryCid}`)
+      ).toBeTruthy()
+    })
+    fireEvent.click(
+      screen.getByTestId(`task-optimistic-restore-opt_${retryCid}`)
+    )
+    expect(imgTextarea.value).toBe('Retryable masterpiece')
+    expect(
+      screen.queryByTestId(`studio-task-card-opt_${retryCid}`)
+    ).toBeNull()
+    cleanup()
+    resetStudioOptimisticTasksStore()
+
+    // 4. Video Studio: 0ms optimistic card + instant clear + in-place reconcile
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [],
+      total: 0,
+    })
+    let resolveVid!: (task: StudioTaskItem) => void
+    const vidPayloads: VideoGeneratePayload[] = []
+    vi.spyOn(studiosApi, 'generateStudioVideo').mockImplementation((p) => {
+      vidPayloads.push(p)
+      return new Promise<StudioTaskItem>((resolve) => {
+        resolveVid = resolve
+      })
+    })
+    render(
+      <VideoStudioStage
+        activeModel={makeModel('seedance-2.0', 'video')}
+        models={[makeModel('seedance-2.0', 'video')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+    const vidTextarea = screen.getByTestId(
+      'video-prompt-textarea'
+    ) as HTMLTextAreaElement
+    fireEvent.change(vidTextarea, { target: { value: 'Ocean cliff flyover' } })
+    fireEvent.click(screen.getByTestId('video-generate-submit-btn'))
+    expect(vidTextarea.value).toBe('')
+    const vidCid = vidPayloads[0]?.client_task_id
+    expect(vidCid).toBeTruthy()
+    const vidOptNode = screen.getByTestId(`studio-task-card-opt_${vidCid}`)
+    expect(vidOptNode.textContent).toContain('Ocean cliff flyover')
+    resolveVid(
+      makeTask({
+        id: 'svid_real_1',
+        category: 'video',
+        model_name: 'seedance-2.0',
+        protocol: 'task_plugin',
+        prompt: 'Ocean cliff flyover',
+      })
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-task-card-svid_real_1')).toBe(
+        vidOptNode
+      )
+    })
+    cleanup()
+    resetStudioOptimisticTasksStore()
+
+    // 5. Audio Studio (Music + TTS): 0ms optimistic cards + instant clears + in-place reconciles
+    vi.spyOn(studiosApi, 'listStudioTasks').mockResolvedValue({
+      items: [],
+      total: 0,
+    })
+    vi.spyOn(studiosApi, 'listStudioVoices').mockResolvedValue({
+      preset_voices: [...FALLBACK_PRESET_VOICES],
+      cloned_voices: [],
+      fees: {
+        creation_usd: 0,
+        activation_usd: 0.5,
+        creation_quota: 0,
+        activation_quota: 250000,
+        expiry_days: 7,
+      },
+    })
+    let resolveTTS!: (task: StudioTaskItem) => void
+    const ttsPayloads: AudioTTSGeneratePayload[] = []
+    vi.spyOn(studiosApi, 'generateStudioTTS').mockImplementation((p) => {
+      ttsPayloads.push(p)
+      return new Promise<StudioTaskItem>((resolve) => {
+        resolveTTS = resolve
+      })
+    })
+    let resolveMusic!: (task: StudioTaskItem) => void
+    const musicPayloads: AudioMusicGeneratePayload[] = []
+    vi.spyOn(studiosApi, 'generateStudioMusic').mockImplementation((p) => {
+      musicPayloads.push(p)
+      return new Promise<StudioTaskItem>((resolve) => {
+        resolveMusic = resolve
+      })
+    })
+
+    render(
+      <AudioStudioStage
+        activeModel={makeModel('tts-1-hd', 'audio')}
+        models={[makeModel('tts-1-hd', 'audio')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
+    const ttsTextarea = screen.getByTestId(
+      'audio-tts-textarea'
+    ) as HTMLTextAreaElement
+    fireEvent.change(ttsTextarea, { target: { value: 'Hello instant speech' } })
+    fireEvent.click(screen.getByTestId('audio-tts-submit-btn'))
+    expect(ttsTextarea.value).toBe('')
+    const ttsCid = ttsPayloads[0]?.client_task_id
+    expect(ttsCid).toBeTruthy()
+    const ttsOptNode = screen.getByTestId(`studio-task-card-opt_${ttsCid}`)
+    expect(ttsOptNode.textContent).toContain('Hello instant speech')
+    resolveTTS(
+      makeTask({
+        id: 'saud_tts_1',
+        category: 'audio',
+        model_name: 'tts-1-hd',
+        protocol: 'tts',
+        prompt: 'Hello instant speech',
+      })
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-task-card-saud_tts_1')).toBe(ttsOptNode)
+    })
+
+    // Switch to Music sub-mode and verify 0ms optimistic music submit
+    fireEvent.click(screen.getByTestId('audio-submode-music'))
+    const styleTextarea = screen.getByTestId(
+      'audio-style-textarea'
+    ) as HTMLTextAreaElement
+    fireEvent.change(styleTextarea, { target: { value: 'Dreamy lo-fi beats' } })
+    fireEvent.click(screen.getByTestId('audio-music-submit-btn'))
+    expect(styleTextarea.value).toBe('')
+    const musicCid = musicPayloads[0]?.client_task_id
+    expect(musicCid).toBeTruthy()
+    const musicOptNode = screen.getByTestId(`studio-task-card-opt_${musicCid}`)
+    expect(musicOptNode.textContent).toContain('Dreamy lo-fi beats')
+    resolveMusic(
+      makeTask({
+        id: 'saud_music_1',
+        category: 'audio',
+        model_name: 'tts-1-hd',
+        protocol: 'suno',
+        prompt: 'Dreamy lo-fi beats',
+      })
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-task-card-saud_music_1')).toBe(
+        musicOptNode
+      )
+    })
   })
 })

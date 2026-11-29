@@ -835,6 +835,8 @@ func ListStudioTasks(ctx context.Context, db *gorm.DB, userID int, q TaskListQue
 	for i := range rows {
 		if needsGatewayTaskSync(&rows[i]) {
 			_ = SyncStudioTask(ctx, db, &rows[i])
+		} else {
+			reconcileStaleLocalStudioTask(ctx, db, &rows[i])
 		}
 		dto := toStudioTaskDTO(&rows[i])
 		if matchesDynamicTaskFilters(dto, q) {
@@ -842,6 +844,87 @@ func ListStudioTasks(ctx context.Context, db *gorm.DB, userID int, q TaskListQue
 		}
 	}
 	return out, nil
+}
+
+// cancelGatewayTaskRowAndRefund cancels a gateway-owned model.Task or model.Midjourney row
+// via optimistic CAS and delegates refund strictly through FinalizeTaskFunding / FinalizeMidjourneyFunding.
+func cancelGatewayTaskRowAndRefund(ctx context.Context, db *gorm.DB, row *StudioTask, now int64) (alreadyCompleted bool, refunded bool, refundedAmt int64, err error) {
+	if db == nil || row == nil || strings.TrimSpace(row.GatewayTaskID) == "" {
+		return false, false, 0, nil
+	}
+	gwID := strings.TrimSpace(row.GatewayTaskID)
+	userID := row.UserID
+	if row.Protocol == "midjourney" {
+		if db.WithContext(ctx).Migrator().HasTable(&model.Midjourney{}) {
+			var mj model.Midjourney
+			if qErr := db.WithContext(ctx).First(&mj, "mj_id = ? AND user_id = ?", gwID, userID).Error; qErr == nil {
+				upperStatus := strings.ToUpper(strings.TrimSpace(mj.Status))
+				if upperStatus == "SUCCESS" {
+					return true, false, 0, nil
+				}
+				if upperStatus != "FAILURE" {
+					oldStatus := mj.Status
+					mj.Status = "FAILURE"
+					mj.Progress = "100%"
+					mj.FailReason = "Cancelled by user"
+					finishMs := now * 1000
+					if mj.SubmitTime > finishMs {
+						finishMs = mj.SubmitTime
+					}
+					mj.FinishTime = finishMs
+					won, casErr := mj.UpdateWithUpstreamStatus(ctx, oldStatus)
+					if casErr != nil {
+						return false, false, 0, casErr
+					}
+					if !won {
+						var latest model.Midjourney
+						if rErr := db.WithContext(ctx).First(&latest, mj.Id).Error; rErr == nil {
+							if strings.ToUpper(strings.TrimSpace(latest.Status)) == "SUCCESS" {
+								return true, false, 0, nil
+							}
+						}
+					}
+				}
+			} else if !errors.Is(qErr, gorm.ErrRecordNotFound) {
+				return false, false, 0, qErr
+			}
+		}
+	} else if db.WithContext(ctx).Migrator().HasTable(&model.Task{}) {
+		var gwTask model.Task
+		if qErr := db.WithContext(ctx).First(&gwTask, "task_id = ? AND user_id = ?", gwID, userID).Error; qErr == nil {
+			if gwTask.Status == model.TaskStatusSuccess {
+				return true, false, 0, nil
+			}
+			if gwTask.Status != model.TaskStatusFailure {
+				oldStatus := gwTask.Status
+				gwTask.Status = model.TaskStatusFailure
+				gwTask.Progress = "100%"
+				gwTask.FailReason = "Cancelled by user"
+				finishSec := now
+				if gwTask.SubmitTime > finishSec {
+					finishSec = gwTask.SubmitTime
+				}
+				gwTask.FinishTime = finishSec
+				won, casErr := gwTask.UpdateWithUpstreamStatus(ctx, oldStatus)
+				if casErr != nil {
+					return false, false, 0, casErr
+				}
+				if !won {
+					var latest model.Task
+					if rErr := db.WithContext(ctx).First(&latest, gwTask.ID).Error; rErr == nil {
+						if latest.Status == model.TaskStatusSuccess {
+							return true, false, 0, nil
+						}
+					}
+				}
+			}
+		} else if !errors.Is(qErr, gorm.ErrRecordNotFound) {
+			return false, false, 0, qErr
+		}
+	}
+
+	refunded, refundedAmt = finalizeGatewayTaskRefund(ctx, db, row, "Cancelled by user")
+	return false, refunded, refundedAmt, nil
 }
 
 // CancelStudioTask atomically cancels a queued or running task owned by userID.
@@ -871,77 +954,13 @@ func CancelStudioTask(ctx context.Context, db *gorm.DB, userID int, taskID strin
 
 	// Branch 1: Gateway-owned task (model.Task / model.Midjourney) -> NEVER directly call mutateUserQuotaTx!
 	if gwID != "" {
-		if row.Protocol == "midjourney" {
-			if db.WithContext(ctx).Migrator().HasTable(&model.Midjourney{}) {
-				var mj model.Midjourney
-				if err := db.WithContext(ctx).First(&mj, "mj_id = ? AND user_id = ?", gwID, userID).Error; err == nil {
-					upperStatus := strings.ToUpper(strings.TrimSpace(mj.Status))
-					if upperStatus == "SUCCESS" {
-						return nil, common.NewMessage("Task has already completed and cannot be cancelled")
-					}
-					if upperStatus != "FAILURE" {
-						oldStatus := mj.Status
-						mj.Status = "FAILURE"
-						mj.Progress = "100%"
-						mj.FailReason = "Cancelled by user"
-						finishMs := now * 1000
-						if mj.SubmitTime > finishMs {
-							finishMs = mj.SubmitTime
-						}
-						mj.FinishTime = finishMs
-						won, casErr := mj.UpdateWithUpstreamStatus(ctx, oldStatus)
-						if casErr != nil {
-							return nil, casErr
-						}
-						if !won {
-							var latest model.Midjourney
-							if rErr := db.WithContext(ctx).First(&latest, mj.Id).Error; rErr == nil {
-								if strings.ToUpper(strings.TrimSpace(latest.Status)) == "SUCCESS" {
-									return nil, common.NewMessage("Task has already completed and cannot be cancelled")
-								}
-							}
-						}
-					}
-				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return nil, err
-				}
-			}
-		} else if db.WithContext(ctx).Migrator().HasTable(&model.Task{}) {
-			var gwTask model.Task
-			if err := db.WithContext(ctx).First(&gwTask, "task_id = ? AND user_id = ?", gwID, userID).Error; err == nil {
-				if gwTask.Status == model.TaskStatusSuccess {
-					return nil, common.NewMessage("Task has already completed and cannot be cancelled")
-				}
-				if gwTask.Status != model.TaskStatusFailure {
-					oldStatus := gwTask.Status
-					gwTask.Status = model.TaskStatusFailure
-					gwTask.Progress = "100%"
-					gwTask.FailReason = "Cancelled by user"
-					finishSec := now
-					if gwTask.SubmitTime > finishSec {
-						finishSec = gwTask.SubmitTime
-					}
-					gwTask.FinishTime = finishSec
-					won, casErr := gwTask.UpdateWithUpstreamStatus(ctx, oldStatus)
-					if casErr != nil {
-						return nil, casErr
-					}
-					if !won {
-						var latest model.Task
-						if rErr := db.WithContext(ctx).First(&latest, gwTask.ID).Error; rErr == nil {
-							if latest.Status == model.TaskStatusSuccess {
-								return nil, common.NewMessage("Task has already completed and cannot be cancelled")
-							}
-						}
-					}
-				}
-			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, err
-			}
+		alreadyCompleted, refunded, refundedAmt, gwErr := cancelGatewayTaskRowAndRefund(ctx, db, &row, now)
+		if gwErr != nil {
+			return nil, gwErr
 		}
-
-		// Delegate refund strictly through gateway's FinalizeTaskFunding / FinalizeMidjourneyFunding.
-		refunded, refundedAmt := finalizeGatewayTaskRefund(ctx, db, &row, "Cancelled by user")
+		if alreadyCompleted {
+			return nil, common.NewMessage("Task has already completed and cannot be cancelled")
+		}
 		studioUpdates := map[string]any{
 			"status":      TaskStatusCancelled,
 			"finished_at": now,
@@ -969,6 +988,7 @@ func CancelStudioTask(ctx context.Context, db *gorm.DB, userID int, taskID strin
 		if res.RowsAffected == 0 {
 			return nil, common.NewMessage("Only queued or running tasks can be cancelled")
 		}
+		cancelActiveStudioRun(row.ID, userID)
 
 		row.Status = TaskStatusCancelled
 		row.FinishedAt = now
@@ -1074,6 +1094,10 @@ func CancelStudioTask(ctx context.Context, db *gorm.DB, userID int, taskID strin
 		return nil, err
 	}
 
+	// Cancel any in-flight detached studio goroutine AFTER committing status=cancelled so the
+	// background worker can never race ahead and overwrite status with failed ("context canceled").
+	cancelActiveStudioRun(row.ID, userID)
+
 	if emitRefundNotice && refundedWallet > 0 {
 		invalidateStudioUserQuotaCache(db, userID)
 		recordStudioBillingLog(ctx, db, userID, model.LogTypeRefund, row.ModelName, int(refundedWallet), "studio_task_cancel_refund", nil, map[string]any{
@@ -1109,6 +1133,11 @@ func BatchDeleteStudioTasks(ctx context.Context, db *gorm.DB, userID int, ids []
 		return 0, nil
 	}
 	res := db.WithContext(ctx).Where("user_id = ? AND id IN ?", userID, clean).Delete(&StudioTask{})
+	if res.Error == nil {
+		for _, id := range clean {
+			cancelActiveStudioRun(id, userID)
+		}
+	}
 	return res.RowsAffected, res.Error
 }
 
@@ -1130,7 +1159,18 @@ func ClearStudioTasks(ctx context.Context, db *gorm.DB, userID int, scope, categ
 	if strings.TrimSpace(modelName) != "" {
 		tx = tx.Where("model_name = ?", strings.TrimSpace(modelName))
 	}
+	var activeIDs []string
+	if scope == "all" {
+		_ = tx.Session(&gorm.Session{}).Model(&StudioTask{}).
+			Where("status IN ?", []string{TaskStatusQueued, TaskStatusRunning}).
+			Pluck("id", &activeIDs).Error
+	}
 	res := tx.Delete(&StudioTask{})
+	if res.Error == nil {
+		for _, id := range activeIDs {
+			cancelActiveStudioRun(id, userID)
+		}
+	}
 	return res.RowsAffected, res.Error
 }
 
@@ -1258,7 +1298,11 @@ func HandleGetTask(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Task not found"))
 		return
 	}
-	_ = SyncStudioTask(c.Request.Context(), model.DB, &row)
+	if needsGatewayTaskSync(&row) {
+		_ = SyncStudioTask(c.Request.Context(), model.DB, &row)
+	} else {
+		reconcileStaleLocalStudioTask(c.Request.Context(), model.DB, &row)
+	}
 	common.ApiSuccess(c, toStudioTaskDTO(&row))
 }
 

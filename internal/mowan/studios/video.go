@@ -80,6 +80,7 @@ type VideoGenerateRequest struct {
 	ReferenceAssets     []StudioRefAsset `json:"reference_assets"`
 	ReferenceLink       string           `json:"reference_link"`
 	ExtraParams         map[string]any   `json:"extra_params"`
+	ClientTaskID        string           `json:"client_task_id,omitempty"`
 }
 
 // ValidateCameraMovements enforces the 23 valid keys, max 3 selections, and "fixed" mutual exclusion.
@@ -208,6 +209,105 @@ func ValidateVideoRequest(req *VideoGenerateRequest) (isSmart bool, effectiveCap
 	return isSmart, effectiveCap, nil
 }
 
+func buildVideoParamsSnapshot(req VideoGenerateRequest, isSmart bool, effectiveCap int) map[string]any {
+	return map[string]any{
+		"flow":                   req.Flow,
+		"mode":                   req.Flow,
+		"duration":               req.Duration,
+		"smart_duration":         isSmart,
+		"smart_duration_max_sec": effectiveCap,
+		"aspect_ratio":           req.AspectRatio,
+		"resolution":             req.Resolution,
+		"count":                  req.Count,
+		"version":                req.Version,
+		"cameras":                req.Cameras,
+		"reference_link":         req.ReferenceLink,
+	}
+}
+
+// SubmitVideoGenerationAsync validates flow slots, duration bounds, and single-model permission
+// quickly, persists a queued StudioTask row immediately (with optional client_task_id idempotency),
+// and executes routing + reference resolution + upstream submission in a detached goroutine.
+func SubmitVideoGenerationAsync(ctx context.Context, db *gorm.DB, userID int, req VideoGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	isSmart, effectiveCap, err := ValidateVideoRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.ClientTaskID)) > maxClientTaskIDRunes {
+		return nil, common.NewMessage("Client task ID is too long")
+	}
+	exec := getExecutors().Video
+	if exec == nil {
+		return nil, common.NewMessage("Video generation executor is unavailable")
+	}
+	if _, err := workspace.GetPermittedWorkspaceModel(ctx, db, userID, req.ModelName); err != nil {
+		return nil, err
+	}
+
+	paramsSnapshot := buildVideoParamsSnapshot(req, isSmart, effectiveCap)
+	taskID, deterministic := resolveStudioTaskID(userID, "video", req.ClientTaskID)
+	task := &StudioTask{
+		ID:                  taskID,
+		UserID:              userID,
+		Category:            "video",
+		ModelName:           req.ModelName,
+		Protocol:            "task_plugin",
+		Status:              TaskStatusQueued,
+		Progress:            5,
+		Prompt:              req.Prompt,
+		RefundStatus:        RefundStatusNone,
+		SmartDuration:       isSmart,
+		SmartDurationMaxSec: effectiveCap,
+	}
+
+	dto, created, err := createOrReplayQueuedStudioTask(ctx, db, task, paramsSnapshot, req.ReferenceAssets, deterministic)
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return dto, nil
+	}
+
+	reqCopy := req
+	launchAsyncStudioTask(db, SnapshotStudioTask{
+		ID:                  task.ID,
+		UserID:              userID,
+		Category:            "video",
+		ModelName:           reqCopy.ModelName,
+		Protocol:            "task_plugin",
+		SmartDuration:       isSmart,
+		SmartDurationMaxSec: effectiveCap,
+	}, asyncStudioPostConfig{
+		DefaultProtocol:      "task_plugin",
+		DefaultSuccessStatus: TaskStatusQueued,
+		IsSmartVideo:         isSmart,
+		SmartCapSec:          effectiveCap,
+	}, func(runCtx context.Context, routing *workspace.ResolvedUserRouting) (*StudioExecutionResult, error) {
+		return exec(runCtx, VideoSubmitRequest{
+			UserID:              userID,
+			ModelName:           reqCopy.ModelName,
+			Flow:                reqCopy.Flow,
+			Prompt:              reqCopy.Prompt,
+			DurationSec:         reqCopy.Duration,
+			SmartDuration:       isSmart,
+			SmartDurationMaxSec: effectiveCap,
+			AspectRatio:         reqCopy.AspectRatio,
+			Resolution:          reqCopy.Resolution,
+			Count:               reqCopy.Count,
+			Version:             reqCopy.Version,
+			Cameras:             reqCopy.Cameras,
+			ReferenceAssets:     reqCopy.ReferenceAssets,
+			ReferenceLink:       reqCopy.ReferenceLink,
+			ExtraParams:         reqCopy.ExtraParams,
+			Routing:             routing,
+		})
+	})
+	return dto, nil
+}
+
 // SubmitVideoGeneration validates flow slots, <= 300s durations, Smart Duration (-1) pre-deduction,
 // executes through the gateway video/task plugin bridge, and persists a StudioTask row.
 func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req VideoGenerateRequest) (*StudioTaskDTO, error) {
@@ -228,19 +328,7 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 		return nil, common.NewMessage("Video generation executor is unavailable")
 	}
 
-	paramsSnapshot := map[string]any{
-		"flow":                   req.Flow,
-		"mode":                   req.Flow,
-		"duration":               req.Duration,
-		"smart_duration":         isSmart,
-		"smart_duration_max_sec": effectiveCap,
-		"aspect_ratio":           req.AspectRatio,
-		"resolution":             req.Resolution,
-		"count":                  req.Count,
-		"version":                req.Version,
-		"cameras":                req.Cameras,
-		"reference_link":         req.ReferenceLink,
-	}
+	paramsSnapshot := buildVideoParamsSnapshot(req, isSmart, effectiveCap)
 
 	execRes, execErr := exec(ctx, VideoSubmitRequest{
 		UserID:              userID,
@@ -362,6 +450,71 @@ func SubmitVideoGeneration(ctx context.Context, db *gorm.DB, userID int, req Vid
 	return &dto, nil
 }
 
+// SubmitVideoRemixAsync validates remix arguments and model permission quickly, persists a queued
+// StudioTask row immediately (with optional client_task_id idempotency), and dispatches remix in background.
+func SubmitVideoRemixAsync(ctx context.Context, db *gorm.DB, userID int, originVideoID, modelName, prompt, clientTaskID string) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	originVideoID = strings.TrimSpace(originVideoID)
+	modelName = strings.TrimSpace(modelName)
+	prompt = strings.TrimSpace(prompt)
+	if originVideoID == "" || modelName == "" || prompt == "" {
+		return nil, common.NewMessage("origin_video_id, model_name, and prompt are required for video remix")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(clientTaskID)) > maxClientTaskIDRunes {
+		return nil, common.NewMessage("Client task ID is too long")
+	}
+	exec := getExecutors().VideoRemix
+	if exec == nil {
+		return nil, common.NewMessage("Video remix executor is unavailable")
+	}
+	if _, err := workspace.GetPermittedWorkspaceModel(ctx, db, userID, modelName); err != nil {
+		return nil, err
+	}
+
+	taskID, deterministic := resolveStudioTaskID(userID, "video", clientTaskID)
+	task := &StudioTask{
+		ID:           taskID,
+		UserID:       userID,
+		Category:     "video",
+		ModelName:    modelName,
+		Protocol:     "video_remix",
+		Status:       TaskStatusQueued,
+		Progress:     5,
+		Prompt:       prompt,
+		RefundStatus: RefundStatusNone,
+	}
+	params := map[string]any{"flow": "edit", "mode": "remix", "origin_video_id": originVideoID}
+	dto, created, err := createOrReplayQueuedStudioTask(ctx, db, task, params, nil, deterministic)
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return dto, nil
+	}
+
+	launchAsyncStudioTask(db, SnapshotStudioTask{
+		ID:        task.ID,
+		UserID:    userID,
+		Category:  "video",
+		ModelName: modelName,
+		Protocol:  "video_remix",
+	}, asyncStudioPostConfig{
+		DefaultProtocol:      "video_remix",
+		DefaultSuccessStatus: TaskStatusQueued,
+	}, func(runCtx context.Context, routing *workspace.ResolvedUserRouting) (*StudioExecutionResult, error) {
+		return exec(runCtx, VideoRemixRequest{
+			UserID:        userID,
+			ModelName:     modelName,
+			OriginVideoID: originVideoID,
+			Prompt:        prompt,
+			Routing:       routing,
+		})
+	})
+	return dto, nil
+}
+
 // SubmitVideoRemix bridges to /v1/videos/:video_id/remix and records a StudioTask row.
 func SubmitVideoRemix(ctx context.Context, db *gorm.DB, userID int, originVideoID, modelName, prompt string) (*StudioTaskDTO, error) {
 	originVideoID = strings.TrimSpace(originVideoID)
@@ -433,7 +586,7 @@ func HandleVideoGenerate(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid JSON payload"))
 		return
 	}
-	dto, err := SubmitVideoGeneration(c.Request.Context(), model.DB, userID, req)
+	dto, err := SubmitVideoGenerationAsync(c.Request.Context(), model.DB, userID, req)
 	if err != nil {
 		writeStudioError(c, err)
 		return
@@ -452,12 +605,13 @@ func HandleVideoRemix(c *gin.Context) {
 		OriginVideoID string `json:"origin_video_id"`
 		ModelName     string `json:"model_name"`
 		Prompt        string `json:"prompt"`
+		ClientTaskID  string `json:"client_task_id,omitempty"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid JSON payload"))
 		return
 	}
-	dto, err := SubmitVideoRemix(c.Request.Context(), model.DB, userID, req.OriginVideoID, req.ModelName, req.Prompt)
+	dto, err := SubmitVideoRemixAsync(c.Request.Context(), model.DB, userID, req.OriginVideoID, req.ModelName, req.Prompt, req.ClientTaskID)
 	if err != nil {
 		writeStudioError(c, err)
 		return

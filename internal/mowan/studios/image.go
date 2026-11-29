@@ -49,6 +49,7 @@ type ImageGenerateRequest struct {
 	ReferenceMax    int              `json:"reference_max"`
 	ReferenceAssets []StudioRefAsset `json:"reference_assets"`
 	ExtraParams     map[string]any   `json:"extra_params"`
+	ClientTaskID    string           `json:"client_task_id,omitempty"`
 }
 
 // ValidateAndNormalizeImageRequest enforces all A13 billing bounds, <= 3:1 custom ratio,
@@ -292,31 +293,21 @@ func resolveImageDimensions(aspectRatio, resolution string) string {
 	}
 }
 
-// SubmitImageGeneration validates, resolves routing, invokes the gateway image executor,
-// persists a lossless StudioTask row, and surfaces refund/site-message notifications on failure.
-func SubmitImageGeneration(ctx context.Context, db *gorm.DB, userID int, req ImageGenerateRequest) (*StudioTaskDTO, error) {
-	if db == nil {
-		return nil, errors.New("studios database unavailable")
-	}
-	resolvedSize, err := ValidateAndNormalizeImageRequest(&req)
-	if err != nil {
-		return nil, err
-	}
-	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
-	if err != nil {
-		return nil, err
-	}
-	exec := getExecutors().Image
-	if exec == nil {
-		return nil, common.NewMessage("Image generation executor is unavailable")
-	}
-
+func effectiveImageResolution(req ImageGenerateRequest) string {
+	minRes := modelMinImageResolution(req.ModelName)
 	effectiveRes := req.Resolution
-	if strings.EqualFold(req.AspectRatio, "adaptive") && strings.EqualFold(req.Resolution, "adaptive") {
-		effectiveRes = "1K"
+	if strings.EqualFold(req.AspectRatio, "adaptive") &&
+		(effectiveRes == "" || strings.EqualFold(effectiveRes, "adaptive")) {
+		return minRes
 	}
+	if minRes == "2K" && (effectiveRes == "" || strings.EqualFold(effectiveRes, "adaptive") || strings.EqualFold(effectiveRes, "1K")) {
+		return "2K"
+	}
+	return effectiveRes
+}
 
-	paramsSnapshot := map[string]any{
+func buildImageParamsSnapshot(req ImageGenerateRequest, effectiveRes, resolvedSize string) map[string]any {
+	return map[string]any{
 		"mode":                 req.Mode,
 		"count":                req.Count,
 		"version":              req.Version,
@@ -339,6 +330,122 @@ func SubmitImageGeneration(ctx context.Context, db *gorm.DB, userID int, req Ima
 		"mj_stylize":           req.MJStylize,
 		"mj_chaos":             req.MJChaos,
 	}
+}
+
+func initialImageProtocol(modelName string) string {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(lower, "midjourney") || strings.HasPrefix(lower, "mj") {
+		return "midjourney"
+	}
+	return "openai_images"
+}
+
+// SubmitImageGenerationAsync validates parameters and model permission quickly, immediately
+// persists a queued StudioTask row (with optional client_task_id idempotency), and executes
+// routing + image generation in a detached background goroutine so HTTP returns in ~20ms.
+func SubmitImageGenerationAsync(ctx context.Context, db *gorm.DB, userID int, req ImageGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	resolvedSize, err := ValidateAndNormalizeImageRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.ClientTaskID)) > maxClientTaskIDRunes {
+		return nil, common.NewMessage("Client task ID is too long")
+	}
+	exec := getExecutors().Image
+	if exec == nil {
+		return nil, common.NewMessage("Image generation executor is unavailable")
+	}
+	if _, err := workspace.GetPermittedWorkspaceModel(ctx, db, userID, req.ModelName); err != nil {
+		return nil, err
+	}
+
+	effectiveRes := effectiveImageResolution(req)
+	paramsSnapshot := buildImageParamsSnapshot(req, effectiveRes, resolvedSize)
+	taskID, deterministic := resolveStudioTaskID(userID, "image", req.ClientTaskID)
+	proto := initialImageProtocol(req.ModelName)
+	task := &StudioTask{
+		ID:           taskID,
+		UserID:       userID,
+		Category:     "image",
+		ModelName:    req.ModelName,
+		Protocol:     proto,
+		Status:       TaskStatusQueued,
+		Progress:     5,
+		Prompt:       req.Prompt,
+		RefundStatus: RefundStatusNone,
+	}
+
+	dto, created, err := createOrReplayQueuedStudioTask(ctx, db, task, paramsSnapshot, req.ReferenceAssets, deterministic)
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return dto, nil
+	}
+
+	reqCopy := req
+	launchAsyncStudioTask(db, SnapshotStudioTask{
+		ID:        task.ID,
+		UserID:    userID,
+		Category:  "image",
+		ModelName: reqCopy.ModelName,
+		Protocol:  proto,
+	}, asyncStudioPostConfig{
+		DefaultProtocol:      proto,
+		DefaultSuccessStatus: TaskStatusSucceeded,
+	}, func(runCtx context.Context, routing *workspace.ResolvedUserRouting) (*StudioExecutionResult, error) {
+		return exec(runCtx, ImageSubmitRequest{
+			UserID:          userID,
+			ModelName:       reqCopy.ModelName,
+			Prompt:          reqCopy.Prompt,
+			Count:           reqCopy.Count,
+			Ratio:           reqCopy.AspectRatio,
+			Resolution:      effectiveRes,
+			Size:            resolvedSize,
+			Quality:         reqCopy.Quality,
+			Complexity:      reqCopy.Complexity,
+			Transparent:     reqCopy.Transparent,
+			OutputFormat:    reqCopy.OutputFormat,
+			Mode:            reqCopy.Mode,
+			Version:         reqCopy.Version,
+			WebSearch:       reqCopy.WebSearch,
+			Thinking:        reqCopy.Thinking,
+			MJStyle:         reqCopy.MJStyle,
+			MJQuality:       reqCopy.MJQuality,
+			MJStylize:       reqCopy.MJStylize,
+			MJChaos:         reqCopy.MJChaos,
+			ReferenceAssets: reqCopy.ReferenceAssets,
+			ExtraParams:     reqCopy.ExtraParams,
+			Routing:         routing,
+		})
+	})
+	return dto, nil
+}
+
+// SubmitImageGeneration validates, resolves routing, invokes the gateway image executor,
+// persists a lossless StudioTask row, and surfaces refund/site-message notifications on failure.
+func SubmitImageGeneration(ctx context.Context, db *gorm.DB, userID int, req ImageGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	resolvedSize, err := ValidateAndNormalizeImageRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
+	if err != nil {
+		return nil, err
+	}
+	exec := getExecutors().Image
+	if exec == nil {
+		return nil, common.NewMessage("Image generation executor is unavailable")
+	}
+
+	effectiveRes := effectiveImageResolution(req)
+	paramsSnapshot := buildImageParamsSnapshot(req, effectiveRes, resolvedSize)
 
 	execRes, execErr := exec(ctx, ImageSubmitRequest{
 		UserID:          userID,
@@ -435,7 +542,7 @@ func HandleImageGenerate(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid JSON payload"))
 		return
 	}
-	dto, err := SubmitImageGeneration(c.Request.Context(), model.DB, userID, req)
+	dto, err := SubmitImageGenerationAsync(c.Request.Context(), model.DB, userID, req)
 	if err != nil {
 		writeStudioError(c, err)
 		return

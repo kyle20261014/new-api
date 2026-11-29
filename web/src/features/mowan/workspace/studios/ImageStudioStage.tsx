@@ -16,26 +16,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
   CornerDownLeft,
   Eraser,
   HelpCircle,
   Layers,
-  Loader2,
   Maximize2,
   Paperclip,
   Wand2,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { ReferenceAssetPickerDialog, TextAssetPickerDialog } from '../assets'
 import { BillingRuleModal, HelpPopover } from '../components/shared'
@@ -46,7 +46,13 @@ import type { WorkspaceModelItem } from '../types'
 import { generateStudioImage } from './api'
 import { FullscreenPromptDialog } from './FullscreenPromptDialog'
 import { MediaTaskFeed } from './MediaTaskFeed'
+import {
+  buildOptimisticStudioTask,
+  generateClientTaskId,
+  useStudioOptimisticTasksStore,
+} from './optimistic-tasks'
 import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
+import { dispatchStudioTaskAction } from './task-feed-utils'
 import {
   applyImageParamChange,
   DEFAULT_IMAGE_PARAMS,
@@ -136,18 +142,126 @@ function ImageStudioStageInner(
   const unitEstimate = model.quote?.estimated_total ?? 0
   const totalEstimate = unitEstimate > 0 ? unitEstimate * params.count : 0
 
-  const generateMutation = useMutation({
-    mutationFn: (payload: ImageGeneratePayload) => generateStudioImage(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', 'studios', 'tasks'],
-      })
-      toast.success(t('workspace.imageStudio.submittedToast'))
-    },
-    onError: (err) => handleServerError(err),
-  })
+  const mountedRef = useRef(true)
+  const submitTickGuardRef = useRef(false)
+  const regenGuardRef = useRef<Record<string, number>>({})
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const submitImageOptimistically = (
+    payload: ImageGeneratePayload,
+    restoreSnapshot?: { prompt: string; refs: StudioRefAsset[] }
+  ) => {
+    const clientTaskId = payload.client_task_id || generateClientTaskId()
+    const payloadWithId: ImageGeneratePayload = {
+      ...payload,
+      client_task_id: clientTaskId,
+    }
+    const localKey = `opt_${clientTaskId}`
+    const targetModel = payloadWithId.model_name || model.model_name
+    const lowerModel = targetModel.toLowerCase()
+    const protocol =
+      lowerModel.includes('midjourney') || lowerModel.startsWith('mj')
+        ? 'midjourney'
+        : 'openai_images'
+
+    const optimisticTask = buildOptimisticStudioTask({
+      localKey,
+      category: 'image',
+      modelName: targetModel,
+      protocol,
+      prompt: payloadWithId.prompt,
+      params: {
+        mode: payloadWithId.mode,
+        count: payloadWithId.count,
+        aspect_ratio:
+          payloadWithId.aspect_ratio === 'custom' &&
+          payloadWithId.custom_ratio_w &&
+          payloadWithId.custom_ratio_h
+            ? `${payloadWithId.custom_ratio_w}:${payloadWithId.custom_ratio_h}`
+            : payloadWithId.aspect_ratio,
+        resolution: payloadWithId.resolution,
+        quality: payloadWithId.quality,
+        complexity: payloadWithId.complexity,
+        transparent: payloadWithId.transparent,
+        output_format: payloadWithId.output_format,
+        version: payloadWithId.version,
+        web_search: payloadWithId.web_search,
+        thinking: payloadWithId.thinking,
+        mj_style: payloadWithId.mj_style,
+        mj_quality: payloadWithId.mj_quality,
+        mj_stylize: payloadWithId.mj_stylize,
+        mj_chaos: payloadWithId.mj_chaos,
+      },
+      referenceAssets: payloadWithId.reference_assets ?? [],
+    })
+
+    const runRequest = () => {
+      void generateStudioImage(payloadWithId)
+        .then((serverTask) => {
+          useStudioOptimisticTasksStore
+            .getState()
+            .reconcileSuccess(localKey, serverTask, queryClient)
+          toast.success(t('workspace.imageStudio.submittedToast'))
+        })
+        .catch((err: unknown) => {
+          const errMsg =
+            getServerErrorMessage(err) ||
+            (err instanceof Error ? err.message : String(err))
+          useStudioOptimisticTasksStore
+            .getState()
+            .markFailed(localKey, errMsg)
+          handleServerError(err)
+        })
+    }
+
+    const onRetry = () => {
+      useStudioOptimisticTasksStore.getState().markSubmitting(localKey)
+      runRequest()
+    }
+
+    const onRestore = restoreSnapshot
+      ? () => {
+          if (mountedRef.current) {
+            setPrompt(restoreSnapshot.prompt)
+            setRefs(restoreSnapshot.refs)
+          } else {
+            dispatchStudioTaskAction({
+              action: 'reedit',
+              category: 'image',
+              task: {
+                ...optimisticTask,
+                prompt: restoreSnapshot.prompt,
+                reference_assets: restoreSnapshot.refs,
+              },
+            })
+          }
+          useStudioOptimisticTasksStore.getState().removeOptimistic(localKey)
+        }
+      : undefined
+
+    useStudioOptimisticTasksStore.getState().addOptimistic({
+      localKey,
+      clientTaskId,
+      category: 'image',
+      modelName: targetModel,
+      task: optimisticTask,
+      onRetry,
+      onRestore,
+    })
+
+    runRequest()
+  }
 
   const handleSubmitCurrent = () => {
+    if (submitTickGuardRef.current) return
+    const trimmedPrompt = prompt.trim()
+    if (!trimmedPrompt) return
     const countCheck = validateImageCount(params.count)
     if (!countCheck.ok) {
       handleServerError(new Error(t(countCheck.errorKey)))
@@ -163,9 +277,15 @@ function ImageStudioStageInner(
         return
       }
     }
-    generateMutation.mutate({
+    submitTickGuardRef.current = true
+    queueMicrotask(() => {
+      submitTickGuardRef.current = false
+    })
+
+    const currentRefs = [...refs]
+    const payload: ImageGeneratePayload = {
       model_name: model.model_name,
-      prompt: prompt.trim(),
+      prompt: trimmedPrompt,
       count: params.count,
       aspect_ratio: useCustomRatio ? 'custom' : effectiveRatio || params.ratio,
       custom_ratio_w: useCustomRatio ? Number(params.customRatioW) : undefined,
@@ -183,7 +303,15 @@ function ImageStudioStageInner(
       mj_quality: caps.isMidjourney ? params.mjQuality : undefined,
       mj_stylize: caps.isMidjourney ? params.mjStylize : undefined,
       mj_chaos: caps.isMidjourney ? params.mjChaos : undefined,
-      reference_assets: refs,
+      reference_assets: currentRefs,
+    }
+
+    // Match reference site Composer.tsx: clear prompt & reference materials at 0ms while keeping parameters.
+    setPrompt('')
+    setRefs([])
+    submitImageOptimistically(payload, {
+      prompt: trimmedPrompt,
+      refs: currentRefs,
     })
   }
 
@@ -272,15 +400,17 @@ function ImageStudioStageInner(
   }
 
   const handleRegenerate = (task: StudioTaskItem) => {
+    const now = Date.now()
+    if (now - (regenGuardRef.current[task.id] ?? 0) < 600) return
+    regenGuardRef.current[task.id] = now
     const payload = buildImagePayloadFromTask(task)
     handleReEdit(task)
-    generateMutation.mutate(payload)
+    submitImageOptimistically(payload)
   }
 
   const formatLocked = params.transparent || params.mode === 'gif'
   const canSubmit =
     Boolean(prompt.trim()) &&
-    !generateMutation.isPending &&
     !(customRatioValidation && !customRatioValidation.ok)
 
   const costBadgeLabel =
@@ -375,7 +505,10 @@ function ImageStudioStageInner(
               data-testid='image-prompt-textarea'
               className='composer-input'
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                submitTickGuardRef.current = false
+                setPrompt(e.target.value)
+              }}
               placeholder={t('workspace.imageStudio.promptPlaceholder')}
               aria-label={t('workspace.imageStudio.promptPlaceholder')}
               rows={2}
@@ -884,15 +1017,7 @@ function ImageStudioStageInner(
                 title={t('workspace.imageStudio.generateBtn')}
                 onClick={handleSubmitCurrent}
               >
-                {generateMutation.isPending ? (
-                  <Loader2
-                    size={15}
-                    className='animate-spin'
-                    aria-hidden='true'
-                  />
-                ) : (
-                  <ArrowUp size={16} aria-hidden='true' />
-                )}
+                <ArrowUp size={16} aria-hidden='true' />
               </button>
             </div>
           </div>

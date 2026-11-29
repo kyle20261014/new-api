@@ -46,6 +46,12 @@ import {
   saveTaskOutputToAssets,
 } from './api'
 import {
+  getStudioTaskPollIntervalForView,
+  mergeStudioTasksForView,
+  upsertServerTaskInCache,
+  useStudioOptimisticTasksStore,
+} from './optimistic-tasks'
+import {
   formatTaskTimestamp,
   getTaskDateGroupKey,
   STUDIO_TASK_ACTION_EVENT,
@@ -138,11 +144,16 @@ export interface StudioTaskCardProps {
   onSaveAsset: (outputIndex: number, name?: string) => void
   onDelete: () => void
   onPreviewImage?: (url: string, title: string) => void
+  onRetryOptimistic?: () => void
+  onRestoreOptimistic?: () => void
+  onDismissOptimistic?: () => void
 }
 
 export function StudioTaskCard(props: StudioTaskCardProps) {
   const { t } = useTranslation()
   const { task, locale } = props
+  const isOptimistic = Boolean(task._optimistic)
+  const isSubmitting = Boolean(task._submitting)
   const isActive = task.status === 'queued' || task.status === 'running'
   const firstRefImage = task.reference_assets.find(
     (r) => r.url && (r.kind === 'image' || task.category === 'image')
@@ -162,6 +173,7 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
         <input
           type='checkbox'
           checked={props.selected}
+          disabled={isOptimistic}
           onChange={props.onToggleSelect}
           aria-label={t('workspace.tasks.selectTaskAria')}
         />
@@ -225,14 +237,16 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
           </div>
           <div className='progress-meta'>
             <span>{formatNumber(task.progress, locale)}%</span>
-            <button
-              type='button'
-              className='text-button'
-              disabled={props.isCancelling}
-              onClick={props.onCancel}
-            >
-              {t('workspace.tasks.cancelBtn')}
-            </button>
+            {!isSubmitting ? (
+              <button
+                type='button'
+                className='text-button'
+                disabled={props.isCancelling}
+                onClick={props.onCancel}
+              >
+                {t('workspace.tasks.cancelBtn')}
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -306,89 +320,131 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
 
       <footer className='media-task-foot'>
         <div className='task-actions'>
-          {task.outputs.map((out, idx) => (
-            <span
-              key={`${task.id}-act-${out.asset_id || out.url || idx}`}
-              className='inline-flex items-center gap-1.5'
-            >
-              {out.url ? (
+          {isOptimistic && task.status === 'failed' ? (
+            <>
+              {props.onRetryOptimistic ? (
                 <button
                   type='button'
                   className='mini-button'
-                  onClick={() =>
-                    triggerDownload(
-                      out.url,
-                      out.title || `${task.model_name}-${task.id}-${idx + 1}`
-                    )
-                  }
+                  data-testid={`task-optimistic-retry-${task.id}`}
+                  onClick={props.onRetryOptimistic}
                 >
-                  <Download size={11} aria-hidden='true' />{' '}
-                  {t('workspace.common.download')}
-                  {task.outputs.length > 1 ? ` ${idx + 1}` : ''}
+                  <RotateCcw size={11} aria-hidden='true' />{' '}
+                  {t('workspace.chat.retrySendBtn')}
                 </button>
               ) : null}
+              {props.onRestoreOptimistic ? (
+                <button
+                  type='button'
+                  className='mini-button'
+                  data-testid={`task-optimistic-restore-${task.id}`}
+                  onClick={props.onRestoreOptimistic}
+                >
+                  <Pencil size={11} aria-hidden='true' />{' '}
+                  {t('workspace.chat.restoreDraftBtn')}
+                </button>
+              ) : null}
+              {props.onDismissOptimistic ? (
+                <button
+                  type='button'
+                  className='mini-button'
+                  data-tone='danger'
+                  data-testid={`task-optimistic-dismiss-${task.id}`}
+                  onClick={props.onDismissOptimistic}
+                >
+                  <Trash2 size={11} aria-hidden='true' />{' '}
+                  {t('workspace.common.delete')}
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {!isOptimistic ? (
+            <>
+              {task.outputs.map((out, idx) => (
+                <span
+                  key={`${task.id}-act-${out.asset_id || out.url || idx}`}
+                  className='inline-flex items-center gap-1.5'
+                >
+                  {out.url ? (
+                    <button
+                      type='button'
+                      className='mini-button'
+                      onClick={() =>
+                        triggerDownload(
+                          out.url,
+                          out.title || `${task.model_name}-${task.id}-${idx + 1}`
+                        )
+                      }
+                    >
+                      <Download size={11} aria-hidden='true' />{' '}
+                      {t('workspace.common.download')}
+                      {task.outputs.length > 1 ? ` ${idx + 1}` : ''}
+                    </button>
+                  ) : null}
+                  <button
+                    type='button'
+                    className='mini-button'
+                    disabled={props.isSavingAsset}
+                    onClick={() => props.onSaveAsset(idx, out.title)}
+                  >
+                    <BookmarkPlus size={11} aria-hidden='true' />{' '}
+                    {t('workspace.tasks.saveToAssetsBtn')}
+                  </button>
+                  <button
+                    type='button'
+                    className='mini-button'
+                    data-testid={`task-media-process-${task.id}-${idx}`}
+                    onClick={() =>
+                      openMediaProcessor({
+                        sourceOrigin: 'generation',
+                        mediaType: out.kind,
+                        mediaUrl: out.url,
+                        assetId: out.asset_id,
+                        studioTaskId: task.id,
+                        outputIndex: idx,
+                        fileName: out.title || `${task.model_name}-${idx + 1}`,
+                        mimeType: out.mime_type,
+                      })
+                    }
+                  >
+                    <Wand2 size={11} aria-hidden='true' />{' '}
+                    {t('workspace.tasks.mediaProcessBtn')}
+                  </button>
+                </span>
+              ))}
+
               <button
                 type='button'
                 className='mini-button'
-                disabled={props.isSavingAsset}
-                onClick={() => props.onSaveAsset(idx, out.title)}
+                data-testid={`task-reedit-${task.id}`}
+                onClick={props.onReEdit}
               >
-                <BookmarkPlus size={11} aria-hidden='true' />{' '}
-                {t('workspace.tasks.saveToAssetsBtn')}
+                <Pencil size={11} aria-hidden='true' />{' '}
+                {t('workspace.tasks.reEditBtn')}
               </button>
+
               <button
                 type='button'
                 className='mini-button'
-                data-testid={`task-media-process-${task.id}-${idx}`}
-                onClick={() =>
-                  openMediaProcessor({
-                    sourceOrigin: 'generation',
-                    mediaType: out.kind,
-                    mediaUrl: out.url,
-                    assetId: out.asset_id,
-                    studioTaskId: task.id,
-                    outputIndex: idx,
-                    fileName: out.title || `${task.model_name}-${idx + 1}`,
-                    mimeType: out.mime_type,
-                  })
-                }
+                data-testid={`task-regenerate-${task.id}`}
+                onClick={props.onRegenerate}
               >
-                <Wand2 size={11} aria-hidden='true' />{' '}
-                {t('workspace.tasks.mediaProcessBtn')}
+                <RotateCcw size={11} aria-hidden='true' />{' '}
+                {t('workspace.tasks.regenerateBtn')}
               </button>
-            </span>
-          ))}
 
-          <button
-            type='button'
-            className='mini-button'
-            data-testid={`task-reedit-${task.id}`}
-            onClick={props.onReEdit}
-          >
-            <Pencil size={11} aria-hidden='true' />{' '}
-            {t('workspace.tasks.reEditBtn')}
-          </button>
-
-          <button
-            type='button'
-            className='mini-button'
-            data-testid={`task-regenerate-${task.id}`}
-            onClick={props.onRegenerate}
-          >
-            <RotateCcw size={11} aria-hidden='true' />{' '}
-            {t('workspace.tasks.regenerateBtn')}
-          </button>
-
-          <button
-            type='button'
-            className='mini-button'
-            data-tone='danger'
-            disabled={props.isDeleting}
-            onClick={props.onDelete}
-          >
-            <Trash2 size={11} aria-hidden='true' />{' '}
-            {t('workspace.common.delete')}
-          </button>
+              <button
+                type='button'
+                className='mini-button'
+                data-tone='danger'
+                disabled={props.isDeleting}
+                onClick={props.onDelete}
+              >
+                <Trash2 size={11} aria-hidden='true' />{' '}
+                {t('workspace.common.delete')}
+              </button>
+            </>
+          ) : null}
         </div>
       </footer>
     </article>
@@ -435,6 +491,16 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
     onRegenerate: props.onRegenerate,
   }
 
+  const scrollFeedToTop = () => {
+    const el = scrollRef.current
+    if (!el) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: 0, behavior: 'smooth' })
+    } else {
+      el.scrollTop = 0
+    }
+  }
+
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<StudioTaskActionDetail>).detail
@@ -444,11 +510,39 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
       } else if (detail.action === 'regenerate') {
         callbacksRef.current.onRegenerate(detail.task)
       }
-      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      scrollFeedToTop()
     }
     window.addEventListener(STUDIO_TASK_ACTION_EVENT, handler)
     return () => window.removeEventListener(STUDIO_TASK_ACTION_EVENT, handler)
   }, [props.category])
+
+  const optimisticEntries = useStudioOptimisticTasksStore((s) => s.entries)
+  const recentlyReconciled = useStudioOptimisticTasksStore(
+    (s) => s.recentlyReconciled
+  )
+  const localKeyByServerId = useStudioOptimisticTasksStore(
+    (s) => s.localKeyByServerId
+  )
+  const scrollSignal = useStudioOptimisticTasksStore(
+    (s) => s.scrollSignalByCategory[props.category]
+  )
+  const removeOptimistic = useStudioOptimisticTasksStore(
+    (s) => s.removeOptimistic
+  )
+  const acknowledgeServerTasks = useStudioOptimisticTasksStore(
+    (s) => s.acknowledgeServerTasks
+  )
+  const forgetServerTasks = useStudioOptimisticTasksStore(
+    (s) => s.forgetServerTasks
+  )
+  const lastScrollSignalRef = useRef(scrollSignal)
+
+  useEffect(() => {
+    if (scrollSignal !== lastScrollSignalRef.current) {
+      lastScrollSignalRef.current = scrollSignal
+      scrollFeedToTop()
+    }
+  }, [scrollSignal])
 
   const tasksQuery = useQuery({
     queryKey: [
@@ -472,19 +566,54 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
         },
         signal
       ),
-    refetchInterval: (q) => {
-      const items = q.state.data?.items ?? []
-      const hasActive = items.some(
-        (item) => item.status === 'queued' || item.status === 'running'
-      )
-      return hasActive ? 4000 : false
-    },
+    refetchInterval: (q) =>
+      getStudioTaskPollIntervalForView(q.state.data?.items ?? [], {
+        category: props.category,
+        scope: 'current',
+        modelName: props.model.model_name,
+      }),
   })
 
-  const tasks = useMemo(
+  const serverItems = useMemo(
     () => tasksQuery.data?.items ?? [],
     [tasksQuery.data?.items]
   )
+
+  useEffect(() => {
+    if (serverItems.length > 0) {
+      acknowledgeServerTasks(serverItems.map((item) => item.id))
+    }
+  }, [serverItems, acknowledgeServerTasks])
+
+  const tasks = useMemo(
+    () =>
+      mergeStudioTasksForView({
+        serverTasks: serverItems,
+        entries: optimisticEntries,
+        recentlyReconciled,
+        localKeyByServerId,
+        category: props.category,
+        scope: 'current',
+        modelName: props.model.model_name,
+        sort: 'newest',
+      }),
+    [
+      serverItems,
+      optimisticEntries,
+      recentlyReconciled,
+      localKeyByServerId,
+      props.category,
+      props.model.model_name,
+    ]
+  )
+
+  const optimisticEntryByKey = useMemo(() => {
+    const map = new Map<string, (typeof optimisticEntries)[number]>()
+    for (const entry of optimisticEntries) {
+      map.set(entry.localKey, entry)
+    }
+    return map
+  }, [optimisticEntries])
 
   const groupedTasks = useMemo(() => {
     const groups: Array<{ label: string; items: StudioTaskItem[] }> = []
@@ -516,7 +645,9 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
 
   const cancelMutation = useMutation({
     mutationFn: (id: string) => cancelStudioTask(id),
-    onSuccess: () => {
+    onSuccess: (cancelled) => {
+      forgetServerTasks([cancelled.id])
+      upsertServerTaskInCache(cancelled, queryClient)
       invalidateTasks()
       toast.success(t('workspace.tasks.cancelledToast'))
     },
@@ -525,7 +656,8 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
 
   const batchDeleteMutation = useMutation({
     mutationFn: (ids: string[]) => batchDeleteStudioTasks(ids),
-    onSuccess: (res) => {
+    onSuccess: (res, ids) => {
+      forgetServerTasks(ids)
       setSelectedIds([])
       setConfirmBatchDelete(false)
       invalidateTasks()
@@ -555,8 +687,13 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
     onError: (err) => handleServerError(err),
   })
 
+  const selectableTasks = useMemo(
+    () => tasks.filter((item) => !item._optimistic),
+    [tasks]
+  )
   const allSelected =
-    tasks.length > 0 && tasks.every((item) => selectedIds.includes(item.id))
+    selectableTasks.length > 0 &&
+    selectableTasks.every((item) => selectedIds.includes(item.id))
 
   const handleBatchDownload = () => {
     const picked = tasks.filter((item) => selectedIds.includes(item.id))
@@ -617,46 +754,58 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
             <div className='date-separator'>
               <span>{group.label}</span>
             </div>
-            {group.items.map((task) => (
-              <StudioTaskCard
-                key={task.id}
-                task={task}
-                selected={selectedIds.includes(task.id)}
-                locale={locale}
-                isCancelling={cancelMutation.isPending}
-                isSavingAsset={saveAssetMutation.isPending}
-                isDeleting={batchDeleteMutation.isPending}
-                onToggleSelect={() =>
-                  setSelectedIds((prev) =>
-                    prev.includes(task.id)
-                      ? prev.filter((id) => id !== task.id)
-                      : [...prev, task.id]
-                  )
-                }
-                onCancel={() => cancelMutation.mutate(task.id)}
-                onReEdit={() => props.onReEdit(task)}
-                onRegenerate={() => props.onRegenerate(task)}
-                onSaveAsset={(idx, name) =>
-                  saveAssetMutation.mutate({
-                    taskId: task.id,
-                    outputIndex: idx,
-                    name,
-                  })
-                }
-                onDelete={() => batchDeleteMutation.mutate([task.id])}
-                onPreviewImage={(url, title) => {
-                  const next = { url, title }
-                  setLastPreviewImg(next)
-                  setPreviewImg(next)
-                }}
-              />
-            ))}
+            {group.items.map((task) => {
+              const optEntry = task._optimistic
+                ? optimisticEntryByKey.get(task.local_key ?? task.id)
+                : undefined
+              return (
+                <StudioTaskCard
+                  key={localKeyByServerId[task.id] ?? task.local_key ?? task.id}
+                  task={task}
+                  selected={selectedIds.includes(task.id)}
+                  locale={locale}
+                  isCancelling={cancelMutation.isPending}
+                  isSavingAsset={saveAssetMutation.isPending}
+                  isDeleting={batchDeleteMutation.isPending}
+                  onToggleSelect={() =>
+                    setSelectedIds((prev) =>
+                      prev.includes(task.id)
+                        ? prev.filter((id) => id !== task.id)
+                        : [...prev, task.id]
+                    )
+                  }
+                  onCancel={() => cancelMutation.mutate(task.id)}
+                  onReEdit={() => props.onReEdit(task)}
+                  onRegenerate={() => props.onRegenerate(task)}
+                  onSaveAsset={(idx, name) =>
+                    saveAssetMutation.mutate({
+                      taskId: task.id,
+                      outputIndex: idx,
+                      name,
+                    })
+                  }
+                  onDelete={() => batchDeleteMutation.mutate([task.id])}
+                  onRetryOptimistic={optEntry?.onRetry}
+                  onRestoreOptimistic={optEntry?.onRestore}
+                  onDismissOptimistic={
+                    optEntry
+                      ? () => removeOptimistic(optEntry.localKey)
+                      : undefined
+                  }
+                  onPreviewImage={(url, title) => {
+                    const next = { url, title }
+                    setLastPreviewImg(next)
+                    setPreviewImg(next)
+                  }}
+                />
+              )
+            })}
           </div>
         ))}
         <div style={{ height: 20 }} />
       </div>
 
-      {tasks.length > 0 ? (
+      {selectableTasks.length > 0 ? (
         <div className='task-select-bar'>
           <label>
             <input
@@ -665,7 +814,7 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
               aria-label={t('workspace.tasks.selectAll')}
               onChange={() =>
                 setSelectedIds(
-                  allSelected ? [] : tasks.map((item) => item.id)
+                  allSelected ? [] : selectableTasks.map((item) => item.id)
                 )
               }
             />

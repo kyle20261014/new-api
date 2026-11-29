@@ -43,17 +43,18 @@ type GenerateLyricsResponse struct {
 
 // MusicGenerateRequest is the structured submission contract for Suno & Hailuo Music 2.5/2.5+ (A15).
 type MusicGenerateRequest struct {
-	ModelName   string         `json:"model_name"`
-	Mode        string         `json:"mode"` // song | instrumental
-	Title       string         `json:"title"`
-	Lyrics      string         `json:"lyrics"`
-	Style       string         `json:"style"`
-	Version     string         `json:"version"`
-	VocalGender string         `json:"vocal_gender"` // auto | male | female
-	SampleRate  int            `json:"sample_rate"`
-	Bitrate     int            `json:"bitrate"`
-	Count       int            `json:"count"`
-	ExtraParams map[string]any `json:"extra_params"`
+	ModelName    string         `json:"model_name"`
+	Mode         string         `json:"mode"` // song | instrumental
+	Title        string         `json:"title"`
+	Lyrics       string         `json:"lyrics"`
+	Style        string         `json:"style"`
+	Version      string         `json:"version"`
+	VocalGender  string         `json:"vocal_gender"` // auto | male | female
+	SampleRate   int            `json:"sample_rate"`
+	Bitrate      int            `json:"bitrate"`
+	Count        int            `json:"count"`
+	ExtraParams  map[string]any `json:"extra_params"`
+	ClientTaskID string         `json:"client_task_id,omitempty"`
 }
 
 // TTSGenerateRequest is the structured submission contract for Fine-Grained TTS (A15).
@@ -71,6 +72,7 @@ type TTSGenerateRequest struct {
 	QualityTier   string  `json:"quality_tier"`  // turbo | hd
 	OutputFormat  string  `json:"output_format"` // mp3 | wav | ogg
 	Count         int     `json:"count"`
+	ClientTaskID  string  `json:"client_task_id,omitempty"`
 }
 
 func normalizeVoiceGender(raw string) string {
@@ -192,39 +194,35 @@ func GenerateStructuredLyrics(ctx context.Context, db *gorm.DB, userID int, req 
 	}, nil
 }
 
-// SubmitMusicGeneration validates music parameters (count 1–10) and bridges to Suno / Hailuo Music 2.5/2.5+.
-func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req MusicGenerateRequest) (*StudioTaskDTO, error) {
-	if db == nil {
-		return nil, errors.New("studios database unavailable")
-	}
+func validateAndNormalizeMusicRequest(req *MusicGenerateRequest) (protocol, promptSummary string, paramsSnapshot map[string]any, err error) {
 	req.ModelName = strings.TrimSpace(req.ModelName)
 	if req.ModelName == "" {
-		return nil, common.NewMessage("Model name is required")
+		return "", "", nil, common.NewMessage("Model name is required")
 	}
 	req.Mode = strings.TrimSpace(strings.ToLower(req.Mode))
 	if req.Mode == "" {
 		req.Mode = "song"
 	}
 	if req.Mode != "song" && req.Mode != "instrumental" {
-		return nil, common.NewMessage("Music mode must be song or instrumental")
+		return "", "", nil, common.NewMessage("Music mode must be song or instrumental")
 	}
 	req.Lyrics = strings.TrimSpace(req.Lyrics)
 	req.Style = strings.TrimSpace(req.Style)
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Mode == "instrumental" && req.Style == "" {
-		return nil, common.NewMessage("Style description is required for instrumental mode")
+		return "", "", nil, common.NewMessage("Style description is required for instrumental mode")
 	}
 	if req.Mode == "song" && req.Lyrics == "" && req.Style == "" {
-		return nil, common.NewMessage("Lyrics or style description is required")
+		return "", "", nil, common.NewMessage("Lyrics or style description is required")
 	}
 	if utf8.RuneCountInString(req.Lyrics) > MaxLyricsRunes {
-		return nil, common.NewMessage("Lyrics exceed maximum length of 8000 characters")
+		return "", "", nil, common.NewMessage("Lyrics exceed maximum length of 8000 characters")
 	}
 	if req.Count == 0 {
 		req.Count = 1
 	}
 	if req.Count < 1 || req.Count > MaxStudioAudioCount {
-		return nil, common.NewMessage("Audio generation count must be between 1 and {{max}}", map[string]any{
+		return "", "", nil, common.NewMessage("Audio generation count must be between 1 and {{max}}", map[string]any{
 			"max": MaxStudioAudioCount,
 		})
 	}
@@ -236,22 +234,13 @@ func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req Mus
 	}
 	req.VocalGender = normalizeVoiceGender(req.VocalGender)
 
-	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
-	if err != nil {
-		return nil, err
-	}
-	exec := getExecutors().AudioMusic
-	if exec == nil {
-		return nil, common.NewMessage("Music generation executor is unavailable")
-	}
-
-	protocol := "suno"
+	protocol = "suno"
 	lowerModel := strings.ToLower(req.ModelName)
-	if strings.Contains(lowerModel, "music-2.5") || strings.Contains(lowerModel, "hailuo") {
+	if strings.Contains(lowerModel, "music-2.5") || strings.Contains(lowerModel, "hailuo") || strings.Contains(lowerModel, "minimax") {
 		protocol = "hailuo_music"
 	}
 
-	paramsSnapshot := map[string]any{
+	paramsSnapshot = map[string]any{
 		"mode":         req.Mode,
 		"title":        req.Title,
 		"lyrics":       req.Lyrics,
@@ -261,6 +250,106 @@ func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req Mus
 		"sample_rate":  req.SampleRate,
 		"bitrate":      req.Bitrate,
 		"count":        req.Count,
+	}
+
+	promptSummary = req.Style
+	if req.Title != "" {
+		promptSummary = req.Title + " — " + firstNonEmpty(req.Style, req.Lyrics)
+	} else if promptSummary == "" {
+		promptSummary = req.Lyrics
+	}
+	return protocol, promptSummary, paramsSnapshot, nil
+}
+
+// SubmitMusicGenerationAsync validates music parameters and model permission quickly, persists a
+// queued StudioTask row immediately (with optional client_task_id idempotency), and dispatches
+// Suno / Hailuo submission in a detached goroutine.
+func SubmitMusicGenerationAsync(ctx context.Context, db *gorm.DB, userID int, req MusicGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	protocol, promptSummary, paramsSnapshot, err := validateAndNormalizeMusicRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.ClientTaskID)) > maxClientTaskIDRunes {
+		return nil, common.NewMessage("Client task ID is too long")
+	}
+	exec := getExecutors().AudioMusic
+	if exec == nil {
+		return nil, common.NewMessage("Music generation executor is unavailable")
+	}
+	if _, err := workspace.GetPermittedWorkspaceModel(ctx, db, userID, req.ModelName); err != nil {
+		return nil, err
+	}
+
+	taskID, deterministic := resolveStudioTaskID(userID, "audio", req.ClientTaskID)
+	task := &StudioTask{
+		ID:           taskID,
+		UserID:       userID,
+		Category:     "audio",
+		ModelName:    req.ModelName,
+		Protocol:     protocol,
+		Status:       TaskStatusQueued,
+		Progress:     5,
+		Prompt:       promptSummary,
+		RefundStatus: RefundStatusNone,
+	}
+	dto, created, err := createOrReplayQueuedStudioTask(ctx, db, task, paramsSnapshot, nil, deterministic)
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return dto, nil
+	}
+
+	reqCopy := req
+	launchAsyncStudioTask(db, SnapshotStudioTask{
+		ID:        task.ID,
+		UserID:    userID,
+		Category:  "audio",
+		ModelName: reqCopy.ModelName,
+		Protocol:  protocol,
+	}, asyncStudioPostConfig{
+		DefaultProtocol:      protocol,
+		DefaultSuccessStatus: TaskStatusQueued,
+	}, func(runCtx context.Context, routing *workspace.ResolvedUserRouting) (*StudioExecutionResult, error) {
+		return exec(runCtx, AudioMusicSubmitRequest{
+			UserID:      userID,
+			ModelName:   reqCopy.ModelName,
+			Mode:        reqCopy.Mode,
+			Title:       reqCopy.Title,
+			Lyrics:      reqCopy.Lyrics,
+			Style:       reqCopy.Style,
+			Version:     reqCopy.Version,
+			VocalGender: reqCopy.VocalGender,
+			SampleRate:  reqCopy.SampleRate,
+			Bitrate:     reqCopy.Bitrate,
+			Count:       reqCopy.Count,
+			ExtraParams: reqCopy.ExtraParams,
+			Routing:     routing,
+		})
+	})
+	return dto, nil
+}
+
+// SubmitMusicGeneration validates music parameters (count 1–10) and bridges to Suno / Hailuo Music 2.5/2.5+.
+func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req MusicGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	protocol, promptSummary, paramsSnapshot, err := validateAndNormalizeMusicRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+
+	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
+	if err != nil {
+		return nil, err
+	}
+	exec := getExecutors().AudioMusic
+	if exec == nil {
+		return nil, common.NewMessage("Music generation executor is unavailable")
 	}
 
 	execRes, execErr := exec(ctx, AudioMusicSubmitRequest{
@@ -278,13 +367,6 @@ func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req Mus
 		ExtraParams: req.ExtraParams,
 		Routing:     routing,
 	})
-
-	promptSummary := req.Style
-	if req.Title != "" {
-		promptSummary = req.Title + " — " + firstNonEmpty(req.Style, req.Lyrics)
-	} else if promptSummary == "" {
-		promptSummary = req.Lyrics
-	}
 
 	task := &StudioTask{
 		ID:           newStudioTaskID("audio"),
@@ -338,34 +420,29 @@ func SubmitMusicGeneration(ctx context.Context, db *gorm.DB, userID int, req Mus
 	return &dto, nil
 }
 
-// SubmitTTSSynthesis validates fine-grained TTS parameters, atomically enforces 7-day activation
-// & single-charge activation fee for cloned voices, and executes via gateway TTS relay (A15).
-func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGenerateRequest) (*StudioTaskDTO, error) {
-	if db == nil {
-		return nil, errors.New("studios database unavailable")
-	}
+func validateAndNormalizeTTSRequest(req *TTSGenerateRequest) (resolvedGender string, err error) {
 	req.ModelName = strings.TrimSpace(req.ModelName)
 	if req.ModelName == "" {
-		return nil, common.NewMessage("Model name is required")
+		return "", common.NewMessage("Model name is required")
 	}
 	req.Text = strings.TrimSpace(req.Text)
 	if req.Text == "" {
-		return nil, common.NewMessage("Synthesis text is required")
+		return "", common.NewMessage("Synthesis text is required")
 	}
 	if utf8.RuneCountInString(req.Text) > MaxTTSRunes {
-		return nil, common.NewMessage("Synthesis text exceeds 100,000 characters")
+		return "", common.NewMessage("Synthesis text exceeds 100,000 characters")
 	}
 	if req.Speed == 0 {
 		req.Speed = 1.0
 	}
 	if math.IsNaN(req.Speed) || math.IsInf(req.Speed, 0) || req.Speed < 0.5 || req.Speed > 2.0 {
-		return nil, common.NewMessage("Speech speed must be between 0.5x and 2.0x")
+		return "", common.NewMessage("Speech speed must be between 0.5x and 2.0x")
 	}
 	if req.Count == 0 {
 		req.Count = 1
 	}
 	if req.Count < 1 || req.Count > MaxStudioAudioCount {
-		return nil, common.NewMessage("Audio generation count must be between 1 and {{max}}", map[string]any{
+		return "", common.NewMessage("Audio generation count must be between 1 and {{max}}", map[string]any{
 			"max": MaxStudioAudioCount,
 		})
 	}
@@ -374,14 +451,14 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 		req.OutputFormat = "mp3"
 	}
 	if !slices.Contains([]string{"mp3", "wav", "ogg"}, req.OutputFormat) {
-		return nil, common.NewMessage("Output format must be mp3, wav, or ogg")
+		return "", common.NewMessage("Output format must be mp3, wav, or ogg")
 	}
 	req.QualityTier = strings.ToLower(strings.TrimSpace(req.QualityTier))
 	if req.QualityTier == "" {
 		req.QualityTier = "turbo"
 	}
 	if req.QualityTier != "turbo" && req.QualityTier != "hd" {
-		return nil, common.NewMessage("Quality tier must be turbo or hd")
+		return "", common.NewMessage("Quality tier must be turbo or hd")
 	}
 	req.Pitch = strings.ToLower(strings.TrimSpace(req.Pitch))
 	if req.Pitch == "" || req.Pitch == "normal" {
@@ -394,7 +471,7 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 	if req.SoundEffect == "" {
 		req.SoundEffect = "none"
 	}
-	resolvedGender := normalizeVoiceGender(req.VoiceGender)
+	resolvedGender = normalizeVoiceGender(req.VoiceGender)
 	if resolvedGender == "auto" && strings.TrimSpace(req.VoiceID) != "" {
 		for _, pv := range PresetVoices {
 			if pv.ID == strings.TrimSpace(req.VoiceID) {
@@ -405,6 +482,135 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 	}
 	if resolvedGender == "auto" {
 		resolvedGender = ""
+	}
+	return resolvedGender, nil
+}
+
+func buildTTSParamsSnapshot(req TTSGenerateRequest, resolvedGender string, activationCharged int64) map[string]any {
+	return map[string]any{
+		"mode":               "tts",
+		"voice_id":           req.VoiceID,
+		"voice_name":         req.VoiceName,
+		"voice_gender":       resolvedGender,
+		"cloned_voice_id":    req.ClonedVoiceID,
+		"speed":              req.Speed,
+		"pitch":              req.Pitch,
+		"emotion":            req.Emotion,
+		"sound_effect":       req.SoundEffect,
+		"quality_tier":       req.QualityTier,
+		"output_format":      req.OutputFormat,
+		"count":              req.Count,
+		"billable_chars":     EstimateTTSBillableChars(req.Text),
+		"activation_charged": activationCharged,
+	}
+}
+
+// SubmitTTSSynthesisAsync validates TTS parameters, model permission, and (synchronously, in local DB)
+// cloned voice 7-day activation guard, persists a queued StudioTask row immediately (with optional
+// client_task_id idempotency), and runs upstream audio synthesis + asset persistence in background.
+func SubmitTTSSynthesisAsync(ctx context.Context, db *gorm.DB, userID int, req TTSGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	resolvedGender, err := validateAndNormalizeTTSRequest(&req)
+	if err != nil {
+		return nil, err
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.ClientTaskID)) > maxClientTaskIDRunes {
+		return nil, common.NewMessage("Client task ID is too long")
+	}
+	exec := getExecutors().AudioTTS
+	if exec == nil {
+		return nil, common.NewMessage("TTS synthesis executor is unavailable")
+	}
+	if _, err := workspace.GetPermittedWorkspaceModel(ctx, db, userID, req.ModelName); err != nil {
+		return nil, err
+	}
+
+	taskID, deterministic := resolveStudioTaskID(userID, "audio", req.ClientTaskID)
+	if deterministic {
+		if existing, found, lookupErr := findExistingDeterministicStudioTask(ctx, db, userID, taskID); lookupErr != nil {
+			return nil, lookupErr
+		} else if found {
+			return existing, nil
+		}
+	}
+
+	remoteVoiceID := req.VoiceID
+	var activationCharged int64
+	if strings.TrimSpace(req.ClonedVoiceID) != "" {
+		activatedVoice, charged, actErr := ActivateClonedVoiceForSynthesis(ctx, db, userID, strings.TrimSpace(req.ClonedVoiceID), time.Now())
+		if actErr != nil {
+			return nil, actErr
+		}
+		remoteVoiceID = firstNonEmpty(activatedVoice.RemoteVoiceID, activatedVoice.ID)
+		if req.VoiceName == "" {
+			req.VoiceName = activatedVoice.Name
+		}
+		activationCharged = charged
+	}
+
+	paramsSnapshot := buildTTSParamsSnapshot(req, resolvedGender, activationCharged)
+	task := &StudioTask{
+		ID:           taskID,
+		UserID:       userID,
+		Category:     "audio",
+		ModelName:    req.ModelName,
+		Protocol:     "tts",
+		Status:       TaskStatusQueued,
+		Progress:     5,
+		Prompt:       req.Text,
+		RefundStatus: RefundStatusNone,
+	}
+	dto, created, err := createOrReplayQueuedStudioTask(ctx, db, task, paramsSnapshot, nil, deterministic)
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return dto, nil
+	}
+
+	reqCopy := req
+	launchAsyncStudioTask(db, SnapshotStudioTask{
+		ID:        task.ID,
+		UserID:    userID,
+		Category:  "audio",
+		ModelName: reqCopy.ModelName,
+		Protocol:  "tts",
+	}, asyncStudioPostConfig{
+		DefaultProtocol:      "tts",
+		DefaultSuccessStatus: TaskStatusSucceeded,
+		ActivationCharged:    activationCharged,
+	}, func(runCtx context.Context, routing *workspace.ResolvedUserRouting) (*StudioExecutionResult, error) {
+		return exec(runCtx, AudioTTSSubmitRequest{
+			UserID:        userID,
+			ModelName:     reqCopy.ModelName,
+			Text:          reqCopy.Text,
+			VoiceID:       reqCopy.VoiceID,
+			ClonedVoiceID: reqCopy.ClonedVoiceID,
+			RemoteVoiceID: remoteVoiceID,
+			Speed:         reqCopy.Speed,
+			Pitch:         reqCopy.Pitch,
+			Emotion:       reqCopy.Emotion,
+			SoundEffect:   reqCopy.SoundEffect,
+			QualityTier:   reqCopy.QualityTier,
+			OutputFormat:  reqCopy.OutputFormat,
+			Count:         reqCopy.Count,
+			Routing:       routing,
+		})
+	})
+	return dto, nil
+}
+
+// SubmitTTSSynthesis validates fine-grained TTS parameters, atomically enforces 7-day activation
+// & single-charge activation fee for cloned voices, and executes via gateway TTS relay (A15).
+func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGenerateRequest) (*StudioTaskDTO, error) {
+	if db == nil {
+		return nil, errors.New("studios database unavailable")
+	}
+	resolvedGender, err := validateAndNormalizeTTSRequest(&req)
+	if err != nil {
+		return nil, err
 	}
 
 	routing, err := workspace.ResolveUserModelRouting(ctx, db, userID, req.ModelName)
@@ -434,22 +640,7 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 		return nil, common.NewMessage("TTS synthesis executor is unavailable")
 	}
 
-	paramsSnapshot := map[string]any{
-		"mode":               "tts",
-		"voice_id":           req.VoiceID,
-		"voice_name":         req.VoiceName,
-		"voice_gender":       resolvedGender,
-		"cloned_voice_id":    req.ClonedVoiceID,
-		"speed":              req.Speed,
-		"pitch":              req.Pitch,
-		"emotion":            req.Emotion,
-		"sound_effect":       req.SoundEffect,
-		"quality_tier":       req.QualityTier,
-		"output_format":      req.OutputFormat,
-		"count":              req.Count,
-		"billable_chars":     EstimateTTSBillableChars(req.Text),
-		"activation_charged": activationCharged,
-	}
+	paramsSnapshot := buildTTSParamsSnapshot(req, resolvedGender, activationCharged)
 
 	execRes, execErr := exec(ctx, AudioTTSSubmitRequest{
 		UserID:        userID,
@@ -600,7 +791,7 @@ func HandleMusicGenerate(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid JSON payload"))
 		return
 	}
-	dto, err := SubmitMusicGeneration(c.Request.Context(), model.DB, userID, req)
+	dto, err := SubmitMusicGenerationAsync(c.Request.Context(), model.DB, userID, req)
 	if err != nil {
 		writeStudioError(c, err)
 		return
@@ -620,7 +811,7 @@ func HandleTTSGenerate(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid JSON payload"))
 		return
 	}
-	dto, err := SubmitTTSSynthesis(c.Request.Context(), model.DB, userID, req)
+	dto, err := SubmitTTSSynthesisAsync(c.Request.Context(), model.DB, userID, req)
 	if err != nil {
 		writeStudioError(c, err)
 		return

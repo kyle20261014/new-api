@@ -1185,3 +1185,37 @@ func TestIdempotentReplayActiveStreamAndPreTurnStartedDisconnect(t *testing.T) {
 	assert.Equal(t, 0, errMsgs[1].PromptTokens)
 	assert.Equal(t, 0, errMsgs[1].TotalTokens)
 }
+
+func TestCompareColumnStreamDeferredRoutingAndUnauthorizedRejection(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	prevExec := getChatRelayExecutor()
+	SetChatRelayExecutor(func(ctx context.Context, req InternalChatRelayRequest) (*InternalChatRelayResult, error) {
+		require.NotEmpty(t, req.RoutingStrategy, "deferred routing must resolve before upstream relay")
+		_ = req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Compared answer"}}]}`))
+		return &InternalChatRelayResult{ChannelID: 1, ChannelName: "Primary"}, nil
+	})
+	t.Cleanup(func() { SetChatRelayExecutor(prevExec) })
+
+	// 1. Unauthorized model is rejected synchronously with HTTP 400 before SSE headers.
+	badRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/compare/column/stream", map[string]any{
+		"model_name":   "nonexistent-chat-model",
+		"column_index": 0,
+		"prompt":       "Hello",
+	})
+	require.Equal(t, http.StatusBadRequest, badRec.Code)
+
+	// 2. Permitted chat model flushes column_started, resolves routing inside column, and streams content.
+	okRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/compare/column/stream", map[string]any{
+		"model_name":   "gpt-4o",
+		"column_index": 1,
+		"prompt":       "Compare hello",
+	})
+	require.Equal(t, http.StatusOK, okRec.Code)
+	body := okRec.Body.String()
+	assert.Contains(t, body, "event: column_started")
+	assert.Contains(t, body, `"delta":"Compared answer"`)
+	assert.Contains(t, body, "event: done")
+}

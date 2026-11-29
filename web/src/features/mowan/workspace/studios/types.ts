@@ -78,6 +78,12 @@ export interface StudioTaskItem {
   created_at: number
   updated_at: number
   finished_at: number
+  /** Client-only stable key preserving DOM node identity across optimistic -> server reconciliation. */
+  local_key?: string
+  /** Client-only marker for optimistic cards awaiting server ack or client-failed submission. */
+  _optimistic?: boolean
+  /** Client-only marker while the initial HTTP submit POST is still in flight. */
+  _submitting?: boolean
 }
 
 export interface TaskListParams {
@@ -125,6 +131,7 @@ export interface ImageGeneratePayload {
   mj_chaos?: number
   reference_assets?: StudioRefAsset[]
   extra_params?: Record<string, unknown>
+  client_task_id?: string
 }
 
 export type VideoFlow =
@@ -155,12 +162,14 @@ export interface VideoGeneratePayload {
   reference_assets?: StudioRefAsset[]
   reference_link?: string
   extra_params?: Record<string, unknown>
+  client_task_id?: string
 }
 
 export interface VideoRemixPayload {
   model_name: string
   origin_video_id: string
   prompt: string
+  client_task_id?: string
 }
 
 export interface AudioMusicGeneratePayload {
@@ -175,6 +184,7 @@ export interface AudioMusicGeneratePayload {
   bitrate?: number
   count?: number
   extra_params?: Record<string, unknown>
+  client_task_id?: string
 }
 
 export interface AudioTTSGeneratePayload {
@@ -190,6 +200,7 @@ export interface AudioTTSGeneratePayload {
   quality_tier?: 'turbo' | 'hd'
   output_format?: 'mp3' | 'wav' | 'ogg'
   count?: number
+  client_task_id?: string
 }
 
 export interface StructuredLyricsRequest {
