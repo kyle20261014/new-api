@@ -1389,7 +1389,7 @@ func buildAgentTools(
 		})
 	}
 	if eff.ImageGen && len(eff.ImageGenModels) > 0 {
-		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image-text slides via image_asset_id.", eff.ImageGenModels)
+		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image slides (image-right, image-left, hero-image, split-bleed, image-text) as well as title/section visual covers via image_asset_id.", eff.ImageGenModels)
 	}
 	if eff.VideoGen && len(eff.VideoGenModels) > 0 {
 		registerMediaGenTool("video", "generate_video", "Generate videos using user-authorized models.", eff.VideoGenModels)
@@ -1437,11 +1437,14 @@ func buildAgentTools(
 					"subtitle":         {Type: schema.String, Desc: "Optional subtitle or tagline"},
 					"author":           {Type: schema.String, Desc: "Optional author or presenter"},
 					"footer_text":      {Type: schema.String, Desc: "Optional PPTX slide footer text (e.g. Demo Deck · 3 Pages)"},
-					"theme_preset":     {Type: schema.String, Desc: "PPTX visual theme preset", Enum: []string{"navy_teal", "dark_tech", "minimal_light", "editorial_warm", "pitch_bold", "gov_red"}},
+					"theme_preset":     {Type: schema.String, Desc: "PPTX design system (each has distinct visual skeleton, header, cover, and card language; choose based on topic/brand rather than reusing one default)", Enum: []string{"minimal_light", "consulting_clean", "navy_teal", "dark_tech", "editorial_warm", "pitch_bold", "gov_red"}},
 					"style_preset":     {Type: schema.String, Desc: "DOCX style preset", Enum: []string{"standard", "business", "official"}},
-					"primary_color":    {Type: schema.String, Desc: "Optional 6-digit hex primary color override (e.g. 1E3A5F)"},
-					"accent_color":     {Type: schema.String, Desc: "Optional 6-digit hex accent color override (e.g. 12B0A0)"},
-					"background_color": {Type: schema.String, Desc: "Optional 6-digit hex slide background override"},
+					"primary_color":    {Type: schema.String, Desc: "Optional 6-digit hex primary color override (e.g. 2F5D50)"},
+					"accent_color":     {Type: schema.String, Desc: "Optional 6-digit hex accent color override (e.g. C86D3B)"},
+					"background_color": {Type: schema.String, Desc: "Optional 6-digit hex slide background override (auto-adapts light/dark surfaces)"},
+					"font_face":        {Type: schema.String, Desc: "Optional body font face override (e.g. Microsoft YaHei, PingFang SC, Calibri)"},
+					"heading_font":     {Type: schema.String, Desc: "Optional heading font face override for typography pairing (e.g. SimSun, SimHei, Georgia, Cambria)"},
+					"cover_variant":    {Type: schema.String, Desc: "Optional cover slide composition override", Enum: []string{"asymmetric", "centered", "split-image", "full-bleed"}},
 					"slides": {
 						Type: schema.Array,
 						Desc: "Ordered PPTX slides array. Exact length equals requested page count (start with layout=title, end with layout=closing).",
@@ -1451,8 +1454,10 @@ func buildAgentTools(
 								"layout": {
 									Type: schema.String,
 									Desc: "Semantic slide layout",
-									Enum: []string{"title", "section", "cards-grid", "kpi-metrics", "two-column", "bullets", "timeline", "table", "chart", "image-text", "quote", "closing"},
+									Enum: []string{"title", "agenda", "section", "cards-grid", "kpi-metrics", "two-column", "comparison", "bullets", "timeline", "table", "chart", "image-right", "image-left", "hero-image", "split-bleed", "image-text", "quote", "closing"},
 								},
+								"variant":    {Type: schema.String, Desc: "Optional per-slide composition variant (e.g. split-image, full-bleed, half-bleed, framed, clean, centered, asymmetric)"},
+								"surface":    {Type: schema.String, Desc: "Optional per-slide light/dark surface override", Enum: []string{"light", "dark"}},
 								"kicker":     {Type: schema.String, Desc: "Short uppercase kicker label above title"},
 								"title":      {Type: schema.String, Desc: "Slide headline"},
 								"subtitle":   {Type: schema.String, Desc: "Slide subtitle or lead sentence"},
@@ -1518,7 +1523,7 @@ func buildAgentTools(
 										"role":   {Type: schema.String, Desc: "Role / context"},
 									},
 								},
-								"image_asset_id": {Type: schema.String, Desc: "Optional workspace image asset_id to embed on image-text slide"},
+								"image_asset_id": {Type: schema.String, Desc: "Optional workspace image asset_id to embed on image-right/image-left/hero-image/split-bleed/image-text, or as cover/section artwork on title/section slides"},
 								"image_caption":  {Type: schema.String, Desc: "Caption beneath embedded image"},
 								"notes":          {Type: schema.String, Desc: "Presenter speaker notes for this slide"},
 							},
@@ -1606,10 +1611,15 @@ func buildAgentTools(
 							continue
 						}
 						normLayout := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Slides[i].Layout), "_", "-"))
-						if normLayout == "image-text" || normLayout == "image" {
+						switch normLayout {
+						case "image-text", "image", "image-right", "image-left", "hero-image", "full-image", "split-bleed":
 							imageWarnings = append(imageWarnings, fmt.Sprintf("slide %d: layout %q had no image_asset_id; rendered as bullets layout", slideNum, req.Slides[i].Layout))
 						}
 					}
+				}
+				var healthReport docproc.PptxHealthReport
+				if format == "pptx" {
+					healthReport = docproc.EvaluatePptxHealth(req)
 				}
 
 				generated, err := docproc.DefaultEngine().GenerateDocument(ctx, req)
@@ -1661,6 +1671,7 @@ func buildAgentTools(
 				}
 				if format == "pptx" {
 					docResp["embedded_images"] = embeddedImages
+					docResp["health_check"] = healthReport
 					if len(imageWarnings) > 0 {
 						docResp["warnings"] = imageWarnings
 					}
@@ -2013,7 +2024,7 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	if len(hctx.Attachments) > 0 {
 		for _, att := range hctx.Attachments {
 			if att.Kind == "image" && strings.TrimSpace(att.AssetID) != "" && (eff.DocGen || eff.MediaProcess) {
-				docInjections = append(docInjections, fmt.Sprintf("[Attached image: %s (asset_id=%s) — can be embedded in generate_document PPTX image-text slides via image_asset_id]", att.Name, att.AssetID))
+				docInjections = append(docInjections, fmt.Sprintf("[Attached image: %s (asset_id=%s) — can be embedded in generate_document PPTX slides (image-right/image-left/hero-image/split-bleed/title/section) via image_asset_id]", att.Name, att.AssetID))
 				continue
 			}
 			if att.Kind != "document" {
