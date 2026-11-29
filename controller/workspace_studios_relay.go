@@ -39,14 +39,15 @@ var registerWorkspaceStudiosOnce sync.Once
 func RegisterWorkspaceStudiosExecutors() {
 	registerWorkspaceStudiosOnce.Do(func() {
 		studios.SetExecutors(studios.ExecutorSet{
-			Image:          executeStudioImage,
-			Video:          executeStudioVideo,
-			VideoRemix:     executeStudioVideoRemix,
-			AudioMusic:     executeStudioAudioMusic,
-			AudioTTS:       executeStudioAudioTTS,
-			TextCompletion: executeStudioTextCompletion,
-			TaskSync:       executeStudioTaskSync,
-			ProbeDuration:  executeStudioProbeAudioDuration,
+			Image:           executeStudioImage,
+			Video:           executeStudioVideo,
+			VideoRemix:      executeStudioVideoRemix,
+			AudioMusic:      executeStudioAudioMusic,
+			AudioTTS:        executeStudioAudioTTS,
+			VoicePreviewTTS: executeStudioVoicePreviewTTS,
+			TextCompletion:  executeStudioTextCompletion,
+			TaskSync:        executeStudioTaskSync,
+			ProbeDuration:   executeStudioProbeAudioDuration,
 		})
 	})
 }
@@ -1302,6 +1303,95 @@ func executeStudioAudioTTS(ctx context.Context, req studios.AudioTTSSubmitReques
 		}}
 	}
 	return res, nil
+}
+
+// executeStudioVoicePreviewTTS performs a one-time, admin-configured upstream TTS synthesis
+// for preset voice preview caching when MOWAN_WORKSPACE_VOICE_PREVIEW_MODEL is explicitly set (W-42).
+// It bills the configured system/admin preview account (never random end users) and returns raw audio
+// bytes that studios/voice_preview.go persists permanently to disk cache.
+func executeStudioVoicePreviewTTS(ctx context.Context, req studios.VoicePreviewTTSRequest) (*studios.VoicePreviewTTSResult, error) {
+	previewModel := strings.TrimSpace(os.Getenv(studios.EnvWorkspaceVoicePreviewModel))
+	if previewModel == "" {
+		return nil, studios.ErrVoicePreviewUnavailable
+	}
+	var previewUser *model.User
+	if rawUID := strings.TrimSpace(os.Getenv("MOWAN_WORKSPACE_VOICE_PREVIEW_USER_ID")); rawUID != "" {
+		if uid, err := strconv.Atoi(rawUID); err == nil && uid > 0 {
+			u, uErr := loadEnabledStudioUser(uid)
+			if uErr == nil {
+				previewUser = u
+			}
+		}
+	}
+	if previewUser == nil && model.DB != nil {
+		var adminUser model.User
+		if err := model.DB.WithContext(ctx).
+			Where("role >= ? AND status = ?", common.RoleAdminUser, common.UserStatusEnabled).
+			Order("role desc, id asc").
+			First(&adminUser).Error; err == nil {
+			previewUser = &adminUser
+		}
+	}
+	if previewUser == nil {
+		return nil, studios.ErrVoicePreviewUnavailable
+	}
+
+	voice := firstNonEmptyStr(req.UpstreamVoiceID, req.VoiceID, "alloy")
+	format := strings.ToLower(strings.TrimSpace(req.OutputFormat))
+	if format != "wav" && format != "ogg" {
+		format = "mp3"
+	}
+	payload := map[string]any{
+		"model":           previewModel,
+		"input":           req.Text,
+		"voice":           voice,
+		"speed":           1.0,
+		"response_format": format,
+	}
+	rawBody, err := common.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	path := "/v1/audio/speech"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.RequestURI = path
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.RemoteAddr = "127.0.0.1:0"
+
+	rec := newStreamingRelayWriter(nil)
+	engine := gin.New()
+	engine.POST(path,
+		middleware.BodyStorageCleanup(),
+		func(c *gin.Context) {
+			attachStudioContext(c, previewUser, "workspace-voice-preview-cache", previewModel, nil)
+			c.Next()
+		},
+		middleware.SystemPerformanceCheck(),
+		middleware.RoutingModelRequestRateLimit(),
+		middleware.Distribute(),
+		func(c *gin.Context) {
+			Relay(c, types.RelayFormatOpenAIAudio)
+		},
+	)
+	engine.ServeHTTP(rec, httpReq)
+	audioBytes := rec.jsonBuf.Bytes()
+	if rec.status >= 400 || len(audioBytes) == 0 {
+		return nil, studios.ErrVoicePreviewUnavailable
+	}
+	ct := "audio/mpeg"
+	switch format {
+	case "wav":
+		ct = "audio/wav"
+	case "ogg":
+		ct = "audio/ogg"
+	}
+	return &studios.VoicePreviewTTSResult{
+		AudioBytes:  audioBytes,
+		ContentType: ct,
+	}, nil
 }
 
 func executeStudioTextCompletion(ctx context.Context, req studios.TextCompletionRequest) (*studios.TextCompletionResult, error) {

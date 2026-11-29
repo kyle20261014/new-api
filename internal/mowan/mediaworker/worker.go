@@ -346,10 +346,12 @@ func (w *Worker) executeJob(
 	out, err := w.Runner.ExecuteOperation(runCtx, job.Operation, params, stagedInputs, outputDir, job.ID)
 	if err != nil {
 		status := JobStatusFailed
-		if errors.Is(runCtx.Err(), context.Canceled) {
+		errMsg := err.Error()
+		if errors.Is(runCtx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 			status = JobStatusCancelled
+			errMsg = "Cancelled by user"
 		}
-		w.markJobTerminal(db, job.ID, status, "", "", 0, "", "", err.Error())
+		w.markJobTerminal(db, job.ID, status, "", "", 0, "", "", errMsg)
 		return
 	}
 
@@ -378,7 +380,11 @@ func (w *Worker) markJobTerminal(
 	size int64,
 	relPath, metaJSON, errMsg string,
 ) {
-	_ = db.Model(&MediaJob{}).Where("id = ?", jobID).Updates(map[string]any{
+	q := db.Model(&MediaJob{}).Where("id = ?", jobID)
+	if status != JobStatusCancelled {
+		q = q.Where("status <> ?", JobStatusCancelled)
+	}
+	_ = q.Updates(map[string]any{
 		"status":            status,
 		"output_mime":       mime,
 		"output_filename":   filename,
@@ -518,6 +524,57 @@ func (w *Worker) ResolveJobOutputPath(job *MediaJob) (string, error) {
 	}
 	full := filepath.Join(w.StorageRoot, filepath.FromSlash(job.OutputPath))
 	return ValidateManagedPath(w.StorageRoot, full)
+}
+
+// ErrMediaJobNotFound indicates a requested media processing job does not exist for the user.
+var ErrMediaJobNotFound = errors.New("media job not found")
+
+// CancelJob terminates a queued or running media job in place via its active context.CancelFunc
+// (stopping FFmpeg immediately) and marks the persisted history record as cancelled without deleting it (W-43).
+func (w *Worker) CancelJob(ctx context.Context, db *gorm.DB, userID int, jobID string) (*MediaJob, bool, error) {
+	if db == nil {
+		return nil, false, errors.New("mediaworker database unavailable")
+	}
+	var job MediaJob
+	if err := db.WithContext(ctx).First(&job, "id = ? AND user_id = ?", strings.TrimSpace(jobID), userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, false, ErrMediaJobNotFound
+		}
+		return nil, false, err
+	}
+	if job.Status == JobStatusSucceeded || job.Status == JobStatusFailed || job.Status == JobStatusCancelled {
+		return &job, job.Status == JobStatusCancelled, nil
+	}
+
+	w.mu.Lock()
+	cancel, running := w.activeCancels[job.ID]
+	w.mu.Unlock()
+	if running && cancel != nil {
+		cancel()
+	}
+
+	now := time.Now().Unix()
+	_ = db.WithContext(ctx).Model(&MediaJob{}).
+		Where("id = ? AND user_id = ? AND status IN ?", job.ID, userID, []string{JobStatusQueued, JobStatusRunning}).
+		Updates(map[string]any{
+			"status":        JobStatusCancelled,
+			"error_message": "Cancelled by user",
+			"updated_at":    now,
+		}).Error
+
+	inputDir := filepath.Join(w.StorageRoot, strconv.Itoa(userID), job.ID, "inputs")
+	if safeDir, err := ValidateManagedPath(w.StorageRoot, inputDir); err == nil {
+		_ = os.RemoveAll(safeDir)
+	}
+
+	var fresh MediaJob
+	if err := db.WithContext(ctx).First(&fresh, "id = ? AND user_id = ?", job.ID, userID).Error; err == nil {
+		return &fresh, fresh.Status == JobStatusCancelled, nil
+	}
+	job.Status = JobStatusCancelled
+	job.ErrorMessage = "Cancelled by user"
+	job.UpdatedAt = now
+	return &job, true, nil
 }
 
 func (w *Worker) CancelOrDeleteJob(ctx context.Context, db *gorm.DB, userID int, jobID string) error {

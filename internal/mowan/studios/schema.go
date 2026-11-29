@@ -1,6 +1,7 @@
 package studios
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -211,6 +212,84 @@ func init() {
 	workspace.RegisterMigration("studios", Migrate)
 	workspace.RegisterWorksProvider(listStudioWorks)
 	workspace.RegisterWorksDeleter(deleteStudioWorks)
+	workspace.RegisterAssetReferenceCounter("studios:tasks_and_voices", countStudioAssetReferences)
+}
+
+func countStudioAssetReferences(ctx context.Context, db *gorm.DB, userID int, assetIDs []string, out map[string]*workspace.AssetReferenceSummary) error {
+	idSet := make(map[string]struct{}, len(assetIDs))
+	orConds := make([]string, 0, len(assetIDs)*2)
+	orArgs := make([]any, 0, len(assetIDs)*2)
+	for _, id := range assetIDs {
+		idSet[id] = struct{}{}
+		orConds = append(orConds, "reference_assets_json LIKE ?", "outputs_json LIKE ?")
+		orArgs = append(orArgs, "%"+id+"%", "%"+id+"%")
+	}
+
+	var tasks []struct {
+		ReferenceAssetsJSON string
+		OutputsJSON         string
+	}
+	if len(orConds) > 0 {
+		if err := db.WithContext(ctx).Model(&StudioTask{}).
+			Select("reference_assets_json, outputs_json").
+			Where("user_id = ?", userID).
+			Where("("+strings.Join(orConds, " OR ")+")", orArgs...).
+			Find(&tasks).Error; err == nil {
+			for _, t := range tasks {
+				matched := map[string]struct{}{}
+				if strings.TrimSpace(t.ReferenceAssetsJSON) != "" {
+					var refs []StudioRefAsset
+					if common.UnmarshalJsonStr(t.ReferenceAssetsJSON, &refs) == nil {
+						for _, r := range refs {
+							if _, ok := idSet[r.AssetID]; ok {
+								matched[r.AssetID] = struct{}{}
+							}
+						}
+					}
+				}
+				if strings.TrimSpace(t.OutputsJSON) != "" {
+					var outs []StudioTaskOutput
+					if common.UnmarshalJsonStr(t.OutputsJSON, &outs) == nil {
+						for _, o := range outs {
+							if _, ok := idSet[o.AssetID]; ok {
+								matched[o.AssetID] = struct{}{}
+							}
+						}
+					}
+				}
+				for aid := range matched {
+					if s, ok := out[aid]; ok {
+						s.StudioTasks++
+					}
+				}
+			}
+		}
+	}
+
+	var voices []struct {
+		SourceAssetID string
+		PromptAssetID string
+	}
+	if err := db.WithContext(ctx).Model(&ClonedVoice{}).
+		Select("source_asset_id, prompt_asset_id").
+		Where("user_id = ? AND status <> ? AND (source_asset_id IN ? OR prompt_asset_id IN ?)", userID, VoiceStatusDeleted, assetIDs, assetIDs).
+		Find(&voices).Error; err == nil {
+		for _, v := range voices {
+			matched := map[string]struct{}{}
+			if _, ok := idSet[v.SourceAssetID]; ok {
+				matched[v.SourceAssetID] = struct{}{}
+			}
+			if _, ok := idSet[v.PromptAssetID]; ok {
+				matched[v.PromptAssetID] = struct{}{}
+			}
+			for aid := range matched {
+				if s, ok := out[aid]; ok {
+					s.ClonedVoices++
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Migrate idempotently creates/updates all multimodal studio tables across SQLite, MySQL, and PostgreSQL.

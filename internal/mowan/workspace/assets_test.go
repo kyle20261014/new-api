@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func newTestChatAssetsEngine(userID int, role int) *gin.Engine {
@@ -396,4 +397,162 @@ func TestAssetCRUDRangeStreamingOwnerIsolationAnd30DayCleanup(t *testing.T) {
 
 	// RegisterAssetCleanupTask registers safely without panic.
 	RegisterAssetCleanupTask()
+}
+
+func TestAssetReferencesBatchDeleteAndQRUploadW35W53(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	blobStore, err := NewLocalFSBlobStore(filepath.Join(t.TempDir(), "w35-w53-blobs"))
+	require.NoError(t, err)
+	prevStore := DefaultBlobStore()
+	SetDefaultBlobStore(blobStore)
+	t.Cleanup(func() { SetDefaultBlobStore(prevStore) })
+
+	alice := model.User{Id: 311, Username: "alice_qr", AffCode: "aff_alice_qr", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	bob := model.User{Id: 312, Username: "bob_qr", AffCode: "aff_bob_qr", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&alice).Error)
+	require.NoError(t, db.Create(&bob).Error)
+
+	aliceEngine := newTestChatAssetsEngine(alice.Id, alice.Role)
+	bobEngine := newTestChatAssetsEngine(bob.Id, bob.Role)
+	// Mount unauthenticated QR upload endpoints on a separate router mirroring router/mowan-router.go
+	publicEngine := gin.New()
+	publicEngine.GET("/api/mowan/workspace/qr-upload/:token", ServeQRUploadPageHandler)
+	publicEngine.POST("/api/mowan/workspace/qr-upload/:token", HandleQRUploadSubmit)
+
+	// 1. W-35: Create two assets for Alice and one for Bob; attach Alice's first asset to a chat message.
+	a1, err := SaveAssetRecord(context.Background(), db, blobStore, SaveAssetInput{
+		UserID:   alice.Id,
+		Filename: "hero.png",
+		Name:     "Hero Image",
+		Data:     makeValidPNGBytes(t),
+	})
+	require.NoError(t, err)
+	a2, err := CreateTextAsset(context.Background(), db, alice.Id, "Prompt Template", "", "Reusable prompt text")
+	require.NoError(t, err)
+	b1, err := CreateTextAsset(context.Background(), db, bob.Id, "Bob Secret", "", "Owned by Bob")
+	require.NoError(t, err)
+
+	require.NoError(t, db.Create(&WorkspaceMessage{
+		ID:             "msg_ref_1",
+		ConversationID: "conv_ref_1",
+		UserID:         alice.Id,
+		TurnIndex:      1,
+		Role:           "user",
+		Status:         "complete",
+		Content:        "Use this hero image",
+		Attachments: JSONAssetRefSlice{{
+			AssetID: a1.ID,
+			Kind:    "image",
+			Name:    a1.Name,
+		}},
+	}).Error)
+
+	// Register temporary external counter simulating memory reference
+	RegisterAssetReferenceCounter("test:memory_counter", func(ctx context.Context, db *gorm.DB, uid int, ids []string, out map[string]*AssetReferenceSummary) error {
+		if s, ok := out[a1.ID]; ok && uid == alice.Id {
+			s.Memories += 2
+		}
+		return nil
+	})
+
+	// Single reference check
+	refRec := performJSONRequest(t, aliceEngine, http.MethodGet, "/api/mowan/workspace/assets/"+a1.ID+"/references", nil)
+	require.Equal(t, http.StatusOK, refRec.Code, refRec.Body.String())
+	var singleRef struct {
+		Success bool                  `json:"success"`
+		Data    AssetReferenceSummary `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(refRec.Body.Bytes(), &singleRef))
+	assert.Equal(t, int64(1), singleRef.Data.Conversations)
+	assert.Equal(t, int64(1), singleRef.Data.Messages)
+	assert.Equal(t, int64(2), singleRef.Data.Memories)
+	assert.Equal(t, int64(3), singleRef.Data.TotalReferences)
+
+	// Batch reference check ignores Bob's asset ID
+	batchRefRec := performJSONRequest(t, aliceEngine, http.MethodPost, "/api/mowan/workspace/assets/references", map[string]any{
+		"ids": []string{a1.ID, a2.ID, b1.ID},
+	})
+	require.Equal(t, http.StatusOK, batchRefRec.Code, batchRefRec.Body.String())
+	assert.Contains(t, batchRefRec.Body.String(), a1.ID)
+	assert.Contains(t, batchRefRec.Body.String(), a2.ID)
+	assert.NotContains(t, batchRefRec.Body.String(), b1.ID)
+
+	// Batch delete deletes only Alice's assets and never touches Bob's
+	batchDelRec := performJSONRequest(t, aliceEngine, http.MethodPost, "/api/mowan/workspace/assets/batch-delete", map[string]any{
+		"ids": []string{a1.ID, a2.ID, b1.ID},
+	})
+	require.Equal(t, http.StatusOK, batchDelRec.Code, batchDelRec.Body.String())
+	var delResp struct {
+		Data struct {
+			DeletedIDs   []string `json:"deleted_ids"`
+			DeletedCount int      `json:"deleted_count"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(batchDelRec.Body.Bytes(), &delResp))
+	assert.Equal(t, 2, delResp.Data.DeletedCount)
+	var bobStillExists int64
+	require.NoError(t, db.Model(&WorkspaceAsset{}).Where("id = ?", b1.ID).Count(&bobStillExists).Error)
+	assert.Equal(t, int64(1), bobStillExists)
+
+	// 2. W-53: 10-minute single-use mobile QR upload channel
+	createRec := performJSONRequest(t, aliceEngine, http.MethodPost, "/api/mowan/workspace/assets/qr-sessions", map[string]any{
+		"accept_kinds": []string{"image"},
+		"max_count":    3,
+	})
+	require.Equal(t, http.StatusOK, createRec.Code, createRec.Body.String())
+	var createResp struct {
+		Success bool                    `json:"success"`
+		Data    QRSessionCreateResponse `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(createRec.Body.Bytes(), &createResp))
+	require.True(t, createResp.Success)
+	token := createResp.Data.Token
+	assert.GreaterOrEqual(t, len(token), 32)
+	assert.Equal(t, int64(600), createResp.Data.TTLSeconds)
+	assert.Equal(t, []string{"image"}, createResp.Data.AcceptKinds)
+
+	// Bob cannot poll Alice's QR session (403 Forbidden)
+	bobPoll := performJSONRequest(t, bobEngine, http.MethodGet, "/api/mowan/workspace/assets/qr-sessions/"+token, nil)
+	assert.Equal(t, http.StatusForbidden, bobPoll.Code)
+
+	// Unauthenticated mobile GET returns self-contained HTML upload page
+	pageRec := httptest.NewRecorder()
+	publicEngine.ServeHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/api/mowan/workspace/qr-upload/"+token, nil))
+	require.Equal(t, http.StatusOK, pageRec.Code)
+	assert.Contains(t, pageRec.Header().Get("Content-Type"), "text/html")
+	assert.Contains(t, pageRec.Body.String(), "手机扫码上传")
+
+	// Reject disallowed file kind (audio on image-only session) AND keep session retryable (pending)
+	badKindRec := performMultipartAssetUpload(t, publicEngine, "/api/mowan/workspace/qr-upload/"+token, "voice.wav", "audio/wav", makeValidWAVBytes(), nil)
+	assert.Equal(t, http.StatusBadRequest, badKindRec.Code, badKindRec.Body.String())
+
+	// Valid image upload succeeds and saves into Alice's private asset library
+	uploadRec := performMultipartAssetUpload(t, publicEngine, "/api/mowan/workspace/qr-upload/"+token, "phone-photo.png", "image/png", makeValidPNGBytes(t), nil)
+	require.Equal(t, http.StatusOK, uploadRec.Code, uploadRec.Body.String())
+	assert.Contains(t, uploadRec.Body.String(), `"status":"uploaded"`)
+
+	// Second upload attempt on same token MUST be rejected as replay (409 Conflict)
+	replayRec := performMultipartAssetUpload(t, publicEngine, "/api/mowan/workspace/qr-upload/"+token, "replay.png", "image/png", makeValidPNGBytes(t), nil)
+	assert.Equal(t, http.StatusConflict, replayRec.Code, replayRec.Body.String())
+
+	// Alice polls QR session and receives status=uploaded + signed AssetDTO
+	pollRec := performJSONRequest(t, aliceEngine, http.MethodGet, "/api/mowan/workspace/assets/qr-sessions/"+token, nil)
+	require.Equal(t, http.StatusOK, pollRec.Code, pollRec.Body.String())
+	var pollResp struct {
+		Data QRSessionPollResponse `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(pollRec.Body.Bytes(), &pollResp))
+	assert.Equal(t, QRSessionStatusUploaded, pollResp.Data.Status)
+	require.Len(t, pollResp.Data.Assets, 1)
+	assert.Equal(t, alice.Id, pollResp.Data.Assets[0].UserID)
+	assert.Contains(t, pollResp.Data.Assets[0].URL, "wssig=")
+
+	// Expired session returns 410 Gone on mobile POST & status=expired on desktop poll
+	expSession, err := CreateQRUploadSession(context.Background(), db, alice.Id, CreateQRSessionRequest{}, time.Now().Add(-15*time.Minute))
+	require.NoError(t, err)
+	expUpload := performMultipartAssetUpload(t, publicEngine, "/api/mowan/workspace/qr-upload/"+expSession.Token, "late.png", "image/png", makeValidPNGBytes(t), nil)
+	assert.Equal(t, http.StatusGone, expUpload.Code)
+	expPoll, err := PollQRUploadSession(context.Background(), db, alice.Id, expSession.Token, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, QRSessionStatusExpired, expPoll.Status)
 }

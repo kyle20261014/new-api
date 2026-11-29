@@ -1770,6 +1770,7 @@ func buildAgentTools(
 				if !ok {
 					return "", errors.New("requested skill is not activated")
 				}
+				IncrementSkillUseCount(ctx, in.DB, sk.ID)
 				return fmt.Sprintf("[Skill Loaded: %s]\n%s", sk.Name, sk.Content), nil
 			},
 		})
@@ -1856,6 +1857,9 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 
 	// 1. Load active skills (1 resident + up to 30 on-demand).
 	resident, onDemand, _ := GetActiveSkillsRawForExecution(ctx, model.DB, hctx.UserID)
+	if resident != nil {
+		IncrementSkillUseCount(ctx, model.DB, resident.ID)
+	}
 
 	// 2. Auto-Recall long-term memories (strictly <= 2,500 tokens via tokenkit!).
 	var recalledText string
@@ -2011,6 +2015,8 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	hctx.ExtraParams["_agentkit_on_demand_skills"] = onDemand
 	hctx.ExtraParams["_agentkit_static_system"] = staticSys
 	hctx.ExtraParams["_agentkit_dynamic_memory"] = dynamicMem
+	hctx.ExtraParams["_agentkit_max_submit_tokens"] = eff.MaxSubmitTokens
+	hctx.ExtraParams["_agentkit_failover_retries"] = eff.EffectiveFailoverRetries
 	return nil
 }
 
@@ -2287,8 +2293,14 @@ func customStreamExecutorHook(ctx context.Context, hctx *workspace.ChatHookConte
 		if err != nil {
 			return nil, false, nil
 		}
+		multiModel := false
+		if hctx.ExtraParams != nil {
+			if mm, mmOK := hctx.ExtraParams["multi_model"].(bool); mmOK {
+				multiModel = mm
+			}
+		}
 		relayDefaults, _ := workspace.LoadChatRelayDefaults(model.DB)
-		eff = ComputeEffectiveSettingsWithAdminDefault(saved, false, relayDefaults.DefaultFailoverRetries)
+		eff = ComputeEffectiveSettingsWithAdminDefault(saved, multiModel, relayDefaults.DefaultFailoverRetries)
 	}
 	onDemand, _ := hctx.ExtraParams["_agentkit_on_demand_skills"].([]WorkspaceSkill)
 	staticSys, _ := hctx.ExtraParams["_agentkit_static_system"].(string)

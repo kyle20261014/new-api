@@ -46,21 +46,29 @@ func sanitizeSkillAvatar(raw string) string {
 }
 
 var (
+	// AllowedSkillCategories lists the 9 concrete skill categories (plus UI "all" = 10 chips),
+	// aligned with the reference Skills Plaza taxonomy.
 	AllowedSkillCategories = []string{
-		"writing", "coding", "analysis", "research", "design",
-		"office", "education", "marketing", "translation", "life",
+		"writing", "marketing", "office", "coding", "analysis",
+		"education", "life", "roleplay", "art_video",
 	}
 
+	legacySkillCategoryAliases = map[string]string{
+		"research":    "education",
+		"design":      "art_video",
+		"translation": "writing",
+	}
+
+	// FreeSkillTools lists the 7 free / limited-free tools selectable on skill definitions.
+	// Combined with PaidSkillTools (3), this forms the canonical 10-tool checklist.
 	FreeSkillTools = map[string]bool{
-		"web_search":       true,
-		"web_fetch":        true,
-		"history_recall":   true,
-		"long_term_memory": true,
-		"doc_gen":          true,
-		"media_process":    true,
-		"mindmap":          true,
-		"chart":            true,
-		"webpage":          true,
+		"web_search":    true,
+		"web_fetch":     true,
+		"doc_gen":       true,
+		"media_process": true,
+		"mindmap":       true,
+		"chart":         true,
+		"webpage":       true,
 	}
 
 	// PaidSkillTools ($) are model-billed switches that MUST NEVER be silently auto-enabled
@@ -70,7 +78,37 @@ var (
 		"video_gen": true,
 		"audio_gen": true,
 	}
+
+	ErrSkillNotFound  = errors.New("skill not found")
+	ErrSkillForbidden = errors.New("skill forbidden")
 )
+
+func normalizeSkillCategory(raw string) (string, bool) {
+	cat := strings.TrimSpace(raw)
+	if slices.Contains(AllowedSkillCategories, cat) {
+		return cat, true
+	}
+	if mapped, ok := legacySkillCategoryAliases[cat]; ok {
+		return mapped, true
+	}
+	return "", false
+}
+
+func skillCategoryFilterValues(cat string) []string {
+	switch cat {
+	case "education":
+		return []string{"education", "research"}
+	case "art_video":
+		return []string{"art_video", "design"}
+	case "writing":
+		return []string{"writing", "translation"}
+	default:
+		if mapped, ok := legacySkillCategoryAliases[cat]; ok {
+			return []string{cat, mapped}
+		}
+		return []string{cat}
+	}
+}
 
 type SkillView struct {
 	ID            string   `json:"id"`
@@ -88,6 +126,7 @@ type SkillView struct {
 	CheckOnly     bool     `json:"check_only"`
 	IsOwner       bool     `json:"is_owner"`
 	InstallCount  int64    `json:"install_count"`
+	UseCount      int64    `json:"use_count"`
 	Score         float64  `json:"score"`
 	Status        string   `json:"status,omitempty"`
 	ActiveMode    string   `json:"active_mode"` // "" | resident | on_demand
@@ -108,12 +147,16 @@ func toSkillView(s WorkspaceSkill, viewerUserID int, isAdmin bool, activeMode st
 	if reqTools == nil {
 		reqTools = []string{}
 	}
+	cat := s.Category
+	if normalized, ok := normalizeSkillCategory(cat); ok {
+		cat = normalized
+	}
 	return SkillView{
 		ID:            s.ID,
 		AuthorUserID:  s.AuthorUserID,
 		AuthorName:    s.AuthorName,
 		Source:        s.Source,
-		Category:      s.Category,
+		Category:      cat,
 		Name:          s.Name,
 		Avatar:        s.Avatar,
 		Description:   s.Description,
@@ -124,6 +167,7 @@ func toSkillView(s WorkspaceSkill, viewerUserID int, isAdmin bool, activeMode st
 		CheckOnly:     s.CheckOnly,
 		IsOwner:       isOwner,
 		InstallCount:  s.InstallCount,
+		UseCount:      s.UseCount,
 		Score:         s.Score,
 		Status:        s.Status,
 		ActiveMode:    activeMode,
@@ -253,7 +297,7 @@ func ListSkillsForUser(ctx context.Context, db *gorm.DB, userID int, isAdmin boo
 		q = q.Where("source = ? OR is_public = ? OR author_user_id = ?", "official", true, userID)
 	}
 	if cat := strings.TrimSpace(filter.Category); cat != "" && cat != "all" {
-		q = q.Where("category = ?", cat)
+		q = q.Where("category IN ?", skillCategoryFilterValues(cat))
 	}
 	if kw := strings.TrimSpace(filter.Query); kw != "" {
 		like := "%" + kw + "%"
@@ -418,8 +462,8 @@ func CreateUserSkill(ctx context.Context, db *gorm.DB, userID int, authorName st
 	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
 		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
 	}
-	category := strings.TrimSpace(in.Category)
-	if !slices.Contains(AllowedSkillCategories, category) {
+	category, ok := normalizeSkillCategory(in.Category)
+	if !ok {
 		category = "writing"
 	}
 	avatar := sanitizeSkillAvatar(in.Avatar)
@@ -472,8 +516,8 @@ func UpdateUserSkill(ctx context.Context, db *gorm.DB, userID int, skillID strin
 	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
 		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
 	}
-	category := strings.TrimSpace(in.Category)
-	if !slices.Contains(AllowedSkillCategories, category) {
+	category, ok := normalizeSkillCategory(in.Category)
+	if !ok {
 		category = skill.Category
 	}
 	skill.Name = name
@@ -679,6 +723,85 @@ func DeactivateUserSkill(ctx context.Context, db *gorm.DB, userID int, skillID s
 	return GetActiveSkillsForUser(ctx, db, userID)
 }
 
+// InstallUserSkill copies a public (or official) non-check_only skill into the caller's
+// private skill library and atomically increments the source skill's install_count (W-08).
+func InstallUserSkill(ctx context.Context, db *gorm.DB, userID int, authorName, skillID string) (*SkillView, error) {
+	if db == nil {
+		return nil, errors.New("agentkit database unavailable")
+	}
+	if userID <= 0 {
+		return nil, fmt.Errorf("%w: %w", ErrSkillForbidden, common.NewMessage("Unauthorized"))
+	}
+	trimmedID := strings.TrimSpace(skillID)
+	if trimmedID == "" {
+		return nil, fmt.Errorf("%w: %w", ErrSkillNotFound, common.NewMessage("Skill not found"))
+	}
+
+	var src WorkspaceSkill
+	if err := db.WithContext(ctx).First(&src, "id = ? AND status = ?", trimmedID, "active").Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %w", ErrSkillNotFound, common.NewMessage("Skill not found"))
+		}
+		return nil, err
+	}
+	if !src.IsPublic && src.Source != "official" {
+		return nil, fmt.Errorf("%w: %w", ErrSkillForbidden, common.NewMessage("Skill is private and cannot be installed"))
+	}
+	if src.CheckOnly {
+		return nil, fmt.Errorf("%w: %w", ErrSkillForbidden, common.NewMessage("This skill is check-only and cannot be copied or installed"))
+	}
+
+	category, ok := normalizeSkillCategory(src.Category)
+	if !ok {
+		category = "writing"
+	}
+	now := time.Now().Unix()
+	copied := WorkspaceSkill{
+		ID:            "skl_" + strings.ReplaceAll(common.GetUUID(), "-", ""),
+		AuthorUserID:  userID,
+		AuthorName:    strings.TrimSpace(authorName),
+		Source:        "user",
+		Category:      category,
+		Name:          truncateRunesClean(strings.TrimSpace(src.Name), MaxSkillNameRunes),
+		Avatar:        sanitizeSkillAvatar(src.Avatar),
+		Description:   truncateRunesClean(strings.TrimSpace(src.Description), MaxSkillDescRunes),
+		Content:       src.Content,
+		RequiredTools: sanitizeRequiredTools(src.RequiredTools),
+		IsPublic:      false,
+		CheckOnly:     false,
+		InstallCount:  0,
+		UseCount:      0,
+		Score:         0,
+		Status:        "active",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&copied).Error; err != nil {
+			return err
+		}
+		return tx.Model(&WorkspaceSkill{}).
+			Where("id = ?", src.ID).
+			UpdateColumn("install_count", gorm.Expr("install_count + 1")).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	view := toSkillView(copied, userID, false, "")
+	return &view, nil
+}
+
+// IncrementSkillUseCount best-effort increments a skill's execution usage counter.
+func IncrementSkillUseCount(ctx context.Context, db *gorm.DB, skillID string) {
+	if db == nil || strings.TrimSpace(skillID) == "" {
+		return
+	}
+	_ = db.WithContext(ctx).Model(&WorkspaceSkill{}).
+		Where("id = ?", strings.TrimSpace(skillID)).
+		UpdateColumn("use_count", gorm.Expr("use_count + 1")).Error
+}
+
 // ParseSkillImportText parses Markdown (with optional YAML front-matter) or plain text
 // skill imports and safely truncates over-limit payloads with a clear truncation flag (A19).
 type SkillImportParsed struct {
@@ -725,7 +848,7 @@ func ParseSkillImportText(filename, rawText, targetMode string) SkillImportParse
 				case "description", "desc":
 					res.Description = truncateRunesClean(v, MaxSkillDescRunes)
 				case "category":
-					if slices.Contains(AllowedSkillCategories, v) {
+					if slices.Contains(AllowedSkillCategories, v) || legacySkillCategoryAliases[v] != "" {
 						res.Category = v
 					}
 				case "avatar", "icon":
@@ -1021,8 +1144,8 @@ func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in 
 	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
 		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
 	}
-	category := strings.TrimSpace(in.Category)
-	if !slices.Contains(AllowedSkillCategories, category) {
+	category, ok := normalizeSkillCategory(in.Category)
+	if !ok {
 		category = "writing"
 	}
 	avatar := sanitizeSkillAvatar(in.Avatar)
@@ -1092,8 +1215,8 @@ func AdminUpdateSkill(ctx context.Context, db *gorm.DB, skillID string, in Admin
 	if content == "" || utf8.RuneCountInString(content) > MaxOnDemandSkillRunes {
 		return nil, common.NewMessage("Skill content is required and cannot exceed 50,000 characters")
 	}
-	category := strings.TrimSpace(in.Category)
-	if !slices.Contains(AllowedSkillCategories, category) {
+	category, ok := normalizeSkillCategory(in.Category)
+	if !ok {
 		category = skill.Category
 	}
 	skill.Name = name

@@ -1,6 +1,7 @@
 package agentkit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -171,6 +172,7 @@ type WorkspaceSkill struct {
 	IsPublic      bool                      `gorm:"index;not null;default:false" json:"is_public"`
 	CheckOnly     bool                      `gorm:"not null;default:false" json:"check_only"`
 	InstallCount  int64                     `gorm:"index;not null;default:0" json:"install_count"`
+	UseCount      int64                     `gorm:"not null;default:0" json:"use_count"`
 	Score         float64                   `gorm:"index;not null;default:0" json:"score"`
 	Status        string                    `gorm:"type:varchar(24);index;not null;default:'active'" json:"status"` // active | hidden
 	CreatedAt     int64                     `gorm:"autoCreateTime;index" json:"created_at"`
@@ -248,7 +250,7 @@ func seedOfficialSkills(db *gorm.DB) error {
 			AuthorUserID:  0,
 			AuthorName:    "魔丸官方",
 			Source:        "official",
-			Category:      "research",
+			Category:      "education",
 			Name:          "深度联网研报专家",
 			Avatar:        "🔍",
 			Description:   "结合实时搜索、网页阅读与交互图表，输出带出处引用的结构化研究简报。",
@@ -343,7 +345,7 @@ func seedOfficialSkills(db *gorm.DB) error {
 			AuthorUserID:  0,
 			AuthorName:    "魔丸官方",
 			Source:        "official",
-			Category:      "design",
+			Category:      "art_video",
 			Name:          "商业海报与视觉导演",
 			Avatar:        "🎨",
 			Description:   "自动撰写镜头与光影提示词并调用已授权生图模型生成商业级视觉海报（需按模型计费生图开关）。",
@@ -368,4 +370,23 @@ func seedOfficialSkills(db *gorm.DB) error {
 
 func init() {
 	workspace.RegisterMigration("agentkit", Migrate)
+	workspace.RegisterAssetReferenceCounter("agentkit:memories", func(ctx context.Context, db *gorm.DB, userID int, assetIDs []string, out map[string]*workspace.AssetReferenceSummary) error {
+		var rows []struct {
+			ImageAssetID string
+			Cnt          int64
+		}
+		if err := db.WithContext(ctx).Model(&UserMemory{}).
+			Select("image_asset_id, count(*) as cnt").
+			Where("user_id = ? AND deleted_at IS NULL AND image_asset_id IN ?", userID, assetIDs).
+			Group("image_asset_id").
+			Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if s, ok := out[r.ImageAssetID]; ok {
+				s.Memories += r.Cnt
+			}
+		}
+		return nil
+	})
 }

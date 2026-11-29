@@ -47,6 +47,7 @@ func RegisterRoutes(api *gin.RouterGroup) {
 		grp.DELETE("/skills/:id", HandleDeleteSkill)
 		grp.POST("/skills/:id/activate", HandleActivateSkill)
 		grp.DELETE("/skills/:id/activate", HandleDeactivateSkill)
+		grp.POST("/skills/:id/install", HandleInstallSkill)
 		grp.POST("/skills/polish", middleware.UserCriticalRateLimit("workspace-skill-polish"), HandlePolishSkill)
 		grp.POST("/skills/import/validate", HandleValidateSkillImport)
 		grp.POST("/skills/:id/report", middleware.UserCriticalRateLimit("workspace-skill-report"), HandleReportSkill)
@@ -498,6 +499,46 @@ func HandleDeactivateSkill(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"deactivated": true, "active": active})
+}
+
+func HandleInstallSkill(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	authorName := c.GetString("username")
+	if authorName == "" {
+		if u, uErr := model.GetUserById(userID, false); uErr == nil && u != nil {
+			authorName = u.DisplayName
+			if authorName == "" {
+				authorName = u.Username
+			}
+		}
+	}
+	copied, err := InstallUserSkill(c.Request.Context(), model.DB, userID, authorName, c.Param("id"))
+	if err != nil {
+		var msg *common.Message
+		if errors.Is(err, ErrSkillNotFound) {
+			if errors.As(err, &msg) {
+				common.ApiErrorStatus(c, http.StatusNotFound, msg)
+				return
+			}
+			common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Skill not found"))
+			return
+		}
+		if errors.Is(err, ErrSkillForbidden) {
+			if errors.As(err, &msg) {
+				common.ApiErrorStatus(c, http.StatusForbidden, msg)
+				return
+			}
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This skill cannot be copied or installed"))
+			return
+		}
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, copied)
 }
 
 func HandlePolishSkill(c *gin.Context) {

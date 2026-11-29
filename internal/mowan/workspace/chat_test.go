@@ -1185,3 +1185,124 @@ func TestIdempotentReplayActiveStreamAndPreTurnStartedDisconnect(t *testing.T) {
 	assert.Equal(t, 0, errMsgs[1].PromptTokens)
 	assert.Equal(t, 0, errMsgs[1].TotalTokens)
 }
+
+func TestCompareColumnMultiTurnAdvancedSettingsAndTelemetryW27(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	// 1. Deep Research MUST still be rejected in multi-model compare mode (400)
+	drRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/compare/column/stream", map[string]any{
+		"model_name":            "gpt-4o",
+		"column_index":          0,
+		"prompt":                "Research topic",
+		"deep_research":         true,
+		"use_advanced_settings": true,
+	})
+	assert.Equal(t, http.StatusBadRequest, drRec.Code)
+
+	// 2. Multi-turn messages (with trailing duplicate prompt dedup) + <think> reasoning token estimation + done telemetry
+	var capturedMsgs []map[string]any
+	prevExec := getChatRelayExecutor()
+	SetChatRelayExecutor(func(ctx context.Context, req InternalChatRelayRequest) (*InternalChatRelayResult, error) {
+		var payload struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+		capturedMsgs = payload.Messages
+		_ = req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"<think>step one reasoning</think>Final compare answer"}}]}`))
+		return &InternalChatRelayResult{
+			ChannelID:        501,
+			ChannelName:      "Primary Chat Channel",
+			PromptTokens:     42,
+			CompletionTokens: 18,
+			TotalTokens:      60,
+			QuotaCost:        99,
+		}, nil
+	})
+	t.Cleanup(func() { SetChatRelayExecutor(prevExec) })
+
+	mtRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/compare/column/stream", map[string]any{
+		"model_name":   "gpt-4o",
+		"column_index": 1,
+		"prompt":       "Follow-up question",
+		"messages": []map[string]any{
+			{"role": "user", "content": "First question"},
+			{"role": "assistant", "content": "First answer"},
+			{"role": "user", "content": "Follow-up question"},
+		},
+	})
+	require.Equal(t, http.StatusOK, mtRec.Code, mtRec.Body.String())
+	require.Len(t, capturedMsgs, 3, "trailing duplicate user prompt must be deduplicated cleanly")
+	assert.Equal(t, "First question", capturedMsgs[0]["content"])
+	assert.Equal(t, "First answer", capturedMsgs[1]["content"])
+	assert.Equal(t, "Follow-up question", capturedMsgs[2]["content"])
+
+	body := mtRec.Body.String()
+	assert.Contains(t, body, "event: usage")
+	assert.Contains(t, body, "event: done")
+	assert.Contains(t, body, `"latency_ms":`)
+	assert.Contains(t, body, `"reasoning_tokens":`)
+	assert.Contains(t, body, `"channel_name":"Primary Chat Channel"`)
+
+	// 3. use_advanced_settings=true executes registered hooks with multi_model=true and streams artifacts
+	chatHooksMu.Lock()
+	prevHooks := append([]ChatExecutionHooks(nil), chatHooks...)
+	chatHooks = nil
+	chatHooksMu.Unlock()
+	t.Cleanup(func() {
+		chatHooksMu.Lock()
+		chatHooks = prevHooks
+		chatHooksMu.Unlock()
+	})
+
+	var sawMultiModel bool
+	var sawHistoryCount int
+	RegisterChatExecutionHooks(ChatExecutionHooks{
+		Name: "test-compare-advanced-settings",
+		BeforePromptBuild: func(ctx context.Context, hctx *ChatHookContext) error {
+			sawMultiModel, _ = hctx.ExtraParams["multi_model"].(bool)
+			sawHistoryCount = len(hctx.HistoryMessages)
+			hctx.ExtraParams["_agentkit_max_submit_tokens"] = 250_000
+			hctx.ExtraParams["_agentkit_failover_retries"] = 2
+			return nil
+		},
+		CustomStreamExecutor: func(ctx context.Context, hctx *ChatHookContext, emit func(ChatSSEEvent) error) (*ChatHookResult, bool, error) {
+			_ = emit(ChatSSEEvent{Event: "content_delta", Data: map[string]any{"delta": "Chart ready"}})
+			_ = emit(ChatSSEEvent{Event: "artifact", Data: map[string]any{"id": "art_1", "kind": "vchart", "title": "Revenue"}})
+			return &ChatHookResult{
+				Content:          "Chart ready",
+				ReasoningContent: "Analyzed revenue data",
+				PromptTokens:     55,
+				CompletionTokens: 25,
+				ReasoningTokens:  12,
+				TotalTokens:      80,
+				QuotaCost:        120,
+				ChannelID:        77,
+				ChannelName:      "Compare Hook Channel",
+				Status:           "complete",
+				ExtraMeta: map[string]any{
+					"artifacts": []map[string]any{{"id": "art_1", "kind": "vchart", "title": "Revenue"}},
+				},
+			}, true, nil
+		},
+	})
+
+	advRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/compare/column/stream", map[string]any{
+		"model_name":            "gpt-4o",
+		"column_index":          0,
+		"prompt":                "Plot Q1 revenue",
+		"use_advanced_settings": true,
+		"messages": []map[string]any{
+			{"role": "user", "content": "Prior context"},
+			{"role": "assistant", "content": "Noted"},
+		},
+	})
+	require.Equal(t, http.StatusOK, advRec.Code, advRec.Body.String())
+	assert.True(t, sawMultiModel, "compare mode MUST pass multi_model=true to disable deep_research")
+	assert.Equal(t, 2, sawHistoryCount)
+	advBody := advRec.Body.String()
+	assert.Contains(t, advBody, "event: artifact")
+	assert.Contains(t, advBody, `"reasoning_tokens":12`)
+	assert.Contains(t, advBody, `"channel_name":"Compare Hook Channel"`)
+}

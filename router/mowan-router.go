@@ -81,6 +81,11 @@ func registerMowanRoutes(api *gin.RouterGroup) {
 	wsMedia.GET("/uploads/:id", workspace.ServeUpload)
 	wsMedia.GET("/assets/:id/content", workspace.ServeAssetContent)
 
+	// W-53 — Unauthenticated 10-minute single-use mobile QR upload channel (high-entropy token + IP rate limits)
+	wsQR := api.Group("/mowan/workspace/qr-upload", middleware.DisableCache(), middleware.CriticalRateLimit())
+	wsQR.GET("/:token", workspace.ServeQRUploadPageHandler)
+	wsQR.POST("/:token", middleware.UploadRateLimit(), workspace.HandleQRUploadSubmit)
+
 	docproc.RegisterRoutes(api)
 	mediaworker.RegisterRoutes(api)
 	controller.RegisterWorkspaceIntegrations()
