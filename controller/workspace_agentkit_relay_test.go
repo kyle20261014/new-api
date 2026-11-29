@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/internal/mowan/agentkit"
+	"github.com/QuantumNous/new-api/internal/mowan/studios"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -384,4 +386,208 @@ export function parseTaskResult(ctx, resp) {
 	assert.Equal(t, 1, hitPaths["/v1/images/generations"])
 	assert.Equal(t, 1, hitPaths["/v1/audio/speech"])
 	assert.Equal(t, 2, hitPaths["/plugin/submit"], "both plugin-image-v1 and demo-video-v1 must route through real task plugin submission")
+}
+
+// TestExecuteAgentKitMediaGenerationPersistsExternalImageURLToWorkspaceAsset reproduces the
+// production bug where image channels returning external `url` (without `b64_json`) produced
+// empty AssetIDs and broke downstream generate_document PPTX image_asset_id embedding.
+func TestExecuteAgentKitMediaGenerationPersistsExternalImageURLToWorkspaceAsset(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(
+		&model.Option{},
+		&model.Token{},
+		&model.Log{},
+		&model.QuotaData{},
+		&model.Task{},
+		&model.UserSubscription{},
+		&model.SubscriptionPlan{},
+		&model.SubscriptionPreConsumeRecord{},
+	))
+	require.NoError(t, workspace.Migrate(db))
+
+	blobStore, err := workspace.NewLocalFSBlobStore(filepath.Join(t.TempDir(), "agentkit-url-img-blobs"))
+	require.NoError(t, err)
+	prevBlobStore := workspace.DefaultBlobStore()
+	workspace.SetDefaultBlobStore(blobStore)
+
+	prevLogDB := model.LOG_DB
+	model.LOG_DB = db
+	previousGroups := setting.UserUsableGroups2JSONString()
+	previousModelRatios := ratio_setting.ModelRatio2JSONString()
+	previousModelPrices := ratio_setting.ModelPrice2JSONString()
+	previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+	fetchSettings := system_setting.GetFetchSetting()
+	previousFetchSettings := *fetchSettings
+	fetchSettings.AllowPrivateIp = true
+	fetchSettings.AllowedPorts = []string{"1-65535"}
+
+	t.Cleanup(func() {
+		workspace.SetDefaultBlobStore(prevBlobStore)
+		model.LOG_DB = prevLogDB
+		*fetchSettings = previousFetchSettings
+		_ = setting.UpdateUserUsableGroupsByJSONString(previousGroups)
+		_ = ratio_setting.UpdateModelRatioByJSONString(previousModelRatios)
+		_ = ratio_setting.UpdateModelPriceByJSONString(previousModelPrices)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios)
+		service.InitHttpClient()
+	})
+
+	service.InitHttpClient()
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-image-url-test":1}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-url-test":0.03}`))
+
+	tinyPNG := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+		0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+		0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+		0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+		0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+		0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+
+	var mode string
+	var upstream *httptest.Server
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/images/generations":
+			w.Header().Set("Content-Type", "application/json")
+			var itemURL string
+			switch mode {
+			case "remote_png":
+				itemURL = upstream.URL + "/api/images/store/generated-1.png"
+			case "data_uri":
+				itemURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(tinyPNG)
+			case "html_error":
+				itemURL = upstream.URL + "/api/images/store/not-an-image.png"
+			}
+			respRaw, _ := common.Marshal(map[string]any{
+				"created": 1700000000,
+				"data": []map[string]any{
+					{"url": itemURL},
+				},
+			})
+			_, _ = w.Write(respRaw)
+		case "/api/images/store/generated-1.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(tinyPNG)
+		case "/api/images/store/not-an-image.png":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html><body>blocked</body></html>")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	user := model.User{
+		Id:       882,
+		Username: "url_image_tester",
+		AffCode:  "UI882",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+		Quota:    5_000_000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	baseURL := upstream.URL
+	ch := model.Channel{
+		Id:       921,
+		Name:     "url-image-upstream",
+		Type:     constant.ChannelTypeOpenAI,
+		Key:      "sk-test-url-img",
+		BaseURL:  &baseURL,
+		Status:   common.ChannelStatusEnabled,
+		Models:   "gpt-image-url-test",
+		Group:    "default",
+		Priority: common.GetPointer(int64(10)),
+		Weight:   common.GetPointer(uint(1)),
+	}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(db))
+	model.InitChannelCache()
+
+	ctx := context.Background()
+
+	t.Run("downloads external image URL and persists workspace asset with synced studio task", func(t *testing.T) {
+		mode = "remote_png"
+		res, genErr := executeAgentKitMediaGeneration(ctx, agentkit.MediaGenerationRequest{
+			UserID:         user.Id,
+			ConversationID: "conv_url_img_1",
+			Kind:           "image",
+			ModelName:      "gpt-image-url-test",
+			Prompt:         "Modern healthcare visualization",
+			Count:          1,
+			Size:           "1536x1024",
+		})
+		require.NoError(t, genErr)
+		require.Len(t, res.Items, 1)
+
+		item := res.Items[0]
+		require.NotEmpty(t, item.AssetID, "external URL image must be persisted to workspace assets with asset_id")
+		assert.True(t, strings.HasPrefix(item.AssetID, "ast_"))
+		assert.Contains(t, item.URL, "/api/mowan/workspace/assets/"+item.AssetID+"/content")
+		assert.Equal(t, "image/png", item.MimeType)
+
+		assetRec, rawBytes, rErr := workspace.ReadAssetBytes(ctx, db, blobStore, user.Id, item.AssetID, workspace.MaxAssetImageBytes)
+		require.NoError(t, rErr)
+		require.NotNil(t, assetRec)
+		assert.Equal(t, "image", assetRec.Kind)
+		assert.Equal(t, tinyPNG, rawBytes)
+
+		// Studio task output must also carry the persisted asset_id!
+		tasks, lErr := studios.ListStudioTasks(ctx, db, user.Id, studios.TaskListQuery{Scope: "all"})
+		require.NoError(t, lErr)
+		require.NotEmpty(t, tasks)
+		var matchedTask *studios.StudioTaskDTO
+		for i := range tasks {
+			if tasks[i].ID == res.StudioTaskID {
+				matchedTask = &tasks[i]
+				break
+			}
+		}
+		require.NotNil(t, matchedTask)
+		require.Len(t, matchedTask.Outputs, 1)
+		assert.Equal(t, item.AssetID, matchedTask.Outputs[0].AssetID)
+	})
+
+	t.Run("decodes data URI in url field and persists workspace asset", func(t *testing.T) {
+		mode = "data_uri"
+		res, genErr := executeAgentKitMediaGeneration(ctx, agentkit.MediaGenerationRequest{
+			UserID:         user.Id,
+			ConversationID: "conv_url_img_2",
+			Kind:           "image",
+			ModelName:      "gpt-image-url-test",
+			Prompt:         "Data URI image",
+			Count:          1,
+		})
+		require.NoError(t, genErr)
+		require.Len(t, res.Items, 1)
+		require.NotEmpty(t, res.Items[0].AssetID, "data URI image must be persisted to workspace assets")
+		_, rawBytes, rErr := workspace.ReadAssetBytes(ctx, db, blobStore, user.Id, res.Items[0].AssetID, workspace.MaxAssetImageBytes)
+		require.NoError(t, rErr)
+		assert.Equal(t, tinyPNG, rawBytes)
+	})
+
+	t.Run("rejects non-image HTML response cleanly and falls back to original URL", func(t *testing.T) {
+		mode = "html_error"
+		res, genErr := executeAgentKitMediaGeneration(ctx, agentkit.MediaGenerationRequest{
+			UserID:         user.Id,
+			ConversationID: "conv_url_img_3",
+			Kind:           "image",
+			ModelName:      "gpt-image-url-test",
+			Prompt:         "HTML error fallback",
+			Count:          1,
+		})
+		require.NoError(t, genErr)
+		require.Len(t, res.Items, 1)
+		assert.Empty(t, res.Items[0].AssetID, "HTML payload must never be persisted as an image asset")
+		assert.Equal(t, upstream.URL+"/api/images/store/not-an-image.png", res.Items[0].URL)
+	})
 }

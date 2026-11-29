@@ -1,8 +1,10 @@
 package agentkit
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -2187,5 +2189,384 @@ func TestAgentKitNormalizesPascalCaseToolNamesAndRespectsDisabledSwitch(t *testi
 		assert.False(t, fetchCalled, "disabled web_fetch must NEVER execute even via PascalCase WebFetch alias")
 		require.Len(t, res.ToolEvents, 1)
 		assert.Contains(t, res.ToolEvents[0].Error, "disabled in Advanced Settings or unavailable")
+	})
+}
+
+func TestGenerateImageToGenerateDocumentPPTXEndToEndAndWarnings(t *testing.T) {
+	if !docproc.DefaultEngine().PptxGen.Available() {
+		t.Skip("PptxGenJS renderer not available in this environment")
+	}
+
+	db := setupAgentKitTestDB(t)
+	userA := seedAgentTestUser(t, db, 997, "pptx_gen_img_owner", common.RoleCommonUser)
+	userB := seedAgentTestUser(t, db, 998, "pptx_gen_img_other", common.RoleCommonUser)
+
+	prevRelay := getToolChatRelayExecutor()
+	prevMedia := getMediaGenerationExecutor()
+	prevBlob := workspace.DefaultBlobStore()
+	testBlob, bErr := workspace.NewLocalFSBlobStore(t.TempDir())
+	require.NoError(t, bErr)
+	workspace.SetDefaultBlobStore(testBlob)
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetMediaGenerationExecutor(prevMedia)
+		workspace.SetDefaultBlobStore(prevBlob)
+	})
+
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x50,
+		0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9, 0x8c, 0x21, 0x00, 0x00,
+		0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	webpBytes, decErr := base64.StdEncoding.DecodeString("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=")
+	require.NoError(t, decErr)
+
+	// Pre-seed User B's private image asset, a WebP image asset for User A, and a non-image document asset for User A.
+	otherUserAsset, err := workspace.SaveAssetRecord(context.Background(), db, testBlob, workspace.SaveAssetInput{
+		UserID: userB.Id, Filename: "private_b.png", DeclaredContentType: "image/png", Name: "private_b.png", Data: pngBytes,
+	})
+	require.NoError(t, err)
+	webpAsset, err := workspace.SaveAssetRecord(context.Background(), db, testBlob, workspace.SaveAssetInput{
+		UserID: userA.Id, Filename: "diagram.webp", DeclaredContentType: "image/webp", Name: "diagram.webp", Data: webpBytes,
+	})
+	require.NoError(t, err)
+	txtAsset, err := workspace.SaveAssetRecord(context.Background(), db, testBlob, workspace.SaveAssetInput{
+		UserID: userA.Id, Filename: "notes.txt", DeclaredContentType: "text/plain", Name: "notes.txt", Data: []byte("not an image"),
+	})
+	require.NoError(t, err)
+
+	listZipMedia := func(pptxData []byte) []string {
+		zr, zErr := zip.NewReader(bytes.NewReader(pptxData), int64(len(pptxData)))
+		require.NoError(t, zErr)
+		var media []string
+		for _, f := range zr.File {
+			if strings.HasPrefix(f.Name, "ppt/media/") {
+				media = append(media, f.Name)
+			}
+		}
+		return media
+	}
+
+	t.Run("same-turn generate_image embeds into PPTX via asset_id, studio_task_id, signed URL, and WebP conversion", func(t *testing.T) {
+		var savedImgAssetID string
+		var savedImgSignedURL string
+		SetMediaGenerationExecutor(func(ctx context.Context, req MediaGenerationRequest) (*MediaGenerationResult, error) {
+			saved, sErr := workspace.SaveAssetRecord(ctx, db, testBlob, workspace.SaveAssetInput{
+				UserID: req.UserID, Filename: "chat-image-1.png", DeclaredContentType: "image/png", Name: "chat-image-1.png", Data: pngBytes,
+			})
+			require.NoError(t, sErr)
+			savedImgAssetID = saved.ID
+			savedImgSignedURL = workspace.SignedAssetContentURL(saved.ID, req.UserID)
+			return &MediaGenerationResult{
+				Kind:         "image",
+				ModelName:    req.ModelName,
+				TaskID:       "chat_img_e2e_1",
+				StudioTaskID: "simg_e2e_1",
+				Status:       "succeeded",
+				Items: []MediaGenerationItem{{
+					AssetID:      saved.ID,
+					URL:          savedImgSignedURL,
+					StudioTaskID: "simg_e2e_1",
+					TaskID:       "chat_img_e2e_1",
+					MimeType:     "image/png",
+					Filename:     "chat-image-1.png",
+					Status:       "succeeded",
+					ModelName:    req.ModelName,
+				}},
+			}, nil
+		})
+
+		var step atomic.Int32
+		var capturedToolResults []string
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			// Inspect prior tool_result payloads passed back to the model.
+			var payload map[string]any
+			if common.Unmarshal(req.PayloadJSON, &payload) == nil {
+				if inputItems, ok := payload["input"].([]any); ok {
+					for _, item := range inputItems {
+						if m, ok := item.(map[string]any); ok && m["type"] == "function_call_output" {
+							if out, ok := m["output"].(string); ok {
+								capturedToolResults = append(capturedToolResults, out)
+							}
+						}
+					}
+				}
+			}
+
+			switch step.Add(1) {
+			case 1:
+				// Model calls generate_image first
+				args, _ := common.Marshal(map[string]any{"prompt": "Smart healthcare illustration", "model": "gpt-image-2.6-sunburst"})
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": 0,
+					"item": map[string]any{"type": "function_call", "id": "fc_img", "call_id": "call_img", "name": "generate_image"},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_img", "output_index": 0, "arguments": string(args),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			case 2:
+				// Model calls generate_document referencing:
+				// slide 1: direct asset_id
+				// slide 2: studio_task_id from same-turn generated image
+				// slide 3: signed asset URL
+				// slide 4: WebP asset_id (must convert to PNG for PptxGenJS/PowerPoint!)
+				docArgs, _ := common.Marshal(map[string]any{
+					"format": "pptx",
+					"title":  "配图嵌入测试",
+					"slides": []map[string]any{
+						{"layout": "image-text", "title": "直接 asset_id", "bullets": []string{"A"}, "image_asset_id": savedImgAssetID},
+						{"layout": "image-text", "title": "studio_task_id 兜底", "bullets": []string{"B"}, "image_asset_id": "simg_e2e_1"},
+						{"layout": "image-text", "title": "签名 URL 兜底", "bullets": []string{"C"}, "image_asset_id": savedImgSignedURL},
+						{"layout": "image-text", "title": "WebP 自动转 PNG", "bullets": []string{"D"}, "image_asset_id": webpAsset.ID},
+					},
+				})
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": 0,
+					"item": map[string]any{"type": "function_call", "id": "fc_doc", "call_id": "call_doc", "name": "generate_document"},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_doc", "output_index": 0, "arguments": string(docArgs),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			default:
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"all embedded"}`)))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			}
+		})
+
+		s := DefaultUserAdvancedSettings(userA.Id)
+		s.DocGen = true
+		s.ImageGen = true
+		s.ImageGenModels = []string{"gpt-image-2.6-sunburst"}
+		res, runErr := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID: userA.Id, ConversationID: "conv_e2e_img_pptx", AssistantMsgID: "msg_e2e_img_pptx",
+			ModelName: "gpt-6.1-sol", Settings: ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("生成配图并做成PPT")},
+			DB:              db,
+		})
+		require.NoError(t, runErr)
+		require.Len(t, res.Artifacts, 2)
+		docArt := res.Artifacts[1]
+		require.NotNil(t, docArt.File)
+
+		_, pptxData, rErr := workspace.ReadAssetBytes(context.Background(), db, testBlob, userA.Id, docArt.File.AssetID, workspace.MaxAssetDocumentBytes)
+		require.NoError(t, rErr)
+		mediaFiles := listZipMedia(pptxData)
+		assert.Len(t, mediaFiles, 4, "all 4 image-text slides must embed real images into ppt/media/")
+		for _, mf := range mediaFiles {
+			assert.False(t, strings.HasSuffix(mf, ".webp"), "WebP images must be converted to PNG before embedding into PPTX, got %s", mf)
+		}
+
+		// Verify generate_image returned top-level asset_ids and generate_document reported embedded_images=4 with no warnings.
+		var sawImgAssetIDs, sawDocEmbedded bool
+		for _, out := range capturedToolResults {
+			var parsed map[string]any
+			if common.UnmarshalJsonStr(out, &parsed) != nil {
+				continue
+			}
+			if ids, ok := parsed["asset_ids"].([]any); ok && len(ids) == 1 && ids[0] == savedImgAssetID {
+				sawImgAssetIDs = true
+			}
+			if parsed["generated"] == true {
+				assert.EqualValues(t, 4, parsed["embedded_images"])
+				assert.Nil(t, parsed["warnings"])
+				sawDocEmbedded = true
+			}
+		}
+		assert.True(t, sawImgAssetIDs, "generate_image tool output must expose top-level asset_ids")
+		assert.True(t, sawDocEmbedded, "generate_document tool output must report embedded_images=4")
+	})
+
+	t.Run("reports explicit warnings without silent drop when image_asset_id is missing, cross-user, or non-image", func(t *testing.T) {
+		var step atomic.Int32
+		var docToolOutput string
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			var payload map[string]any
+			if common.Unmarshal(req.PayloadJSON, &payload) == nil {
+				if inputItems, ok := payload["input"].([]any); ok {
+					for _, item := range inputItems {
+						if m, ok := item.(map[string]any); ok && m["type"] == "function_call_output" {
+							if out, ok := m["output"].(string); ok {
+								docToolOutput = out
+							}
+						}
+					}
+				}
+			}
+			if step.Add(1) == 1 {
+				docArgs, _ := common.Marshal(map[string]any{
+					"format": "pptx",
+					"title":  "异常配图告警测试",
+					"slides": []map[string]any{
+						{"layout": "image-text", "title": "不存在ID", "bullets": []string{"A"}, "image_asset_id": "ast_nonexistent"},
+						{"layout": "image-text", "title": "他人的资产", "bullets": []string{"B"}, "image_asset_id": otherUserAsset.ID},
+						{"layout": "image-text", "title": "非图片文档资产", "bullets": []string{"C"}, "image_asset_id": txtAsset.ID},
+						{"layout": "image-text", "title": "未传图片ID", "bullets": []string{"D"}},
+					},
+				})
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": 0,
+					"item": map[string]any{"type": "function_call", "id": "fc_warn", "call_id": "call_warn", "name": "generate_document"},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_warn", "output_index": 0, "arguments": string(docArgs),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			}
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"warned"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1}, nil
+		})
+
+		s := DefaultUserAdvancedSettings(userA.Id)
+		s.DocGen = true
+		res, runErr := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID: userA.Id, ConversationID: "conv_warn_pptx", AssistantMsgID: "msg_warn_pptx",
+			ModelName: "gpt-6.1-sol", Settings: ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("生成PPT")},
+			DB:              db,
+		})
+		require.NoError(t, runErr)
+		require.Len(t, res.Artifacts, 1)
+
+		_, pptxData, rErr := workspace.ReadAssetBytes(context.Background(), db, testBlob, userA.Id, res.Artifacts[0].File.AssetID, workspace.MaxAssetDocumentBytes)
+		require.NoError(t, rErr)
+		assert.Empty(t, listZipMedia(pptxData), "no invalid, cross-user, or non-image asset may be embedded")
+
+		var parsed map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(docToolOutput, &parsed))
+		assert.EqualValues(t, 0, parsed["embedded_images"])
+		warns, ok := parsed["warnings"].([]any)
+		require.True(t, ok, "generate_document must emit explicit warnings when images fail to embed")
+		assert.Len(t, warns, 4, "all 4 unresolved image-text slides must produce explicit warnings")
+		// Cross-user warning must use generic not-found wording and never reveal existence
+		assert.Contains(t, fmt.Sprint(warns[1]), "not found or inaccessible")
+	})
+
+	t.Run("generate_image warns when external URL image could not be persisted as workspace asset", func(t *testing.T) {
+		SetMediaGenerationExecutor(func(_ context.Context, req MediaGenerationRequest) (*MediaGenerationResult, error) {
+			return &MediaGenerationResult{
+				Kind:      "image",
+				ModelName: req.ModelName,
+				TaskID:    "chat_img_no_asset",
+				Status:    "succeeded",
+				Items: []MediaGenerationItem{{
+					URL:       "https://cdn.example.com/unpersisted.png",
+					MimeType:  "image/png",
+					Filename:  "chat-image-1.png",
+					Status:    "succeeded",
+					ModelName: req.ModelName,
+				}},
+			}, nil
+		})
+
+		var step atomic.Int32
+		var imgToolOutput string
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			var payload map[string]any
+			if common.Unmarshal(req.PayloadJSON, &payload) == nil {
+				if inputItems, ok := payload["input"].([]any); ok {
+					for _, item := range inputItems {
+						if m, ok := item.(map[string]any); ok && m["type"] == "function_call_output" {
+							if out, ok := m["output"].(string); ok {
+								imgToolOutput = out
+							}
+						}
+					}
+				}
+			}
+			if step.Add(1) == 1 {
+				args, _ := common.Marshal(map[string]any{"prompt": "External only image", "model": "gpt-image-2.6-sunburst"})
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": 0,
+					"item": map[string]any{"type": "function_call", "id": "fc_img2", "call_id": "call_img2", "name": "generate_image"},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_img2", "output_index": 0, "arguments": string(args),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			}
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"noted"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1}, nil
+		})
+
+		s := DefaultUserAdvancedSettings(userA.Id)
+		s.ImageGen = true
+		s.ImageGenModels = []string{"gpt-image-2.6-sunburst"}
+		_, runErr := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID: userA.Id, ConversationID: "conv_img_warn", AssistantMsgID: "msg_img_warn",
+			ModelName: "gpt-6.1-sol", Settings: ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("画一张图")},
+			DB:              db,
+		})
+		require.NoError(t, runErr)
+		var parsed map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(imgToolOutput, &parsed))
+		assert.NotEmpty(t, parsed["warning"], "generate_image must warn LLM when asset_id is empty")
+	})
+
+	t.Run("beforePromptBuildHook exposes prior-turn generated image asset_id in conversation history", func(t *testing.T) {
+		hctx := &workspace.ChatHookContext{
+			UserID:       userA.Id,
+			Conversation: &workspace.WorkspaceConversation{ID: "conv_prior_gen_img", ModelName: "gpt-6.1-sol"},
+			UserMessage:  &workspace.WorkspaceMessage{ID: "msg_u_2", TurnIndex: 2, Role: "user", Content: "把刚才生成的图放进PPT"},
+			HistoryMessages: []workspace.WorkspaceMessage{
+				{ID: "msg_u_1", TurnIndex: 1, Role: "user", Content: "先帮我画一张配图"},
+				{
+					ID:        "msg_a_1",
+					TurnIndex: 1,
+					Role:      "assistant",
+					Status:    "complete",
+					Content:   "图片已生成完毕。",
+					Meta: workspace.JSONAnyMap{
+						"artifacts": []any{
+							map[string]any{
+								"id":    "art_gen_1",
+								"kind":  "generated_media",
+								"title": "gpt-image-2.6-sunburst (image)",
+								"media": map[string]any{
+									"kind": "image",
+									"items": []any{
+										map[string]any{
+											"asset_id": webpAsset.ID,
+											"filename": "chat-image-1.webp",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			OpenAIMessages: []map[string]any{
+				{"role": "user", "content": "把刚才生成的图放进PPT"},
+			},
+		}
+		require.NoError(t, beforePromptBuildHook(context.Background(), hctx))
+		var histAssistantContent string
+		for _, m := range hctx.OpenAIMessages {
+			if m["role"] == "assistant" {
+				histAssistantContent = fmt.Sprint(m["content"])
+			}
+		}
+		assert.Contains(t, histAssistantContent, webpAsset.ID, "prior-turn generated image asset_id must be surfaced to LLM in history")
 	})
 }
