@@ -483,6 +483,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 
 	// Build Eino InvokableTools gated by EffectiveSettings & Active On-Demand Skills.
 	toolsList, toolMap := buildAgentTools(in, state, quotas, emit)
+	normalizedToolNames := buildNormalizedToolNameIndex(toolMap)
 	toolInfos := make([]*schema.ToolInfo, 0, len(toolsList))
 	for _, t := range toolsList {
 		info, err := t.Info(ctx)
@@ -598,6 +599,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 
 		type toolProgressTrack struct {
 			emitted       bool
+			lastName      string
 			lastEmitAt    time.Time
 			lastEmitBytes int
 		}
@@ -670,7 +672,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				if tc.Function.Arguments != "" {
 					cur.Function.Arguments += tc.Function.Arguments
 				}
-				toolName := strings.TrimSpace(cur.Function.Name)
+				toolName, _, _ := resolveAgentTool(cur.Function.Name, toolMap, normalizedToolNames)
 				if toolName != "" {
 					tr := toolProgress[idx]
 					if tr == nil {
@@ -679,7 +681,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					}
 					argBytes := len(cur.Function.Arguments)
 					now := time.Now()
-					if !tr.emitted || argBytes-tr.lastEmitBytes >= 512 || now.Sub(tr.lastEmitAt) >= 600*time.Millisecond {
+					if !tr.emitted || tr.lastName != toolName || argBytes-tr.lastEmitBytes >= 512 || now.Sub(tr.lastEmitAt) >= 600*time.Millisecond {
 						toolID := cur.ID
 						if toolID == "" {
 							toolID = fmt.Sprintf("call_%d_%d", st.toolLoopsUsed+1, idx+1)
@@ -695,6 +697,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 							},
 						})
 						tr.emitted = true
+						tr.lastName = toolName
 						tr.lastEmitAt = now
 						tr.lastEmitBytes = argBytes
 					}
@@ -725,6 +728,9 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					if tc.ID == "" {
 						tc.ID = fmt.Sprintf("call_%d_%d", st.toolLoopsUsed+1, idx+1)
 					}
+					if canonicalName, _, matched := resolveAgentTool(tc.Function.Name, toolMap, normalizedToolNames); matched {
+						tc.Function.Name = canonicalName
+					}
 					toolCalls = append(toolCalls, *tc)
 				}
 			}
@@ -751,7 +757,7 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 			if ctx.Err() != nil {
 				return st, ctx.Err()
 			}
-			name := strings.TrimSpace(tc.Function.Name)
+			name, impl, exists := resolveAgentTool(tc.Function.Name, toolMap, normalizedToolNames)
 			argsJSON := strings.TrimSpace(tc.Function.Arguments)
 			if argsJSON == "" {
 				argsJSON = "{}"
@@ -769,7 +775,6 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				},
 			})
 
-			impl, exists := toolMap[name]
 			var resultStr string
 			var toolErrStr string
 			if !exists {
@@ -918,6 +923,62 @@ func (t *simpleTool) InvokableRun(ctx context.Context, argumentsInJSON string, _
 	return t.run(ctx, argumentsInJSON)
 }
 
+func normalizeToolLookupKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		switch {
+		case ch >= 'A' && ch <= 'Z':
+			b.WriteByte(ch + ('a' - 'A'))
+		case (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'):
+			b.WriteByte(ch)
+		case ch == '_' || ch == '-' || ch == ' ' || ch == '\t':
+			continue
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
+func buildNormalizedToolNameIndex(toolMap map[string]einotool.InvokableTool) map[string]string {
+	idx := make(map[string]string, len(toolMap))
+	names := make([]string, 0, len(toolMap))
+	for name := range toolMap {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if key := normalizeToolLookupKey(name); key != "" {
+			if _, exists := idx[key]; !exists {
+				idx[key] = name
+			}
+		}
+	}
+	return idx
+}
+
+func resolveAgentTool(rawName string, toolMap map[string]einotool.InvokableTool, normalizedIdx map[string]string) (string, einotool.InvokableTool, bool) {
+	trimmed := strings.TrimSpace(rawName)
+	if trimmed == "" {
+		return "", nil, false
+	}
+	if impl, ok := toolMap[trimmed]; ok {
+		return trimmed, impl, true
+	}
+	if canon, ok := normalizedIdx[normalizeToolLookupKey(trimmed)]; ok {
+		if impl, exists := toolMap[canon]; exists {
+			return canon, impl, true
+		}
+	}
+	return trimmed, nil, false
+}
+
 func buildAgentTools(
 	in AgentRunInput,
 	state *reactGraphState,
@@ -999,7 +1060,7 @@ func buildAgentTools(
 				if fn == nil {
 					return "", errors.New("web fetch tool channel is not configured on gateway")
 				}
-				res, err := fn(ctx, WebFetchRequest{UserID: in.UserID, URL: args.URL})
+				res, err := fn(ctx, WebFetchRequest{UserID: in.UserID, URL: strings.TrimSpace(args.URL)})
 				if err != nil {
 					return "", err
 				}
