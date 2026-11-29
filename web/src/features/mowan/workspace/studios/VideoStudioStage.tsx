@@ -16,16 +16,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
   Camera,
+  Clock,
   CornerDownLeft,
   Eraser,
+  Film,
+  Grid2x2,
+  Hash,
   HelpCircle,
   Layers,
+  Link2,
+  Loader2,
   Maximize2,
+  Mic,
   Plus,
+  QrCode,
+  Ratio,
+  Shuffle,
   Wand2,
   X,
 } from 'lucide-react'
@@ -33,21 +43,30 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
-import { ReferenceAssetPickerDialog, TextAssetPickerDialog } from '../assets'
-import { BillingRuleModal, HelpPopover } from '../components/shared'
+import {
+  QrUploadDialog,
+  ReferenceAssetPickerDialog,
+  TextAssetPickerDialog,
+  type WorkspaceAssetItem,
+} from '../assets'
+import { BillingRuleModal, PrototypeDialog } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
 import { openMediaProcessor } from '../media-tools'
 import type { WorkspaceModelItem } from '../types'
-import { generateStudioVideo } from './api'
+import { generateStudioVideo, remixStudioVideo } from './api'
 import { CAMERA_PRESET_MAP } from './camera-presets'
 import { CameraDialog } from './CameraDialog'
 import { FullscreenPromptDialog } from './FullscreenPromptDialog'
+import { probeMediaDuration } from './media-probe'
 import { MediaTaskFeed } from './MediaTaskFeed'
 import {
   buildOptimisticStudioTask,
@@ -58,22 +77,33 @@ import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
 import { dispatchStudioTaskAction } from './task-feed-utils'
 import {
   resolveSmartDurationMaxSec,
-  supportsSmartDuration,
+  resolveVideoCapabilities,
+  resolveVideoFlowSlots,
   VIDEO_FLOW_MAP,
   VIDEO_FLOW_SPECS,
   VIDEO_MAX_SLOT_DURATION_SEC,
   type VideoSlotSpec,
 } from './studio-schemas'
+import { formatCatalogQuote } from './studio-quote'
+import { StudioCountPill, StudioSelectPill } from './StudioParamControls'
 import type {
   StudioRefAsset,
   StudioTaskItem,
   VideoFlow,
   VideoGeneratePayload,
+  VideoRemixPayload,
 } from './types'
+import { useStudioVoiceInput } from './useStudioVoiceInput'
 
 export function VideoStudioStage(props: WorkspaceStageProps) {
   if (!props.activeModel) return null
-  return <VideoStudioStageInner {...props} model={props.activeModel} />
+  return (
+    <VideoStudioStageInner
+      key={props.activeModel.model_name}
+      {...props}
+      model={props.activeModel}
+    />
+  )
 }
 
 function VideoStudioStageInner(
@@ -84,51 +114,85 @@ function VideoStudioStageInner(
   const queryClient = useQueryClient()
   const { model } = props
 
+  const caps = useMemo(() => resolveVideoCapabilities(model), [model])
   const chatModels = useMemo(
     () => (props.models ?? []).filter((m) => m.category === 'chat'),
     [props.models]
   )
-  const smartDurationSupported = useMemo(
-    () => supportsSmartDuration(model),
-    [model]
-  )
 
-  const [flow, setFlow] = useState<VideoFlow>('text')
+  const [flow, setFlow] = useState<VideoFlow>(() => caps.flows[0] ?? 'text')
   const [prompt, setPrompt] = useState('')
-  const [duration, setDuration] = useState<number>(5)
-  const [aspectRatio, setAspectRatio] = useState('16:9')
-  const [resolution, setResolution] = useState('1080p')
+  const [duration, setDuration] = useState<number>(() =>
+    caps.durations.includes(5) ? 5 : (caps.durations[0] ?? 5)
+  )
+  const [aspectRatio, setAspectRatio] = useState(() =>
+    caps.ratios.includes('16:9') ? '16:9' : (caps.ratios[0] ?? '16:9')
+  )
+  const [resolution, setResolution] = useState(() =>
+    caps.resolutions.includes('1080p')
+      ? '1080p'
+      : (caps.resolutions[0] ?? '1080p')
+  )
   const [count, setCount] = useState(1)
   const [cameras, setCameras] = useState<string[]>([])
   const [slotAssets, setSlotAssets] = useState<
     Record<string, StudioRefAsset[]>
   >({})
+  const [referenceLink, setReferenceLink] = useState('')
+  const [showRefLinkInput, setShowRefLinkInput] = useState(false)
 
   const [activeSlotPicker, setActiveSlotPicker] =
     useState<VideoSlotSpec | null>(null)
+  const [qrUploadOpen, setQrUploadOpen] = useState(false)
   const [cameraDialogOpen, setCameraDialogOpen] = useState(false)
   const [textPickerOpen, setTextPickerOpen] = useState(false)
   const [expertOpen, setExpertOpen] = useState(false)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const [remixTask, setRemixTask] = useState<StudioTaskItem | null>(null)
+  const [remixPrompt, setRemixPrompt] = useState('')
+
+  // Listen for ModelGuideDialog "Try prompt" events (W-19)
+  useEffect(() => {
+    const onFillPrompt = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ prompt?: string; modelName?: string }>
+      ).detail
+      if (!detail?.prompt) return
+      if (detail.modelName && detail.modelName !== model.model_name) return
+      setPrompt(detail.prompt)
+    }
+    window.addEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+    return () =>
+      window.removeEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+  }, [model.model_name])
+
+  const voice = useStudioVoiceInput({
+    onTranscribed: (text) =>
+      setPrompt((prev) => (prev ? `${prev} ${text}` : text)),
+  })
 
   const flowSpec = VIDEO_FLOW_MAP.get(flow) ?? VIDEO_FLOW_SPECS[0]
+  const activeSlots = useMemo(
+    () => resolveVideoFlowSlots(flow, caps),
+    [flow, caps]
+  )
 
   const flattenedRefs = useMemo(() => {
     const out: StudioRefAsset[] = []
-    for (const slot of flowSpec.slots) {
+    for (const slot of activeSlots) {
       for (const item of slotAssets[slot.slot] ?? []) {
         out.push({ ...item, slot: slot.slot })
       }
     }
     return out
-  }, [flowSpec.slots, slotAssets])
+  }, [activeSlots, slotAssets])
 
   const missingRequiredSlots = useMemo(
     () =>
-      flowSpec.slots.filter(
+      activeSlots.filter(
         (s) => s.required && (slotAssets[s.slot]?.length ?? 0) === 0
       ),
-    [flowSpec.slots, slotAssets]
+    [activeSlots, slotAssets]
   )
 
   const isSmartDuration = duration === -1
@@ -249,11 +313,115 @@ function VideoStudioStageInner(
     runRequest()
   }
 
+  const remixMutation = useMutation({
+    mutationFn: (payload: VideoRemixPayload) => remixStudioVideo(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'studios', 'tasks'],
+      })
+      setRemixTask(null)
+      setRemixPrompt('')
+      toast.success(
+        t('workspace.videoStudio.remixSubmittedToast', {
+          defaultValue: 'Video Remix task submitted',
+        })
+      )
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  /**
+   * Validates & appends picked assets to a video slot, running `HTMLMediaElement`
+   * duration pre-check (`<= 300s`) for audio/video assets before accepting (W-40).
+   */
+  const attachAssetsToSlot = async (
+    slot: VideoSlotSpec,
+    picked: WorkspaceAssetItem[]
+  ) => {
+    const accepted: StudioRefAsset[] = []
+    for (const asset of picked) {
+      let durSec =
+        asset.meta && typeof asset.meta.duration_sec === 'number'
+          ? asset.meta.duration_sec
+          : undefined
+      if (
+        slot.maxDurationSec &&
+        (asset.kind === 'video' || asset.kind === 'audio')
+      ) {
+        if (durSec === undefined && asset.url) {
+          const probed = await probeMediaDuration(asset.url, asset.kind)
+          if (probed !== null) {
+            durSec = probed
+          }
+        }
+        if (durSec !== undefined && durSec > slot.maxDurationSec) {
+          toast.error(
+            t('workspace.videoStudio.slotDurationExceededError', {
+              max: formatNumber(VIDEO_MAX_SLOT_DURATION_SEC, locale),
+            })
+          )
+          continue
+        }
+      }
+      accepted.push({
+        asset_id: asset.id,
+        url: asset.url,
+        name: asset.name,
+        kind: asset.kind,
+        mime_type: asset.mime_type,
+        slot: slot.slot,
+        duration_sec: durSec,
+      })
+    }
+    if (accepted.length === 0) return
+    setSlotAssets((prev) => {
+      const next = [...(prev[slot.slot] ?? [])]
+      for (const item of accepted) {
+        if (next.length >= slot.maxItems) break
+        next.push(item)
+      }
+      return { ...prev, [slot.slot]: next }
+    })
+  }
+
+  const handleQrUploadedAssets = async (assets: WorkspaceAssetItem[]) => {
+    if (assets.length === 0) return
+    let targetSlots = activeSlots
+    if (targetSlots.length === 0) {
+      const hasMedia = assets.some(
+        (a) => a.kind === 'video' || a.kind === 'audio'
+      )
+      const nextFlow: VideoFlow = hasMedia ? 'omni' : 'reference'
+      if (caps.flows.includes(nextFlow)) {
+        setFlow(nextFlow)
+        targetSlots = resolveVideoFlowSlots(nextFlow, caps)
+      }
+    }
+    for (const asset of assets) {
+      const matched =
+        targetSlots.find((s) =>
+          s.acceptKinds.includes(
+            asset.kind as 'image' | 'video' | 'audio' | 'document'
+          )
+        ) ?? targetSlots[0]
+      if (matched) {
+        await attachAssetsToSlot(matched, [asset])
+      }
+    }
+    toast.success(
+      t('workspace.studios.qrUploadedFilledToast', {
+        count: formatNumber(assets.length, locale),
+        defaultValue: 'Added {{count}} file(s) from phone upload',
+      })
+    )
+  }
+
   const handleSubmitCurrent = () => {
     if (submitTickGuardRef.current) return
     const trimmedPrompt = prompt.trim()
-    if (!trimmedPrompt && flattenedRefs.length === 0) return
-    for (const slot of flowSpec.slots) {
+    const trimmedLink = referenceLink.trim()
+    if (!trimmedPrompt && flattenedRefs.length === 0 && !trimmedLink) return
+    for (const slot of activeSlots) {
       const items = slotAssets[slot.slot] ?? []
       if (slot.required && items.length === 0) {
         handleServerError(
@@ -282,6 +450,14 @@ function VideoStudioStageInner(
         }
       }
     }
+    if (trimmedLink && !/^https?:\/\/\S+/i.test(trimmedLink)) {
+      toast.error(
+        t('workspace.videoStudio.invalidRefLinkError', {
+          defaultValue: 'Please enter a valid http(s) reference URL',
+        })
+      )
+      return
+    }
 
     submitTickGuardRef.current = true
     queueMicrotask(() => {
@@ -302,14 +478,17 @@ function VideoStudioStageInner(
         : undefined,
       aspect_ratio: aspectRatio,
       resolution,
-      count,
-      cameras: [...cameras],
+      count: Math.max(1, Math.min(caps.maxCount, count)),
+      cameras: caps.supportsCamera ? [...cameras] : [],
       reference_assets: [...flattenedRefs],
+      reference_link:
+        caps.supportsReferenceLink && trimmedLink ? trimmedLink : undefined,
     }
 
     // Match reference site Composer.tsx: clear prompt & reference slots at 0ms while keeping parameters.
     setPrompt('')
     setSlotAssets({})
+    setReferenceLink('')
     submitVideoOptimistically(payload, {
       prompt: trimmedPrompt,
       slotAssets: savedSlots,
@@ -339,7 +518,7 @@ function VideoStudioStageInner(
       smart_duration_max_sec: restoredDuration === -1 ? smartCap : undefined,
       aspect_ratio: String(p.aspect_ratio || '16:9'),
       resolution: String(p.resolution || '1080p'),
-      count: Math.max(1, Math.min(4, Number(p.count) || 1)),
+      count: Math.max(1, Math.min(caps.maxCount, Number(p.count) || 1)),
       version: p.version ? String(p.version) : undefined,
       cameras: Array.isArray(p.cameras) ? (p.cameras as string[]) : [],
       reference_assets: task.reference_assets ?? [],
@@ -355,13 +534,22 @@ function VideoStudioStageInner(
     const restoredFlow = String(p.flow || p.mode || 'text') as VideoFlow
     setFlow(VIDEO_FLOW_MAP.has(restoredFlow) ? restoredFlow : 'text')
     setPrompt(task.prompt ?? '')
-    setDuration(
-      task.smart_duration ? -1 : Number(p.duration ?? p.duration_sec) || 5
+    let restoredDur = Number(p.duration ?? p.duration_sec) || caps.durations[0] || 5
+    if (task.smart_duration) {
+      restoredDur = caps.supportsSmartDuration ? -1 : (caps.durations[0] ?? 5)
+    }
+    setDuration(restoredDur)
+    setAspectRatio(String(p.aspect_ratio || caps.ratios[0] || '16:9'))
+    setResolution(String(p.resolution || caps.resolutions[0] || '1080p'))
+    setCount(Math.max(1, Math.min(caps.maxCount, Number(p.count) || 1)))
+    setCameras(
+      caps.supportsCamera && Array.isArray(p.cameras)
+        ? (p.cameras as string[])
+        : []
     )
-    setAspectRatio(String(p.aspect_ratio || '16:9'))
-    setResolution(String(p.resolution || '1080p'))
-    setCount(Number(p.count) || 1)
-    setCameras(Array.isArray(p.cameras) ? (p.cameras as string[]) : [])
+    const link = p.reference_link ? String(p.reference_link) : ''
+    setReferenceLink(link)
+    setShowRefLinkInput(Boolean(link))
 
     const grouped: Record<string, StudioRefAsset[]> = {}
     for (const ref of task.reference_assets ?? []) {
@@ -383,29 +571,108 @@ function VideoStudioStageInner(
   }
 
   const canSubmit =
-    (Boolean(prompt.trim()) || flattenedRefs.length > 0) &&
+    (Boolean(prompt.trim()) ||
+      flattenedRefs.length > 0 ||
+      Boolean(referenceLink.trim())) &&
     missingRequiredSlots.length === 0
 
   const openFirstSlot = () => {
-    const targetSlot = flowSpec.slots[0]
+    const targetSlot = activeSlots[0]
     if (targetSlot) {
       setActiveSlotPicker(targetSlot)
     } else {
-      const refFlow = VIDEO_FLOW_MAP.get('reference')
-      setFlow('reference')
-      if (refFlow?.slots[0]) {
-        setActiveSlotPicker(refFlow.slots[0])
+      const refFlow: VideoFlow = caps.flows.includes('reference')
+        ? 'reference'
+        : (caps.flows[0] ?? 'reference')
+      setFlow(refFlow)
+      const nextSlots = resolveVideoFlowSlots(refFlow, caps)
+      if (nextSlots[0]) {
+        setActiveSlotPicker(nextSlots[0])
       }
     }
   }
+
+  // W-37: Real-time Video quote pill with "预计" prefix
+  const formattedQuote = formatCatalogQuote(model.quote, {
+    multiplier: count,
+    locale,
+  })
+  const costBadgeLabel = formattedQuote
+    ? `⚡ ${t('workspace.studios.estimatedCostPill', {
+        cost: formattedQuote,
+        defaultValue: 'Est. {{cost}}',
+      })}`
+    : `⚡ ${t('workspace.videoStudio.billingRuleBtn')}`
+
+  const flowOptions = useMemo(
+    () =>
+      caps.flows
+        .map((id) => VIDEO_FLOW_MAP.get(id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
+        .map((spec) => ({
+          value: spec.id,
+          label: t(spec.labelKey),
+          description: t(spec.descKey),
+          testId: `video-flow-${spec.id}`,
+        })),
+    [caps.flows, t]
+  )
+
+  const durationOptions = useMemo(
+    () => [
+      ...(caps.supportsSmartDuration
+        ? [
+            {
+              value: '-1',
+              label: t('workspace.videoStudio.smartDurationOption'),
+            },
+          ]
+        : []),
+      ...caps.durations.map((d) => ({
+        value: String(d),
+        label: `${d}s`,
+      })),
+    ],
+    [caps.supportsSmartDuration, caps.durations, t]
+  )
+
+  const ratioOptions = useMemo(
+    () => caps.ratios.map((r) => ({ value: r, label: r })),
+    [caps.ratios]
+  )
+
+  const resolutionOptions = useMemo(
+    () => caps.resolutions.map((res) => ({ value: res, label: res })),
+    [caps.resolutions]
+  )
+
+  const qrAllowedKinds = useMemo<
+    Array<'image' | 'video' | 'audio' | 'document'>
+  >(() => {
+    const kinds = new Set<'image' | 'video' | 'audio' | 'document'>()
+    for (const slot of activeSlots) {
+      for (const k of slot.acceptKinds) {
+        kinds.add(k)
+      }
+    }
+    if (kinds.size === 0) {
+      return ['image', 'video', 'audio']
+    }
+    return [...kinds]
+  }, [activeSlots])
 
   return (
     <div data-testid='video-studio-stage' className='media-layout'>
       <MediaTaskFeed
         category='video'
         model={model}
+        models={props.models}
         onReEdit={handleReEdit}
         onRegenerate={handleRegenerate}
+        onRemix={(task) => {
+          setRemixTask(task)
+          setRemixPrompt(task.prompt ?? '')
+        }}
       />
 
       <div className='composer-wrap'>
@@ -413,6 +680,7 @@ function VideoStudioStageInner(
           <button
             type='button'
             className='rail-button'
+            data-tool='assets'
             aria-label={t('workspace.videoStudio.pickSlotAssetBtn')}
             title={t('workspace.videoStudio.pickSlotAssetBtn')}
             onClick={openFirstSlot}
@@ -421,18 +689,37 @@ function VideoStudioStageInner(
           </button>
           <button
             type='button'
-            data-testid='video-open-camera-plaza-btn'
             className='rail-button'
-            data-active={cameras.length > 0}
-            aria-label={t('workspace.cameraPlaza.triggerBtn')}
-            title={t('workspace.cameraPlaza.triggerBtn')}
-            onClick={() => setCameraDialogOpen(true)}
+            data-tool='qr-upload'
+            data-testid='video-qr-upload-btn'
+            aria-label={t('workspace.studios.qrUploadBtn', {
+              defaultValue: 'Phone QR Upload',
+            })}
+            title={t('workspace.studios.qrUploadBtn', {
+              defaultValue: 'Phone QR Upload',
+            })}
+            onClick={() => setQrUploadOpen(true)}
           >
-            <Camera size={15} aria-hidden='true' />
+            <QrCode size={15} aria-hidden='true' />
           </button>
+          {caps.supportsCamera ? (
+            <button
+              type='button'
+              data-testid='video-open-camera-plaza-btn'
+              className='rail-button'
+              data-tool='camera'
+              data-active={cameras.length > 0}
+              aria-label={t('workspace.cameraPlaza.triggerBtn')}
+              title={t('workspace.cameraPlaza.triggerBtn')}
+              onClick={() => setCameraDialogOpen(true)}
+            >
+              <Camera size={15} aria-hidden='true' />
+            </button>
+          ) : null}
           <button
             type='button'
             className='rail-button'
+            data-tool='media-tools'
             aria-label={t('workspace.mediaTools.toolbarBtn')}
             title={t('workspace.mediaTools.toolbarBtn')}
             onClick={() => openMediaProcessor()}
@@ -442,32 +729,10 @@ function VideoStudioStageInner(
         </div>
 
         <div className='composer'>
-          {/* 12 VideoFlow Mode Selector Pills */}
-          <div data-testid='video-flow-pills' className='ws-studio-subbar'>
-            {VIDEO_FLOW_SPECS.map((spec) => (
-              <button
-                key={spec.id}
-                type='button'
-                data-testid={`video-flow-${spec.id}`}
-                aria-pressed={flow === spec.id}
-                className='ws-flow-pill'
-                onClick={() => setFlow(spec.id)}
-              >
-                {t(spec.labelKey)}
-              </button>
-            ))}
-            <HelpPopover
-              ariaLabel={t('workspace.videoStudio.help.flowTitle')}
-              title={t('workspace.videoStudio.help.flowTitle')}
-            >
-              <p>{t(flowSpec.descKey)}</p>
-            </HelpPopover>
-          </div>
-
-          {/* Named Slots for Active VideoFlow */}
-          {flowSpec.slots.length > 0 ? (
+          {/* Desktop Named Slots for Active VideoFlow */}
+          {activeSlots.length > 0 ? (
             <div className='material-slots'>
-              {flowSpec.slots.map((slot) => {
+              {activeSlots.map((slot) => {
                 const items = slotAssets[slot.slot] ?? []
                 return (
                   <div
@@ -519,18 +784,96 @@ function VideoStudioStageInner(
             </div>
           ) : null}
 
-          <div className='composer-top'>
-            <button
-              type='button'
-              className='mobile-ref-card media-ref-video'
-              aria-label={t('workspace.videoStudio.pickSlotAssetBtn')}
-              title={t('workspace.videoStudio.pickSlotAssetBtn')}
-              onClick={openFirstSlot}
+          {/* W-40: Reference Link URL input when toggled open or populated */}
+          {caps.supportsReferenceLink && (showRefLinkInput || referenceLink) ? (
+            <div className='flex items-center gap-1.5 px-3 pt-1.5'>
+              <Link2
+                size={13}
+                className='text-muted-foreground shrink-0'
+                aria-hidden='true'
+              />
+              <Input
+                type='url'
+                data-testid='video-reference-link-input'
+                value={referenceLink}
+                onChange={(e) => setReferenceLink(e.target.value)}
+                placeholder={t('workspace.videoStudio.refLinkPlaceholder', {
+                  defaultValue: 'Paste reference video/image URL (https://…)',
+                })}
+                aria-label={t('workspace.videoStudio.refLinkLabel', {
+                  defaultValue: 'Reference URL',
+                })}
+                className='h-7 flex-1 text-xs'
+              />
+              <button
+                type='button'
+                className='text-muted-foreground hover:text-foreground p-1'
+                aria-label={t('workspace.common.clear')}
+                onClick={() => {
+                  setReferenceLink('')
+                  setShowRefLinkInput(false)
+                }}
+              >
+                <X size={12} aria-hidden='true' />
+              </button>
+            </div>
+          ) : null}
+
+          <div
+            className='composer-top composer-input-shell'
+            data-recording={voice.recording ? 'true' : undefined}
+            {...voice.shellProps}
+          >
+            {/* W-11: Mobile named material flow (renders all 12-flow named slots on <=760px) */}
+            <div
+              className='mobile-material-flow'
+              data-testid='video-mobile-material-flow'
             >
-              <span className='mobile-ref-plus'>+</span>
-              <span>{t('workspace.videoStudio.refCardShort')}</span>
-              <span>{formatNumber(flattenedRefs.length, locale)}</span>
-            </button>
+              {activeSlots.length > 0 ? (
+                activeSlots.map((slot, index) => {
+                  const items = slotAssets[slot.slot] ?? []
+                  return (
+                    <span className='mobile-material-item' key={slot.slot}>
+                      <button
+                        type='button'
+                        className='mobile-material-card'
+                        data-filled={items.length > 0}
+                        disabled={items.length >= slot.maxItems}
+                        onClick={() => setActiveSlotPicker(slot)}
+                      >
+                        <Plus size={15} aria-hidden='true' />
+                        <span>
+                          {t(slot.labelKey)}
+                          {slot.required ? ' *' : ''}
+                        </span>
+                        <span>
+                          {formatNumber(items.length, locale)}/
+                          {formatNumber(slot.maxItems, locale)}
+                        </span>
+                      </button>
+                      {index < activeSlots.length - 1 ? (
+                        <span
+                          className='mobile-material-arrow'
+                          aria-hidden='true'
+                        >
+                          →
+                        </span>
+                      ) : null}
+                    </span>
+                  )
+                })
+              ) : (
+                <button
+                  type='button'
+                  className='mobile-material-card'
+                  aria-label={t('workspace.videoStudio.pickSlotAssetBtn')}
+                  onClick={openFirstSlot}
+                >
+                  <Plus size={15} aria-hidden='true' />
+                  <span>{t('workspace.videoStudio.refCardShort')}</span>
+                </button>
+              )}
+            </div>
 
             <textarea
               data-testid='video-prompt-textarea'
@@ -569,6 +912,40 @@ function VideoStudioStageInner(
             </button>
           </div>
 
+          {voice.recording || voice.transcribing ? (
+            <div className='composer-hint flex items-center gap-2' role='status'>
+              {voice.transcribing ? (
+                <>
+                  <Loader2
+                    size={12}
+                    className='animate-spin'
+                    aria-hidden='true'
+                  />
+                  <span>
+                    {t('workspace.studios.voiceTranscribing', {
+                      defaultValue: 'Transcribing speech…',
+                    })}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Mic
+                    size={12}
+                    className='text-orange-500'
+                    aria-hidden='true'
+                  />
+                  <span>
+                    {t('workspace.studios.voiceRecordingHint', {
+                      seconds: formatNumber(voice.recordSeconds, locale),
+                      defaultValue:
+                        'Recording {{seconds}}s — release to transcribe, Esc or drag out to cancel',
+                    })}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : null}
+
           {isSmartDuration ? (
             <div
               data-testid='video-smart-duration-notice'
@@ -587,144 +964,163 @@ function VideoStudioStageInner(
             <div className='param-row'>
               <SmartRoutingPicker model={model} />
 
+              {/* W-37: Compact PopoverMenu for 12 VideoFlow modes (replaces redundant 2-row top bar) */}
+              <StudioSelectPill
+                paramKey='flow'
+                label={t('workspace.videoStudio.help.flowTitle')}
+                value={flow}
+                options={flowOptions}
+                icon={<Film size={12} />}
+                width={260}
+                keepOptionsMounted
+                helpTitle={t('workspace.videoStudio.help.flowTitle')}
+                helpBody={<p>{t(flowSpec.descKey)}</p>}
+                onChange={(nextFlow) => {
+                  if (VIDEO_FLOW_MAP.has(nextFlow as VideoFlow)) {
+                    setFlow(nextFlow as VideoFlow)
+                  }
+                }}
+              />
+
               {/* Duration */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.videoStudio.durationLabel')}
-                </span>
-                <select
-                  data-testid='video-duration-select'
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                  className='ws-param-select'
-                >
-                  {smartDurationSupported ? (
-                    <option value={-1}>
-                      {t('workspace.videoStudio.smartDurationOption')}
-                    </option>
-                  ) : null}
-                  {[4, 5, 8, 10, 15, 20, 30].map((d) => (
-                    <option key={d} value={d}>
-                      {d}s
-                    </option>
-                  ))}
-                </select>
-                <HelpPopover
-                  ariaLabel={t('workspace.videoStudio.help.durationTitle')}
-                  title={t('workspace.videoStudio.help.durationTitle')}
-                >
-                  <p>{t('workspace.videoStudio.help.durationBody')}</p>
-                </HelpPopover>
-              </div>
+              <StudioSelectPill
+                paramKey='duration'
+                label={t('workspace.videoStudio.durationLabel')}
+                value={String(duration)}
+                options={durationOptions}
+                icon={<Clock size={12} />}
+                selectTestId='video-duration-select'
+                helpTitle={t('workspace.videoStudio.help.durationTitle')}
+                helpBody={<p>{t('workspace.videoStudio.help.durationBody')}</p>}
+                onChange={(v) => setDuration(Number(v))}
+              />
 
               {/* Aspect Ratio */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.ratioLabel')}
-                </span>
-                <select
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value)}
-                  className='ws-param-select'
-                >
-                  {['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-                <HelpPopover
-                  ariaLabel={t('workspace.videoStudio.help.ratioTitle')}
-                  title={t('workspace.videoStudio.help.ratioTitle')}
-                >
-                  <p>{t('workspace.videoStudio.help.ratioBody')}</p>
-                </HelpPopover>
-              </div>
+              <StudioSelectPill
+                paramKey='ratio'
+                label={t('workspace.imageStudio.ratioLabel')}
+                value={aspectRatio}
+                options={ratioOptions}
+                icon={<Ratio size={12} />}
+                helpTitle={t('workspace.videoStudio.help.ratioTitle')}
+                helpBody={<p>{t('workspace.videoStudio.help.ratioBody')}</p>}
+                onChange={setAspectRatio}
+              />
 
               {/* Resolution */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.resolutionLabel')}
-                </span>
-                <select
-                  value={resolution}
-                  onChange={(e) => setResolution(e.target.value)}
-                  className='ws-param-select'
-                >
-                  {['720p', '1080p', '4K'].map((res) => (
-                    <option key={res} value={res}>
-                      {res}
-                    </option>
-                  ))}
-                </select>
-                <HelpPopover
-                  ariaLabel={t('workspace.videoStudio.help.resolutionTitle')}
-                  title={t('workspace.videoStudio.help.resolutionTitle')}
-                >
+              <StudioSelectPill
+                paramKey='resolution'
+                label={t('workspace.imageStudio.resolutionLabel')}
+                value={resolution}
+                options={resolutionOptions}
+                icon={<Grid2x2 size={12} />}
+                helpTitle={t('workspace.videoStudio.help.resolutionTitle')}
+                helpBody={
                   <p>{t('workspace.videoStudio.help.resolutionBody')}</p>
-                </HelpPopover>
-              </div>
+                }
+                onChange={setResolution}
+              />
 
-              {/* Count */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.countLabel')}
-                </span>
-                <input
-                  type='number'
-                  min={1}
-                  max={4}
-                  value={count}
-                  onChange={(e) =>
-                    setCount(
-                      Math.max(
-                        1,
-                        Math.min(4, Math.trunc(Number(e.target.value) || 1))
-                      )
-                    )
-                  }
-                  className='ws-param-number'
-                />
-              </div>
+              {/* Count (Golden .param-pill-count, capped by caps.maxCount) */}
+              <StudioCountPill
+                label={t('workspace.imageStudio.countLabel')}
+                value={count}
+                max={caps.maxCount}
+                presets={[1, 2, 3, 4]}
+                icon={<Hash size={12} />}
+                onChange={setCount}
+              />
+
+              {/* W-40: Reference Link toggle capsule */}
+              {caps.supportsReferenceLink ? (
+                <button
+                  type='button'
+                  data-testid='video-ref-link-toggle'
+                  className='param-pill'
+                  data-active={showRefLinkInput || Boolean(referenceLink)}
+                  aria-pressed={showRefLinkInput || Boolean(referenceLink)}
+                  onClick={() => setShowRefLinkInput((v) => !v)}
+                >
+                  <Link2 size={12} aria-hidden='true' />
+                  <span>
+                    {t('workspace.videoStudio.refLinkLabel', {
+                      defaultValue: 'Reference URL',
+                    })}
+                  </span>
+                </button>
+              ) : null}
 
               {/* Selected Camera Pills */}
-              {cameras.map((key) => {
-                const preset = CAMERA_PRESET_MAP.get(key)
-                const label = preset ? t(preset.labelKey) : key
-                return (
-                  <span key={key} className='param-pill' data-accent='true'>
-                    <span>{label}</span>
-                    <button
-                      type='button'
-                      aria-label={t('workspace.cameraPlaza.removePresetAria', {
-                        name: label,
-                      })}
-                      onClick={() =>
-                        setCameras((prev) => prev.filter((k) => k !== key))
-                      }
-                    >
-                      <X size={10} aria-hidden='true' />
-                    </button>
-                  </span>
-                )
-              })}
+              {caps.supportsCamera
+                ? cameras.map((key) => {
+                    const preset = CAMERA_PRESET_MAP.get(key)
+                    const label = preset ? t(preset.labelKey) : key
+                    return (
+                      <span
+                        key={key}
+                        className='param-pill'
+                        data-accent='true'
+                      >
+                        <span>{label}</span>
+                        <button
+                          type='button'
+                          aria-label={t(
+                            'workspace.cameraPlaza.removePresetAria',
+                            {
+                              name: label,
+                            }
+                          )}
+                          onClick={() =>
+                            setCameras((prev) => prev.filter((k) => k !== key))
+                          }
+                        >
+                          <X size={10} aria-hidden='true' />
+                        </button>
+                      </span>
+                    )
+                  })
+                : null}
             </div>
 
             <div className='composer-toolbar'>
               <button
                 type='button'
-                className='tool-pill'
-                onClick={() => setCameraDialogOpen(true)}
+                className='tool-pill ws-media-tool-pill'
+                data-tool='assets'
+                onClick={openFirstSlot}
               >
-                <Camera size={13} aria-hidden='true' />{' '}
-                {t('workspace.cameraPlaza.triggerBtn')}
-                {cameras.length > 0
-                  ? ` (${formatNumber(cameras.length, locale)})`
-                  : ''}
+                <Layers size={13} aria-hidden='true' />{' '}
+                {t('workspace.videoStudio.pickSlotAssetBtn')}
+              </button>
+              {caps.supportsCamera ? (
+                <button
+                  type='button'
+                  className='tool-pill ws-media-tool-pill'
+                  data-tool='camera'
+                  onClick={() => setCameraDialogOpen(true)}
+                >
+                  <Camera size={13} aria-hidden='true' />{' '}
+                  {t('workspace.cameraPlaza.triggerBtn')}
+                  {cameras.length > 0
+                    ? ` (${formatNumber(cameras.length, locale)})`
+                    : ''}
+                </button>
+              ) : null}
+              <button
+                type='button'
+                className='tool-pill ws-media-tool-pill'
+                data-tool='qr-upload'
+                onClick={() => setQrUploadOpen(true)}
+              >
+                <QrCode size={13} aria-hidden='true' />{' '}
+                {t('workspace.studios.qrUploadBtn', {
+                  defaultValue: 'Phone QR Upload',
+                })}
               </button>
               <button
                 type='button'
-                className='tool-pill'
+                className='tool-pill ws-media-tool-pill'
+                data-tool='media-tools'
                 onClick={() => openMediaProcessor()}
               >
                 <Wand2 size={13} aria-hidden='true' />{' '}
@@ -732,6 +1128,30 @@ function VideoStudioStageInner(
               </button>
 
               <div className='media-composer-actions'>
+                <button
+                  type='button'
+                  data-testid='video-voice-input-btn'
+                  className='rail-button composer-round-action media-prompt-action'
+                  data-active={voice.recording}
+                  aria-pressed={voice.recording}
+                  aria-label={t('workspace.studios.voiceHoldBtn', {
+                    defaultValue: 'Hold to speak',
+                  })}
+                  title={t('workspace.studios.voiceHoldBtn', {
+                    defaultValue: 'Hold to speak',
+                  })}
+                  {...voice.micButtonProps}
+                >
+                  {voice.transcribing ? (
+                    <Loader2
+                      size={13}
+                      className='animate-spin'
+                      aria-hidden='true'
+                    />
+                  ) : (
+                    <Mic size={13} aria-hidden='true' />
+                  )}
+                </button>
                 <button
                   type='button'
                   className='rail-button composer-round-action media-prompt-action'
@@ -790,7 +1210,7 @@ function VideoStudioStageInner(
 
           <BillingRuleModal
             triggerClassName='estimated-cost'
-            triggerLabel={`⚡ ${t('workspace.videoStudio.billingRuleBtn')}`}
+            triggerLabel={costBadgeLabel}
             title={t('workspace.videoStudio.billingModalTitle')}
             description={t('workspace.videoStudio.billingModalDesc')}
           >
@@ -820,12 +1240,14 @@ function VideoStudioStageInner(
         </div>
       </div>
 
-      <CameraDialog
-        open={cameraDialogOpen}
-        onOpenChange={setCameraDialogOpen}
-        selectedCameras={cameras}
-        onConfirm={setCameras}
-      />
+      {caps.supportsCamera ? (
+        <CameraDialog
+          open={cameraDialogOpen}
+          onOpenChange={setCameraDialogOpen}
+          selectedCameras={cameras}
+          onConfirm={setCameras}
+        />
+      ) : null}
 
       <TextAssetPickerDialog
         open={textPickerOpen}
@@ -835,6 +1257,17 @@ function VideoStudioStageInner(
         }
       />
 
+      <QrUploadDialog
+        open={qrUploadOpen}
+        onOpenChange={setQrUploadOpen}
+        allowedKinds={qrAllowedKinds}
+        maxCount={4}
+        onUploaded={(assets) => {
+          void handleQrUploadedAssets(assets)
+        }}
+      />
+
+      {/* W-41: onApplyPrompt backfills 3rd parameter syncedRefs into video slots */}
       <PromptExpertStudioDialog
         open={expertOpen}
         onOpenChange={setExpertOpen}
@@ -844,10 +1277,47 @@ function VideoStudioStageInner(
         initialRefs={flattenedRefs}
         initialDurationSec={duration > 0 ? duration : 8}
         routingStrategy={props.prefs.routing_strategy}
-        onApplyPrompt={(nextPrompt, recommended) => {
+        onApplyPrompt={(nextPrompt, recommended, syncedRefs) => {
           setPrompt(nextPrompt)
-          if (recommended && recommended.length > 0) {
+          if (recommended && recommended.length > 0 && caps.supportsCamera) {
             setCameras(recommended.slice(0, 3))
+          }
+          if (syncedRefs && syncedRefs.length > 0) {
+            let targetFlow = flow
+            if (activeSlots.length === 0) {
+              const hasAudioOrVideo = syncedRefs.some(
+                (r) => r.kind === 'audio' || r.kind === 'video'
+              )
+              const candidate: VideoFlow = hasAudioOrVideo
+                ? 'omni'
+                : 'reference'
+              if (caps.flows.includes(candidate)) {
+                targetFlow = candidate
+                setFlow(candidate)
+              }
+            }
+            const targetSlots = resolveVideoFlowSlots(targetFlow, caps)
+            const grouped: Record<string, StudioRefAsset[]> = {}
+            for (const ref of syncedRefs) {
+              const direct = targetSlots.find((s) => s.slot === ref.slot)
+              const byKind = targetSlots.find((s) =>
+                s.acceptKinds.includes(
+                  (ref.kind || 'image') as
+                    | 'image'
+                    | 'video'
+                    | 'audio'
+                    | 'document'
+                )
+              )
+              const chosenSlot = direct ?? byKind ?? targetSlots[0]
+              if (!chosenSlot) continue
+              const arr = grouped[chosenSlot.slot] ?? []
+              if (arr.length < chosenSlot.maxItems) {
+                arr.push({ ...ref, slot: chosenSlot.slot })
+                grouped[chosenSlot.slot] = arr
+              }
+            }
+            setSlotAssets(grouped)
           }
         }}
       />
@@ -859,6 +1329,95 @@ function VideoStudioStageInner(
         placeholder={t('workspace.videoStudio.promptPlaceholder')}
         onApply={setPrompt}
       />
+
+      {/* W-40: Video Remix Dialog */}
+      <PrototypeDialog
+        open={remixTask !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemixTask(null)
+            setRemixPrompt('')
+          }
+        }}
+        title={t('workspace.videoStudio.remixTitle', {
+          defaultValue: 'Remix Video',
+        })}
+        description={t('workspace.videoStudio.remixDesc', {
+          defaultValue:
+            'Describe the visual edits or style adjustments to apply on top of the generated video.',
+        })}
+        contentClassName='sm:max-w-xl'
+        footer={
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => setRemixTask(null)}
+            >
+              {t('workspace.common.cancel')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              data-testid='video-remix-submit-btn'
+              disabled={!remixPrompt.trim() || remixMutation.isPending}
+              onClick={() => {
+                if (!remixTask) return
+                remixMutation.mutate({
+                  model_name: model.model_name,
+                  origin_video_id: remixTask.gateway_task_id || remixTask.id,
+                  prompt: remixPrompt.trim(),
+                })
+              }}
+              className='gap-1.5'
+            >
+              {remixMutation.isPending ? (
+                <Loader2 className='size-3.5 animate-spin' aria-hidden='true' />
+              ) : (
+                <Shuffle className='size-3.5' aria-hidden='true' />
+              )}
+              <span>
+                {t('workspace.videoStudio.remixSubmitBtn', {
+                  defaultValue: 'Start Remix',
+                })}
+              </span>
+            </Button>
+          </>
+        }
+      >
+        <div className='space-y-3 text-xs'>
+          {remixTask?.outputs[0]?.url ? (
+            <video
+              src={remixTask.outputs[0].url}
+              controls
+              preload='metadata'
+              className='max-h-56 w-full rounded-lg bg-black'
+            />
+          ) : null}
+          <div className='space-y-1'>
+            <label
+              htmlFor='video-remix-prompt-input'
+              className='text-foreground font-medium'
+            >
+              {t('workspace.videoStudio.remixPromptLabel', {
+                defaultValue: 'Remix Instructions',
+              })}
+            </label>
+            <Textarea
+              id='video-remix-prompt-input'
+              data-testid='video-remix-prompt-input'
+              value={remixPrompt}
+              onChange={(e) => setRemixPrompt(e.target.value)}
+              placeholder={t('workspace.videoStudio.remixPromptPlaceholder', {
+                defaultValue:
+                  'e.g. Change lighting to golden sunset, keep camera movement…',
+              })}
+              className='min-h-[96px] text-xs'
+            />
+          </div>
+        </div>
+      </PrototypeDialog>
 
       {activeSlotPicker ? (
         <ReferenceAssetPickerDialog
@@ -873,28 +1432,9 @@ function VideoStudioStageInner(
               (slotAssets[activeSlotPicker.slot]?.length ?? 0)
           )}
           onConfirm={(picked) => {
-            const slotKey = activeSlotPicker.slot
-            setSlotAssets((prev) => {
-              const next = [...(prev[slotKey] ?? [])]
-              for (const asset of picked) {
-                if (next.length >= activeSlotPicker.maxItems) break
-                const metaDur =
-                  asset.meta && typeof asset.meta.duration_sec === 'number'
-                    ? asset.meta.duration_sec
-                    : undefined
-                next.push({
-                  asset_id: asset.id,
-                  url: asset.url,
-                  name: asset.name,
-                  kind: asset.kind,
-                  mime_type: asset.mime_type,
-                  slot: slotKey,
-                  duration_sec: metaDur,
-                })
-              }
-              return { ...prev, [slotKey]: next }
-            })
+            const target = activeSlotPicker
             setActiveSlotPicker(null)
+            void attachAssetsToSlot(target, picked)
           }}
         />
       ) : null}

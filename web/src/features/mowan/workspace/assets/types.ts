@@ -69,3 +69,46 @@ export const ASSET_LIMIT_BYTES_BY_KIND: Record<
   document: 100 * 1024 * 1024,
   video: 300 * 1024 * 1024,
 }
+
+export interface AssetReferenceSummary {
+  asset_id: string
+  total_references: number
+  conversations: number
+  messages: number
+  studio_tasks: number
+  media_jobs: number
+  memories: number
+  cloned_voices: number
+}
+
+export interface BatchAssetReferencesResponse {
+  items: Record<string, AssetReferenceSummary>
+  total_references: number
+}
+
+export interface BatchDeleteAssetsResponse {
+  deleted_ids: string[]
+  deleted_count: number
+}
+
+export type QrUploadSessionStatus = 'pending' | 'uploaded' | 'expired'
+
+export interface QrUploadSessionCreateResponse {
+  token: string
+  status: QrUploadSessionStatus
+  expires_at: number | string
+  ttl_seconds: number
+  upload_url: string
+  upload_path: string
+  accept_kinds: Array<Exclude<AssetKind, 'text'>>
+  max_count: number
+}
+
+export interface QrUploadSessionPollResponse {
+  token: string
+  status: QrUploadSessionStatus
+  expires_at: number | string
+  accept_kinds: Array<Exclude<AssetKind, 'text'>>
+  max_count: number
+  assets: WorkspaceAssetItem[]
+}

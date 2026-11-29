@@ -25,10 +25,19 @@ import {
 } from './operations'
 import type {
   MediaCategory,
+  MediaConfirmPlan,
+  MediaConfirmRequest,
+  MediaJobRecord,
   MediaOperationId,
   MediaOperationParams,
   MediaProcessorPrefill,
 } from './types'
+
+export interface LocalCanvasHistoryEntry {
+  job: MediaJobRecord
+  blob: Blob
+  objectUrl: string
+}
 
 export interface MediaToolsState {
   open: boolean
@@ -37,6 +46,8 @@ export interface MediaToolsState {
   selectedOperation: MediaOperationId
   params: MediaOperationParams
   prefill: MediaProcessorPrefill | null
+  confirmRequest: MediaConfirmRequest | null
+  localCanvasHistory: LocalCanvasHistoryEntry[]
   openProcessor: (prefill?: MediaProcessorPrefill) => void
   closeProcessor: () => void
   setActiveTab: (tab: 'workbench' | 'history') => void
@@ -44,7 +55,14 @@ export interface MediaToolsState {
   setOperation: (op: MediaOperationId) => void
   setParams: (patch: Partial<MediaOperationParams>) => void
   resetPrefill: () => void
+  openConfirm: (request: MediaConfirmRequest) => void
+  closeConfirm: () => void
+  addLocalCanvasHistory: (entry: LocalCanvasHistoryEntry) => void
+  removeLocalCanvasHistory: (jobId: string) => void
+  markLocalCanvasSaved: (jobId: string, assetId: string) => void
 }
+
+const MAX_LOCAL_CANVAS_HISTORY = 20
 
 export const useMediaToolsStore = create<MediaToolsState>((set) => ({
   open: false,
@@ -53,6 +71,8 @@ export const useMediaToolsStore = create<MediaToolsState>((set) => ({
   selectedOperation: 'query',
   params: {},
   prefill: null,
+  confirmRequest: null,
+  localCanvasHistory: [],
 
   openProcessor: (prefill) => {
     if (!prefill) {
@@ -118,6 +138,55 @@ export const useMediaToolsStore = create<MediaToolsState>((set) => ({
     })),
 
   resetPrefill: () => set({ prefill: null }),
+
+  openConfirm: (confirmRequest) => set({ confirmRequest }),
+
+  closeConfirm: () => set({ confirmRequest: null }),
+
+  addLocalCanvasHistory: (entry) =>
+    set((state) => {
+      const next = [entry, ...state.localCanvasHistory]
+      if (next.length > MAX_LOCAL_CANVAS_HISTORY) {
+        const evicted = next.slice(MAX_LOCAL_CANVAS_HISTORY)
+        for (const item of evicted) {
+          try {
+            URL.revokeObjectURL(item.objectUrl)
+          } catch {
+            // ignore revoke errors in non-browser envs
+          }
+        }
+        return { localCanvasHistory: next.slice(0, MAX_LOCAL_CANVAS_HISTORY) }
+      }
+      return { localCanvasHistory: next }
+    }),
+
+  removeLocalCanvasHistory: (jobId) =>
+    set((state) => {
+      const target = state.localCanvasHistory.find(
+        (item) => item.job.id === jobId
+      )
+      if (target) {
+        try {
+          URL.revokeObjectURL(target.objectUrl)
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        localCanvasHistory: state.localCanvasHistory.filter(
+          (item) => item.job.id !== jobId
+        ),
+      }
+    }),
+
+  markLocalCanvasSaved: (jobId, assetId) =>
+    set((state) => ({
+      localCanvasHistory: state.localCanvasHistory.map((item) =>
+        item.job.id === jobId
+          ? { ...item, job: { ...item.job, saved_asset_id: assetId } }
+          : item
+      ),
+    })),
 }))
 
 /**
@@ -132,4 +201,33 @@ export function openMediaProcessor(prefill?: MediaProcessorPrefill): void {
 
 export function closeMediaProcessor(): void {
   useMediaToolsStore.getState().closeProcessor()
+}
+
+/**
+ * Imperative pre-execution confirmation seam for in-chat media processing (W-43).
+ */
+export function openMediaConfirm(request: MediaConfirmRequest): void {
+  useMediaToolsStore.getState().openConfirm(request)
+}
+
+export function closeMediaConfirm(): void {
+  useMediaToolsStore.getState().closeConfirm()
+}
+
+export function requestMediaProcessingConfirm(
+  request: Omit<MediaConfirmRequest, 'onConfirm' | 'onCancel'>
+): Promise<MediaConfirmPlan | null> {
+  return new Promise((resolve) => {
+    openMediaConfirm({
+      ...request,
+      onConfirm: (plan) => {
+        closeMediaConfirm()
+        resolve(plan)
+      },
+      onCancel: () => {
+        closeMediaConfirm()
+        resolve(null)
+      },
+    })
+  })
 }

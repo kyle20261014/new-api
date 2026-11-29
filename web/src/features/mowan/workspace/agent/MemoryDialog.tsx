@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   AlertTriangle,
+  ArrowLeft,
   Brain,
   ChevronRight,
   ImagePlus,
@@ -114,6 +115,10 @@ export function MemoryDialog(props: MemoryDialogProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editCategory, setEditCategory] = useState('')
   const [editContent, setEditContent] = useState('')
+  const [editImageAssetId, setEditImageAssetId] = useState('')
+  const [editImageUrl, setEditImageUrl] = useState('')
+  const [uploadingEditImg, setUploadingEditImg] = useState(false)
+  const editFileRef = useRef<HTMLInputElement>(null)
 
   const [interviewConfirmOpen, setInterviewConfirmOpen] = useState(false)
   const [startingInterview, setStartingInterview] = useState(false)
@@ -146,7 +151,25 @@ export function MemoryDialog(props: MemoryDialogProps) {
   }, [])
 
   useEffect(() => {
-    if (!props.open) return
+    if (!props.open) {
+      setActiveTab('memories')
+      setCreating(false)
+      setNewCategory('')
+      setNewContent('')
+      setNewImageAssetId('')
+      setNewImageUrl('')
+      setEditingId(null)
+      setEditCategory('')
+      setEditContent('')
+      setEditImageAssetId('')
+      setEditImageUrl('')
+      setSearchQuery('')
+      setCategoryFilter('all')
+      setInterviewConfirmOpen(false)
+      setRollbackTarget(null)
+      setDeleteTarget(null)
+      return
+    }
     void loadMemories()
     void loadTidyLogs()
   }, [props.open, loadMemories, loadTidyLogs])
@@ -208,6 +231,19 @@ export function MemoryDialog(props: MemoryDialogProps) {
     }
   }
 
+  const handleUploadEditImage = async (file: File) => {
+    setUploadingEditImg(true)
+    try {
+      const asset = await uploadWorkspaceAsset(file)
+      setEditImageAssetId(asset.id)
+      setEditImageUrl(asset.url)
+    } catch (err) {
+      handleServerError(err)
+    } finally {
+      setUploadingEditImg(false)
+    }
+  }
+
   const handleSaveEdit = async (id: string) => {
     const content = editContent.trim()
     if (!content) return
@@ -215,9 +251,13 @@ export function MemoryDialog(props: MemoryDialogProps) {
       const updated = await updateUserMemory(id, {
         category: editCategory.trim() || 'general',
         content,
+        image_asset_id: editImageAssetId,
+        image_url: editImageUrl,
       })
       setMemories((prev) => prev.map((m) => (m.id === id ? updated : m)))
       setEditingId(null)
+      setEditImageAssetId('')
+      setEditImageUrl('')
       toast.success(t('workspace.memory.updatedToast'))
     } catch (err) {
       handleServerError(err)
@@ -255,14 +295,20 @@ export function MemoryDialog(props: MemoryDialogProps) {
     setRunningTidy(true)
     try {
       const entry = await runMemoryTidy()
-      toast.success(
-        entry.status === 'succeeded'
-          ? t('workspace.memory.tidySucceededToast', {
-              before: formatNumber(entry.before_count, locale),
-              after: formatNumber(entry.after_count, locale),
-            })
-          : t('workspace.memory.tidyNoChangeToast')
-      )
+      if (entry.status === 'failed') {
+        toast.error(
+          entry.error_message?.trim() || t('workspace.memory.tidyFailedToast')
+        )
+      } else if (entry.status === 'succeeded') {
+        toast.success(
+          t('workspace.memory.tidySucceededToast', {
+            before: formatNumber(entry.before_count, locale),
+            after: formatNumber(entry.after_count, locale),
+          })
+        )
+      } else {
+        toast.success(t('workspace.memory.tidyNoChangeToast'))
+      }
       await Promise.all([loadMemories(), loadTidyLogs()])
     } catch (err) {
       handleServerError(err)
@@ -295,6 +341,7 @@ export function MemoryDialog(props: MemoryDialogProps) {
       <PrototypeDialog
         open={props.open}
         onOpenChange={props.onOpenChange}
+        closeOnOutsideClick={false}
         title={t('workspace.memory.dialogTitle')}
         description={t('workspace.memory.dialogDesc')}
         headerIcon={
@@ -304,17 +351,30 @@ export function MemoryDialog(props: MemoryDialogProps) {
         }
         headingClassName='memory-head-copy'
         headerActions={
-          <button
-            type='button'
-            className='memory-add'
-            data-testid='memory-add-btn'
-            onClick={() => {
-              setCreating((v) => !v)
-              setActiveTab('memories')
-            }}
-          >
-            <Plus size={12} aria-hidden='true' /> {t('workspace.memory.addBtn')}
-          </button>
+          activeTab === 'tidy' ? (
+            <button
+              type='button'
+              className='memory-add'
+              data-testid='memory-tab-list'
+              onClick={() => setActiveTab('memories')}
+            >
+              <ArrowLeft size={12} aria-hidden='true' />{' '}
+              {t('workspace.memory.backToMemoriesBtn')}
+            </button>
+          ) : (
+            <button
+              type='button'
+              className='memory-add'
+              data-testid='memory-add-btn'
+              onClick={() => {
+                setCreating((v) => !v)
+                setActiveTab('memories')
+              }}
+            >
+              <Plus size={12} aria-hidden='true' />{' '}
+              {t('workspace.memory.addBtn')}
+            </button>
+          )
         }
         titleClassName='memory-head-slot'
         headerClassName='memory-head-wrap'
@@ -326,7 +386,7 @@ export function MemoryDialog(props: MemoryDialogProps) {
           <div
             data-testid='memory-disabled-banner'
             role='status'
-            className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300'
+            className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
           >
             <span className='inline-flex items-center gap-1.5'>
               <AlertTriangle size={14} aria-hidden='true' />
@@ -347,28 +407,26 @@ export function MemoryDialog(props: MemoryDialogProps) {
           </div>
         ) : null}
 
-        {/* Prototype Tidy Records Entry Bar (switches between List & Tidy Logs) */}
-        <button
-          type='button'
-          data-testid='memory-tab-tidy'
-          className='memory-tidy-entry'
-          onClick={() =>
-            setActiveTab((cur) => (cur === 'tidy' ? 'memories' : 'tidy'))
-          }
-        >
-          <Moon size={14} className='memory-tidy-icon' aria-hidden='true' />
-          <strong>{t('workspace.memory.tabTidyLogs')}</strong>
-          <span>
-            {activeTab === 'tidy'
-              ? t('workspace.memory.tabList')
-              : `${formatNumber(tidyLogs.length, locale)} · ${t('workspace.memory.tidyNowBtn')}`}
-          </span>
-          <ChevronRight
-            size={14}
-            className='memory-tidy-chevron'
-            aria-hidden='true'
-          />
-        </button>
+        {/* Prototype Tidy Records Entry Bar (shown only on Memories list view) */}
+        {activeTab === 'memories' ? (
+          <button
+            type='button'
+            data-testid='memory-tab-tidy'
+            className='memory-tidy-entry'
+            onClick={() => setActiveTab('tidy')}
+          >
+            <Moon size={14} className='memory-tidy-icon' aria-hidden='true' />
+            <strong>{t('workspace.memory.tabTidyLogs')}</strong>
+            <span>
+              {`${formatNumber(tidyLogs.length, locale)} · ${t('workspace.memory.tidyEntrySubtitle')}`}
+            </span>
+            <ChevronRight
+              size={14}
+              className='memory-tidy-chevron'
+              aria-hidden='true'
+            />
+          </button>
+        ) : null}
 
         {/* Tab 2: Memory Tidy Logs & Incremental Rollback */}
         {activeTab === 'tidy' ? (
@@ -387,14 +445,6 @@ export function MemoryDialog(props: MemoryDialogProps) {
               >
                 <Sparkles size={13} aria-hidden='true' />
                 <span>{t('workspace.memory.tidyNowBtn')}</span>
-              </button>
-              <button
-                type='button'
-                data-testid='memory-tab-list'
-                className='secondary-button'
-                onClick={() => setActiveTab('memories')}
-              >
-                {t('workspace.memory.tabList')}
               </button>
             </div>
 
@@ -424,6 +474,14 @@ export function MemoryDialog(props: MemoryDialogProps) {
                         </span>
                       </div>
                       <div className='memory-record-summary'>{log.summary}</div>
+                      {log.error_message ? (
+                        <p
+                          data-testid={`memory-tidy-error-${log.id}`}
+                          className='text-destructive text-xs break-words'
+                        >
+                          {log.error_message}
+                        </p>
+                      ) : null}
                       <span className='memory-record-meta'>
                         {t('workspace.memory.tidyCountDelta', {
                           before: formatNumber(log.before_count, locale),
@@ -592,14 +650,23 @@ export function MemoryDialog(props: MemoryDialogProps) {
                   )
                 }
                 if (filteredMemories.length === 0) {
+                  const isTrulyEmpty = memories.length === 0
                   return (
                     <div className='memory-empty'>
                       <span className='memory-empty-icon'>
                         <Sparkles size={19} aria-hidden='true' />
                       </span>
-                      <strong>{t('workspace.memory.dialogTitle')}</strong>
-                      <p>{t('workspace.memory.emptyState')}</p>
-                      {memories.length === 0 ? (
+                      <strong>
+                        {isTrulyEmpty
+                          ? t('workspace.memory.emptyTitle')
+                          : t('workspace.memory.noMatchTitle')}
+                      </strong>
+                      <p>
+                        {isTrulyEmpty
+                          ? t('workspace.memory.emptyDesc')
+                          : t('workspace.memory.noMatchDesc')}
+                      </p>
+                      {isTrulyEmpty ? (
                         <button
                           type='button'
                           data-testid='memory-interview-btn'
@@ -629,9 +696,12 @@ export function MemoryDialog(props: MemoryDialogProps) {
                             <span className='memory-category'>
                               {item.category}
                             </span>
-                            <span className='jngc-tag tag-cat'>
+                            <Badge
+                              variant='secondary'
+                              className='h-4 px-1.5 py-0 text-[10px] font-medium'
+                            >
                               {t(`workspace.memory.source.${item.source}`)}
-                            </span>
+                            </Badge>
                             {isProtected ? (
                               <span
                                 data-testid={`memory-protected-${item.id}`}
@@ -660,9 +730,29 @@ export function MemoryDialog(props: MemoryDialogProps) {
                                 onChange={(e) => setEditContent(e.target.value)}
                               />
                               <div className='memory-form-actions'>
+                                <label className='memory-image-button'>
+                                  <ImagePlus size={12} aria-hidden='true' />{' '}
+                                  {t('workspace.memory.attachImageBtn')}
+                                  <input
+                                    ref={editFileRef}
+                                    data-testid={`memory-edit-image-input-${item.id}`}
+                                    type='file'
+                                    accept='image/*'
+                                    hidden
+                                    disabled={uploadingEditImg}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0]
+                                      if (f) void handleUploadEditImage(f)
+                                      e.target.value = ''
+                                    }}
+                                  />
+                                </label>
                                 <button
                                   type='button'
                                   className='memory-gradient-button'
+                                  disabled={
+                                    uploadingEditImg || !editContent.trim()
+                                  }
                                   onClick={() => void handleSaveEdit(item.id)}
                                 >
                                   {t('workspace.memory.saveEntryBtn')}
@@ -670,11 +760,38 @@ export function MemoryDialog(props: MemoryDialogProps) {
                                 <button
                                   type='button'
                                   className='secondary-button'
-                                  onClick={() => setEditingId(null)}
+                                  onClick={() => {
+                                    setEditingId(null)
+                                    setEditImageAssetId('')
+                                    setEditImageUrl('')
+                                  }}
                                 >
                                   {t('workspace.common.cancel')}
                                 </button>
                               </div>
+                              {editImageUrl ? (
+                                <div className='flex items-center gap-2'>
+                                  <img
+                                    src={editImageUrl}
+                                    alt=''
+                                    className='memory-form-image'
+                                  />
+                                  <button
+                                    type='button'
+                                    className='icon-button'
+                                    data-testid={`memory-edit-remove-image-${item.id}`}
+                                    aria-label={t(
+                                      'workspace.memory.removeImageAria'
+                                    )}
+                                    onClick={() => {
+                                      setEditImageAssetId('')
+                                      setEditImageUrl('')
+                                    }}
+                                  >
+                                    <X size={12} aria-hidden='true' />
+                                  </button>
+                                </div>
+                              ) : null}
                             </div>
                           ) : (
                             <>
@@ -700,6 +817,10 @@ export function MemoryDialog(props: MemoryDialogProps) {
                                     setEditingId(item.id)
                                     setEditCategory(item.category)
                                     setEditContent(item.content)
+                                    setEditImageAssetId(
+                                      item.image_asset_id ?? ''
+                                    )
+                                    setEditImageUrl(item.image_url ?? '')
                                   }}
                                 >
                                   <Pencil size={10} aria-hidden='true' />
@@ -730,6 +851,7 @@ export function MemoryDialog(props: MemoryDialogProps) {
       <ConfirmDialog
         open={interviewConfirmOpen}
         onOpenChange={setInterviewConfirmOpen}
+        className='ws-nested-dialog'
         title={t('workspace.memory.interviewConfirmTitle')}
         desc={
           <div
@@ -753,6 +875,7 @@ export function MemoryDialog(props: MemoryDialogProps) {
         onOpenChange={(next) => {
           if (!next) setRollbackTarget(null)
         }}
+        className='ws-nested-dialog'
         title={t('workspace.memory.rollbackConfirmTitle')}
         desc={t('workspace.memory.rollbackConfirmDesc')}
         cancelBtnText={t('workspace.common.cancel')}
@@ -767,6 +890,7 @@ export function MemoryDialog(props: MemoryDialogProps) {
         onOpenChange={(next) => {
           if (!next) setDeleteTarget(null)
         }}
+        className='ws-nested-dialog'
         destructive
         title={t('workspace.memory.deleteConfirmTitle')}
         desc={t('workspace.memory.deleteConfirmDesc')}

@@ -9,10 +9,15 @@ import (
 // authenticated /api/mowan/workspace router group (inheriting DisableCache, UserAuth,
 // audit, and rate-limit middleware cleanly).
 func RegisterChatAssetRoutes(ws *gin.RouterGroup) {
-	// A5 — Unified User Asset Library
+	// A5 — Unified User Asset Library (W-35 batch delete & reference check, W-53 QR upload sessions)
 	ws.GET("/assets", ListAssets)
 	ws.POST("/assets/upload", middleware.UserCriticalRateLimit("workspace-asset-upload"), UploadAsset)
 	ws.POST("/assets/text", middleware.UserCriticalRateLimit("workspace-asset-text"), CreateTextAssetHandler)
+	ws.POST("/assets/batch-delete", BatchDeleteAssets)
+	ws.POST("/assets/references", BatchCheckAssetReferences)
+	ws.POST("/assets/qr-sessions", middleware.UserCriticalRateLimit("workspace-qr-session"), CreateQRUploadSessionHandler)
+	ws.GET("/assets/qr-sessions/:token", GetQRUploadSessionHandler)
+	ws.GET("/assets/:id/references", GetAssetReferences)
 	ws.GET("/assets/:id", GetAsset)
 	ws.PUT("/assets/:id", UpdateAsset)
 	ws.DELETE("/assets/:id", DeleteAsset)

@@ -19,12 +19,28 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
+  Brain,
+  Clock,
   CornerDownLeft,
   Eraser,
+  Film,
+  FileImage,
+  Globe,
+  Grid2x2,
+  Hash,
   HelpCircle,
+  Image as ImageIcon,
   Layers,
+  Loader2,
   Maximize2,
+  Mic,
+  Palette,
   Paperclip,
+  QrCode,
+  Ratio,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
   Wand2,
   X,
 } from 'lucide-react'
@@ -37,8 +53,13 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
-import { ReferenceAssetPickerDialog, TextAssetPickerDialog } from '../assets'
-import { BillingRuleModal, HelpPopover } from '../components/shared'
+import {
+  QrUploadDialog,
+  ReferenceAssetPickerDialog,
+  TextAssetPickerDialog,
+  type WorkspaceAssetItem,
+} from '../assets'
+import { BillingRuleModal } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
 import { openMediaProcessor } from '../media-tools'
@@ -56,26 +77,38 @@ import { dispatchStudioTaskAction } from './task-feed-utils'
 import {
   applyImageParamChange,
   DEFAULT_IMAGE_PARAMS,
+  IMAGE_GIF_FRAME_OPTIONS,
+  IMAGE_GIF_INTERVAL_MAX_MS,
+  IMAGE_GIF_INTERVAL_MIN_MS,
+  IMAGE_GIF_INTERVAL_PRESETS,
   IMAGE_MAX_COUNT,
   resolveImageCapabilities,
   validateCustomAspectRatio,
   validateImageCount,
   type ImageParamsState,
 } from './studio-schemas'
+import { formatCatalogQuote } from './studio-quote'
+import {
+  StudioCountPill,
+  StudioSelectPill,
+  StudioTogglePill,
+} from './StudioParamControls'
 import type {
   ImageGeneratePayload,
   StudioRefAsset,
   StudioTaskItem,
 } from './types'
+import { useStudioVoiceInput } from './useStudioVoiceInput'
 
 function normalizeRestoredImageMode(
   raw: unknown,
-  outputFormat: string
+  outputFormat: string,
+  supportsGif: boolean
 ): string {
   const s = String(raw ?? '')
     .trim()
     .toLowerCase()
-  if (s === 'gif' || outputFormat === 'GIF') return 'gif'
+  if ((s === 'gif' || outputFormat === 'GIF') && supportsGif) return 'gif'
   if (s === 'edit' || s === 'image_to_image') return 'edit'
   return 'generate'
 }
@@ -110,14 +143,39 @@ function ImageStudioStageInner(
     ...DEFAULT_IMAGE_PARAMS,
     resolution: caps.defaultResolution,
     version: caps.versions[0] ?? '',
+    quality: caps.qualities[0] ?? 'standard',
+    complexity: caps.complexities[0] ?? 'standard',
+    mode: caps.modes[0] ?? 'generate',
+    outputFormat: caps.outputFormats[0] ?? 'PNG',
   }))
   const [useCustomRatio, setUseCustomRatio] = useState(false)
   const [refs, setRefs] = useState<StudioRefAsset[]>([])
 
   const [refPickerOpen, setRefPickerOpen] = useState(false)
+  const [qrUploadOpen, setQrUploadOpen] = useState(false)
   const [textPickerOpen, setTextPickerOpen] = useState(false)
   const [expertOpen, setExpertOpen] = useState(false)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
+
+  // Listen for ModelGuideDialog "Try prompt" events (W-19)
+  useEffect(() => {
+    const onFillPrompt = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ prompt?: string; modelName?: string }>
+      ).detail
+      if (!detail?.prompt) return
+      if (detail.modelName && detail.modelName !== model.model_name) return
+      setPrompt(detail.prompt)
+    }
+    window.addEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+    return () =>
+      window.removeEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+  }, [model.model_name])
+
+  const voice = useStudioVoiceInput({
+    onTranscribed: (text) =>
+      setPrompt((prev) => (prev ? `${prev} ${text}` : text)),
+  })
 
   const updateParams = (patch: Partial<ImageParamsState>) => {
     setParams((prev) =>
@@ -139,8 +197,23 @@ function ImageStudioStageInner(
     return validateCustomAspectRatio(params.customRatioW, params.customRatioH)
   }, [useCustomRatio, params.customRatioW, params.customRatioH])
 
-  const unitEstimate = model.quote?.estimated_total ?? 0
-  const totalEstimate = unitEstimate > 0 ? unitEstimate * params.count : 0
+  const appendImageAssets = (picked: WorkspaceAssetItem[]) => {
+    setRefs((prev) => {
+      const next = [...prev]
+      for (const asset of picked) {
+        if (next.length >= caps.referenceMax) break
+        next.push({
+          asset_id: asset.id,
+          url: asset.url,
+          name: asset.name,
+          kind: asset.kind,
+          mime_type: asset.mime_type,
+          slot: 'reference',
+        })
+      }
+      return next
+    })
+  }
 
   const mountedRef = useRef(true)
   const submitTickGuardRef = useRef(false)
@@ -283,6 +356,7 @@ function ImageStudioStageInner(
     })
 
     const currentRefs = [...refs]
+    const isGif = caps.supportsGif && params.mode === 'gif'
     const payload: ImageGeneratePayload = {
       model_name: model.model_name,
       prompt: trimmedPrompt,
@@ -291,13 +365,15 @@ function ImageStudioStageInner(
       custom_ratio_w: useCustomRatio ? Number(params.customRatioW) : undefined,
       custom_ratio_h: useCustomRatio ? Number(params.customRatioH) : undefined,
       resolution: params.resolution,
-      quality: params.quality,
-      complexity: params.complexity,
-      transparent: params.transparent,
+      quality: caps.supportsQuality ? params.quality : undefined,
+      complexity: caps.supportsComplexity ? params.complexity : undefined,
+      transparent: caps.supportsTransparent ? params.transparent : false,
       output_format: params.outputFormat,
-      mode: params.mode,
+      mode: caps.supportsMode ? params.mode : 'generate',
+      gif_frames: isGif ? params.gifFrames : undefined,
+      gif_interval_ms: isGif ? params.gifIntervalMs : undefined,
       version: params.version || undefined,
-      web_search: params.webSearch,
+      web_search: caps.supportsWebSearch ? params.webSearch : false,
       thinking: caps.supportsThinking ? params.thinking : undefined,
       mj_style: caps.isMidjourney ? params.mjStyle : undefined,
       mj_quality: caps.isMidjourney ? params.mjQuality : undefined,
@@ -324,7 +400,15 @@ function ImageStudioStageInner(
       targetModel.toLowerCase().includes('midjourney') ||
       targetModel.toLowerCase().startsWith('mj')
     const rawFormat = String(p.output_format || 'PNG').toUpperCase()
-    const restoredMode = normalizeRestoredImageMode(p.mode, rawFormat)
+    const rawModeStr = String(p.mode ?? '')
+      .trim()
+      .toLowerCase()
+    let restoredMode: 'generate' | 'edit' | 'gif' = 'generate'
+    if (rawModeStr === 'gif' || rawFormat === 'GIF') {
+      restoredMode = 'gif'
+    } else if (rawModeStr === 'edit' || rawModeStr === 'image_to_image') {
+      restoredMode = 'edit'
+    }
     const ratio = String(p.aspect_ratio || p.ratio || '1:1')
     const isPresetRatio = caps.ratios.includes(ratio)
     const isCustom = !isPresetRatio && ratio.includes(':')
@@ -339,12 +423,16 @@ function ImageStudioStageInner(
       aspect_ratio: isCustom ? 'custom' : ratio,
       custom_ratio_w: isCustom ? Number(cw) : undefined,
       custom_ratio_h: isCustom ? Number(ch) : undefined,
-      resolution: String(p.resolution || '1K'),
+      resolution: String(p.resolution || caps.defaultResolution),
       quality: String(p.quality || 'standard'),
       complexity: String(p.complexity || 'standard'),
       transparent: Boolean(p.transparent),
       output_format: rawFormat,
       mode: restoredMode,
+      gif_frames:
+        restoredMode === 'gif' ? Number(p.gif_frames) || 9 : undefined,
+      gif_interval_ms:
+        restoredMode === 'gif' ? Number(p.gif_interval_ms) || 200 : undefined,
       version: p.version ? String(p.version) : undefined,
       web_search: Boolean(p.web_search),
       thinking: p.thinking ? String(p.thinking) : undefined,
@@ -373,28 +461,39 @@ function ImageStudioStageInner(
     const [cw = '', ch = ''] =
       !isPresetRatio && ratio.includes(':') ? ratio.split(':') : ['', '']
     const rawFormat = String(p.output_format || 'PNG').toUpperCase()
-    const restoredMode = normalizeRestoredImageMode(p.mode, rawFormat)
+    const restoredMode = normalizeRestoredImageMode(
+      p.mode,
+      rawFormat,
+      caps.supportsGif
+    )
     setParams((prev) =>
-      applyImageParamChange(prev, {
-        count: Number(p.count) || 1,
-        ratio: isPresetRatio ? ratio : prev.ratio,
-        customRatioW: cw,
-        customRatioH: ch,
-        resolution: String(p.resolution || '1K'),
-        quality: String(p.quality || 'standard'),
-        complexity: String(p.complexity || 'standard'),
-        transparent: Boolean(p.transparent),
-        outputFormat: rawFormat,
-        mode: restoredMode,
-        version: String(p.version || prev.version),
-        webSearch: Boolean(p.web_search),
-        thinking: String(p.thinking || 'off'),
-        mjStyle: String(p.mj_style || prev.mjStyle),
-        mjQuality: String(p.mj_quality || prev.mjQuality),
-        mjStylize:
-          p.mj_stylize !== undefined ? Number(p.mj_stylize) : prev.mjStylize,
-        mjChaos: p.mj_chaos !== undefined ? Number(p.mj_chaos) : prev.mjChaos,
-      })
+      applyImageParamChange(
+        prev,
+        {
+          count: Number(p.count) || 1,
+          ratio: isPresetRatio ? ratio : prev.ratio,
+          customRatioW: cw,
+          customRatioH: ch,
+          resolution: String(p.resolution || caps.defaultResolution),
+          quality: String(p.quality || 'standard'),
+          complexity: String(p.complexity || 'standard'),
+          transparent: Boolean(p.transparent),
+          outputFormat: rawFormat,
+          mode: restoredMode,
+          gifFrames: Number(p.gif_frames) || prev.gifFrames,
+          gifIntervalMs: Number(p.gif_interval_ms) || prev.gifIntervalMs,
+          version: String(p.version || prev.version),
+          webSearch: Boolean(p.web_search),
+          thinking: String(p.thinking || 'off'),
+          mjStyle: String(p.mj_style || prev.mjStyle),
+          mjQuality: String(p.mj_quality || prev.mjQuality),
+          mjStylize:
+            p.mj_stylize !== undefined ? Number(p.mj_stylize) : prev.mjStylize,
+          mjChaos:
+            p.mj_chaos !== undefined ? Number(p.mj_chaos) : prev.mjChaos,
+        },
+        caps.defaultResolution
+      )
     )
     toast.info(t('workspace.tasks.reEditAppliedToast'))
   }
@@ -408,24 +507,96 @@ function ImageStudioStageInner(
     submitImageOptimistically(payload)
   }
 
+  const handleOpenImageEdit = () => {
+    const firstRef = refs[0]
+    openMediaProcessor({
+      sourceOrigin: firstRef ? 'asset' : 'upload',
+      mediaType: 'image',
+      mediaUrl: firstRef?.url,
+      assetId: firstRef?.asset_id,
+      fileName: firstRef?.name,
+      mimeType: firstRef?.mime_type,
+      operation: 'crop',
+    })
+  }
+
   const formatLocked = params.transparent || params.mode === 'gif'
   const canSubmit =
     Boolean(prompt.trim()) &&
     !(customRatioValidation && !customRatioValidation.ok)
 
-  const costBadgeLabel =
-    totalEstimate > 0
-      ? `⚡ ${t('workspace.imageStudio.estimatedCostPill', {
-          amount: formatNumber(totalEstimate, locale),
-          currency: model.quote.currency || 'USD',
-        })}`
-      : `⚡ ${t('workspace.imageStudio.billingRuleBtn')}`
+  // W-37: Image studio price capsule omits "预计" prefix and shows direct amount via formatCatalogQuote
+  const formattedQuote = formatCatalogQuote(model.quote, {
+    multiplier: params.count,
+    locale,
+  })
+  const costBadgeLabel = formattedQuote
+    ? `⚡ ${formattedQuote}`
+    : `⚡ ${t('workspace.imageStudio.billingRuleBtn')}`
+
+  const ratioOptions = useMemo(
+    () => [
+      ...caps.ratios.map((r) => ({
+        value: r,
+        label: r === 'adaptive' ? t('workspace.imageStudio.adaptive') : r,
+      })),
+      {
+        value: '__custom__',
+        label: t('workspace.imageStudio.customRatioOption'),
+      },
+    ],
+    [caps.ratios, t]
+  )
+
+  const resolutionOptions = useMemo(
+    () =>
+      caps.resolutions.map((res) => ({
+        value: res,
+        label: res === 'adaptive' ? t('workspace.imageStudio.adaptive') : res,
+      })),
+    [caps.resolutions, t]
+  )
+
+  const formatOptions = useMemo(
+    () => caps.outputFormats.map((fmt) => ({ value: fmt, label: fmt })),
+    [caps.outputFormats]
+  )
+
+  const qualityOptions = useMemo(
+    () =>
+      caps.qualities.map((q) => ({
+        value: q,
+        label: t(`workspace.imageStudio.qualities.${q}`, { defaultValue: q }),
+      })),
+    [caps.qualities, t]
+  )
+
+  const complexityOptions = useMemo(
+    () =>
+      caps.complexities.map((c) => ({
+        value: c,
+        label: t(`workspace.imageStudio.complexities.${c}`, {
+          defaultValue: c,
+        }),
+      })),
+    [caps.complexities, t]
+  )
+
+  const modeOptions = useMemo(
+    () =>
+      caps.modes.map((m) => ({
+        value: m,
+        label: t(`workspace.imageStudio.modes.${m}`, { defaultValue: m }),
+      })),
+    [caps.modes, t]
+  )
 
   return (
     <div data-testid='image-studio-stage' className='media-layout'>
       <MediaTaskFeed
         category='image'
         model={model}
+        models={props.models}
         onReEdit={handleReEdit}
         onRegenerate={handleRegenerate}
       />
@@ -436,6 +607,7 @@ function ImageStudioStageInner(
             <button
               type='button'
               className='rail-button'
+              data-tool='assets'
               disabled={refs.length >= caps.referenceMax}
               aria-label={t('workspace.imageStudio.pickRefBtn')}
               title={t('workspace.imageStudio.pickRefBtn')}
@@ -444,9 +616,43 @@ function ImageStudioStageInner(
               <Layers size={15} aria-hidden='true' />
             </button>
           ) : null}
+          {caps.referenceMax > 0 ? (
+            <button
+              type='button'
+              className='rail-button'
+              data-tool='qr-upload'
+              data-testid='image-qr-upload-btn'
+              disabled={refs.length >= caps.referenceMax}
+              aria-label={t('workspace.studios.qrUploadBtn', {
+                defaultValue: 'Phone QR Upload',
+              })}
+              title={t('workspace.studios.qrUploadBtn', {
+                defaultValue: 'Phone QR Upload',
+              })}
+              onClick={() => setQrUploadOpen(true)}
+            >
+              <QrCode size={15} aria-hidden='true' />
+            </button>
+          ) : null}
           <button
             type='button'
             className='rail-button'
+            data-tool='image-edit'
+            data-testid='image-edit-rail-btn'
+            aria-label={t('workspace.imageStudio.imageEditBtn', {
+              defaultValue: 'Image Edit',
+            })}
+            title={t('workspace.imageStudio.imageEditBtn', {
+              defaultValue: 'Image Edit',
+            })}
+            onClick={handleOpenImageEdit}
+          >
+            <ImageIcon size={15} aria-hidden='true' />
+          </button>
+          <button
+            type='button'
+            className='rail-button'
+            data-tool='media-tools'
             aria-label={t('workspace.mediaTools.toolbarBtn')}
             title={t('workspace.mediaTools.toolbarBtn')}
             onClick={() => openMediaProcessor()}
@@ -482,23 +688,30 @@ function ImageStudioStageInner(
             </div>
           ) : null}
 
-          <div className='composer-top'>
+          <div
+            className='composer-top composer-input-shell'
+            data-recording={voice.recording ? 'true' : undefined}
+            {...voice.shellProps}
+          >
+            {/* W-11: Mobile horizontal reference material strip */}
             {caps.referenceMax > 0 ? (
-              <button
-                type='button'
-                className='mobile-ref-card'
-                disabled={refs.length >= caps.referenceMax}
-                aria-label={t('workspace.imageStudio.pickRefBtn')}
-                title={t('workspace.imageStudio.pickRefBtn')}
-                onClick={() => setRefPickerOpen(true)}
-              >
-                <span className='mobile-ref-plus'>+</span>
-                <span>{t('workspace.imageStudio.refCardShort')}</span>
-                <span>
-                  {formatNumber(refs.length, locale)}/
-                  {formatNumber(caps.referenceMax, locale)}
-                </span>
-              </button>
+              <div className='mobile-material-flow'>
+                <button
+                  type='button'
+                  className='mobile-ref-card'
+                  disabled={refs.length >= caps.referenceMax}
+                  aria-label={t('workspace.imageStudio.pickRefBtn')}
+                  title={t('workspace.imageStudio.pickRefBtn')}
+                  onClick={() => setRefPickerOpen(true)}
+                >
+                  <span className='mobile-ref-plus'>+</span>
+                  <span>{t('workspace.imageStudio.refCardShort')}</span>
+                  <span>
+                    {formatNumber(refs.length, locale)}/
+                    {formatNumber(caps.referenceMax, locale)}
+                  </span>
+                </button>
+              </div>
             ) : null}
 
             <textarea
@@ -538,6 +751,32 @@ function ImageStudioStageInner(
             </button>
           </div>
 
+          {voice.recording || voice.transcribing ? (
+            <div className='composer-hint flex items-center gap-2' role='status'>
+              {voice.transcribing ? (
+                <>
+                  <Loader2 size={12} className='animate-spin' aria-hidden='true' />
+                  <span>
+                    {t('workspace.studios.voiceTranscribing', {
+                      defaultValue: 'Transcribing speech…',
+                    })}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Mic size={12} className='text-orange-500' aria-hidden='true' />
+                  <span>
+                    {t('workspace.studios.voiceRecordingHint', {
+                      seconds: formatNumber(voice.recordSeconds, locale),
+                      defaultValue:
+                        'Recording {{seconds}}s — release to transcribe, Esc or drag out to cancel',
+                    })}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : null}
+
           {useCustomRatio &&
           customRatioValidation &&
           !customRatioValidation.ok ? (
@@ -554,307 +793,317 @@ function ImageStudioStageInner(
             <div className='param-row'>
               <SmartRoutingPicker model={model} />
 
-              {/* Count */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.countLabel')}
-                </span>
-                <input
-                  type='number'
-                  data-testid='image-count-input'
-                  min={1}
-                  max={IMAGE_MAX_COUNT}
-                  value={params.count}
-                  onChange={(e) => {
-                    const n = Number(e.target.value)
-                    updateParams({
-                      count: Number.isFinite(n)
-                        ? Math.max(1, Math.min(IMAGE_MAX_COUNT, Math.trunc(n)))
-                        : 1,
-                    })
-                  }}
-                  className='ws-param-number'
-                />
-                <HelpPopover
-                  ariaLabel={t('workspace.imageStudio.help.countTitle')}
-                  title={t('workspace.imageStudio.help.countTitle')}
-                >
-                  <p>{t('workspace.imageStudio.help.countBody')}</p>
-                </HelpPopover>
-              </div>
+              {/* Count (Golden .param-pill-count) */}
+              <StudioCountPill
+                label={t('workspace.imageStudio.countLabel')}
+                value={params.count}
+                max={IMAGE_MAX_COUNT}
+                presets={[1, 2, 4, 8]}
+                icon={<Hash size={12} />}
+                inputTestId='image-count-input'
+                onChange={(count) => updateParams({ count })}
+                helpTitle={t('workspace.imageStudio.help.countTitle')}
+                helpBody={<p>{t('workspace.imageStudio.help.countBody')}</p>}
+              />
 
-              {/* Aspect Ratio + Custom Ratio */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.ratioLabel')}
-                </span>
-                <select
-                  data-testid='image-ratio-select'
-                  value={useCustomRatio ? '__custom__' : params.ratio}
-                  onChange={(e) => {
-                    if (e.target.value === '__custom__') {
-                      setUseCustomRatio(true)
-                      if (params.resolution === 'adaptive') {
-                        updateParams({ resolution: '1K' })
-                      }
-                    } else {
-                      setUseCustomRatio(false)
-                      updateParams({ ratio: e.target.value })
+              {/* Aspect Ratio + Custom Ratio (uses caps.defaultResolution, NOT hardcoded 1K) */}
+              <StudioSelectPill
+                paramKey='ratio'
+                label={t('workspace.imageStudio.ratioLabel')}
+                value={useCustomRatio ? '__custom__' : params.ratio}
+                options={ratioOptions}
+                icon={<Ratio size={12} />}
+                selectTestId='image-ratio-select'
+                helpTitle={t('workspace.imageStudio.help.ratioTitle')}
+                helpBody={<p>{t('workspace.imageStudio.help.ratioBody')}</p>}
+                onChange={(nextVal) => {
+                  if (nextVal === '__custom__') {
+                    setUseCustomRatio(true)
+                    if (params.resolution === 'adaptive') {
+                      updateParams({ resolution: caps.defaultResolution })
                     }
-                  }}
-                  className='ws-param-select'
-                >
-                  {caps.ratios.map((r) => (
-                    <option key={r} value={r}>
-                      {r === 'adaptive'
-                        ? t('workspace.imageStudio.adaptive')
-                        : r}
-                    </option>
-                  ))}
-                  <option value='__custom__'>
-                    {t('workspace.imageStudio.customRatioOption')}
-                  </option>
-                </select>
-                {useCustomRatio ? (
-                  <>
-                    <input
-                      type='number'
-                      data-testid='image-custom-ratio-w'
-                      min={1}
-                      placeholder='W'
-                      value={params.customRatioW}
-                      onChange={(e) =>
-                        updateParams({ customRatioW: e.target.value })
-                      }
-                      className='ws-param-number'
-                    />
-                    <span>:</span>
-                    <input
-                      type='number'
-                      data-testid='image-custom-ratio-h'
-                      min={1}
-                      placeholder='H'
-                      value={params.customRatioH}
-                      onChange={(e) =>
-                        updateParams({ customRatioH: e.target.value })
-                      }
-                      className='ws-param-number'
-                    />
-                  </>
-                ) : null}
-                <HelpPopover
-                  ariaLabel={t('workspace.imageStudio.help.ratioTitle')}
-                  title={t('workspace.imageStudio.help.ratioTitle')}
-                >
-                  <p>{t('workspace.imageStudio.help.ratioBody')}</p>
-                </HelpPopover>
-              </div>
+                  } else {
+                    setUseCustomRatio(false)
+                    updateParams({ ratio: nextVal })
+                  }
+                }}
+                footerContent={
+                  useCustomRatio
+                    ? (close) => (
+                        <div className='simple-custom'>
+                          <input
+                            type='number'
+                            data-testid='image-custom-ratio-w'
+                            min={1}
+                            placeholder='W'
+                            value={params.customRatioW}
+                            onChange={(e) =>
+                              updateParams({ customRatioW: e.target.value })
+                            }
+                            className='param-number'
+                          />
+                          <span>:</span>
+                          <input
+                            type='number'
+                            data-testid='image-custom-ratio-h'
+                            min={1}
+                            placeholder='H'
+                            value={params.customRatioH}
+                            onChange={(e) =>
+                              updateParams({ customRatioH: e.target.value })
+                            }
+                            className='param-number'
+                          />
+                          <button
+                            type='button'
+                            className='simple-confirm'
+                            onClick={close}
+                          >
+                            {t('workspace.common.confirm', {
+                              defaultValue: 'Confirm',
+                            })}
+                          </button>
+                        </div>
+                      )
+                    : undefined
+                }
+              />
+
+              {/* Inline quick W:H inputs when custom ratio is active so editing works immediately */}
+              {useCustomRatio ? (
+                <div className='param-pill inline-flex items-center gap-1'>
+                  <input
+                    type='number'
+                    min={1}
+                    placeholder='W'
+                    aria-label='W'
+                    value={params.customRatioW}
+                    onChange={(e) =>
+                      updateParams({ customRatioW: e.target.value })
+                    }
+                    className='ws-param-number w-10'
+                  />
+                  <span>:</span>
+                  <input
+                    type='number'
+                    min={1}
+                    placeholder='H'
+                    aria-label='H'
+                    value={params.customRatioH}
+                    onChange={(e) =>
+                      updateParams({ customRatioH: e.target.value })
+                    }
+                    className='ws-param-number w-10'
+                  />
+                </div>
+              ) : null}
 
               {/* Resolution */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.resolutionLabel')}
-                </span>
-                <select
-                  data-testid='image-resolution-select'
-                  value={params.resolution}
-                  onChange={(e) => {
-                    if (e.target.value === 'adaptive') {
-                      setUseCustomRatio(false)
-                    }
-                    updateParams({ resolution: e.target.value })
-                  }}
-                  className='ws-param-select'
-                >
-                  {caps.resolutions.map((res) => (
-                    <option key={res} value={res}>
-                      {res === 'adaptive'
-                        ? t('workspace.imageStudio.adaptive')
-                        : res}
-                    </option>
-                  ))}
-                </select>
-                <HelpPopover
-                  ariaLabel={t('workspace.imageStudio.help.resolutionTitle')}
-                  title={t('workspace.imageStudio.help.resolutionTitle')}
-                >
+              <StudioSelectPill
+                paramKey='resolution'
+                label={t('workspace.imageStudio.resolutionLabel')}
+                value={params.resolution}
+                options={resolutionOptions}
+                icon={<Grid2x2 size={12} />}
+                selectTestId='image-resolution-select'
+                helpTitle={t('workspace.imageStudio.help.resolutionTitle')}
+                helpBody={
                   <p>{t('workspace.imageStudio.help.resolutionBody')}</p>
-                </HelpPopover>
-              </div>
+                }
+                onChange={(res) => {
+                  if (res === 'adaptive') {
+                    setUseCustomRatio(false)
+                  }
+                  updateParams({ resolution: res })
+                }}
+              />
 
               {/* Output Format */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.formatLabel')}
-                </span>
-                <select
-                  data-testid='image-format-select'
-                  disabled={formatLocked}
-                  value={params.outputFormat}
-                  onChange={(e) =>
-                    updateParams({ outputFormat: e.target.value })
-                  }
-                  className='ws-param-select disabled:opacity-60'
-                >
-                  {caps.outputFormats.map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {fmt}
-                    </option>
-                  ))}
-                </select>
-                <HelpPopover
-                  ariaLabel={t('workspace.imageStudio.help.formatTitle')}
-                  title={t('workspace.imageStudio.help.formatTitle')}
-                >
-                  <p>{t('workspace.imageStudio.help.formatBody')}</p>
-                </HelpPopover>
-              </div>
+              <StudioSelectPill
+                paramKey='format'
+                label={t('workspace.imageStudio.formatLabel')}
+                value={params.outputFormat}
+                options={formatOptions}
+                icon={<FileImage size={12} />}
+                disabled={formatLocked}
+                selectTestId='image-format-select'
+                helpTitle={t('workspace.imageStudio.help.formatTitle')}
+                helpBody={<p>{t('workspace.imageStudio.help.formatBody')}</p>}
+                onChange={(outputFormat) => updateParams({ outputFormat })}
+              />
 
               {/* Transparent */}
               {caps.supportsTransparent ? (
-                <label className='param-pill ws-param-capsule cursor-pointer'>
-                  <span className='ws-param-label'>
-                    {t('workspace.imageStudio.transparentLabel')}
-                  </span>
-                  <input
-                    type='checkbox'
-                    data-testid='image-transparent-toggle'
-                    checked={params.transparent}
-                    onChange={(e) =>
-                      updateParams({ transparent: e.target.checked })
-                    }
-                    className='ws-param-checkbox'
-                  />
-                </label>
+                <StudioTogglePill
+                  label={t('workspace.imageStudio.transparentLabel')}
+                  checked={params.transparent}
+                  icon={<Sparkles size={12} />}
+                  testId='image-transparent-toggle'
+                  helpTitle={t('workspace.imageStudio.help.transparentTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.transparentBody')}</p>
+                  }
+                  onChange={(transparent) => updateParams({ transparent })}
+                />
               ) : null}
 
-              {/* Quality */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.qualityLabel')}
-                </span>
-                <select
-                  data-testid='image-quality-select'
+              {/* Quality (gated by caps.supportsQuality) */}
+              {caps.supportsQuality ? (
+                <StudioSelectPill
+                  paramKey='quality'
+                  label={t('workspace.imageStudio.qualityLabel')}
                   value={params.quality}
-                  onChange={(e) => updateParams({ quality: e.target.value })}
-                  className='ws-param-select'
-                >
-                  <option value='standard'>
-                    {t('workspace.imageStudio.qualities.standard')}
-                  </option>
-                  <option value='hd'>
-                    {t('workspace.imageStudio.qualities.hd')}
-                  </option>
-                </select>
-              </div>
+                  options={qualityOptions}
+                  icon={<Sparkles size={12} />}
+                  selectTestId='image-quality-select'
+                  helpTitle={t('workspace.imageStudio.help.qualityTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.qualityBody')}</p>
+                  }
+                  onChange={(quality) => updateParams({ quality })}
+                />
+              ) : null}
 
-              {/* Complexity */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.complexityLabel')}
-                </span>
-                <select
-                  data-testid='image-complexity-select'
+              {/* Complexity (gated by caps.supportsComplexity) */}
+              {caps.supportsComplexity ? (
+                <StudioSelectPill
+                  paramKey='complexity'
+                  label={t('workspace.imageStudio.complexityLabel')}
                   value={params.complexity}
-                  onChange={(e) => updateParams({ complexity: e.target.value })}
-                  className='ws-param-select'
-                >
-                  <option value='standard'>
-                    {t('workspace.imageStudio.complexities.standard')}
-                  </option>
-                  <option value='high'>
-                    {t('workspace.imageStudio.complexities.high')}
-                  </option>
-                </select>
-              </div>
+                  options={complexityOptions}
+                  icon={<SlidersHorizontal size={12} />}
+                  selectTestId='image-complexity-select'
+                  helpTitle={t('workspace.imageStudio.help.complexityTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.complexityBody')}</p>
+                  }
+                  onChange={(complexity) => updateParams({ complexity })}
+                />
+              ) : null}
 
-              {/* Mode */}
-              <div className='param-pill ws-param-capsule'>
-                <span className='ws-param-label'>
-                  {t('workspace.imageStudio.modeLabel')}
-                </span>
-                <select
-                  data-testid='image-mode-select'
+              {/* Mode (gated by caps.supportsMode; GIF hidden when caps.supportsGif === false) */}
+              {caps.supportsMode ? (
+                <StudioSelectPill
+                  paramKey='mode'
+                  label={t('workspace.imageStudio.modeLabel')}
                   value={params.mode}
-                  onChange={(e) => updateParams({ mode: e.target.value })}
-                  className='ws-param-select'
-                >
-                  <option value='generate'>
-                    {t('workspace.imageStudio.modes.generate')}
-                  </option>
-                  <option value='edit'>
-                    {t('workspace.imageStudio.modes.edit')}
-                  </option>
-                  <option value='gif'>
-                    {t('workspace.imageStudio.modes.gif')}
-                  </option>
-                </select>
-              </div>
+                  options={modeOptions}
+                  icon={<Palette size={12} />}
+                  selectTestId='image-mode-select'
+                  helpTitle={t('workspace.imageStudio.help.modeTitle')}
+                  helpBody={<p>{t('workspace.imageStudio.help.modeBody')}</p>}
+                  onChange={(mode) => updateParams({ mode })}
+                />
+              ) : null}
+
+              {/* W-39: Conditional GIF Frames (4/6/9/12/16) & Frame Interval (100~1000ms) */}
+              {caps.supportsGif && params.mode === 'gif' ? (
+                <>
+                  <StudioSelectPill
+                    paramKey='gif_frames'
+                    label={t('workspace.imageStudio.gifFramesLabel', {
+                      defaultValue: 'GIF Frames',
+                    })}
+                    value={String(params.gifFrames)}
+                    options={IMAGE_GIF_FRAME_OPTIONS.map((f) => ({
+                      value: String(f),
+                      label: `${f}`,
+                    }))}
+                    icon={<Film size={12} />}
+                    selectTestId='image-gif-frames-select'
+                    onChange={(v) =>
+                      updateParams({ gifFrames: Number(v) || 9 })
+                    }
+                  />
+                  <StudioSelectPill
+                    paramKey='gif_interval_ms'
+                    label={t('workspace.imageStudio.gifIntervalLabel', {
+                      defaultValue: 'Frame Interval',
+                    })}
+                    value={String(params.gifIntervalMs)}
+                    options={IMAGE_GIF_INTERVAL_PRESETS.map((ms) => ({
+                      value: String(ms),
+                      label: `${ms}ms`,
+                    }))}
+                    icon={<Clock size={12} />}
+                    selectTestId='image-gif-interval-select'
+                    onChange={(v) => {
+                      const n = Number(v)
+                      if (Number.isFinite(n)) {
+                        updateParams({
+                          gifIntervalMs: Math.max(
+                            IMAGE_GIF_INTERVAL_MIN_MS,
+                            Math.min(IMAGE_GIF_INTERVAL_MAX_MS, Math.trunc(n))
+                          ),
+                        })
+                      }
+                    }}
+                  />
+                </>
+              ) : null}
 
               {/* Version */}
               {caps.versions.length > 0 ? (
-                <div className='param-pill ws-param-capsule'>
-                  <span className='ws-param-label'>
-                    {t('workspace.imageStudio.versionLabel')}
-                  </span>
-                  <select
-                    data-testid='image-version-select'
-                    value={params.version}
-                    onChange={(e) => updateParams({ version: e.target.value })}
-                    className='ws-param-select'
-                  >
-                    {caps.versions.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <StudioSelectPill
+                  paramKey='version'
+                  label={t('workspace.imageStudio.versionLabel')}
+                  value={params.version}
+                  options={caps.versions.map((v) => ({ value: v, label: v }))}
+                  icon={<Tag size={12} />}
+                  selectTestId='image-version-select'
+                  helpTitle={t('workspace.imageStudio.help.versionTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.versionBody')}</p>
+                  }
+                  onChange={(version) => updateParams({ version })}
+                />
               ) : null}
 
               {/* Midjourney Capsules */}
               {caps.isMidjourney ? (
                 <>
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.imageStudio.mjStyleLabel')}
-                    </span>
-                    <select
-                      data-testid='image-mj-style-select'
-                      value={params.mjStyle}
-                      onChange={(e) =>
-                        updateParams({ mjStyle: e.target.value })
-                      }
-                      className='ws-param-select'
-                    >
-                      <option value='default'>
-                        {t('workspace.imageStudio.mjStyles.default')}
-                      </option>
-                      <option value='raw'>
-                        {t('workspace.imageStudio.mjStyles.raw')}
-                      </option>
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='mj_style'
+                    label={t('workspace.imageStudio.mjStyleLabel')}
+                    value={params.mjStyle}
+                    options={[
+                      {
+                        value: 'default',
+                        label: t('workspace.imageStudio.mjStyles.default'),
+                      },
+                      {
+                        value: 'raw',
+                        label: t('workspace.imageStudio.mjStyles.raw'),
+                      },
+                    ]}
+                    icon={<Palette size={12} />}
+                    selectTestId='image-mj-style-select'
+                    helpTitle={t('workspace.imageStudio.help.mjStyleTitle')}
+                    helpBody={
+                      <p>{t('workspace.imageStudio.help.mjStyleBody')}</p>
+                    }
+                    onChange={(mjStyle) => updateParams({ mjStyle })}
+                  />
 
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.imageStudio.mjQualityLabel')}
-                    </span>
-                    <select
-                      data-testid='image-mj-quality-select'
-                      value={params.mjQuality}
-                      onChange={(e) =>
-                        updateParams({ mjQuality: e.target.value })
-                      }
-                      className='ws-param-select'
-                    >
-                      <option value='0.5'>0.5x</option>
-                      <option value='1'>1x</option>
-                      <option value='2'>2x</option>
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='mj_quality'
+                    label={t('workspace.imageStudio.mjQualityLabel')}
+                    value={params.mjQuality}
+                    options={[
+                      { value: '0.5', label: '0.5x' },
+                      { value: '1', label: '1x' },
+                      { value: '2', label: '2x' },
+                    ]}
+                    icon={<Sparkles size={12} />}
+                    selectTestId='image-mj-quality-select'
+                    helpTitle={t('workspace.imageStudio.help.mjQualityTitle')}
+                    helpBody={
+                      <p>{t('workspace.imageStudio.help.mjQualityBody')}</p>
+                    }
+                    onChange={(mjQuality) => updateParams({ mjQuality })}
+                  />
 
-                  <div className='param-pill ws-param-capsule'>
+                  <label className='param-pill'>
                     <span className='ws-param-label'>
                       {t('workspace.imageStudio.mjStylizeLabel')}
                     </span>
@@ -874,9 +1123,9 @@ function ImageStudioStageInner(
                       }}
                       className='ws-param-number'
                     />
-                  </div>
+                  </label>
 
-                  <div className='param-pill ws-param-capsule'>
+                  <label className='param-pill'>
                     <span className='ws-param-label'>
                       {t('workspace.imageStudio.mjChaosLabel')}
                     </span>
@@ -896,51 +1145,53 @@ function ImageStudioStageInner(
                       }}
                       className='ws-param-number'
                     />
-                  </div>
+                  </label>
                 </>
               ) : null}
 
               {/* Web Search */}
               {caps.supportsWebSearch ? (
-                <label className='param-pill ws-param-capsule cursor-pointer'>
-                  <span className='ws-param-label'>
-                    {t('workspace.imageStudio.webSearchLabel')}
-                  </span>
-                  <input
-                    type='checkbox'
-                    data-testid='image-web-search-toggle'
-                    checked={params.webSearch}
-                    onChange={(e) =>
-                      updateParams({ webSearch: e.target.checked })
-                    }
-                    className='ws-param-checkbox'
-                  />
-                </label>
+                <StudioTogglePill
+                  label={t('workspace.imageStudio.webSearchLabel')}
+                  checked={params.webSearch}
+                  icon={<Globe size={12} />}
+                  testId='image-web-search-toggle'
+                  helpTitle={t('workspace.imageStudio.help.webSearchTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.webSearchBody')}</p>
+                  }
+                  onChange={(webSearch) => updateParams({ webSearch })}
+                />
               ) : null}
 
               {/* Thinking */}
               {caps.supportsThinking ? (
-                <div className='param-pill ws-param-capsule'>
-                  <span className='ws-param-label'>
-                    {t('workspace.imageStudio.thinkingLabel')}
-                  </span>
-                  <select
-                    data-testid='image-thinking-select'
-                    value={params.thinking}
-                    onChange={(e) => updateParams({ thinking: e.target.value })}
-                    className='ws-param-select'
-                  >
-                    <option value='off'>
-                      {t('workspace.imageStudio.thinkingModes.off')}
-                    </option>
-                    <option value='auto'>
-                      {t('workspace.imageStudio.thinkingModes.auto')}
-                    </option>
-                    <option value='high'>
-                      {t('workspace.imageStudio.thinkingModes.high')}
-                    </option>
-                  </select>
-                </div>
+                <StudioSelectPill
+                  paramKey='thinking'
+                  label={t('workspace.imageStudio.thinkingLabel')}
+                  value={params.thinking}
+                  options={[
+                    {
+                      value: 'off',
+                      label: t('workspace.imageStudio.thinkingModes.off'),
+                    },
+                    {
+                      value: 'auto',
+                      label: t('workspace.imageStudio.thinkingModes.auto'),
+                    },
+                    {
+                      value: 'high',
+                      label: t('workspace.imageStudio.thinkingModes.high'),
+                    },
+                  ]}
+                  icon={<Brain size={12} />}
+                  selectTestId='image-thinking-select'
+                  helpTitle={t('workspace.imageStudio.help.thinkingTitle')}
+                  helpBody={
+                    <p>{t('workspace.imageStudio.help.thinkingBody')}</p>
+                  }
+                  onChange={(thinking) => updateParams({ thinking })}
+                />
               ) : null}
             </div>
 
@@ -948,7 +1199,8 @@ function ImageStudioStageInner(
               {caps.referenceMax > 0 ? (
                 <button
                   type='button'
-                  className='tool-pill'
+                  className='tool-pill ws-media-tool-pill'
+                  data-tool='assets'
                   disabled={refs.length >= caps.referenceMax}
                   onClick={() => setRefPickerOpen(true)}
                 >
@@ -956,16 +1208,55 @@ function ImageStudioStageInner(
                   {t('workspace.imageStudio.pickRefBtn')}
                 </button>
               ) : null}
+              {caps.referenceMax > 0 ? (
+                <button
+                  type='button'
+                  className='tool-pill ws-media-tool-pill'
+                  data-tool='qr-upload'
+                  disabled={refs.length >= caps.referenceMax}
+                  onClick={() => setQrUploadOpen(true)}
+                >
+                  <QrCode size={13} aria-hidden='true' />{' '}
+                  {t('workspace.studios.qrUploadBtn', {
+                    defaultValue: 'Phone QR Upload',
+                  })}
+                </button>
+              ) : null}
               <button
                 type='button'
-                className='tool-pill'
-                onClick={() => openMediaProcessor()}
+                className='tool-pill ws-media-tool-pill'
+                data-tool='media-tools'
+                onClick={handleOpenImageEdit}
               >
                 <Wand2 size={13} aria-hidden='true' />{' '}
                 {t('workspace.mediaTools.toolbarBtn')}
               </button>
 
               <div className='media-composer-actions'>
+                <button
+                  type='button'
+                  data-testid='image-voice-input-btn'
+                  className='rail-button composer-round-action media-prompt-action'
+                  data-active={voice.recording}
+                  aria-pressed={voice.recording}
+                  aria-label={t('workspace.studios.voiceHoldBtn', {
+                    defaultValue: 'Hold to speak',
+                  })}
+                  title={t('workspace.studios.voiceHoldBtn', {
+                    defaultValue: 'Hold to speak',
+                  })}
+                  {...voice.micButtonProps}
+                >
+                  {voice.transcribing ? (
+                    <Loader2
+                      size={13}
+                      className='animate-spin'
+                      aria-hidden='true'
+                    />
+                  ) : (
+                    <Mic size={13} aria-hidden='true' />
+                  )}
+                </button>
                 <button
                   type='button'
                   className='rail-button composer-round-action media-prompt-action'
@@ -1060,22 +1351,22 @@ function ImageStudioStageInner(
         onOpenChange={setRefPickerOpen}
         allowedKinds={['image']}
         maxSelect={Math.max(1, caps.referenceMax - refs.length)}
-        onConfirm={(picked) => {
-          setRefs((prev) => {
-            const next = [...prev]
-            for (const asset of picked) {
-              if (next.length >= caps.referenceMax) break
-              next.push({
-                asset_id: asset.id,
-                url: asset.url,
-                name: asset.name,
-                kind: asset.kind,
-                mime_type: asset.mime_type,
-                slot: 'reference',
-              })
-            }
-            return next
-          })
+        onConfirm={appendImageAssets}
+      />
+
+      <QrUploadDialog
+        open={qrUploadOpen}
+        onOpenChange={setQrUploadOpen}
+        allowedKinds={['image']}
+        maxCount={Math.max(1, caps.referenceMax - refs.length)}
+        onUploaded={(assets) => {
+          appendImageAssets(assets)
+          toast.success(
+            t('workspace.studios.qrUploadedFilledToast', {
+              count: formatNumber(assets.length, locale),
+              defaultValue: 'Added {{count}} file(s) from phone upload',
+            })
+          )
         }}
       />
 

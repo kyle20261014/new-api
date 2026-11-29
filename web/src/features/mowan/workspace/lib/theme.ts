@@ -87,12 +87,9 @@ export function resolveWorkspacePalette(options: {
   let mode: 'light' | 'dark' = 'dark'
   let tint: 'green' | 'blue' | 'custom' | null = null
   let tintPage: string | null = null
-  let bgHex = '#0f1219'
-  let sidebarHex = '#141822'
-  let cardHex = '#181d29'
-  let fgHex = '#f1f5f9'
-  let mutedHex = '#94a3b8'
-  let borderCss = 'rgba(148, 163, 184, 0.18)'
+  let customDarkBg: string | null = null
+  let bgHex = '#0f0f12'
+  let fgHex = '#f5fbff'
 
   if (customHex && parseHexRgb(customHex)) {
     mode = resolveColorModeFromHex(customHex)
@@ -100,17 +97,10 @@ export function resolveWorkspacePalette(options: {
     if (mode === 'light') {
       tint = 'custom'
       tintPage = bgHex
-      sidebarHex = 'rgba(255, 255, 255, 0.78)'
-      cardHex = 'rgba(255, 255, 255, 0.92)'
-      fgHex = '#0f172a'
-      mutedHex = '#475569'
-      borderCss = 'rgba(15, 23, 42, 0.14)'
+      fgHex = '#0f1419'
     } else {
-      sidebarHex = 'rgba(15, 18, 26, 0.82)'
-      cardHex = 'rgba(22, 27, 38, 0.92)'
-      fgHex = '#f8fafc'
-      mutedHex = '#cbd5e1'
-      borderCss = 'rgba(248, 250, 252, 0.16)'
+      customDarkBg = bgHex
+      fgHex = '#f5fbff'
     }
   } else {
     let effectivePreset: Exclude<WorkspaceThemePreset, 'system'> = 'dark'
@@ -122,30 +112,20 @@ export function resolveWorkspacePalette(options: {
 
     if (effectivePreset === 'light') {
       mode = 'light'
-      bgHex = '#f6f8fb'
-      sidebarHex = '#ffffff'
-      cardHex = '#ffffff'
-      fgHex = '#0f172a'
-      mutedHex = '#475569'
-      borderCss = 'rgba(15, 23, 42, 0.12)'
+      bgHex = '#f8f9fa'
+      fgHex = '#0f1419'
     } else if (effectivePreset === 'mint') {
       mode = 'light'
       tint = 'green'
-      bgHex = '#ebf6ef'
-      sidebarHex = '#f5fbf7'
-      cardHex = '#ffffff'
+      // Reference mint ramp: page rgb(237,246,239), sidebar darker rgb(222,238,227) in source-light-theme.css
+      bgHex = '#edf6ef'
       fgHex = '#0c291e'
-      mutedHex = '#335c4b'
-      borderCss = 'rgba(12, 41, 30, 0.14)'
     } else if (effectivePreset === 'sky') {
       mode = 'light'
       tint = 'blue'
-      bgHex = '#eaf3fc'
-      sidebarHex = '#f4f9fe'
-      cardHex = '#ffffff'
+      // Reference sky ramp: page rgb(236,243,251), sidebar darker rgb(221,232,247) in source-light-theme.css
+      bgHex = '#ecf3fb'
       fgHex = '#0c2340'
-      mutedHex = '#365475'
-      borderCss = 'rgba(12, 35, 64, 0.14)'
     }
   }
 
@@ -164,14 +144,21 @@ export function resolveWorkspacePalette(options: {
   }
 
   const style = {
-    '--ws-bg': bgHex,
-    '--ws-sidebar-bg': sidebarHex,
-    '--ws-card-bg': cardHex,
-    '--ws-fg': fgHex,
-    '--ws-muted': mutedHex,
-    '--ws-border': borderCss,
     '--ws-bg-image': bgImageCss,
     ...(tintPage ? { '--tint-page': tintPage } : {}),
+    ...(customDarkBg
+      ? {
+          '--mowan-custom-bg': customDarkBg,
+          '--bg-page': customDarkBg,
+          '--demo-bg': customDarkBg,
+          '--demo-panel': `color-mix(in srgb, ${customDarkBg} 93%, #ffffff)`,
+          '--bg-sidebar-1': `color-mix(in srgb, ${customDarkBg} 93%, #ffffff)`,
+          '--bg-sidebar-2': `color-mix(in srgb, ${customDarkBg} 88%, #ffffff)`,
+          '--bg-panel': `color-mix(in srgb, ${customDarkBg} 92%, #ffffff)`,
+          '--bg-card-2': `color-mix(in srgb, ${customDarkBg} 86%, #ffffff)`,
+          '--bg-elevated': `color-mix(in srgb, ${customDarkBg} 84%, #ffffff)`,
+        }
+      : {}),
   } as CSSProperties
 
   return { mode, tint, tintPage, bgHex, fgHex, style }

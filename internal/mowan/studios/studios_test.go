@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -950,4 +952,101 @@ func TestAsyncStudioSubmissionsImmediateAckIdempotencyCancelRefundAndStaleRecove
 		t.Fatal("BatchDeleteStudioTasks must cancel in-flight active studio run")
 	}
 	WaitAllAsyncStudioRunsForTest()
+}
+
+func TestRealPresetVoicePreviewPipelineW42(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	staticDir := t.TempDir()
+	cacheDir := t.TempDir()
+	ConfigureVoicePreviewPaths(staticDir, cacheDir, "")
+	t.Cleanup(func() {
+		ConfigureVoicePreviewPaths("", "", "")
+		SetVoicePreviewHTTPClient(nil)
+	})
+	prevExecs := ReplaceExecutors(ExecutorSet{})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	serveSample := func(voiceID string, rangeHeader string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 501)
+		c.Params = gin.Params{{Key: "voice_id", Value: voiceID}}
+		req := httptest.NewRequest(http.MethodGet, "/api/mowan/workspace/studios/voices/sample/"+voiceID, nil)
+		if rangeHeader != "" {
+			req.Header.Set("Range", rangeHeader)
+		}
+		c.Request = req
+		HandleVoicePreviewSample(c)
+		return rec
+	}
+
+	// 1. Unprovisioned voice returns clean 503 JSON error (NEVER synthetic sine-wave beep!)
+	unavailRec := serveSample("voice-01", "")
+	assert.Equal(t, http.StatusServiceUnavailable, unavailRec.Code)
+	assert.Equal(t, "unavailable", unavailRec.Header().Get("X-Voice-Preview-Status"))
+	assert.Contains(t, unavailRec.Header().Get("Content-Type"), "application/json")
+
+	// Unknown voice returns 404
+	notFoundRec := serveSample("voice-nonexistent", "")
+	assert.Equal(t, http.StatusNotFound, notFoundRec.Code)
+
+	// 2. Local static preset audio file takes top priority and supports HTTP Range requests
+	wavSample := makeTestWAV(1.0)
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "voice-01.wav"), wavSample, 0o600))
+	staticRec := serveSample("voice-01", "bytes=0-11")
+	require.Equal(t, http.StatusPartialContent, staticRec.Code)
+	assert.Equal(t, "static", staticRec.Header().Get("X-Voice-Preview-Source"))
+	assert.Equal(t, "audio/wav", staticRec.Header().Get("Content-Type"))
+	assert.Equal(t, wavSample[:12], staticRec.Body.Bytes())
+
+	// 3. Optional first-time upstream TTS preview synthesizes once, persists to disk cache, and serves cache thereafter
+	var synthCalls atomic.Int32
+	ReplaceExecutors(ExecutorSet{
+		VoicePreviewTTS: func(_ context.Context, req VoicePreviewTTSRequest) (*VoicePreviewTTSResult, error) {
+			synthCalls.Add(1)
+			assert.Equal(t, "voice-02", req.VoiceID)
+			assert.NotEmpty(t, req.Text)
+			return &VoicePreviewTTSResult{
+				AudioBytes:  wavSample,
+				ContentType: "audio/wav",
+			}, nil
+		},
+	})
+	firstTTSRec := serveSample("voice-02", "")
+	require.Equal(t, http.StatusOK, firstTTSRec.Code)
+	assert.Equal(t, "tts_cached", firstTTSRec.Header().Get("X-Voice-Preview-Source"))
+	assert.Equal(t, int32(1), synthCalls.Load())
+
+	// Second request hits persistent disk cache directly without invoking TTS again
+	secondTTSRec := serveSample("voice-02", "")
+	require.Equal(t, http.StatusOK, secondTTSRec.Code)
+	assert.Equal(t, "cache", secondTTSRec.Header().Get("X-Voice-Preview-Source"))
+	assert.Equal(t, int32(1), synthCalls.Load())
+
+	// 4. Optional configured CDN base URL fetches & caches valid audio while rejecting non-audio payloads
+	ReplaceExecutors(ExecutorSet{})
+	cdnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/voice-03.wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wavSample)
+		case "/voice-04.mp3":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html>error page</html>"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cdnSrv.Close()
+	ConfigureVoicePreviewPaths(staticDir, cacheDir, cdnSrv.URL)
+	SetVoicePreviewHTTPClient(cdnSrv.Client())
+
+	cdnRec := serveSample("voice-03", "")
+	require.Equal(t, http.StatusOK, cdnRec.Code)
+	assert.Equal(t, "cdn_cached", cdnRec.Header().Get("X-Voice-Preview-Source"))
+	assert.Equal(t, wavSample, cdnRec.Body.Bytes())
+
+	// Non-audio HTML response from CDN MUST be rejected cleanly with 503
+	badCDNRec := serveSample("voice-04", "")
+	assert.Equal(t, http.StatusServiceUnavailable, badCDNRec.Code)
 }

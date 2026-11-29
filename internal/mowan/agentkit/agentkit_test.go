@@ -107,6 +107,7 @@ func newAgentKitTestRouter(userID, role int) *gin.Engine {
 	agent := engine.Group("/api/mowan/workspace/agent")
 	agent.GET("/settings", HandleGetSettings)
 	agent.PUT("/settings", HandlePutSettings)
+	agent.POST("/skills/:id/install", HandleInstallSkill)
 	agent.POST("/skills/:id/report", HandleReportSkill)
 
 	admin := engine.Group("/api/mowan/admin/workspace/skills")
@@ -2569,4 +2570,100 @@ func TestGenerateImageToGenerateDocumentPPTXEndToEndAndWarnings(t *testing.T) {
 		}
 		assert.Contains(t, histAssistantContent, webpAsset.ID, "prior-turn generated image asset_id must be surfaced to LLM in history")
 	})
+}
+
+func TestSkillInstallCategoriesAndToolsW08W34(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	author := seedAgentTestUser(t, db, 401, "author_w08", common.RoleCommonUser)
+	buyer := seedAgentTestUser(t, db, 402, "buyer_w08", common.RoleCommonUser)
+	ctx := context.Background()
+
+	// 1. Canonical 9 concrete categories (+ UI "all" = 10 chips) & 10 tools (7 free + 3 paid)
+	assert.Contains(t, AllowedSkillCategories, "roleplay")
+	assert.Contains(t, AllowedSkillCategories, "art_video")
+	assert.Len(t, AllowedSkillCategories, 9)
+	assert.Equal(t, 7, len(FreeSkillTools))
+	assert.Equal(t, 3, len(PaidSkillTools))
+
+	publicSkill, err := CreateUserSkill(ctx, db, author.Id, author.Username, UpsertSkillInput{
+		Name:          "Roleplay Companion",
+		Category:      "roleplay",
+		Description:   "Warm companion persona",
+		Content:       "Act as a thoughtful study companion.",
+		RequiredTools: []string{"web_search", "image_gen"},
+		IsPublic:      true,
+		CheckOnly:     false,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "roleplay", publicSkill.Category)
+
+	checkOnlySkill, err := CreateUserSkill(ctx, db, author.Id, author.Username, UpsertSkillInput{
+		Name:        "CheckOnly Master",
+		Category:    "art_video",
+		Description: "Cannot be cloned",
+		Content:     "Secret video direction recipe",
+		IsPublic:    true,
+		CheckOnly:   true,
+	})
+	require.NoError(t, err)
+
+	privateSkill, err := CreateUserSkill(ctx, db, author.Id, author.Username, UpsertSkillInput{
+		Name:     "Private Draft",
+		Category: "writing",
+		Content:  "Private instructions",
+		IsPublic: false,
+	})
+	require.NoError(t, err)
+
+	// 2. Legacy category filter compatibility (design -> art_video, research -> education)
+	artList, err := ListSkillsForUser(ctx, db, buyer.Id, false, ListSkillsFilter{Category: "art_video"})
+	require.NoError(t, err)
+	foundCheckOnly := false
+	for _, item := range artList {
+		if item.ID == checkOnlySkill.ID {
+			foundCheckOnly = true
+		}
+	}
+	assert.True(t, foundCheckOnly)
+
+	// 3. HTTP POST /api/mowan/workspace/agent/skills/:id/install
+	buyerRouter := newAgentKitTestRouter(buyer.Id, buyer.Role)
+
+	// 3a. check_only skill MUST return 403 Forbidden
+	coRec := performAgentJSON(t, buyerRouter, http.MethodPost, "/api/mowan/workspace/agent/skills/"+checkOnlySkill.ID+"/install", nil)
+	assert.Equal(t, http.StatusForbidden, coRec.Code, coRec.Body.String())
+
+	// 3b. private skill MUST return 403 Forbidden
+	privRec := performAgentJSON(t, buyerRouter, http.MethodPost, "/api/mowan/workspace/agent/skills/"+privateSkill.ID+"/install", nil)
+	assert.Equal(t, http.StatusForbidden, privRec.Code, privRec.Body.String())
+
+	// 3c. unknown skill returns 404
+	missRec := performAgentJSON(t, buyerRouter, http.MethodPost, "/api/mowan/workspace/agent/skills/skl_missing/install", nil)
+	assert.Equal(t, http.StatusNotFound, missRec.Code)
+
+	// 3d. public non-check_only skill copies to buyer's private skills and increments source install_count
+	okRec := performAgentJSON(t, buyerRouter, http.MethodPost, "/api/mowan/workspace/agent/skills/"+publicSkill.ID+"/install", nil)
+	require.Equal(t, http.StatusOK, okRec.Code, okRec.Body.String())
+	var installResp struct {
+		Success bool      `json:"success"`
+		Data    SkillView `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(okRec.Body.Bytes(), &installResp))
+	assert.True(t, installResp.Success)
+	assert.NotEqual(t, publicSkill.ID, installResp.Data.ID)
+	assert.Equal(t, buyer.Id, installResp.Data.AuthorUserID)
+	assert.Equal(t, "user", installResp.Data.Source)
+	assert.False(t, installResp.Data.IsPublic)
+	assert.False(t, installResp.Data.CheckOnly)
+	assert.True(t, installResp.Data.IsOwner)
+	assert.Equal(t, publicSkill.Content, installResp.Data.Content)
+
+	var updatedSource WorkspaceSkill
+	require.NoError(t, db.First(&updatedSource, "id = ?", publicSkill.ID).Error)
+	assert.Equal(t, int64(1), updatedSource.InstallCount)
+
+	// 4. UseCount tracking
+	IncrementSkillUseCount(ctx, db, publicSkill.ID)
+	require.NoError(t, db.First(&updatedSource, "id = ?", publicSkill.ID).Error)
+	assert.Equal(t, int64(1), updatedSource.UseCount)
 }

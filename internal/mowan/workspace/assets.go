@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -1174,6 +1175,269 @@ func DeleteAsset(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"deleted": true, "id": asset.ID})
+}
+
+const MaxBatchAssetOpCount = 100
+
+// AssetReferenceSummary captures how many workspace records currently reference an asset (W-35).
+type AssetReferenceSummary struct {
+	AssetID         string `json:"asset_id"`
+	TotalReferences int64  `json:"total_references"`
+	Conversations   int64  `json:"conversations"`
+	Messages        int64  `json:"messages"`
+	StudioTasks     int64  `json:"studio_tasks"`
+	MediaJobs       int64  `json:"media_jobs"`
+	Memories        int64  `json:"memories"`
+	ClonedVoices    int64  `json:"cloned_voices"`
+}
+
+// AssetReferenceCounterFunc allows child packages (agentkit, studios, mediaworker) to report
+// references to user assets without introducing Go import cycles.
+type AssetReferenceCounterFunc func(ctx context.Context, db *gorm.DB, userID int, assetIDs []string, out map[string]*AssetReferenceSummary) error
+
+type namedAssetRefCounter struct {
+	name string
+	fn   AssetReferenceCounterFunc
+}
+
+var (
+	assetRefCountersMu sync.RWMutex
+	assetRefCounters   []namedAssetRefCounter
+)
+
+// RegisterAssetReferenceCounter registers a named reference counter consulted before asset deletion.
+func RegisterAssetReferenceCounter(name string, fn AssetReferenceCounterFunc) {
+	if fn == nil {
+		return
+	}
+	assetRefCountersMu.Lock()
+	defer assetRefCountersMu.Unlock()
+	for i := range assetRefCounters {
+		if name != "" && assetRefCounters[i].name == name {
+			assetRefCounters[i].fn = fn
+			return
+		}
+	}
+	assetRefCounters = append(assetRefCounters, namedAssetRefCounter{name: name, fn: fn})
+}
+
+func normalizeAssetIDList(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, id := range raw {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" || len(trimmed) > 64 {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// ComputeAssetReferences counts references to each owned asset ID across conversations/messages
+// and all registered child-package counters (memories, studio tasks, cloned voices, media jobs).
+func ComputeAssetReferences(ctx context.Context, db *gorm.DB, userID int, assetIDs []string) (map[string]AssetReferenceSummary, int64, error) {
+	if db == nil {
+		return nil, 0, errors.New("workspace database unavailable")
+	}
+	cleanIDs := normalizeAssetIDList(assetIDs)
+	resMap := make(map[string]*AssetReferenceSummary, len(cleanIDs))
+	if len(cleanIDs) == 0 {
+		return map[string]AssetReferenceSummary{}, 0, nil
+	}
+	idSet := make(map[string]struct{}, len(cleanIDs))
+	for _, id := range cleanIDs {
+		idSet[id] = struct{}{}
+		resMap[id] = &AssetReferenceSummary{AssetID: id}
+	}
+
+	// 1. Count references in workspace chat messages & distinct conversations.
+	var msgs []struct {
+		ConversationID string
+		Attachments    JSONAssetRefSlice `gorm:"column:attachments_json"`
+	}
+	likeQuery := db.WithContext(ctx).Model(&WorkspaceMessage{}).
+		Select("conversation_id, attachments_json").
+		Where("user_id = ? AND attachments_json <> '' AND attachments_json <> '[]'", userID)
+	orConds := make([]string, 0, len(cleanIDs))
+	orArgs := make([]any, 0, len(cleanIDs))
+	for _, id := range cleanIDs {
+		orConds = append(orConds, "attachments_json LIKE ?")
+		orArgs = append(orArgs, "%"+id+"%")
+	}
+	if len(orConds) > 0 {
+		likeQuery = likeQuery.Where("("+strings.Join(orConds, " OR ")+")", orArgs...)
+	}
+	if err := likeQuery.Find(&msgs).Error; err == nil {
+		convSeenByAsset := make(map[string]map[string]struct{}, len(cleanIDs))
+		for _, m := range msgs {
+			matchedInMsg := map[string]struct{}{}
+			for _, att := range m.Attachments {
+				if _, ok := idSet[att.AssetID]; ok {
+					matchedInMsg[att.AssetID] = struct{}{}
+				}
+			}
+			for aid := range matchedInMsg {
+				resMap[aid].Messages++
+				if m.ConversationID != "" {
+					if convSeenByAsset[aid] == nil {
+						convSeenByAsset[aid] = map[string]struct{}{}
+					}
+					convSeenByAsset[aid][m.ConversationID] = struct{}{}
+				}
+			}
+		}
+		for aid, convs := range convSeenByAsset {
+			resMap[aid].Conversations = int64(len(convs))
+		}
+	}
+
+	// 2. Run all registered child-package counters (memories, studio tasks, cloned voices, media jobs).
+	assetRefCountersMu.RLock()
+	counters := append([]namedAssetRefCounter(nil), assetRefCounters...)
+	assetRefCountersMu.RUnlock()
+	for _, counter := range counters {
+		if counter.fn != nil {
+			_ = counter.fn(ctx, db, userID, cleanIDs, resMap)
+		}
+	}
+
+	out := make(map[string]AssetReferenceSummary, len(resMap))
+	var grandTotal int64
+	for id, s := range resMap {
+		s.TotalReferences = s.Messages + s.StudioTasks + s.MediaJobs + s.Memories + s.ClonedVoices
+		if s.Messages == 0 && s.Conversations > 0 {
+			s.TotalReferences += s.Conversations
+		}
+		grandTotal += s.TotalReferences
+		out[id] = *s
+	}
+	return out, grandTotal, nil
+}
+
+func GetAssetReferences(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	assetID := strings.TrimSpace(c.Param("id"))
+	db := model.DB.WithContext(c.Request.Context())
+	var asset WorkspaceAsset
+	if err := db.First(&asset, "id = ?", assetID).Error; err != nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Asset not found"))
+		return
+	}
+	if asset.UserID != userID {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Forbidden"))
+		return
+	}
+	refs, _, err := ComputeAssetReferences(c.Request.Context(), model.DB, userID, []string{asset.ID})
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to check asset references"))
+		return
+	}
+	common.ApiSuccess(c, refs[asset.ID])
+}
+
+func BatchCheckAssetReferences(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Invalid asset reference check payload"))
+		return
+	}
+	cleanIDs := normalizeAssetIDList(req.IDs)
+	if len(cleanIDs) == 0 {
+		common.ApiSuccess(c, gin.H{"items": map[string]AssetReferenceSummary{}, "total_references": 0})
+		return
+	}
+	if len(cleanIDs) > MaxBatchAssetOpCount {
+		writeWorkspaceBadRequest(c, common.NewMessage("At most 100 assets can be checked at once"))
+		return
+	}
+	var owned []WorkspaceAsset
+	if err := model.DB.WithContext(c.Request.Context()).
+		Select("id").
+		Where("user_id = ? AND id IN ?", userID, cleanIDs).
+		Find(&owned).Error; err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to check asset references"))
+		return
+	}
+	ownedIDs := make([]string, 0, len(owned))
+	for _, a := range owned {
+		ownedIDs = append(ownedIDs, a.ID)
+	}
+	refs, totalRefs, err := ComputeAssetReferences(c.Request.Context(), model.DB, userID, ownedIDs)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to check asset references"))
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"items":            refs,
+		"total_references": totalRefs,
+	})
+}
+
+func BatchDeleteAssets(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Invalid batch delete payload"))
+		return
+	}
+	cleanIDs := normalizeAssetIDList(req.IDs)
+	if len(cleanIDs) == 0 {
+		writeWorkspaceBadRequest(c, common.NewMessage("Select at least one asset to delete"))
+		return
+	}
+	if len(cleanIDs) > MaxBatchAssetOpCount {
+		writeWorkspaceBadRequest(c, common.NewMessage("At most 100 assets can be deleted at once"))
+		return
+	}
+
+	db := model.DB.WithContext(c.Request.Context())
+	var owned []WorkspaceAsset
+	if err := db.Where("user_id = ? AND id IN ?", userID, cleanIDs).Find(&owned).Error; err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load assets for deletion"))
+		return
+	}
+	if len(owned) == 0 {
+		common.ApiSuccess(c, gin.H{"deleted_ids": []string{}, "deleted_count": 0})
+		return
+	}
+	store := DefaultBlobStore()
+	deletedIDs := make([]string, 0, len(owned))
+	for _, a := range owned {
+		if a.StorageKey != "" {
+			_ = store.Delete(c.Request.Context(), a.StorageKey)
+		}
+		deletedIDs = append(deletedIDs, a.ID)
+	}
+	if err := db.Where("user_id = ? AND id IN ?", userID, deletedIDs).Delete(&WorkspaceAsset{}).Error; err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to delete assets"))
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"deleted_ids":   deletedIDs,
+		"deleted_count": len(deletedIDs),
+	})
 }
 
 func parseSingleByteRange(header string, size int64) (start, end int64, hasRange bool, err error) {

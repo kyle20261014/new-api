@@ -478,3 +478,64 @@ func TestBidirectionalChatMediaBindingAndHTTPStreamingAPI(t *testing.T) {
 	require.NoError(t, db.Model(&MediaJob{}).Where("id = ?", attRes.Job.ID).Count(&checkCount).Error)
 	assert.Equal(t, int64(0), checkCount)
 }
+
+func TestMediaJobCancelPreservesHistoryAndTerminatesContextW43(t *testing.T) {
+	db, worker, _ := setupMediaTestEnv(t)
+	prevWorker := DefaultWorker()
+	SetDefaultWorker(worker)
+	t.Cleanup(func() { SetDefaultWorker(prevWorker) })
+
+	job := &MediaJob{
+		ID:        "mjob_cancel_w43",
+		UserID:    801,
+		Operation: "trim",
+		Status:    JobStatusRunning,
+		CreatedAt: time.Now().Unix(),
+		UpdatedAt: time.Now().Unix(),
+	}
+	require.NoError(t, db.Create(job).Error)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	worker.mu.Lock()
+	worker.activeCancels[job.ID] = cancel
+	worker.mu.Unlock()
+	t.Cleanup(func() {
+		worker.mu.Lock()
+		delete(worker.activeCancels, job.ID)
+		worker.mu.Unlock()
+		cancel()
+	})
+
+	buildEngine := func(uid int) *gin.Engine {
+		e := gin.New()
+		e.Use(func(c *gin.Context) {
+			c.Set("id", uid)
+			c.Next()
+		})
+		e.POST("/api/mowan/workspace/media/jobs/:id/cancel", HandleCancelJob)
+		return e
+	}
+
+	// Non-owner receives 404
+	otherRec := httptest.NewRecorder()
+	buildEngine(802).ServeHTTP(otherRec, httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/media/jobs/"+job.ID+"/cancel", nil))
+	assert.Equal(t, http.StatusNotFound, otherRec.Code)
+	assert.NoError(t, ctx.Err(), "unauthorized cancel must not terminate owner's ffmpeg context")
+
+	// Owner cancels running job -> context cancelled immediately & DB row preserved with status=cancelled
+	ownerRec := httptest.NewRecorder()
+	buildEngine(801).ServeHTTP(ownerRec, httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/media/jobs/"+job.ID+"/cancel", nil))
+	require.Equal(t, http.StatusOK, ownerRec.Code, ownerRec.Body.String())
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.Contains(t, ownerRec.Body.String(), `"cancelled":true`)
+	assert.Contains(t, ownerRec.Body.String(), `"status":"cancelled"`)
+
+	var persisted MediaJob
+	require.NoError(t, db.First(&persisted, "id = ?", job.ID).Error)
+	assert.Equal(t, JobStatusCancelled, persisted.Status)
+
+	// Late markJobTerminal(failed) from exiting FFmpeg process MUST NOT overwrite cancelled status
+	worker.markJobTerminal(db, job.ID, JobStatusFailed, "", "", 0, "", "", "signal: killed")
+	require.NoError(t, db.First(&persisted, "id = ?", job.ID).Error)
+	assert.Equal(t, JobStatusCancelled, persisted.Status)
+}

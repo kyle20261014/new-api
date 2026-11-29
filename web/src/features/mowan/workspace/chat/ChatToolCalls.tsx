@@ -580,7 +580,7 @@ export function ChatToolCalls(props: {
               )}
 
               {isOpen ? (
-                <div className='sousuo-body'>
+                <div className='sousuo-body transition-all duration-200'>
                   {sources.map((src, sIdx) => {
                     const domain = src.domain || extractDomain(src.url)
                     const letter = (domain || src.title || 'W')

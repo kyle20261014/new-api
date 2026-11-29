@@ -25,9 +25,14 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import type {
   AssetKind,
   AssetKindFilter,
+  AssetReferenceSummary,
   AssetSemanticTag,
   AssetSemanticTagFilter,
+  BatchAssetReferencesResponse,
+  BatchDeleteAssetsResponse,
   MessageAttachmentRef,
+  QrUploadSessionCreateResponse,
+  QrUploadSessionPollResponse,
   WorkspaceAssetItem,
 } from './types'
 
@@ -125,6 +130,79 @@ export async function deleteWorkspaceAsset(id: string): Promise<void> {
     `/api/mowan/workspace/assets/${encodeURIComponent(id)}`
   )
   requireServerSuccess(res.data)
+}
+
+export async function getWorkspaceAssetReferences(
+  id: string,
+  signal?: AbortSignal
+): Promise<AssetReferenceSummary> {
+  const res = await api.get<ApiResponse<AssetReferenceSummary>>(
+    `/api/mowan/workspace/assets/${encodeURIComponent(id)}/references`,
+    { signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  return (
+    body.data ?? {
+      asset_id: id,
+      total_references: 0,
+      conversations: 0,
+      messages: 0,
+      studio_tasks: 0,
+      media_jobs: 0,
+      memories: 0,
+      cloned_voices: 0,
+    }
+  )
+}
+
+export async function getWorkspaceAssetsReferences(
+  ids: string[],
+  signal?: AbortSignal
+): Promise<BatchAssetReferencesResponse> {
+  const res = await api.post<ApiResponse<BatchAssetReferencesResponse>>(
+    '/api/mowan/workspace/assets/references',
+    { ids },
+    { signal }
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data ?? { items: {}, total_references: 0 }
+}
+
+export async function batchDeleteWorkspaceAssets(
+  ids: string[]
+): Promise<BatchDeleteAssetsResponse> {
+  const res = await api.post<ApiResponse<BatchDeleteAssetsResponse>>(
+    '/api/mowan/workspace/assets/batch-delete',
+    { ids }
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data ?? { deleted_ids: [], deleted_count: 0 }
+}
+
+export async function createQrUploadSession(payload?: {
+  accept_kinds?: Array<Exclude<AssetKind, 'text'>>
+  max_count?: number
+}): Promise<QrUploadSessionCreateResponse> {
+  const res = await api.post<ApiResponse<QrUploadSessionCreateResponse>>(
+    '/api/mowan/workspace/assets/qr-sessions',
+    payload ?? {}
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing QR upload session payload')
+  return body.data
+}
+
+export async function pollQrUploadSession(
+  token: string,
+  signal?: AbortSignal
+): Promise<QrUploadSessionPollResponse> {
+  const res = await api.get<ApiResponse<QrUploadSessionPollResponse>>(
+    `/api/mowan/workspace/assets/qr-sessions/${encodeURIComponent(token)}`,
+    { signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing QR upload poll payload')
+  return body.data
 }
 
 export function assetToAttachmentRef(

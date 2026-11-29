@@ -28,6 +28,7 @@ func init() {
 		"DELETE /api/mowan/workspace/agent/skills/:id":           accessTokenScopeRule("profile:write"),
 		"POST /api/mowan/workspace/agent/skills/:id/activate":    accessTokenScopeRule("profile:write"),
 		"DELETE /api/mowan/workspace/agent/skills/:id/activate":  accessTokenScopeRule("profile:write"),
+		"POST /api/mowan/workspace/agent/skills/:id/install":     accessTokenScopeRule("profile:write"),
 		"POST /api/mowan/workspace/agent/skills/polish":          accessTokenSessionRule,
 		"POST /api/mowan/workspace/agent/skills/import/validate": accessTokenScopeRule("profile:write"),
 		"POST /api/mowan/workspace/agent/skills/:id/report":      accessTokenScopeRule("profile:write"),

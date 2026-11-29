@@ -40,5 +40,8 @@ func RegisterRoutes(api *gin.RouterGroup) {
 	grp.GET("/voices", HandleListVoices)
 	grp.POST("/voices/clone", middleware.UserCriticalRateLimit("workspace-studio-voice-clone"), HandleCreateClonedVoice)
 	grp.DELETE("/voices/:id", HandleDeleteClonedVoice)
-	grp.GET("/voices/sample/:voice_id", HandleVoicePreviewSample)
+
+	// Voice preview audio accepts standard Authorization headers (including PATs with profile:read),
+	// dashboard cookies, or path-bound HMAC signatures so browser <audio src="..."> plays cleanly.
+	api.GET("/mowan/workspace/studios/voices/sample/:voice_id", middleware.DisableCache(), middleware.WorkspaceMediaAuth(), HandleVoicePreviewSample)
 }

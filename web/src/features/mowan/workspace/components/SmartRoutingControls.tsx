@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, CircleHelp, Clock3, Lock, ShieldCheck } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  CircleHelp,
+  Clock3,
+  Lock,
+  ShieldCheck,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,6 +38,7 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import { getWorkspaceRouting, saveWorkspaceRouting } from '../api'
 import { SMART_ROUTING_STRATEGIES } from '../constants'
@@ -42,11 +50,14 @@ import type {
   AutoRoutingStrategy,
   WorkspaceChannelItem,
   WorkspaceModelItem,
+  WorkspaceRoutingStrategy,
 } from '../types'
 import { PrototypeDialog } from './shared'
 
 const SCOPE_POPUP = { 'data-v-4bb8674a': '' } as const
 const SCOPE_CARD = { 'data-v-2edf0b07': '' } as const
+const SCOPE_EXCLUDE = { 'data-v-627f87a1': '' } as const
+const SCOPE_LOGIN_HINT = { 'data-v-0ea2c951': '' } as const
 
 const STRATEGY_ICONS: Record<AutoRoutingStrategy, readonly [string, string]> = {
   balanced: [
@@ -70,13 +81,27 @@ const STRATEGY_ICONS: Record<AutoRoutingStrategy, readonly [string, string]> = {
 function formatChannelLatency(
   latencyMs: number | null,
   locale: string | undefined,
-  noDataText: string
+  t: (key: string, options?: Record<string, unknown>) => string
 ): string {
-  if (latencyMs === null) return noDataText
+  if (latencyMs === null) return t('workspace.routing.noData')
   if (latencyMs < 1000) {
-    return `${formatNumber(Math.round(latencyMs), locale)} ms`
+    return t('workspace.routing.latencyMs', {
+      ms: formatNumber(Math.round(latencyMs), locale),
+    })
   }
-  return `${formatNumber(Number((latencyMs / 1000).toFixed(2)), locale)} s`
+  const totalSeconds = latencyMs / 1000
+  if (totalSeconds < 60) {
+    return t('workspace.routing.latencySeconds', {
+      seconds: formatNumber(Number(totalSeconds.toFixed(1)), locale),
+    })
+  }
+  const roundedSeconds = Math.round(totalSeconds)
+  const minutes = Math.floor(roundedSeconds / 60)
+  const seconds = roundedSeconds % 60
+  return t('workspace.routing.latencyMinutesSeconds', {
+    minutes: formatNumber(minutes, locale),
+    seconds: formatNumber(seconds, locale),
+  })
 }
 
 function getSuccessRateClassName(successRate: number | null): string {
@@ -84,6 +109,16 @@ function getSuccessRateClassName(successRate: number | null): string {
   if (successRate >= 90) return 'rate-high'
   if (successRate >= 70) return 'rate-medium'
   return 'rate-low'
+}
+
+function isChannelOffline(health: string): boolean {
+  const normalized = health.trim().toLowerCase()
+  return (
+    normalized === 'offline' ||
+    normalized === 'disabled' ||
+    normalized === 'unhealthy' ||
+    normalized === 'error'
+  )
 }
 
 export interface SmartRoutingGuideDialogProps {
@@ -103,7 +138,8 @@ export function SmartRoutingGuideDialog(props: SmartRoutingGuideDialogProps) {
       onOpenChange={props.onOpenChange}
       title={t('workspace.routing.guideTitle')}
       description={t('workspace.routing.guideSubtitle')}
-      contentClassName='sm:max-w-2xl'
+      contentClassName='topmenu-modal sm:max-w-2xl'
+      closeClassName='topmenu-modal-close'
       footer={
         <button
           type='button'
@@ -181,14 +217,18 @@ export interface ChannelParticipationDialogProps {
   onOpenChange: (open: boolean) => void
   modelName: string
   channels: WorkspaceChannelItem[]
-  currentStrategy: AutoRoutingStrategy
+  currentStrategy: WorkspaceRoutingStrategy
+  autoStrategy?: AutoRoutingStrategy
+  manualChannelId?: number | null
+  isLoading?: boolean
 }
 
 export function ChannelParticipationDialog(
   props: ChannelParticipationDialogProps
 ) {
   const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const uiLang = i18n.resolvedLanguage || i18n.language
+  const locale = toIntlLocale(uiLang)
   const queryClient = useQueryClient()
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [validationError, setValidationError] = useState('')
@@ -201,13 +241,25 @@ export function ChannelParticipationDialog(
     setValidationError('')
   }, [props.channels, props.open])
 
+  const fallbackAutoStrategy: AutoRoutingStrategy =
+    props.autoStrategy ??
+    (props.currentStrategy === 'manual' ? 'balanced' : props.currentStrategy)
+
   const saveMutation = useMutation({
-    mutationFn: () =>
-      saveWorkspaceRouting({
+    mutationFn: () => {
+      const manualId = props.manualChannelId ?? null
+      const preserveManual =
+        props.currentStrategy === 'manual' &&
+        manualId !== null &&
+        selectedIds.includes(manualId)
+
+      return saveWorkspaceRouting({
         model: props.modelName,
-        strategy: props.currentStrategy,
+        strategy: preserveManual ? 'manual' : fallbackAutoStrategy,
+        manual_channel_id: preserveManual ? manualId : null,
         participating_channel_ids: selectedIds,
-      }),
+      })
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'routing', props.modelName],
@@ -254,98 +306,177 @@ export function ChannelParticipationDialog(
       description={t('workspace.routing.manageDesc', {
         count: formatNumber(selectedIds.length, locale),
       })}
-      contentClassName='sm:max-w-xl'
-      footer={
-        <>
-          <button
-            type='button'
-            className='secondary-button'
-            onClick={() => props.onOpenChange(false)}
-          >
-            {t('workspace.common.cancel')}
-          </button>
-          <button
-            type='button'
-            className='primary-button'
-            disabled={saveMutation.isPending}
-            onClick={handleSave}
-          >
-            {t('workspace.common.save')}
-          </button>
-        </>
+      headerIcon={
+        <span {...SCOPE_EXCLUDE} className='paichu-icon'>
+          <ShieldCheck size={18} aria-hidden='true' />
+        </span>
       }
+      contentClassName='paichu-panel !p-0 !gap-0 sm:max-w-[40rem]'
+      headerClassName='paichu-header'
+      titleClassName='paichu-title'
+      descriptionClassName='paichu-subtitle'
+      closeClassName='paichu-close'
+      bodyClassName='!p-0'
     >
-      <div className='space-y-3'>
+      <div {...SCOPE_EXCLUDE} className='flex flex-col'>
         {validationError ? (
-          <div role='alert' className='form-error'>
-            {validationError}
+          <div {...SCOPE_EXCLUDE} role='alert' className='paichu-warn'>
+            <AlertTriangle size={14} aria-hidden='true' />
+            <span>{validationError}</span>
           </div>
         ) : null}
 
-        <div className='channel-list'>
-          {props.channels.map((ch) => {
-            const checked = selectedIds.includes(ch.id)
-            const uiLang = i18n.resolvedLanguage || i18n.language
-            const sections = resolveWorkspaceQuoteSections(ch.quote, t, uiLang)
-            return (
-              <label key={ch.id} className='channel-row cursor-pointer'>
-                <input
-                  type='checkbox'
-                  checked={checked}
-                  onChange={() => toggleChannel(ch.id)}
-                  aria-label={ch.name}
-                  className='mt-0.5 size-4 rounded accent-sky-500'
-                />
-                <div className='min-w-0 grow space-y-1'>
-                  <div className='flex items-center justify-between gap-2'>
-                    <span className='channel-name'>{ch.name}</span>
-                    <span className='channel-meta'>
-                      <span>
-                        {ch.success_rate !== null
-                          ? `${formatNumber(ch.success_rate, locale)}%`
-                          : t('workspace.routing.noData')}
-                      </span>
-                      <span>
-                        {formatChannelLatency(
-                          ch.latency_ms,
-                          locale,
-                          t('workspace.routing.noData')
-                        )}
-                      </span>
-                    </span>
-                  </div>
-                  <div className='text-muted-foreground space-y-1'>
-                    {sections.length > 0 ? (
-                      sections.map((section) => (
-                        <div
-                          key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
-                          className='space-y-0.5'
-                        >
-                          {section.heading ? (
-                            <div className='text-foreground/85 text-[11px] font-medium'>
-                              {section.heading}
-                            </div>
-                          ) : null}
-                          <div className='flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]'>
-                            {section.rows.map((row) => (
-                              <span key={`${row.label}-${row.value}`}>
-                                {row.label}:{' '}
-                                <span className='text-foreground/90 font-medium'>
-                                  {row.value}
-                                </span>
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <span>{t('workspace.routing.noData')}</span>
+        <div {...SCOPE_EXCLUDE} className='paichu-body max-h-[55vh]'>
+          {props.isLoading ? (
+            <div {...SCOPE_EXCLUDE} className='paichu-loading'>
+              <span
+                {...SCOPE_EXCLUDE}
+                className='paichu-spinner'
+                aria-hidden='true'
+              />
+              <span>{t('workspace.routing.loadingChannels')}</span>
+            </div>
+          ) : (
+            <div {...SCOPE_EXCLUDE} className='channel-grid'>
+              {props.channels.map((ch) => {
+                const checked = selectedIds.includes(ch.id)
+                const offline = isChannelOffline(ch.health)
+                const sections = resolveWorkspaceQuoteSections(
+                  ch.quote,
+                  t,
+                  uiLang
+                )
+                return (
+                  <label
+                    key={ch.id}
+                    {...SCOPE_EXCLUDE}
+                    className={cn(
+                      'channel-card',
+                      checked && 'checked',
+                      offline && 'offline'
                     )}
-                  </div>
-                </div>
-              </label>
-            )
-          })}
+                  >
+                    <input
+                      {...SCOPE_EXCLUDE}
+                      type='checkbox'
+                      className='c-check-native'
+                      checked={checked}
+                      onChange={() => toggleChannel(ch.id)}
+                      aria-label={ch.name}
+                    />
+                    <span
+                      {...SCOPE_EXCLUDE}
+                      className='c-check'
+                      aria-hidden='true'
+                    >
+                      {checked ? <Check size={11} strokeWidth={3} /> : null}
+                    </span>
+
+                    <div {...SCOPE_EXCLUDE} className='c-main'>
+                      <div {...SCOPE_CARD} className='qudao-ka qudao-ka-da'>
+                        <div {...SCOPE_CARD} className='channel-header'>
+                          <span {...SCOPE_CARD} className='qk-name-wrap'>
+                            <span {...SCOPE_CARD} className='channel-name'>
+                              {ch.name}
+                            </span>
+                            <span
+                              {...SCOPE_EXCLUDE}
+                              className={`c-status ${offline ? 'status-off' : 'status-on'}`}
+                            >
+                              <span
+                                {...SCOPE_EXCLUDE}
+                                className='c-dot'
+                                aria-hidden='true'
+                              />
+                              {offline
+                                ? t('workspace.routing.statusOffline')
+                                : t('workspace.routing.statusOnline')}
+                            </span>
+                          </span>
+                          <span {...SCOPE_CARD} className='channel-stats'>
+                            <span
+                              {...SCOPE_CARD}
+                              className={`stat-item success-rate ${getSuccessRateClassName(ch.success_rate)}`}
+                            >
+                              {ch.success_rate !== null
+                                ? `★ ${formatNumber(ch.success_rate, locale)}%`
+                                : t('workspace.routing.noData')}
+                            </span>
+                            <span
+                              {...SCOPE_CARD}
+                              className='stat-item response-time'
+                            >
+                              <Clock3 size={12} aria-hidden='true' />
+                              {formatChannelLatency(ch.latency_ms, locale, t)}
+                            </span>
+                          </span>
+                        </div>
+
+                        {sections.length > 0 ? (
+                          sections.map((section) => (
+                            <div
+                              key={`${section.heading || 'base'}-${section.rows.map((r) => r.label).join('|')}`}
+                              {...SCOPE_CARD}
+                              className='io-line'
+                            >
+                              {section.heading ? (
+                                <div {...SCOPE_CARD} className='tier-title'>
+                                  {section.heading}
+                                </div>
+                              ) : null}
+                              <div
+                                {...SCOPE_CARD}
+                                className='channel-price io-line'
+                              >
+                                {section.rows
+                                  .map((row) => `${row.label}: ${row.value}`)
+                                  .join(' · ')}
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <span
+                            {...SCOPE_LOGIN_HINT}
+                            className='jiage-denglu-tishi text-xs'
+                          >
+                            {t('workspace.routing.noData')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        <div {...SCOPE_EXCLUDE} className='paichu-footer'>
+          <span {...SCOPE_EXCLUDE} className='footer-tip'>
+            {t('workspace.routing.keptCount', {
+              kept: formatNumber(selectedIds.length, locale),
+              total: formatNumber(props.channels.length, locale),
+            })}
+          </span>
+          <div {...SCOPE_EXCLUDE} className='footer-actions'>
+            <button
+              {...SCOPE_EXCLUDE}
+              type='button'
+              className='btn-cancel'
+              onClick={() => props.onOpenChange(false)}
+            >
+              {t('workspace.common.cancel')}
+            </button>
+            <button
+              {...SCOPE_EXCLUDE}
+              type='button'
+              className='btn-confirm'
+              disabled={saveMutation.isPending || props.isLoading}
+              onClick={handleSave}
+            >
+              {t('workspace.common.save')}
+            </button>
+          </div>
         </div>
       </div>
     </PrototypeDialog>
@@ -358,9 +489,8 @@ export interface SmartRoutingPickerProps {
 
 /**
  * Prototype-exact Toolbar ChannelPicker (`channel-source.css`) integrated with
- * `/api/mowan/workspace/routing` (A3). Visible whenever at least 1 channel is
- * available (`selectable_channel_count > 0`) so users can inspect channel
- * health, latency, and pricing even on single-channel models; hides when 0.
+ * `/api/mowan/workspace/routing` (C-27/C-29). Automatically hides on single-channel
+ * or zero-channel models (`selectable_channel_count <= 1`).
  */
 export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
   const { t, i18n } = useTranslation()
@@ -373,7 +503,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
     useState<AutoRoutingStrategy | null>(null)
   const [side, setSide] = useState<'top' | 'bottom'>('top')
 
-  const selectable = props.model.selectable_channel_count > 0
+  const selectable = props.model.selectable_channel_count > 1
 
   const routingQuery = useQuery({
     queryKey: ['workspace', 'routing', props.model.model_name],
@@ -384,7 +514,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
 
   const switchMutation = useMutation({
     mutationFn: (payload: {
-      strategy: 'balanced' | 'price' | 'speed' | 'success' | 'manual'
+      strategy: WorkspaceRoutingStrategy
       manual_channel_id?: number | null
     }) =>
       saveWorkspaceRouting({
@@ -411,8 +541,8 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
   }
 
   const view = routingQuery.data
-  const activeStrategy = view?.strategy ?? 'balanced'
-  const autoStrategy = view?.auto_strategy ?? 'balanced'
+  const activeStrategy: WorkspaceRoutingStrategy = view?.strategy ?? 'balanced'
+  const autoStrategy: AutoRoutingStrategy = view?.auto_strategy ?? 'balanced'
   const participatingChannels = (view?.channels ?? []).filter(
     (ch) => ch.participating
   )
@@ -434,6 +564,11 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
           (activeStrategy === 'manual' ? autoStrategy : activeStrategy))
     ) ?? SMART_ROUTING_STRATEGIES[0]
 
+  const smartActiveDesc =
+    hoveredStrategy === null && activeStrategy === 'manual'
+      ? t('workspace.routing.manualLockNotice')
+      : t(activeSpec.shortDescKey)
+
   const popupWidth =
     typeof window === 'undefined'
       ? 380
@@ -444,7 +579,12 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
         <PopoverTrigger
           render={
-            <button type='button' className='tool-pill' data-tool='channel'>
+            <button
+              type='button'
+              className='tool-pill'
+              data-tool='channel'
+              aria-expanded={popoverOpen}
+            >
               <span className='channel-spark' aria-hidden='true'>
                 <svg width='12' height='12' viewBox='0 0 1024 1024'>
                   <path
@@ -455,7 +595,10 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
               </span>
               <span className='channel-text'>{buttonLabel}</span>
               <svg
-                className='channel-chevron'
+                className={cn(
+                  'channel-chevron',
+                  popoverOpen && 'rotated is-open'
+                )}
                 width='10'
                 height='10'
                 viewBox='0 0 12 12'
@@ -569,17 +712,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
             </div>
 
             <div {...SCOPE_POPUP} className='smart-active-desc'>
-              {(() => {
-                if (hoveredStrategy) return t(activeSpec.shortDescKey)
-                if (activeStrategy === 'manual') {
-                  return t('workspace.routing.manualLockNotice')
-                }
-                return t('workspace.routing.settlementShortNotice', {
-                  firstChannel:
-                    view?.effective_first_channel?.name ??
-                    t('workspace.routing.strategyBalanced'),
-                })
-              })()}
+              {smartActiveDesc}
             </div>
           </div>
 
@@ -665,11 +798,7 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                           className='stat-item response-time'
                         >
                           <Clock3 size={12} aria-hidden='true' />
-                          {formatChannelLatency(
-                            ch.latency_ms,
-                            locale,
-                            t('workspace.routing.noData')
-                          )}
+                          {formatChannelLatency(ch.latency_ms, locale, t)}
                         </span>
                       </span>
                     </span>
@@ -696,7 +825,6 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                                 {...SCOPE_CARD}
                                 className='channel-price io-line'
                               >
-                                ⚡{' '}
                                 {section.rows
                                   .map((row) => `${row.label}: ${row.value}`)
                                   .join(' · ')}
@@ -705,7 +833,10 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
                           )
                         })
                       ) : (
-                        <span {...SCOPE_CARD} className='channel-price io-line'>
+                        <span
+                          {...SCOPE_LOGIN_HINT}
+                          className='jiage-denglu-tishi'
+                        >
                           {t('workspace.routing.noData')}
                         </span>
                       )}
@@ -730,7 +861,10 @@ export function SmartRoutingPicker(props: SmartRoutingPickerProps) {
         onOpenChange={setManageOpen}
         modelName={props.model.model_name}
         channels={view?.channels ?? []}
-        currentStrategy={autoStrategy}
+        currentStrategy={activeStrategy}
+        autoStrategy={autoStrategy}
+        manualChannelId={view?.manual_channel_id ?? null}
+        isLoading={routingQuery.isLoading}
       />
     </>
   )

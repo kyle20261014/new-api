@@ -161,6 +161,14 @@ html[data-theme='light'] .source-skills-portal .tag-fee {
   padding: 1rem;
 }
 body:has(.source-skills-portal) [data-slot='dialog-overlay'] {
-  background: #000000b8;
+  background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+html[data-theme='light']
+  body:has(.source-skills-portal)
+  [data-slot='dialog-overlay'] {
+  background: rgba(15, 23, 42, 0.36);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }

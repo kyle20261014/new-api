@@ -164,6 +164,7 @@ export interface WorkspaceSkillItem {
   check_only: boolean
   is_owner: boolean
   install_count: number
+  use_count?: number
   score: number
   active_mode: SkillActiveMode
   created_at: number
@@ -257,8 +258,6 @@ export interface StructuredArtifact {
 export const FREE_SKILL_TOOL_KEYS = [
   'web_search',
   'web_fetch',
-  'history_recall',
-  'long_term_memory',
   'doc_gen',
   'media_process',
   'mindmap',
@@ -274,15 +273,14 @@ export const PAID_SKILL_TOOL_KEYS = [
 
 export const SKILL_CATEGORIES = [
   'writing',
+  'marketing',
+  'office',
   'coding',
   'analysis',
-  'research',
-  'design',
-  'office',
   'education',
-  'marketing',
-  'translation',
   'life',
+  'roleplay',
+  'art_video',
 ] as const
 
 export const DEFAULT_ADVANCED_SETTINGS: UserAdvancedSettings = {

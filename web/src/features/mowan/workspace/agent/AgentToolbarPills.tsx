@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Brain, Settings2, Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { toIntlLocale } from '@/i18n/languages'
@@ -29,6 +29,8 @@ import type { ChatComposerSlotContext } from '../chat/extensions'
 import { AdvancedSettingsDialog } from './AdvancedSettingsDialog'
 import {
   EVENT_OPEN_ADVANCED_SETTINGS,
+  EVENT_OPEN_MEMORY,
+  EVENT_OPEN_SKILLS,
   getActiveWorkspaceSkills,
   type OpenAdvancedSettingsDetail,
 } from './api'
@@ -39,6 +41,7 @@ import type { ActiveSkillsSummary } from './types'
 export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const queryClient = useQueryClient()
 
   const [advOpen, setAdvOpen] = useState(false)
   const [advScrollToRow, setAdvScrollToRow] = useState<string | undefined>(
@@ -57,6 +60,17 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
     retry: false,
   })
 
+  const handleActiveSkillsChanged = useCallback(
+    (summary: ActiveSkillsSummary) => {
+      setLocalSkillsSummary(summary)
+      queryClient.setQueryData(['workspace', 'agent', 'active-skills'], summary)
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'agent', 'active-skills'],
+      })
+    },
+    [queryClient]
+  )
+
   const activeSkills = localSkillsSummary ?? activeSkillsQuery.data ?? null
   const resident = activeSkills?.resident ?? null
   const onDemandCount = activeSkills?.on_demand_count ?? 0
@@ -70,9 +84,19 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
       setAdvMultiModel(Boolean(detail.multiModel))
       setAdvOpen(true)
     }
+    const onOpenMemory = () => {
+      setMemoryOpen(true)
+    }
+    const onOpenSkills = () => {
+      setSkillsOpen(true)
+    }
     window.addEventListener(EVENT_OPEN_ADVANCED_SETTINGS, onOpenAdv)
+    window.addEventListener(EVENT_OPEN_MEMORY, onOpenMemory)
+    window.addEventListener(EVENT_OPEN_SKILLS, onOpenSkills)
     return () => {
       window.removeEventListener(EVENT_OPEN_ADVANCED_SETTINGS, onOpenAdv)
+      window.removeEventListener(EVENT_OPEN_MEMORY, onOpenMemory)
+      window.removeEventListener(EVENT_OPEN_SKILLS, onOpenSkills)
     }
   }, [])
 
@@ -172,7 +196,7 @@ export function AgentToolbarPills(props: { ctx: ChatComposerSlotContext }) {
         open={skillsOpen}
         onOpenChange={setSkillsOpen}
         activeModelName={props.ctx.model.model_name}
-        onActiveSkillsChanged={setLocalSkillsSummary}
+        onActiveSkillsChanged={handleActiveSkillsChanged}
       />
     </>
   )

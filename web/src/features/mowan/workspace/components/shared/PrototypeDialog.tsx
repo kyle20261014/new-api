@@ -52,10 +52,12 @@ export type PrototypeDialogProps = React.ComponentProps<typeof DialogRoot> & {
   footerClassName?: string
   initialFocus?: boolean
   showCloseButton?: boolean
+  closeOnOutsideClick?: boolean
+  nested?: boolean
 }
 
 const dialogContentMotionClassName =
-  'data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-100'
+  'ws-dialog-motion data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:slide-out-to-bottom-2 duration-[250ms] ease-[cubic-bezier(0.16,1,0.3,1)]'
 
 /**
  * Shared workspace dialog wrapper backed by `@/components/ui/dialog`, matching the
@@ -85,6 +87,9 @@ export function PrototypeDialog(props: PrototypeDialogProps) {
     footerClassName,
     initialFocus,
     showCloseButton = true,
+    closeOnOutsideClick = true,
+    nested = false,
+    disablePointerDismissal,
     ...dialogProps
   } = props
 
@@ -101,11 +106,15 @@ export function PrototypeDialog(props: PrototypeDialogProps) {
   )
 
   return (
-    <DialogRoot {...dialogProps}>
+    <DialogRoot
+      {...dialogProps}
+      disablePointerDismissal={disablePointerDismissal ?? !closeOnOutsideClick}
+    >
       {trigger ? <DialogTrigger render={trigger} /> : null}
       <DialogContent
         className={cn(
           'flex w-full flex-col gap-4 overflow-x-hidden overflow-y-auto p-4 sm:max-w-2xl sm:p-6',
+          nested && 'ws-nested-dialog',
           contentClassName,
           dialogContentMotionClassName
         )}

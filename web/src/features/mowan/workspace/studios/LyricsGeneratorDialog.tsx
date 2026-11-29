@@ -32,6 +32,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { PrototypeDialog as Dialog } from '../components/shared'
 import type { WorkspaceModelItem } from '../types'
 import { generateStructuredLyrics } from './api'
+import { formatCatalogQuote } from './studio-quote'
 
 export interface LyricsGeneratorDialogProps {
   open: boolean
@@ -80,6 +81,15 @@ function LyricsGeneratorDialogContent(props: LyricsGeneratorDialogProps) {
     title.trim().length +
     existingLyrics.trim().length
   const estimatedTokens = Math.max(250, Math.ceil(estimatedChars * 1.4) + 320)
+  const estimatedQuote = useMemo(
+    () =>
+      formatCatalogQuote(activeChatModel?.quote, {
+        estimatedInputTokens: Math.round(estimatedTokens * 0.4),
+        estimatedOutputTokens: Math.round(estimatedTokens * 0.6),
+        locale,
+      }),
+    [activeChatModel?.quote, estimatedTokens, locale]
+  )
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -125,6 +135,7 @@ function LyricsGeneratorDialogContent(props: LyricsGeneratorDialogProps) {
             {t('workspace.audioStudio.lyricsCostEstimate', {
               tokens: formatNumber(estimatedTokens, locale),
             })}
+            {estimatedQuote ? ` · ⚡ ${estimatedQuote}` : ''}
           </span>
           <div className='flex items-center gap-2'>
             <Button

@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  Code2,
   Download,
+  Eye,
   Globe,
   Maximize2,
   Play,
@@ -25,10 +27,11 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { toIntlLocale } from '@/i18n/languages'
 
 import { formatAssetBytes } from '../assets/api'
@@ -47,16 +50,18 @@ function getUtf8ByteLength(text: string): number {
 }
 
 /**
- * Stoppable Isolated HTML Web Sandbox Card (A19, aligned 1:1 with 雪狼AI):
+ * Stoppable Isolated HTML Web Sandbox Card (A19, W-30, W-45):
  * - Preview NEVER auto-executes until user explicitly clicks the play button or preview body
  * - Strictly runs inside `<iframe sandbox="allow-scripts" srcDoc={html} />`
  *   (NO `allow-same-origin` — zero access to cookies, localStorage, or session tokens!)
  * - Stop immediately unmounts & destroys the inline `<iframe>` DOM node
- * - Fullscreen overlay works from both idle and running states (with reload, download, Escape close)
+ * - Supports Preview / Source tab switch, source code copy, inline reload when running,
+ *   fullscreen overlay, and delayed ObjectURL cleanup on HTML download.
  */
 export function WebSandboxCard(props: WebSandboxCardProps) {
   const { t, i18n } = useTranslation()
   const [running, setRunning] = useState(false)
+  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview')
   const [fullscreen, setFullscreen] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
 
@@ -97,7 +102,7 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
     document.body.appendChild(link)
     link.click()
     link.remove()
-    URL.revokeObjectURL(url)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   const fullscreenOverlay =
@@ -165,11 +170,60 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
         )
       : null
 
+  let previewBodyContent: ReactNode
+  if (viewMode === 'source') {
+    previewBodyContent = (
+      <div
+        data-testid='web-sandbox-source-view'
+        className='bg-muted/30 max-h-80 w-full overflow-auto p-3 text-left'
+      >
+        <pre className='text-foreground m-0 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all'>
+          <code>{props.html}</code>
+        </pre>
+      </div>
+    )
+  } else if (running) {
+    previewBodyContent = (
+      <iframe
+        key={reloadNonce}
+        data-testid='web-sandbox-iframe'
+        title={resolvedTitle}
+        sandbox='allow-scripts'
+        srcDoc={props.html}
+        className='ws-web-preview-frame'
+      />
+    )
+  } else {
+    previewBodyContent = (
+      <button
+        type='button'
+        data-testid='web-sandbox-stopped-placeholder'
+        className='ws-web-preview-placeholder'
+        onClick={() => setRunning(true)}
+      >
+        <span className='ws-web-preview-play-circle' aria-hidden='true'>
+          <Play
+            size={18}
+            strokeWidth={2.2}
+            className='ws-web-preview-play-icon'
+          />
+        </span>
+        <span className='ws-web-preview-placeholder-title'>
+          {t('workspace.artifacts.clickToRunWebPreview')}
+        </span>
+        <span className='ws-web-preview-placeholder-note'>
+          {t('workspace.artifacts.sandboxRunNote')}
+        </span>
+      </button>
+    )
+  }
+
   return (
     <>
       <section
         data-testid='web-sandbox-card'
         data-running={running ? 'true' : 'false'}
+        data-view-mode={viewMode}
         className='ws-web-preview'
       >
         <header className='ws-web-preview-header'>
@@ -189,18 +243,85 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
           </div>
 
           <div className='ws-web-preview-actions'>
-            {running ? (
+            <div
+              role='tablist'
+              aria-label={resolvedTitle}
+              className='border-border/70 bg-muted/40 mr-1 inline-flex items-center rounded-md border p-0.5 text-[11px]'
+            >
               <button
                 type='button'
-                className='ws-web-preview-icon-btn'
-                data-testid='web-sandbox-stop-btn'
-                title={t('workspace.artifacts.stopPreviewShort')}
-                aria-label={t('workspace.artifacts.stopPreviewBtn')}
-                onClick={() => setRunning(false)}
+                role='tab'
+                aria-selected={viewMode === 'preview'}
+                data-testid='web-sandbox-tab-preview'
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                  viewMode === 'preview'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                onClick={() => setViewMode('preview')}
               >
-                <Square size={12.5} strokeWidth={2.1} aria-hidden='true' />
+                <Eye size={11.5} aria-hidden='true' />
+                <span>{t('workspace.artifacts.previewTabBtn')}</span>
               </button>
-            ) : (
+              <button
+                type='button'
+                role='tab'
+                aria-selected={viewMode === 'source'}
+                data-testid='web-sandbox-tab-source'
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                  viewMode === 'source'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                onClick={() => setViewMode('source')}
+              >
+                <Code2 size={11.5} aria-hidden='true' />
+                <span>{t('workspace.artifacts.toggleSourceBtn')}</span>
+              </button>
+            </div>
+
+            {viewMode === 'source' ? (
+              <span
+                data-testid='web-sandbox-copy-source-btn'
+                className='inline-flex'
+              >
+                <CopyButton
+                  value={props.html}
+                  size='icon'
+                  variant='ghost'
+                  className='ws-web-preview-icon-btn !h-7 !w-7'
+                  iconClassName='size-3.5'
+                  aria-label={t('workspace.artifacts.copySourceAria')}
+                />
+              </span>
+            ) : null}
+
+            {viewMode === 'preview' && running ? (
+              <>
+                <button
+                  type='button'
+                  className='ws-web-preview-icon-btn'
+                  data-testid='web-sandbox-reload-btn'
+                  title={t('workspace.artifacts.reloadPreviewBtn')}
+                  aria-label={t('workspace.artifacts.reloadPreviewBtn')}
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                >
+                  <RotateCcw size={12.5} strokeWidth={2} aria-hidden='true' />
+                </button>
+                <button
+                  type='button'
+                  className='ws-web-preview-icon-btn'
+                  data-testid='web-sandbox-stop-btn'
+                  title={t('workspace.artifacts.stopPreviewShort')}
+                  aria-label={t('workspace.artifacts.stopPreviewBtn')}
+                  onClick={() => setRunning(false)}
+                >
+                  <Square size={12.5} strokeWidth={2.1} aria-hidden='true' />
+                </button>
+              </>
+            ) : null}
+
+            {viewMode === 'preview' && !running ? (
               <button
                 type='button'
                 className='ws-web-preview-icon-btn'
@@ -211,7 +332,7 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
               >
                 <Play size={13} strokeWidth={2.1} aria-hidden='true' />
               </button>
-            )}
+            ) : null}
 
             <button
               type='button'
@@ -237,37 +358,8 @@ export function WebSandboxCard(props: WebSandboxCardProps) {
           </div>
         </header>
 
-        <div className='ws-web-preview-body'>
-          {running ? (
-            <iframe
-              data-testid='web-sandbox-iframe'
-              title={resolvedTitle}
-              sandbox='allow-scripts'
-              srcDoc={props.html}
-              className='ws-web-preview-frame'
-            />
-          ) : (
-            <button
-              type='button'
-              data-testid='web-sandbox-stopped-placeholder'
-              className='ws-web-preview-placeholder'
-              onClick={() => setRunning(true)}
-            >
-              <span className='ws-web-preview-play-circle' aria-hidden='true'>
-                <Play
-                  size={18}
-                  strokeWidth={2.2}
-                  className='ws-web-preview-play-icon'
-                />
-              </span>
-              <span className='ws-web-preview-placeholder-title'>
-                {t('workspace.artifacts.clickToRunWebPreview')}
-              </span>
-              <span className='ws-web-preview-placeholder-note'>
-                {t('workspace.artifacts.sandboxRunNote')}
-              </span>
-            </button>
-          )}
+        <div className='ws-web-preview-body transition-opacity duration-200'>
+          {previewBodyContent}
         </div>
       </section>
 

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Download, MessagesSquare, Search, Trash2, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -25,6 +25,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
+import { downloadWorkspaceConversationExport } from './api'
 import {
   buildConversationExportContent,
   triggerTextDownload,
@@ -42,6 +43,8 @@ export interface TurnNavigatorProps {
   conversation: WorkspaceConversationItem | null
   messages: WorkspaceMessageItem[]
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onJumpToTurn: (turnIndex: number) => void
   onBatchDeleteTurns: (turnIndices: number[]) => Promise<void>
 }
@@ -77,11 +80,31 @@ export function TurnNavigator(props: TurnNavigatorProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
-  const [open, setOpen] = useState(props.defaultOpen ?? true)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(
+    props.defaultOpen ?? true
+  )
+  const isControlled = props.open !== undefined
+  const open = isControlled ? Boolean(props.open) : uncontrolledOpen
+  const onOpenChangeRef = useRef(props.onOpenChange)
+  onOpenChangeRef.current = props.onOpenChange
+  const openRef = useRef(open)
+  openRef.current = open
+  const setOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved =
+        typeof next === 'function' ? next(openRef.current) : next
+      if (!isControlled) {
+        setUncontrolledOpen(resolved)
+      }
+      onOpenChangeRef.current?.(resolved)
+    },
+    [isControlled]
+  )
   const [search, setSearch] = useState('')
   const [selectedTurns, setSelectedTurns] = useState<number[]>([])
   const [activeTurnIndex, setActiveTurnIndex] = useState<number | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [exportFormat, setExportFormat] =
     useState<ConversationExportFormat>('md')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -129,6 +152,19 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         String(turn.turnIndex).includes(q)
     )
   }, [search, turns])
+
+  useEffect(() => {
+    const visibleSet = new Set(filteredTurns.map((item) => item.turnIndex))
+    setSelectedTurns((prev) => {
+      const next = prev.filter((idx) => visibleSet.has(idx))
+      return next.length === prev.length ? prev : next
+    })
+    setActiveTurnIndex((prev) =>
+      prev !== null && turns.some((item) => item.turnIndex === prev)
+        ? prev
+        : null
+    )
+  }, [filteredTurns, turns])
 
   useEffect(() => {
     if (selectedTurns.length === 0 && exportOpen) {
@@ -190,7 +226,7 @@ export function TurnNavigator(props: TurnNavigatorProps) {
       document.removeEventListener('pointerdown', closeFromOutside)
       window.removeEventListener('keydown', closeOnEscape)
     }
-  }, [deleteOpen, exportOpen, open, props.defaultOpen])
+  }, [deleteOpen, exportOpen, open, props.defaultOpen, setOpen])
 
   if (turns.length === 0) {
     return null
@@ -208,27 +244,57 @@ export function TurnNavigator(props: TurnNavigatorProps) {
     filteredTurns.length > 0 &&
     filteredTurns.every((turn) => selectedTurns.includes(turn.turnIndex))
 
-  const handleExportSelected = () => {
-    if (!props.conversation || selectedTurns.length === 0) return
-    const selectedMsgs = props.messages.filter((m) =>
-      selectedTurns.includes(m.turn_index)
-    )
-    const built = buildConversationExportContent(
-      props.conversation,
-      selectedMsgs,
-      exportFormat
-    )
-    const baseName =
-      (props.conversation.title || props.conversation.id)
-        .replaceAll(/[/\\?%*:|"<>]/g, '_')
-        .slice(0, 40) || 'conversation'
-    triggerTextDownload(
-      `${baseName}-turns${built.ext}`,
-      built.mimeType,
-      built.content
-    )
-    setExportOpen(false)
-    toast.success(t('workspace.history.exportedToast'))
+  const handleExportSelected = async () => {
+    if (!props.conversation || selectedTurns.length === 0 || exporting) return
+    const sortedTurns = [...selectedTurns].sort((a, b) => a - b)
+    setExporting(true)
+    try {
+      if (props.conversation.id) {
+        try {
+          await downloadWorkspaceConversationExport(
+            props.conversation.id,
+            exportFormat,
+            props.conversation.title || props.conversation.model_name,
+            sortedTurns
+          )
+          setExportOpen(false)
+          toast.success(t('workspace.history.exportedToast'))
+          return
+        } catch {
+          // Fallback to local export if server export is unavailable
+        }
+      }
+      const selectedMsgs = props.messages.filter((m) =>
+        sortedTurns.includes(m.turn_index)
+      )
+      const built = buildConversationExportContent(
+        props.conversation,
+        selectedMsgs,
+        exportFormat,
+        {
+          modelLabel: t('workspace.history.exportModelLabel'),
+          exportedLabel: t('workspace.history.exportTimeLabel'),
+          turnLabel: t('workspace.history.exportTurnLabel'),
+          reasoningLabel: t('workspace.chat.reasoningTitle'),
+          roleUser: t('workspace.history.exportRoleUser'),
+          roleAssistant: t('workspace.history.exportRoleAssistant'),
+          roleSystem: t('workspace.history.exportRoleSystem'),
+        }
+      )
+      const baseName =
+        (props.conversation.title || props.conversation.id)
+          .replaceAll(/[/\\?%*:|"<>]/g, '_')
+          .slice(0, 40) || 'conversation'
+      triggerTextDownload(
+        `${baseName}-turns${built.ext}`,
+        built.mimeType,
+        built.content
+      )
+      setExportOpen(false)
+      toast.success(t('workspace.history.exportedToast'))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const handleConfirmBatchDelete = async () => {
@@ -285,7 +351,8 @@ export function TurnNavigator(props: TurnNavigatorProps) {
         <aside
           ref={panelRef}
           data-testid='turn-navigator-panel'
-          className='chat-side-panel messages-panel task-dialog-panel msg-quick-dialog'
+          data-state='open'
+          className='chat-side-panel messages-panel task-dialog-panel msg-quick-dialog animate-in fade-in slide-in-from-right-3 duration-200'
           {...PANEL_SCOPE}
           aria-label={t('workspace.history.turnNavTitle')}
         >
@@ -451,7 +518,8 @@ export function TurnNavigator(props: TurnNavigatorProps) {
                   type='button'
                   data-testid='turn-export-confirm-btn'
                   className='ws-export-popover-confirm'
-                  onClick={handleExportSelected}
+                  disabled={exporting}
+                  onClick={() => void handleExportSelected()}
                 >
                   {t('workspace.history.exportConfirmBtn')}
                 </button>

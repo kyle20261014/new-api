@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check } from 'lucide-react'
-import { useMemo, useState, type DragEvent } from 'react'
+import { Check, QrCode } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -35,10 +35,12 @@ import {
 } from './api'
 import {
   AssetCardVisual,
+  AssetGridLoadingState,
   AssetRetentionBanner,
   AssetUploadSubModal,
   type UploadableAssetKind,
 } from './asset-picker-ui'
+import { QrUploadDialog } from './QrUploadDialog'
 import type {
   AssetKind,
   AssetSemanticTag,
@@ -52,6 +54,7 @@ export interface ReferenceAssetPickerDialogProps {
   allowedKinds?: AssetKind[]
   maxSelect: number
   initialSelectedIds?: string[]
+  initialSelectedItems?: WorkspaceAssetItem[]
   defaultSemanticTag?: AssetSemanticTagFilter
   title?: string
   onConfirm: (selectedAssets: WorkspaceAssetItem[]) => void
@@ -105,14 +108,43 @@ function ReferenceAssetPickerDialogContent(
       : 'all'
   )
   const [search, setSearch] = useState('')
-  const [selectedIds, setSelectedIds] = useState<string[]>(
-    () => props.initialSelectedIds ?? []
-  )
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const ids = new Set<string>(props.initialSelectedIds ?? [])
+    for (const item of props.initialSelectedItems ?? []) {
+      ids.add(item.id)
+    }
+    return [...ids]
+  })
+  const selectedIdsRef = useRef<string[]>(selectedIds)
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds
+  }, [selectedIds])
+
   const [selectedMap, setSelectedMap] = useState<
     Map<string, WorkspaceAssetItem>
-  >(() => new Map())
+  >(() => {
+    const initial = new Map<string, WorkspaceAssetItem>()
+    for (const item of props.initialSelectedItems ?? []) {
+      initial.set(item.id, item)
+    }
+    const cachedQueries = queryClient.getQueriesData<{
+      items?: WorkspaceAssetItem[]
+    }>({
+      queryKey: ['workspace', 'assets'],
+    })
+    const wantedIds = new Set(props.initialSelectedIds ?? [])
+    for (const [, data] of cachedQueries) {
+      for (const item of data?.items ?? []) {
+        if (wantedIds.has(item.id) && !initial.has(item.id)) {
+          initial.set(item.id, item)
+        }
+      }
+    }
+    return initial
+  })
 
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [qrUploadOpen, setQrUploadOpen] = useState(false)
   const [uploadInitialFile, setUploadInitialFile] = useState<File | null>(null)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -184,6 +216,68 @@ function ReferenceAssetPickerDialogContent(
     [allowedKinds, query.data?.items]
   )
 
+  // Hydrate selectedMap whenever any tab query loads items matching selectedIds (W-09)
+  useEffect(() => {
+    const loaded = query.data?.items
+    if (!loaded || loaded.length === 0 || selectedIds.length === 0) return
+    const wanted = new Set(selectedIds)
+    setSelectedMap((prev) => {
+      let next: Map<string, WorkspaceAssetItem> | null = null
+      for (const item of loaded) {
+        if (wanted.has(item.id) && !prev.has(item.id)) {
+          if (!next) next = new Map(prev)
+          next.set(item.id, item)
+        }
+      }
+      return next ?? prev
+    })
+  }, [query.data?.items, selectedIds])
+
+  const mergeUploadedAssets = (uploadedList: WorkspaceAssetItem[]) => {
+    const valid = uploadedList.filter((item) => allowedKinds.includes(item.kind))
+    if (valid.length === 0) return
+    const currentIds = selectedIdsRef.current
+    const toSelect: WorkspaceAssetItem[] = []
+    let skippedByLimit = 0
+    for (const item of valid) {
+      if (currentIds.includes(item.id)) {
+        toSelect.push(item)
+      } else if (currentIds.length + toSelect.length < props.maxSelect) {
+        toSelect.push(item)
+      } else {
+        skippedByLimit += 1
+      }
+    }
+    if (toSelect.length > 0) {
+      setSelectedMap((prev) => {
+        const next = new Map(prev)
+        for (const item of toSelect) {
+          next.set(item.id, item)
+        }
+        return next
+      })
+      setSelectedIds((prev) => {
+        const next = [...prev]
+        for (const item of toSelect) {
+          if (!next.includes(item.id) && next.length < props.maxSelect) {
+            next.push(item.id)
+          }
+        }
+        selectedIdsRef.current = next
+        return next
+      })
+    }
+    if (skippedByLimit > 0) {
+      toast.info(
+        t('workspace.assets.uploadedNotSelectedMaxToast', {
+          max: formatNumber(props.maxSelect, locale),
+        })
+      )
+    } else if (valid.length === 1) {
+      toast.success(t('workspace.assets.uploadSuccess'))
+    }
+  }
+
   const uploadMutation = useMutation({
     mutationFn: (payload: {
       file: File
@@ -213,18 +307,7 @@ function ReferenceAssetPickerDialogContent(
       setUploadOpen(false)
       setUploadInitialFile(null)
       void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
-      setSelectedMap((prev) => {
-        const next = new Map(prev)
-        next.set(uploaded.id, uploaded)
-        return next
-      })
-      setSelectedIds((prev) => {
-        if (prev.includes(uploaded.id) || prev.length >= props.maxSelect) {
-          return prev
-        }
-        return [...prev, uploaded.id]
-      })
-      toast.success(t('workspace.assets.uploadSuccess'))
+      mergeUploadedAssets([uploaded])
     },
     onError: (err) => {
       setUploadProgress(null)
@@ -240,7 +323,9 @@ function ReferenceAssetPickerDialogContent(
           next.delete(item.id)
           return next
         })
-        return prev.filter((existing) => existing !== item.id)
+        const nextIds = prev.filter((existing) => existing !== item.id)
+        selectedIdsRef.current = nextIds
+        return nextIds
       }
       if (prev.length >= props.maxSelect) {
         toast.warning(
@@ -255,14 +340,28 @@ function ReferenceAssetPickerDialogContent(
         next.set(item.id, item)
         return next
       })
-      return [...prev, item.id]
+      const nextIds = [...prev, item.id]
+      selectedIdsRef.current = nextIds
+      return nextIds
     })
   }
 
   const handleConfirm = () => {
     const byId = new Map(filteredItems.map((item) => [item.id, item]))
+    const cachedById = new Map<string, WorkspaceAssetItem>()
+    for (const [, data] of queryClient.getQueriesData<{
+      items?: WorkspaceAssetItem[]
+    }>({ queryKey: ['workspace', 'assets'] })) {
+      for (const item of data?.items ?? []) {
+        if (!cachedById.has(item.id)) {
+          cachedById.set(item.id, item)
+        }
+      }
+    }
     const picked = selectedIds
-      .map((id) => selectedMap.get(id) ?? byId.get(id))
+      .map(
+        (id) => selectedMap.get(id) ?? byId.get(id) ?? cachedById.get(id)
+      )
       .filter((item): item is WorkspaceAssetItem => Boolean(item))
     props.onConfirm(picked)
     props.onOpenChange(false)
@@ -298,184 +397,222 @@ function ReferenceAssetPickerDialogContent(
     }
   }
 
-  return (
-    <Dialog
-      open={props.open}
-      onOpenChange={(next) => {
-        if (!next && uploadOpen) {
-          setUploadOpen(false)
-          setUploadInitialFile(null)
-          return
-        }
-        props.onOpenChange(next)
-      }}
-      initialFocus={false}
-      title={props.title ?? t('workspace.assets.referencePickerTitle')}
-      contentClassName='zcxzq-modal'
-      headerClassName='zcxzq-header'
-      titleClassName='zcxzq-title'
-      closeClassName='zcxzq-close'
-      bodyClassName='zcxzq-dialog-inner'
-      footerClassName='zcxzq-footer'
-      footer={
-        <>
-          <span className='zcxzq-selected-count'>
-            {t('workspace.assets.selectedCount', {
-              count: formatNumber(selectedIds.length, locale),
-            })}
-          </span>
-          <div className='zcxzq-footer-btns'>
-            <button
-              type='button'
-              className='zcxzq-btn-secondary'
-              onClick={() => props.onOpenChange(false)}
-            >
-              {t('workspace.common.cancel')}
-            </button>
-            <button
-              type='button'
-              className='zcxzq-btn-primary'
-              disabled={
-                selectedIds.length === 0 &&
-                (props.initialSelectedIds?.length ?? 0) === 0
-              }
-              onClick={handleConfirm}
-            >
-              {selectedIds.length > 0
-                ? t('workspace.assets.confirmSelectionBtn', {
-                    count: formatNumber(selectedIds.length, locale),
-                  })
-                : t('workspace.assets.confirmSelectionEmptyBtn')}
-            </button>
-          </div>
-        </>
-      }
-    >
-      <div className='zcxzq-shell'>
-        <div className='zcxzq-toolbar'>
-          <div className='zcxzq-toolbar-row'>
-            <input
-              type='text'
-              className='zcxzq-search'
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('workspace.assets.searchPlaceholder')}
-              aria-label={t('workspace.assets.searchPlaceholder')}
-            />
-            {uploadableKinds.length > 0 ? (
-              <button
-                type='button'
-                className='zcxzq-create-btn'
-                disabled={uploadMutation.isPending}
-                onClick={() => {
-                  setUploadInitialFile(null)
-                  setUploadOpen(true)
-                }}
-              >
-                {uploadActionLabel}
-              </button>
-            ) : null}
-          </div>
-
-          <div className='zcxzq-type-tabs'>
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type='button'
-                aria-pressed={activeTab === tab.id}
-                data-active={activeTab === tab.id}
+  let bodyContent = (
+    <div className='zcxzq-grid'>
+      {filteredItems.map((item) => {
+        const selected = selectedIds.includes(item.id)
+        return (
+          <button
+            key={item.id}
+            type='button'
+            role='checkbox'
+            aria-checked={selected}
+            data-selected={selected}
+            className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
+            onClick={() => toggleSelect(item)}
+          >
+            <div className='zcxzq-card-media'>
+              <AssetCardVisual asset={item} />
+              <span
                 className={
-                  activeTab === tab.id
-                    ? 'zcxzq-type-tab active'
-                    : 'zcxzq-type-tab'
+                  selected ? 'zcxzq-checkmark checked' : 'zcxzq-checkmark'
                 }
-                onClick={() => setActiveTab(tab.id)}
+                aria-hidden='true'
               >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <AssetRetentionBanner />
+                {selected ? <Check size={11} strokeWidth={3} /> : null}
+              </span>
+            </div>
+            <div className='zcxzq-meta'>
+              <div className='zcxzq-name' title={item.name}>
+                {item.name}
+              </div>
+              <div className='zcxzq-voice'>
+                {formatAssetBytes(item.size_bytes, locale)}
+              </div>
+            </div>
+          </button>
+        )
+      })}
+    </div>
+  )
+  if (query.isPending && filteredItems.length === 0) {
+    bodyContent = <AssetGridLoadingState />
+  } else if (filteredItems.length === 0) {
+    bodyContent = (
+      <div className='zcxzq-empty'>
+        <div className='zcxzq-empty-icon' aria-hidden='true'>
+          📦
         </div>
-
-        <div
-          className={
-            isDragging ? 'zcxzq-body ws-zcxzq-drop-active' : 'zcxzq-body'
-          }
-          onDragOver={(e) => {
-            e.preventDefault()
-            setIsDragging(true)
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-        >
-          {filteredItems.length === 0 ? (
-            <div className='zcxzq-empty'>
-              <div className='zcxzq-empty-icon' aria-hidden='true'>
-                📦
-              </div>
-              <div className='zcxzq-empty-title'>
-                {t('workspace.assets.emptyPrototypeTitle')}
-              </div>
-            </div>
-          ) : (
-            <div className='zcxzq-grid'>
-              {filteredItems.map((item) => {
-                const selected = selectedIds.includes(item.id)
-                return (
-                  <button
-                    key={item.id}
-                    type='button'
-                    role='checkbox'
-                    aria-checked={selected}
-                    data-selected={selected}
-                    className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
-                    onClick={() => toggleSelect(item)}
-                  >
-                    <div className='zcxzq-card-media'>
-                      <AssetCardVisual asset={item} />
-                      <span
-                        className={
-                          selected
-                            ? 'zcxzq-checkmark checked'
-                            : 'zcxzq-checkmark'
-                        }
-                        aria-hidden='true'
-                      >
-                        {selected ? <Check size={11} strokeWidth={3} /> : null}
-                      </span>
-                    </div>
-                    <div className='zcxzq-meta'>
-                      <div className='zcxzq-name' title={item.name}>
-                        {item.name}
-                      </div>
-                      <div className='zcxzq-voice'>
-                        {formatAssetBytes(item.size_bytes, locale)}
-                      </div>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          )}
+        <div className='zcxzq-empty-title'>
+          {t('workspace.assets.emptyPrototypeTitle')}
         </div>
       </div>
+    )
+  }
 
-      <AssetUploadSubModal
-        open={uploadOpen}
-        allowedKinds={uploadableKinds}
-        initialKind={defaultUploadKind}
-        initialRole={isRoleTab ? (activeTab as AssetSemanticTag) : ''}
-        initialFile={uploadInitialFile}
-        uploading={uploadMutation.isPending}
-        uploadProgress={uploadProgress}
-        onClose={() => {
-          setUploadOpen(false)
-          setUploadInitialFile(null)
+  return (
+    <>
+      <Dialog
+        open={props.open}
+        onOpenChange={(next) => {
+          if (!next && (uploadOpen || qrUploadOpen)) {
+            setUploadOpen(false)
+            setQrUploadOpen(false)
+            setUploadInitialFile(null)
+            return
+          }
+          props.onOpenChange(next)
         }}
-        onSubmit={(payload) => uploadMutation.mutate(payload)}
+        initialFocus={false}
+        title={props.title ?? t('workspace.assets.referencePickerTitle')}
+        contentClassName='zcxzq-modal'
+        headerClassName='zcxzq-header'
+        titleClassName='zcxzq-title'
+        closeClassName='zcxzq-close'
+        bodyClassName='zcxzq-dialog-inner'
+        footerClassName='zcxzq-footer'
+        footer={
+          <>
+            <span className='zcxzq-selected-count'>
+              {t('workspace.assets.selectedCount', {
+                count: formatNumber(selectedIds.length, locale),
+              })}
+            </span>
+            <div className='zcxzq-footer-btns'>
+              <button
+                type='button'
+                className='zcxzq-btn-secondary'
+                onClick={() => props.onOpenChange(false)}
+              >
+                {t('workspace.common.cancel')}
+              </button>
+              <button
+                type='button'
+                className='zcxzq-btn-primary'
+                disabled={
+                  selectedIds.length === 0 &&
+                  (props.initialSelectedIds?.length ?? 0) === 0
+                }
+                onClick={handleConfirm}
+              >
+                {selectedIds.length > 0
+                  ? t('workspace.assets.confirmSelectionBtn', {
+                      count: formatNumber(selectedIds.length, locale),
+                    })
+                  : t('workspace.assets.confirmSelectionEmptyBtn')}
+              </button>
+            </div>
+          </>
+        }
+      >
+        <div className='zcxzq-shell'>
+          <div className='zcxzq-toolbar'>
+            <div className='zcxzq-toolbar-row'>
+              <input
+                type='text'
+                className='zcxzq-search'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('workspace.assets.searchPlaceholder')}
+                aria-label={t('workspace.assets.searchPlaceholder')}
+              />
+              {uploadableKinds.length > 0 ? (
+                <>
+                  <button
+                    type='button'
+                    className='zcxzq-create-btn inline-flex items-center gap-1'
+                    data-testid='ref-picker-qr-upload-btn'
+                    onClick={() => setQrUploadOpen(true)}
+                  >
+                    <QrCode size={12} aria-hidden='true' />
+                    <span>{t('workspace.assets.qrUploadBtn')}</span>
+                  </button>
+                  <button
+                    type='button'
+                    className='zcxzq-create-btn'
+                    disabled={uploadMutation.isPending}
+                    onClick={() => {
+                      setUploadInitialFile(null)
+                      setUploadOpen(true)
+                    }}
+                  >
+                    {uploadActionLabel}
+                  </button>
+                </>
+              ) : null}
+            </div>
+
+            <div className='zcxzq-type-tabs'>
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type='button'
+                  aria-pressed={activeTab === tab.id}
+                  data-active={activeTab === tab.id}
+                  className={
+                    activeTab === tab.id
+                      ? 'zcxzq-type-tab active'
+                      : 'zcxzq-type-tab'
+                  }
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <AssetRetentionBanner />
+          </div>
+
+          <div
+            className={
+              isDragging ? 'zcxzq-body ws-zcxzq-drop-active' : 'zcxzq-body'
+            }
+            onDragOver={(e) => {
+              e.preventDefault()
+              setIsDragging(true)
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                return
+              }
+              setIsDragging(false)
+            }}
+            onDrop={handleDrop}
+          >
+            {bodyContent}
+          </div>
+        </div>
+
+        <AssetUploadSubModal
+          open={uploadOpen}
+          allowedKinds={uploadableKinds}
+          initialKind={defaultUploadKind}
+          initialRole={isRoleTab ? (activeTab as AssetSemanticTag) : ''}
+          initialFile={uploadInitialFile}
+          uploading={uploadMutation.isPending}
+          uploadProgress={uploadProgress}
+          onClose={() => {
+            setUploadOpen(false)
+            setUploadInitialFile(null)
+          }}
+          onSubmit={(payload) => uploadMutation.mutate(payload)}
+        />
+      </Dialog>
+
+      <QrUploadDialog
+        open={qrUploadOpen}
+        onOpenChange={setQrUploadOpen}
+        allowedKinds={uploadableKinds}
+        maxCount={Math.max(1, props.maxSelect - selectedIds.length)}
+        nested
+        onUploaded={(uploadedAssets) => {
+          void queryClient.invalidateQueries({
+            queryKey: ['workspace', 'assets'],
+          })
+          mergeUploadedAssets(uploadedAssets)
+        }}
       />
-    </Dialog>
+    </>
   )
 }

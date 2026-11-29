@@ -16,8 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
-import { ArrowDownToLine, ChevronDown, Keyboard, Sparkles } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowDownToLine,
+  ChevronDown,
+  Keyboard,
+  Loader2,
+  Sparkles,
+} from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -35,7 +41,12 @@ import { getServerErrorMessage } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import '../agent/register'
-import { EVENT_OPEN_CONVERSATION } from '../agent/api'
+import {
+  EVENT_ADVANCED_SETTINGS_SAVED,
+  EVENT_OPEN_CONVERSATION,
+  getAdvancedSettings,
+} from '../agent/api'
+import { DEFAULT_ADVANCED_SETTINGS } from '../agent/types'
 import { assetToAttachmentRef } from '../assets/api'
 import { AssetsDialog } from '../assets/AssetsDialog'
 import { ModelAvatar, resolveModelBrandIcon } from '../components/shared'
@@ -54,6 +65,7 @@ import { validateAttachmentAddition } from './attachment-validation'
 import { ChatComposer } from './ChatComposer'
 import { ChatMessageCard } from './ChatMessageCard'
 import { CompareDialog } from './CompareDialog'
+import type { ChatMessageArtifactSettings } from './extensions'
 import { HistoryDrawer } from './HistoryDrawer'
 import { TurnNavigator } from './TurnNavigator'
 import type { MessageAttachmentRef } from '../assets/types'
@@ -284,8 +296,45 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   >({})
 
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [turnNavOpen, setTurnNavOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
+
+  const advancedSettingsQuery = useQuery({
+    queryKey: ['workspace', 'agent', 'settings'],
+    queryFn: ({ signal }) => getAdvancedSettings(false, signal),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const effectiveMaxSubmitTokens =
+    advancedSettingsQuery.data?.settings?.max_submit_tokens ??
+    DEFAULT_ADVANCED_SETTINGS.max_submit_tokens
+  const artifactSettings = useMemo<ChatMessageArtifactSettings>(
+    () => ({
+      mindmap: advancedSettingsQuery.data?.settings?.mindmap ?? true,
+      chart: advancedSettingsQuery.data?.settings?.chart ?? true,
+      webpage: advancedSettingsQuery.data?.settings?.webpage ?? true,
+    }),
+    [
+      advancedSettingsQuery.data?.settings?.chart,
+      advancedSettingsQuery.data?.settings?.mindmap,
+      advancedSettingsQuery.data?.settings?.webpage,
+    ]
+  )
+
+  const handleHistoryOpenChange = useCallback((next: boolean) => {
+    setHistoryOpen(next)
+    if (next) {
+      setTurnNavOpen(false)
+    }
+  }, [])
+
+  const handleTurnNavOpenChange = useCallback((next: boolean) => {
+    setTurnNavOpen(next)
+    if (next) {
+      setHistoryOpen(false)
+    }
+  }, [])
   const [showScrollTop, setShowScrollTop] = useState(false)
   const [composerCollapsed, setComposerCollapsed] = useState(false)
   const [showScrollBottomExpanded, setShowScrollBottomExpanded] =
@@ -404,6 +453,11 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         resetScrollControls()
         if (typeof window !== 'undefined') {
           window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+          window.dispatchEvent(
+            new CustomEvent('mowan-workspace:active-conversation-changed', {
+              detail: { conversationId: null },
+            })
+          )
         }
       }
     }
@@ -661,6 +715,11 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     } else {
       window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
     }
+    window.dispatchEvent(
+      new CustomEvent('mowan-workspace:active-conversation-changed', {
+        detail: { conversationId: convId },
+      })
+    )
   }
 
   // Refresh / Reconnect Recovery (A6): query server state ONLY — NEVER auto-resend a billable POST!
@@ -820,22 +879,73 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         void loadConversationFromServer(convId)
       }
     }
-    const onOpenHistory = () => setHistoryOpen(true)
+    const onOpenHistory = () => handleHistoryOpenChange(true)
+    const onOpenCompare = () => setCompareOpen(true)
+    const onOpenAssets = () => setAssetsOpen(true)
+    const onAdvSettingsSaved = () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'agent', 'settings'],
+      })
+    }
+    const onFillPrompt = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ prompt?: string; modelName?: string }>
+      ).detail
+      const nextPrompt = detail?.prompt?.trim()
+      if (!nextPrompt) return
+      const targetModel = detail?.modelName?.trim() || activeModelNameRef.current
+      if (
+        detail?.modelName &&
+        detail.modelName !== activeModelNameRef.current
+      ) {
+        onSelectModelRef.current?.(detail.modelName)
+      }
+      if (targetModel) {
+        setDraftsByModel((prev) => {
+          const base = prev[targetModel] ?? createEmptyDraft()
+          return {
+            ...prev,
+            [targetModel]: {
+              ...base,
+              text: nextPrompt,
+            },
+          }
+        })
+      }
+      handleExpandComposer()
+    }
     window.addEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+    window.addEventListener(EVENT_ADVANCED_SETTINGS_SAVED, onAdvSettingsSaved)
     window.addEventListener('mowan-workspace:open-history', onOpenHistory)
+    window.addEventListener('mowan-workspace:open-compare', onOpenCompare)
+    window.addEventListener('mowan-workspace:open-assets', onOpenAssets)
+    window.addEventListener('mowan-workspace:fill-prompt', onFillPrompt)
     window.addEventListener(
       'mowan-workspace:scroll-chat-to-top',
       handleScrollToTop
     )
     return () => {
       window.removeEventListener(EVENT_OPEN_CONVERSATION, onOpenConv)
+      window.removeEventListener(
+        EVENT_ADVANCED_SETTINGS_SAVED,
+        onAdvSettingsSaved
+      )
       window.removeEventListener('mowan-workspace:open-history', onOpenHistory)
+      window.removeEventListener('mowan-workspace:open-compare', onOpenCompare)
+      window.removeEventListener('mowan-workspace:open-assets', onOpenAssets)
+      window.removeEventListener('mowan-workspace:fill-prompt', onFillPrompt)
       window.removeEventListener(
         'mowan-workspace:scroll-chat-to-top',
         handleScrollToTop
       )
     }
-  }, [loadConversationFromServer, handleScrollToTop])
+  }, [
+    handleExpandComposer,
+    handleHistoryOpenChange,
+    handleScrollToTop,
+    loadConversationFromServer,
+    queryClient,
+  ])
 
   useEffect(() => {
     return () => {
@@ -2003,6 +2113,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             }
           })
       )
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'conversations'],
+      })
       toast.success(t('workspace.chat.messageDeletedToast'))
     } catch (err) {
       handleServerError(err)
@@ -2035,6 +2148,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             }
           })
       )
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'conversations'],
+      })
       toast.success(t('workspace.history.turnsDeletedToast'))
     } catch (err) {
       handleServerError(err)
@@ -2102,7 +2218,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       {!compareOpen ? (
         <HistoryDrawer
           open={historyOpen}
-          onOpenChange={setHistoryOpen}
+          onOpenChange={handleHistoryOpenChange}
           activeConversationId={conversation?.id ?? null}
           activeModelName={model.model_name}
           chatModels={chatModels.length > 0 ? chatModels : [model]}
@@ -2125,12 +2241,15 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           </div>
         ) : null}
 
-        {/* Prototype Top-Center Floating Model Chip */}
-        <div
-          className='moxing-biaoqian model-chip'
+        {/* Prototype Top-Center Floating Clickable Model Chip (W-45) */}
+        <button
+          type='button'
+          data-testid='chat-model-chip'
+          className='moxing-biaoqian model-chip is-clickable'
           data-v-f9656665=''
           data-v-45502dfd=''
-          title={model.display_name}
+          title={`${model.display_name} · ${t('workspace.guide.title')}`}
+          onClick={props.onOpenGuide}
         >
           <span className='mxbq-icon-wrap' data-v-f9656665=''>
             <span className='mxbq-icon mxbq-icon-svg' data-v-f9656665=''>
@@ -2146,7 +2265,24 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           <span className='mxbq-name' data-v-f9656665=''>
             {model.display_name}
           </span>
-        </div>
+        </button>
+
+        {/* Background Run Recovery Banner (W-51) */}
+        {recoveringRun ? (
+          <div
+            data-testid='chat-recovering-banner'
+            role='status'
+            aria-live='polite'
+            className='border-border bg-card/90 text-foreground mx-auto mt-12 mb-1 flex w-fit items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-sm backdrop-blur-sm'
+          >
+            <Loader2
+              size={13}
+              className='text-primary animate-spin'
+              aria-hidden='true'
+            />
+            <span>{t('workspace.chat.recoveringRunStatus')}</span>
+          </div>
+        ) : null}
 
         {/* Scrollable Message List */}
         <div
@@ -2166,6 +2302,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   privacyMode={props.prefs.privacy_mode}
                   isStreaming={streamingMsgId === msg.id}
                   isLatestAssistant={msg.id === latestAssistantMsgId}
+                  artifactSettings={artifactSettings}
                   onQuote={(target) => {
                     updateCurrentDraft((prev) => ({
                       ...prev,
@@ -2242,6 +2379,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             enterToSend={props.prefs.enter_to_send}
             isStreaming={streamingMsgId !== null}
             canCompare={chatModels.length >= 2}
+            maxSubmitTokens={effectiveMaxSubmitTokens}
             collapsed={composerCollapsed}
             focusNonce={composerFocusNonce}
             showScrollToBottom={showScrollBottomExpanded}
@@ -2262,6 +2400,8 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         <TurnNavigator
           key={conversation?.id ?? 'none'}
           defaultOpen={false}
+          open={turnNavOpen}
+          onOpenChange={handleTurnNavOpenChange}
           conversation={conversation}
           messages={messages}
           onJumpToTurn={handleJumpToTurn}
@@ -2317,6 +2457,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         defaultModelName={model.model_name}
         privacyMode={props.prefs.privacy_mode}
         sessionEpoch={props.sessionEpoch}
+        artifactSettings={artifactSettings}
       />
     </div>
   )

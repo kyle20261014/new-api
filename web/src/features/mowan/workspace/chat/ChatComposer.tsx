@@ -66,7 +66,9 @@ import { FullscreenPromptDialog } from '../studios/FullscreenPromptDialog'
 import type { WorkspaceModelItem } from '../types'
 import { transcribeWorkspaceAudio } from './api'
 import {
+  formatSupportedAttachmentTypes,
   getSupportedAttachmentKinds,
+  type WorkspaceAttachmentLimits,
   validateAttachmentAddition,
   validateAttachmentBatch,
 } from './attachment-validation'
@@ -74,7 +76,26 @@ import { estimateDraftTokens, parseModelSpeedTiers } from './export-utils'
 import { getChatComposerSlots } from './extensions'
 import type { ChatDraftState } from './types'
 
-const MAX_SUBMIT_TOKENS = 500_000
+const DEFAULT_MAX_SUBMIT_TOKENS = 500_000
+const VOICE_HOLD_DRAG_THRESHOLD_PX = 8
+
+function extractModelCustomPlaceholder(model: WorkspaceModelItem): string {
+  const direct = (model as WorkspaceModelItem & { placeholder?: unknown })
+    .placeholder
+  if (typeof direct === 'string' && direct.trim()) {
+    return direct.trim()
+  }
+  if (model.param_schema && typeof model.param_schema === 'object') {
+    const schema = model.param_schema as Record<string, unknown>
+    for (const key of ['placeholder', 'input_placeholder', 'prompt_placeholder']) {
+      const candidate = schema[key]
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim()
+      }
+    }
+  }
+  return ''
+}
 
 export interface ChatComposerProps {
   model: WorkspaceModelItem
@@ -83,6 +104,7 @@ export interface ChatComposerProps {
   enterToSend: boolean
   isStreaming: boolean
   canCompare: boolean
+  maxSubmitTokens?: number
   collapsed?: boolean
   focusNonce?: number
   showScrollToBottom?: boolean
@@ -149,9 +171,11 @@ export function ChatComposer(props: ChatComposerProps) {
   const voiceSessionSeqRef = useRef(0)
   const recordTimerRef = useRef<number | null>(null)
   const holdPressTimerRef = useRef<number | null>(null)
+  const holdPointerOriginRef = useRef<{ x: number; y: number } | null>(null)
 
-  const limits = props.model.attachment_limits
+  const limits = props.model.attachment_limits as WorkspaceAttachmentLimits
   const maxAttachCount = limits.max_count || 10
+  const maxVideoCount = limits.max_video_count ?? 0
   const supportedTypes = useMemo<AssetKind[]>(
     () => getSupportedAttachmentKinds(limits),
     [limits]
@@ -162,11 +186,15 @@ export function ChatComposer(props: ChatComposerProps) {
   )
   const activeSpeedTier = props.draft.speedTier || speedTiers[0]?.id || ''
 
+  const effectiveMaxSubmitTokens =
+    typeof props.maxSubmitTokens === 'number' && props.maxSubmitTokens > 0
+      ? props.maxSubmitTokens
+      : DEFAULT_MAX_SUBMIT_TOKENS
   const estimatedTokens = useMemo(
     () => estimateDraftTokens(props.draft.text),
     [props.draft.text]
   )
-  const overTokenLimit = estimatedTokens > MAX_SUBMIT_TOKENS
+  const overTokenLimit = estimatedTokens > effectiveMaxSubmitTokens
 
   const composerSlots = getChatComposerSlots()
 
@@ -310,7 +338,11 @@ export function ChatComposer(props: ChatComposerProps) {
         setRecordSeconds(0)
         voiceIntentRef.current = 'idle'
         setVoiceActive(false)
-        if (wasCancelled || blob.size === 0) return
+        if (wasCancelled) return
+        if (blob.size === 0) {
+          toast.info(t('workspace.chat.voiceEmptyRecording'))
+          return
+        }
 
         setTranscribing(true)
         let ext = '.webm'
@@ -327,6 +359,8 @@ export function ChatComposer(props: ChatComposerProps) {
                 ...prev,
                 text: prev.text ? `${prev.text} ${text}` : text,
               }))
+            } else {
+              toast.info(t('workspace.chat.voiceEmptyTranscript'))
             }
           })
           .catch((err) => handleServerError(err))
@@ -355,11 +389,26 @@ export function ChatComposer(props: ChatComposerProps) {
     if (holdPressTimerRef.current !== null) {
       window.clearTimeout(holdPressTimerRef.current)
     }
+    holdPointerOriginRef.current = { x: event.clientX, y: event.clientY }
     holdPressTimerRef.current = window.setTimeout(() => {
       holdPressTimerRef.current = null
+      holdPointerOriginRef.current = null
       textareaRef.current?.blur()
       void startVoiceRecording()
     }, 450)
+  }
+
+  const handleShellPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (holdPressTimerRef.current === null || !holdPointerOriginRef.current) {
+      return
+    }
+    const dx = event.clientX - holdPointerOriginRef.current.x
+    const dy = event.clientY - holdPointerOriginRef.current.y
+    if (Math.hypot(dx, dy) > VOICE_HOLD_DRAG_THRESHOLD_PX) {
+      window.clearTimeout(holdPressTimerRef.current)
+      holdPressTimerRef.current = null
+      holdPointerOriginRef.current = null
+    }
   }
 
   // Cancel pending or active voice recording on Escape
@@ -383,29 +432,60 @@ export function ChatComposer(props: ChatComposerProps) {
     }
   }, [stopTracks])
 
-  const validateAndAttachFile = async (file: File) => {
-    const kind = inferAssetKindFromFile(file)
-    const validationErr = validateAttachmentAddition(
-      { kind, size_bytes: file.size },
-      props.draft.attachments,
-      limits,
-      t,
-      locale
-    )
-    if (validationErr) {
-      toast.error(validationErr)
-      return
+  const validateAndAttachFiles = async (files: File[]) => {
+    if (files.length === 0) return
+    const runningAttachments = [...props.draft.attachments]
+    const acceptedFiles: File[] = []
+    let firstValidationErr: string | null = null
+
+    for (const file of files) {
+      const kind = inferAssetKindFromFile(file)
+      const validationErr = validateAttachmentAddition(
+        { kind, size_bytes: file.size },
+        runningAttachments,
+        limits,
+        t,
+        locale
+      )
+      if (validationErr) {
+        if (!firstValidationErr) {
+          firstValidationErr = validationErr
+        }
+        continue
+      }
+      acceptedFiles.push(file)
+      runningAttachments.push({
+        asset_id: `pending_${acceptedFiles.length}`,
+        kind,
+        name: file.name,
+        mime_type: file.type,
+        size_bytes: file.size,
+        url: '',
+      })
     }
 
+    if (firstValidationErr) {
+      toast.error(firstValidationErr)
+    }
+    if (acceptedFiles.length === 0) return
+
     setUploadingFile(true)
+    let uploadedCount = 0
     try {
-      const asset = await uploadWorkspaceAsset(file)
-      const ref = assetToAttachmentRef(asset)
-      props.onDraftChange((prev) => ({
-        ...prev,
-        attachments: [...prev.attachments, ref],
-      }))
-      toast.success(t('workspace.assets.uploadSuccess'))
+      for (const file of acceptedFiles) {
+        const asset = await uploadWorkspaceAsset(file)
+        const ref = assetToAttachmentRef(asset)
+        props.onDraftChange((prev) => ({
+          ...prev,
+          attachments: prev.attachments.some((a) => a.asset_id === ref.asset_id)
+            ? prev.attachments
+            : [...prev.attachments, ref],
+        }))
+        uploadedCount += 1
+      }
+      if (uploadedCount > 0) {
+        toast.success(t('workspace.assets.uploadSuccess'))
+      }
     } catch (err) {
       handleServerError(err)
     } finally {
@@ -454,9 +534,12 @@ export function ChatComposer(props: ChatComposerProps) {
     }))
   }
 
-  const placeholderText = t('workspace.stage.inputPlaceholder', {
-    model: props.model.display_name,
-  })
+  const customPlaceholder = extractModelCustomPlaceholder(props.model)
+  const placeholderText =
+    customPlaceholder ||
+    t('workspace.stage.inputPlaceholder', {
+      model: props.model.display_name,
+    })
 
   let voiceLabel = t('workspace.chat.voiceHoldBtn')
   if (transcribing) {
@@ -468,7 +551,21 @@ export function ChatComposer(props: ChatComposerProps) {
   return (
     <>
       <div className='composer-wrap'>
-        {/* Outer Left Asset Library Rail Button (matches prototype `.composer-asset-rail`) */}
+        {/* Desktop Direct Reference Asset Picker Rail Button (W-22) */}
+        <button
+          type='button'
+          data-testid='composer-ref-asset-btn'
+          className='rail-button composer-asset-rail mode-action-button'
+          style={{ bottom: props.canCompare ? '114px' : '72px' }}
+          data-tip={t('workspace.chat.pickRefAssetBtn')}
+          aria-label={t('workspace.chat.pickRefAssetBtn')}
+          title={t('workspace.chat.pickRefAssetBtn')}
+          onClick={() => setRefPickerOpen(true)}
+        >
+          <Paperclip size={13} strokeWidth={2.4} aria-hidden='true' />
+        </button>
+
+        {/* Outer Left Multi-Model Compare Rail Button */}
         {props.canCompare ? (
           <button
             type='button'
@@ -482,6 +579,7 @@ export function ChatComposer(props: ChatComposerProps) {
           </button>
         ) : null}
 
+        {/* Outer Left Asset Library Rail Button (matches prototype `.composer-asset-rail`) */}
         <button
           type='button'
           className='rail-button composer-asset-rail mode-action-button ext-asset-btn'
@@ -601,7 +699,7 @@ export function ChatComposer(props: ChatComposerProps) {
                   </span>
                   <span className='composer-attach-tooltip-meta'>
                     {t('workspace.stage.attachmentHelpTypes', {
-                      types: supportedTypes.join(', '),
+                      types: formatSupportedAttachmentTypes(supportedTypes, t),
                     })}
                   </span>
                   <span className='composer-attach-tooltip-meta'>
@@ -611,6 +709,11 @@ export function ChatComposer(props: ChatComposerProps) {
                       singleMb: formatNumber(limits.max_single_mb, locale),
                       totalMb: formatNumber(limits.max_total_mb, locale),
                     })}
+                    {maxVideoCount > 0
+                      ? ` · ${t('workspace.stage.attachmentHelpVideoCount', {
+                          videoMax: formatNumber(maxVideoCount, locale),
+                        })}`
+                      : ''}
                   </span>
                 </span>
               ) : null}
@@ -664,8 +767,13 @@ export function ChatComposer(props: ChatComposerProps) {
               className='composer-input-shell'
               data-recording={recording}
               onPointerDown={handleShellPointerDown}
-              onPointerUp={finishVoiceRecording}
+              onPointerMove={handleShellPointerMove}
+              onPointerUp={() => {
+                holdPointerOriginRef.current = null
+                finishVoiceRecording()
+              }}
               onPointerLeave={() => {
+                holdPointerOriginRef.current = null
                 if (holdPressTimerRef.current !== null) {
                   window.clearTimeout(holdPressTimerRef.current)
                   holdPressTimerRef.current = null
@@ -674,7 +782,10 @@ export function ChatComposer(props: ChatComposerProps) {
                   cancelVoiceRecording()
                 }
               }}
-              onPointerCancel={cancelVoiceRecording}
+              onPointerCancel={() => {
+                holdPointerOriginRef.current = null
+                cancelVoiceRecording()
+              }}
             >
               {props.draft.text.length === 0 ? (
                 <span
@@ -749,18 +860,22 @@ export function ChatComposer(props: ChatComposerProps) {
             </div>
           ) : null}
 
-          {/* Dynamic Model Speed Tier Row */}
-          {speedTiers.length >= 2 ? (
-            <div className='param-row'>
+          {/* Prototype Bottom Tool-Pills Row (Smart Routing + Speed Tier + Advanced Settings + Memory + Skills) */}
+          <div className='composer-toolbar'>
+            <SmartRoutingPicker model={props.model} />
+
+            {/* Compact Model Speed Tier Capsule visible on BOTH desktop & mobile (W-04) */}
+            {speedTiers.length >= 2 ? (
               <div
                 data-testid='speed-tier-capsule'
+                data-tool='speed-tier'
                 role='group'
                 aria-label={t('workspace.chat.speedTierAria')}
-                className='inline-flex items-center gap-1'
+                className='tool-pill ws-speed-tier-group inline-flex items-center gap-1'
               >
                 <Gauge
                   size={12}
-                  className='text-muted-foreground mr-0.5'
+                  className='shrink-0 opacity-75'
                   aria-hidden='true'
                 />
                 {speedTiers.map((tier) => {
@@ -770,9 +885,13 @@ export function ChatComposer(props: ChatComposerProps) {
                       key={tier.id}
                       type='button'
                       aria-pressed={active}
+                      data-active={active ? 'true' : 'false'}
+                      title={tier.description || tier.label}
                       className={cn(
-                        'param-pill',
-                        active && '!border-sky-500/50 !text-sky-400'
+                        'ws-speed-tier-pill rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        active
+                          ? 'bg-primary/15 text-foreground ring-primary/40 ring-1'
+                          : 'text-muted-foreground hover:text-foreground'
                       )}
                       onClick={() =>
                         props.onDraftChange((prev) => ({
@@ -786,12 +905,7 @@ export function ChatComposer(props: ChatComposerProps) {
                   )
                 })}
               </div>
-            </div>
-          ) : null}
-
-          {/* Prototype Bottom Tool-Pills Row (Smart Routing + Advanced Settings + Memory + Skills) */}
-          <div className='composer-toolbar'>
-            <SmartRoutingPicker model={props.model} />
+            ) : null}
 
             {composerSlots.map((slot) => (
               <span key={slot.id} className='contents'>
@@ -844,7 +958,7 @@ export function ChatComposer(props: ChatComposerProps) {
             </button>
           ) : null}
 
-          {/* Outer-Right 4 Circular Action Buttons (matches prototype `.composer-actions`) */}
+          {/* Outer-Right Circular Action Buttons (matches prototype `.composer-actions`, W-23 keeps both voice & `?` help) */}
           <div className='composer-actions'>
             <button
               type='button'
@@ -852,7 +966,8 @@ export function ChatComposer(props: ChatComposerProps) {
               disabled={transcribing || props.isStreaming}
               className={cn(
                 'rail-button composer-round-action select-none',
-                recording && '!border-rose-500 !bg-rose-500/20 !text-rose-400'
+                recording &&
+                  'border-destructive bg-destructive/15 text-destructive'
               )}
               aria-label={voiceLabel}
               title={voiceLabel}
@@ -915,6 +1030,19 @@ export function ChatComposer(props: ChatComposerProps) {
             >
               <Eraser size={13} aria-hidden='true' />
             </button>
+
+            {props.onOpenGuide ? (
+              <button
+                type='button'
+                data-testid='composer-help-btn'
+                className='rail-button composer-round-action composer-help-action'
+                aria-label={t('workspace.guide.title')}
+                title={t('workspace.guide.title')}
+                onClick={props.onOpenGuide}
+              >
+                <HelpCircle size={13} aria-hidden='true' />
+              </button>
+            ) : null}
           </div>
 
           {/* Prototype Floating Glowing Guide FAB (`.yhsc-fab`) */}
@@ -967,10 +1095,13 @@ export function ChatComposer(props: ChatComposerProps) {
           ref={fileInputRef}
           data-testid='composer-file-input'
           type='file'
+          multiple
           hidden
           onChange={(e) => {
-            const file = e.target.files?.[0]
-            if (file) void validateAndAttachFile(file)
+            const pickedFiles = e.target.files ? [...e.target.files] : []
+            if (pickedFiles.length > 0) {
+              void validateAndAttachFiles(pickedFiles)
+            }
             e.target.value = ''
           }}
         />

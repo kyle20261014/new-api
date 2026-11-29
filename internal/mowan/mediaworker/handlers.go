@@ -27,6 +27,7 @@ func RegisterRoutes(api *gin.RouterGroup) {
 	grp.POST("/jobs", middleware.UserCriticalRateLimit("workspace-media-job"), HandleCreateJob)
 	grp.GET("/jobs", HandleListJobs)
 	grp.GET("/jobs/:id", HandleGetJob)
+	grp.POST("/jobs/:id/cancel", HandleCancelJob)
 	grp.POST("/jobs/:id/save-asset", HandleSaveJobToAssets)
 	grp.DELETE("/jobs/:id", HandleDeleteJob)
 	grp.POST("/chat-execute", middleware.UserCriticalRateLimit("workspace-media-chat"), HandleChatExecute)
@@ -334,6 +335,28 @@ func HandleSaveJobToAssets(c *gin.Context) {
 		"job_id":    jobID,
 		"asset_id":  assetID,
 		"asset_url": assetURL,
+	})
+}
+
+func HandleCancelJob(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	jobID := strings.TrimSpace(c.Param("id"))
+	job, cancelled, err := DefaultWorker().CancelJob(c.Request.Context(), model.DB, userID, jobID)
+	if err != nil {
+		if errors.Is(err, ErrMediaJobNotFound) {
+			common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Media job not found"))
+			return
+		}
+		writeMediaError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"cancelled": cancelled,
+		"job":       toJobResponse(job),
 	})
 }
 

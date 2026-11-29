@@ -1401,7 +1401,7 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
       })
     })
 
-    render(
+    const { unmount: unmountTts } = render(
       <AudioStudioStage
         activeModel={makeModel('tts-1-hd', 'audio')}
         models={[makeModel('tts-1-hd', 'audio')]}
@@ -1434,9 +1434,20 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
     await waitFor(() => {
       expect(screen.getByTestId('studio-task-card-saud_tts_1')).toBe(ttsOptNode)
     })
+    unmountTts()
 
-    // Switch to Music sub-mode and verify 0ms optimistic music submit
-    fireEvent.click(screen.getByTestId('audio-submode-music'))
+    // Switch to a Music model and verify 0ms optimistic music submit
+    render(
+      <AudioStudioStage
+        activeModel={makeModel('suno-v4.5', 'audio')}
+        models={[makeModel('suno-v4.5', 'audio')]}
+        prefs={MOCK_PREFS}
+        sessionEpoch={1}
+        onOpenGuide={vi.fn()}
+        onToggleEnterToSend={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    )
     const styleTextarea = screen.getByTestId(
       'audio-style-textarea'
     ) as HTMLTextAreaElement
@@ -1451,7 +1462,7 @@ describe('Multimodal Studios (A12, A13, A14, A15) Contracts & 7-Locale Parity', 
       makeTask({
         id: 'saud_music_1',
         category: 'audio',
-        model_name: 'tts-1-hd',
+        model_name: 'suno-v4.5',
         protocol: 'suno',
         prompt: 'Dreamy lo-fi beats',
       })

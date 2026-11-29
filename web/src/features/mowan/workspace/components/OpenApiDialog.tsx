@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, Plus } from 'lucide-react'
+import { ExternalLink, FileSpreadsheet, KeyRound, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -27,24 +27,37 @@ import { createApiKey, fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+import type { WorkspaceModelCategory } from '../types'
 import { PrototypeDialog } from './shared'
 
 export interface OpenApiDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   activeModelName: string
+  activeCategory?: WorkspaceModelCategory
+  onNavigateToPath?: (to: '/dashboard' | '/keys' | '/usage-logs') => void
 }
+
+type ExampleTab = 'openai' | 'anthropic' | 'multimodal'
+
+const EXAMPLE_TABS: ReadonlyArray<{ id: ExampleTab; labelKey: string }> = [
+  { id: 'openai', labelKey: 'workspace.openApi.tabOpenAI' },
+  { id: 'anthropic', labelKey: 'workspace.openApi.tabAnthropic' },
+  { id: 'multimodal', labelKey: 'workspace.openApi.tabMultimodal' },
+]
 
 export function OpenApiDialog(props: OpenApiDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [newKeyName, setNewKeyName] = useState('')
   const [revealedKeys, setRevealedKeys] = useState<Record<number, string>>({})
+  const [exampleTab, setExampleTab] = useState<ExampleTab>('openai')
 
-  const baseUrl =
+  const origin =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/v1`
-      : 'http://localhost:3000/v1'
+      ? window.location.origin
+      : 'http://localhost:3000'
+  const baseUrl = `${origin}/v1`
 
   const tokensQuery = useQuery({
     queryKey: ['workspace', 'api-tokens'],
@@ -96,13 +109,74 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
   })
 
   const sampleModel = props.activeModelName || 'gpt-4o-mini'
-  const curlSnippet = `curl ${baseUrl}/chat/completions \\
+  const openAiSnippet = `curl ${baseUrl}/chat/completions \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer sk-YOUR_API_KEY" \\
   -d '{
     "model": "${sampleModel}",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'`
+
+  const anthropicSnippet = `curl ${origin}/v1/messages \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: sk-YOUR_API_KEY" \\
+  -H "anthropic-version: 2023-06-01" \\
+  -d '{
+    "model": "${sampleModel}",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "Hello!"}]
+  }'`
+
+  let multimodalSnippet = `curl ${baseUrl}/images/generations \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer sk-YOUR_API_KEY" \\
+  -d '{
+    "model": "${sampleModel}",
+    "prompt": "A serene neon-lit cyber studio at dusk",
+    "size": "1024x1024"
+  }'`
+  if (props.activeCategory === 'audio') {
+    multimodalSnippet = `curl ${baseUrl}/audio/speech \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer sk-YOUR_API_KEY" \\
+  -d '{
+    "model": "${sampleModel}",
+    "input": "Hello from Mowan AI Gateway.",
+    "voice": "alloy"
+  }' --output speech.mp3`
+  } else if (props.activeCategory === 'chat') {
+    multimodalSnippet = `curl ${baseUrl}/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer sk-YOUR_API_KEY" \\
+  -d '{
+    "model": "${sampleModel}",
+    "messages": [{
+      "role": "user",
+      "content": [
+        {"type": "text", "text": "Describe this image"},
+        {"type": "image_url", "image_url": {"url": "https://example.com/demo.png"}}
+      ]
+    }]
+  }'`
+  }
+
+  let activeSnippet = openAiSnippet
+  if (exampleTab === 'anthropic') {
+    activeSnippet = anthropicSnippet
+  } else if (exampleTab === 'multimodal') {
+    activeSnippet = multimodalSnippet
+  }
+
+  const navigateConsole = (to: '/keys' | '/usage-logs') => {
+    props.onOpenChange(false)
+    if (props.onNavigateToPath) {
+      props.onNavigateToPath(to)
+      return
+    }
+    if (typeof window !== 'undefined') {
+      window.location.assign(to)
+    }
+  }
 
   const tokens = tokensQuery.data ?? []
 
@@ -112,13 +186,47 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
       onOpenChange={props.onOpenChange}
       title={t('workspace.tiles.openApi')}
       description={t('workspace.openApi.subtitle')}
-      contentClassName='sm:max-w-2xl'
+      contentClassName='topmenu-modal sm:max-w-2xl'
+      closeClassName='topmenu-modal-close'
+      footer={
+        <div className='flex w-full flex-wrap items-center justify-between gap-2'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <button
+              type='button'
+              className='secondary-button inline-flex items-center gap-1.5'
+              onClick={() => navigateConsole('/keys')}
+            >
+              <KeyRound size={13} aria-hidden='true' />
+              <span>{t('workspace.openApi.manageKeysConsoleBtn')}</span>
+              <ExternalLink size={12} aria-hidden='true' />
+            </button>
+            <button
+              type='button'
+              className='secondary-button inline-flex items-center gap-1.5'
+              onClick={() => navigateConsole('/usage-logs')}
+            >
+              <FileSpreadsheet size={13} aria-hidden='true' />
+              <span>{t('workspace.openApi.viewLogsConsoleBtn')}</span>
+              <ExternalLink size={12} aria-hidden='true' />
+            </button>
+          </div>
+          <button
+            type='button'
+            className='primary-button'
+            onClick={() => props.onOpenChange(false)}
+          >
+            {t('workspace.common.close')}
+          </button>
+        </div>
+      }
     >
       <div className='space-y-4 text-xs'>
-        <div className='mowan-workspace-card flex items-center justify-between gap-2 rounded-xl border p-3'>
+        <div className='mowan-workspace-card border-border bg-card flex items-center justify-between gap-2 rounded-xl border p-3'>
           <div className='min-w-0'>
-            <div className='font-semibold'>Base URL</div>
-            <div className='mowan-workspace-muted truncate font-mono'>
+            <div className='text-foreground font-semibold'>
+              {t('workspace.openApi.baseUrlLabel')}
+            </div>
+            <div className='text-muted-foreground truncate font-mono'>
               {baseUrl}
             </div>
           </div>
@@ -158,7 +266,7 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
               return (
                 <div
                   key={tok.id}
-                  className='mowan-workspace-card flex items-center justify-between gap-2 rounded-xl border px-3 py-2'
+                  className='mowan-workspace-card border-border bg-card flex items-center justify-between gap-2 rounded-xl border px-3 py-2'
                 >
                   <div className='flex min-w-0 items-center gap-2'>
                     <KeyRound
@@ -167,8 +275,10 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
                       aria-hidden='true'
                     />
                     <div className='min-w-0'>
-                      <div className='truncate font-medium'>{tok.name}</div>
-                      <div className='mowan-workspace-muted truncate font-mono text-[11px]'>
+                      <div className='text-foreground truncate font-medium'>
+                        {tok.name}
+                      </div>
+                      <div className='text-muted-foreground truncate font-mono text-[11px]'>
                         {displayKey}
                       </div>
                     </div>
@@ -197,15 +307,35 @@ export function OpenApiDialog(props: OpenApiDialogProps) {
           )}
         </div>
 
-        <div className='space-y-1.5'>
-          <div className='flex items-center justify-between'>
-            <span className='font-semibold'>
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <span className='text-foreground font-semibold'>
               {t('workspace.openApi.quickstartTitle')}
             </span>
-            <CopyButton value={curlSnippet} variant='ghost' size='sm' />
+            <div className='flex items-center gap-2'>
+              <div
+                className='site-msg-tabs'
+                role='tablist'
+                aria-label={t('workspace.openApi.quickstartTitle')}
+              >
+                {EXAMPLE_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type='button'
+                    role='tab'
+                    aria-selected={exampleTab === tab.id}
+                    className={`site-msg-tab${exampleTab === tab.id ? ' active' : ''}`}
+                    onClick={() => setExampleTab(tab.id)}
+                  >
+                    {t(tab.labelKey)}
+                  </button>
+                ))}
+              </div>
+              <CopyButton value={activeSnippet} variant='ghost' size='sm' />
+            </div>
           </div>
-          <pre className='border-border overflow-x-auto rounded-xl border bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100'>
-            {curlSnippet}
+          <pre className='border-border bg-muted/60 text-foreground overflow-x-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed'>
+            {activeSnippet}
           </pre>
         </div>
       </div>

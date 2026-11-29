@@ -16,18 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Film, Trash2, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Check, Film, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { PrototypeDialog as Dialog } from '../components/shared'
 import {
   CAMERA_CATEGORY_TABS,
   CAMERA_MAX_SELECT,
@@ -37,6 +35,8 @@ import {
   type CameraCategoryId,
 } from './camera-presets'
 
+import './camera-plaza.css'
+
 export interface CameraDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -44,13 +44,22 @@ export interface CameraDialogProps {
   onConfirm: (cameras: string[]) => void
 }
 
+const CATEGORY_LABEL_KEY_MAP: Record<Exclude<CameraCategoryId, 'all'>, string> =
+  {
+    basic: 'workspace.cameraPlaza.tabs.basic',
+    push_pull: 'workspace.cameraPlaza.tabs.pushPull',
+    pan_tilt: 'workspace.cameraPlaza.tabs.panTilt',
+    orbit: 'workspace.cameraPlaza.tabs.orbit',
+    special: 'workspace.cameraPlaza.tabs.special',
+  }
+
 /**
- * 1:1 Camera Plaza (`运镜广场`, A14):
- * - 6 category tabs + 23 presets backed by 46 local `.webp` assets under `/images/mowan/workspace/yunjing/`
- * - Static thumbnail by default; switches to `-anim.webp` on hover or when selected
- * - `固定镜头` (`fixed`) mutually exclusive with all dynamic movements (with Toast)
- * - Max 3 movements combined (with Toast)
- * - Whole-clip footer disclaimer
+ * 1:1 Camera Plaza (`运镜广场`, W-38 / A14):
+ * - Uses transplanted `camera-plaza.css` (`.yjgc-*` warm orange `#f97316` system, 3:2 cards, single-line header)
+ * - 6 category tabs (basic: 3, push_pull: 5, pan_tilt: 8, orbit: 4, special: 3) backed by 46 local WebP assets
+ * - Poster `backgroundImage` backdrop prevents flicker when swapping to `-anim.webp`
+ * - Hover, keyboard focus (`onFocus`/`onBlur`), or selection activates animated preview
+ * - `固定镜头` (`fixed`) mutually exclusive with dynamic movements; max 3 dynamic movements
  */
 export function CameraDialog(props: CameraDialogProps) {
   if (!props.open) return null
@@ -62,7 +71,20 @@ function CameraDialogContent(props: CameraDialogProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [activeTab, setActiveTab] = useState<CameraCategoryId>('all')
   const [draft, setDraft] = useState<string[]>(() => props.selectedCameras)
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const [previewKey, setPreviewKey] = useState<string | null>(null)
+
+  const { onOpenChange } = props
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onOpenChange(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onOpenChange])
 
   const visiblePresets = useMemo(() => {
     if (activeTab === 'all') return CAMERA_PRESETS
@@ -87,183 +109,205 @@ function CameraDialogContent(props: CameraDialogProps) {
     setDraft(res.next)
   }
 
-  return (
-    <Dialog
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={t('workspace.cameraPlaza.title')}
-      description={t('workspace.cameraPlaza.subtitle', {
-        selected: formatNumber(draft.length, locale),
-        max: formatNumber(CAMERA_MAX_SELECT, locale),
-      })}
-      contentClassName='sm:max-w-4xl'
-      footer={
-        <div className='flex w-full flex-wrap items-center justify-between gap-2'>
+  const content = (
+    <div
+      className='yjgc-overlay'
+      data-testid='camera-plaza-overlay'
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onOpenChange(false)
+        }
+      }}
+    >
+      <div
+        role='dialog'
+        aria-modal='true'
+        aria-label={t('workspace.cameraPlaza.title')}
+        className='yjgc-dialog'
+      >
+        {/* Single-line header: title + count pill + 6 category tabs + close */}
+        <header className='yjgc-header'>
+          <div className='yjgc-title'>
+            <Film size={16} aria-hidden='true' />
+            <span>{t('workspace.cameraPlaza.title')}</span>
+            <span className='yjgc-max'>
+              {formatNumber(draft.length, locale)}/
+              {formatNumber(CAMERA_MAX_SELECT, locale)}
+            </span>
+          </div>
+
+          <div
+            role='tablist'
+            aria-label={t('workspace.cameraPlaza.tabsAria')}
+            className='yjgc-tabs'
+          >
+            {CAMERA_CATEGORY_TABS.map((tab) => {
+              const active = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type='button'
+                  role='tab'
+                  aria-selected={active}
+                  data-testid={`camera-tab-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn('yjgc-tab', active && 'active')}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              )
+            })}
+          </div>
+
+          <button
+            type='button'
+            className='yjgc-close'
+            aria-label={t('workspace.common.close')}
+            onClick={() => onOpenChange(false)}
+          >
+            <X size={16} aria-hidden='true' />
+          </button>
+        </header>
+
+        {/* 23 Camera Cards (3:2 aspect ratio, poster backgroundImage backdrop) */}
+        <div className='yjgc-body'>
+          <div className='yjgc-grid'>
+            {visiblePresets.map((preset) => {
+              const selected = draft.includes(preset.key)
+              const activePreview = previewKey === preset.key
+              const imgSrc =
+                selected || activePreview ? preset.animSrc : preset.staticSrc
+              const badgeText = preset.isFixed
+                ? t('workspace.cameraPlaza.exclusiveTag')
+                : t(CATEGORY_LABEL_KEY_MAP[preset.category])
+
+              return (
+                <button
+                  key={preset.key}
+                  type='button'
+                  data-testid={`camera-card-${preset.key}`}
+                  aria-pressed={selected}
+                  onMouseEnter={() => setPreviewKey(preset.key)}
+                  onMouseLeave={() =>
+                    setPreviewKey((prev) =>
+                      prev === preset.key ? null : prev
+                    )
+                  }
+                  onFocus={() => setPreviewKey(preset.key)}
+                  onBlur={() =>
+                    setPreviewKey((prev) =>
+                      prev === preset.key ? null : prev
+                    )
+                  }
+                  onClick={() => handleToggle(preset.key)}
+                  className={cn('yjgc-card', selected && 'is-selected')}
+                >
+                  <div
+                    className='yjgc-card-media'
+                    style={{ backgroundImage: `url(${preset.staticSrc})` }}
+                  >
+                    <img
+                      src={imgSrc}
+                      alt={t(preset.labelKey)}
+                      loading='lazy'
+                      className='yjgc-gif'
+                    />
+                    {selected ? (
+                      <span className='yjgc-check' aria-hidden='true'>
+                        <Check size={12} strokeWidth={2.6} />
+                      </span>
+                    ) : null}
+                    <span className='yjgc-group-badge'>{badgeText}</span>
+                  </div>
+                  <div className='yjgc-card-name'>{t(preset.labelKey)}</div>
+                  <div className='yjgc-card-phrase'>{t(preset.descKey)}</div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Footer: selected orange chips, whole-clip note, clear/cancel/orange confirm */}
+        <footer className='yjgc-footer'>
+          <div className='yjgc-selected'>
+            <span className='yjgc-selected-label'>
+              {t('workspace.cameraPlaza.selectedLabel')}
+            </span>
+            {draft.length === 0 ? (
+              <span className='yjgc-selected-empty'>
+                {t('workspace.cameraPlaza.subtitle', {
+                  selected: formatNumber(draft.length, locale),
+                  max: formatNumber(CAMERA_MAX_SELECT, locale),
+                })}
+              </span>
+            ) : (
+              draft.map((key) => {
+                const preset = CAMERA_PRESET_MAP.get(key)
+                const label = preset ? t(preset.labelKey) : key
+                return (
+                  <span key={key} className='yjgc-chip'>
+                    <span>{label}</span>
+                    <button
+                      type='button'
+                      className='yjgc-chip-x'
+                      aria-label={t('workspace.cameraPlaza.removePresetAria', {
+                        name: label,
+                      })}
+                      onClick={() => handleToggle(key)}
+                    >
+                      <X size={11} aria-hidden='true' />
+                    </button>
+                  </span>
+                )
+              })
+            )}
+          </div>
+
           <p
             data-testid='camera-plaza-whole-clip-note'
-            className='text-muted-foreground flex items-center gap-1.5 text-xs'
+            className='yjgc-note'
           >
-            <Film
-              className='size-3.5 shrink-0 text-sky-500'
-              aria-hidden='true'
-            />
-            <span>{t('workspace.cameraPlaza.wholeClipDisclaimer')}</span>
+            {t('workspace.cameraPlaza.wholeClipDisclaimer')}
           </p>
-          <div className='flex items-center gap-2'>
+
+          <div className='yjgc-actions'>
             {draft.length > 0 ? (
-              <Button
+              <button
                 type='button'
-                variant='ghost'
-                size='sm'
+                className='yjgc-btn yjgc-btn-ghost'
                 onClick={() => setDraft([])}
-                className='gap-1 text-xs'
               >
-                <Trash2 className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.cameraPlaza.clearAll')}</span>
-              </Button>
+                {t('workspace.cameraPlaza.clearAll')}
+              </button>
             ) : null}
-            <Button
+            <button
               type='button'
-              variant='outline'
-              size='sm'
-              onClick={() => props.onOpenChange(false)}
+              className='yjgc-btn yjgc-btn-ghost'
+              onClick={() => onOpenChange(false)}
             >
               {t('workspace.common.cancel')}
-            </Button>
-            <Button
+            </button>
+            <button
               type='button'
-              size='sm'
               data-testid='camera-plaza-confirm-btn'
+              className='yjgc-btn yjgc-btn-primary'
               onClick={() => {
                 props.onConfirm(draft)
-                props.onOpenChange(false)
+                onOpenChange(false)
               }}
             >
               {t('workspace.cameraPlaza.confirmBtn', {
                 count: formatNumber(draft.length, locale),
               })}
-            </Button>
+            </button>
           </div>
-        </div>
-      }
-    >
-      <div className='space-y-3 text-xs'>
-        {/* Category Tabs (6 tabs) */}
-        <div
-          role='tablist'
-          aria-label={t('workspace.cameraPlaza.tabsAria')}
-          className='flex flex-wrap items-center gap-1.5'
-        >
-          {CAMERA_CATEGORY_TABS.map((tab) => {
-            const active = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type='button'
-                role='tab'
-                aria-selected={active}
-                data-testid={`camera-tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                  active
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                    : 'border-border text-muted-foreground hover:bg-accent'
-                )}
-              >
-                {t(tab.labelKey)}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Selected Chips */}
-        {draft.length > 0 ? (
-          <div className='bg-muted/30 border-border/60 flex flex-wrap items-center gap-1.5 rounded-xl border px-3 py-2'>
-            <span className='text-muted-foreground mr-1 text-[11px]'>
-              {t('workspace.cameraPlaza.selectedLabel')}
-            </span>
-            {draft.map((key) => {
-              const preset = CAMERA_PRESET_MAP.get(key)
-              return (
-                <Badge
-                  key={key}
-                  variant='secondary'
-                  className='gap-1 rounded-full pr-1.5 text-[11px]'
-                >
-                  <span>{preset ? t(preset.labelKey) : key}</span>
-                  <button
-                    type='button'
-                    aria-label={t('workspace.cameraPlaza.removePresetAria', {
-                      name: preset ? t(preset.labelKey) : key,
-                    })}
-                    onClick={() => handleToggle(key)}
-                    className='hover:text-foreground rounded-full p-0.5'
-                  >
-                    <X className='size-3' aria-hidden='true' />
-                  </button>
-                </Badge>
-              )
-            })}
-          </div>
-        ) : null}
-
-        {/* 23 Camera Cards */}
-        <div className='grid max-h-[420px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4'>
-          {visiblePresets.map((preset) => {
-            const selected = draft.includes(preset.key)
-            const hovered = hoveredKey === preset.key
-            const imgSrc =
-              selected || hovered ? preset.animSrc : preset.staticSrc
-            return (
-              <button
-                key={preset.key}
-                type='button'
-                data-testid={`camera-card-${preset.key}`}
-                aria-pressed={selected}
-                onMouseEnter={() => setHoveredKey(preset.key)}
-                onMouseLeave={() =>
-                  setHoveredKey((prev) => (prev === preset.key ? null : prev))
-                }
-                onClick={() => handleToggle(preset.key)}
-                className={cn(
-                  'group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all',
-                  selected
-                    ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/40'
-                    : 'border-border bg-card hover:border-sky-500/50'
-                )}
-              >
-                <div className='bg-muted/40 relative aspect-[16/10] w-full overflow-hidden'>
-                  <img
-                    src={imgSrc}
-                    alt={t(preset.labelKey)}
-                    loading='lazy'
-                    className='size-full object-cover transition-transform duration-300 group-hover:scale-105'
-                  />
-                  {selected ? (
-                    <span className='absolute top-1.5 right-1.5 inline-flex size-5 items-center justify-center rounded-full bg-sky-500 text-white shadow'>
-                      <Check className='size-3' aria-hidden='true' />
-                    </span>
-                  ) : null}
-                  {preset.isFixed ? (
-                    <span className='absolute bottom-1.5 left-1.5 rounded-full bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white'>
-                      {t('workspace.cameraPlaza.exclusiveTag')}
-                    </span>
-                  ) : null}
-                </div>
-                <div className='space-y-0.5 p-2'>
-                  <div className='text-foreground truncate font-semibold'>
-                    {t(preset.labelKey)}
-                  </div>
-                  <div className='text-muted-foreground line-clamp-2 text-[11px] leading-snug'>
-                    {t(preset.descKey)}
-                  </div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
+        </footer>
       </div>
-    </Dialog>
+    </div>
   )
+
+  if (typeof document === 'undefined') {
+    return content
+  }
+  return createPortal(content, document.body)
 }

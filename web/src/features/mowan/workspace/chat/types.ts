@@ -110,6 +110,11 @@ export interface ChatDraftState {
   quotedMessage: WorkspaceMessageItem | null
 }
 
+export interface CompareHistoryMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
 export interface CompareColumnState {
   columnIndex: number
   modelName: string
@@ -129,4 +134,7 @@ export interface CompareColumnState {
   quotaCost: number
   latencyMs: number
   channelName: string
+  artifacts?: unknown[]
+  toolEvents?: unknown[]
+  budgetWrapup?: boolean
 }

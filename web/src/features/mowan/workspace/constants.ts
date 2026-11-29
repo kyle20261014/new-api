@@ -22,6 +22,7 @@ import type {
   AuthorizedTopMenuItemId,
   AutoRoutingStrategy,
   WorkspaceCategoryTab,
+  WorkspaceModelCategory,
   WorkspaceStoredLocale,
   WorkspaceThemePreset,
 } from './types'
@@ -29,6 +30,17 @@ import type {
 export const WORKSPACE_ACTIVE_MODEL_STORAGE_KEY = 'mowan-workspace-active-model'
 export const WORKSPACE_ACTIVE_CONV_STORAGE_KEY =
   'mowan-workspace-active-conversation'
+export const WORKSPACE_THEME_CACHE_STORAGE_KEY = 'mowan-workspace-theme-cache'
+
+export const WORKSPACE_CATEGORY_BADGE_KEYS: Record<
+  WorkspaceModelCategory,
+  string
+> = {
+  chat: 'workspace.catalog.badgeChat',
+  image: 'workspace.catalog.badgeImage',
+  video: 'workspace.catalog.badgeVideo',
+  audio: 'workspace.catalog.badgeAudio',
+}
 
 /**
  * Strictly the 9 authorized items in the top-right 4-dot action menu (A4).
@@ -221,10 +233,22 @@ export const COMPLAINT_CATEGORY_KEYS: ReadonlyArray<{
   value: string
   labelKey: string
 }> = [
-  { value: 'service', labelKey: 'workspace.complaint.catService' },
-  { value: 'billing', labelKey: 'workspace.complaint.catBilling' },
-  { value: 'quality', labelKey: 'workspace.complaint.catQuality' },
-  { value: 'compliance', labelKey: 'workspace.complaint.catCompliance' },
+  {
+    value: 'improper_reception',
+    labelKey: 'workspace.complaint.catImproperReception',
+  },
+  {
+    value: 'private_deal',
+    labelKey: 'workspace.complaint.catPrivateDeal',
+  },
+  {
+    value: 'false_promise',
+    labelKey: 'workspace.complaint.catFalsePromise',
+  },
+  {
+    value: 'service_attitude',
+    labelKey: 'workspace.complaint.catServiceAttitude',
+  },
   { value: 'other', labelKey: 'workspace.complaint.catOther' },
 ] as const
 

@@ -3,7 +3,6 @@ package studios
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -697,66 +696,8 @@ func SubmitTTSSynthesis(ctx context.Context, db *gorm.DB, userID int, req TTSGen
 	return &dto, nil
 }
 
-// buildPresetVoicePreviewWAV synthesizes a clean, valid 1.2s stereo/mono PCM WAV preview tone
-// unique to the voice profile's pitch/gender so every preset voice previews reliably with zero external URLs.
-func buildPresetVoicePreviewWAV(voice PresetVoiceItem) []byte {
-	const sampleRate = 16000
-	const durationSec = 1.2
-	numSamples := int(sampleRate * durationSec)
-	baseFreq := 310.0
-	if voice.Gender == "male" {
-		baseFreq = 165.0
-	}
-	// Deterministic slight pitch offset per voice ID
-	var hash int
-	for _, ch := range voice.ID {
-		hash = (hash*31 + int(ch)) % 97
-	}
-	freq := baseFreq + float64(hash)*1.4
-
-	dataLen := numSamples * 2
-	var buf bytes.Buffer
-	buf.Grow(44 + dataLen)
-	buf.WriteString("RIFF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(36+dataLen))
-	buf.WriteString("WAVEfmt ")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(16)) // PCM chunk size
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))  // PCM format
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))  // Mono
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate*2))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(2))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(16))
-	buf.WriteString("data")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(dataLen))
-
-	for i := range numSamples {
-		t := float64(i) / float64(sampleRate)
-		env := 1.0
-		if t < 0.08 {
-			env = t / 0.08
-		} else if t > durationSec-0.18 {
-			env = (durationSec - t) / 0.18
-		}
-		if env < 0 {
-			env = 0
-		}
-		// Gentle three-note melodic contour simulating speech cadence
-		mult := 1.0
-		if t > 0.4 && t < 0.8 {
-			mult = 1.122
-		} else if t >= 0.8 {
-			mult = 1.26
-		}
-		sample := (0.65*math.Sin(2*math.Pi*freq*mult*t) + 0.25*math.Sin(4*math.Pi*freq*mult*t)) * env * 0.35
-		pcm := int16(sample * 32767)
-		_ = binary.Write(&buf, binary.LittleEndian, pcm)
-	}
-	return buf.Bytes()
-}
-
 // ============================================================================
-// HTTP Handlers (A15 Audio)
+// HTTP Handlers (A15 Audio / W-42 Real Voice Preview)
 // ============================================================================
 
 func HandleGenerateLyrics(c *gin.Context) {
@@ -822,18 +763,28 @@ func HandleTTSGenerate(c *gin.Context) {
 func HandleVoicePreviewSample(c *gin.Context) {
 	userID := c.GetInt("id")
 	if userID <= 0 {
-		c.AbortWithStatus(http.StatusUnauthorized)
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
 		return
 	}
 	voiceID := strings.TrimSpace(c.Param("voice_id"))
-	for _, v := range PresetVoices {
-		if v.ID == voiceID {
-			wav := buildPresetVoicePreviewWAV(v)
-			c.Header("Cache-Control", "private, max-age=3600")
-			c.Header("X-Content-Type-Options", "nosniff")
-			c.Data(http.StatusOK, "audio/wav", wav)
-			return
-		}
+	voice, ok := findPresetVoiceByID(voiceID)
+	if !ok {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Preset voice not found"))
+		return
 	}
-	c.AbortWithStatus(http.StatusNotFound)
+	sample, err := ResolvePresetVoicePreview(c.Request.Context(), voice)
+	if err != nil {
+		c.Header("X-Voice-Preview-Status", "unavailable")
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Voice preview audio is not provisioned yet for this voice. Place static MP3/WAV samples in web/public/audio/mowan/workspace/voices/ or configure MOWAN_WORKSPACE_VOICE_CDN_BASE_URL / MOWAN_WORKSPACE_VOICE_PREVIEW_MODEL."))
+		return
+	}
+	c.Header("Content-Type", sample.ContentType)
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Voice-Preview-Source", sample.Source)
+	modTime := sample.ModTime
+	if modTime.IsZero() {
+		modTime = time.Now()
+	}
+	http.ServeContent(c.Writer, c.Request, voice.ID+sample.Ext, modTime, bytes.NewReader(sample.Data))
 }

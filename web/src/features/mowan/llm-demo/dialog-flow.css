@@ -1,11 +1,132 @@
-/* Keep demo dialogs above .celan-root (55), floating collapse (180), and mobile sheet (260). */
-body:has(.demo-shell) [data-slot='dialog-overlay'],
-body:has(.demo-shell) [data-slot='alert-dialog-overlay'] {
+/* Unified workspace modal z-index ladder (W-36):
+ *   240      Mobile sidebar drawer
+ *   260-280  Mobile sheets / Transfer / Merge / Export popovers
+ *   300/310  First-level PrototypeDialog overlay / content
+ *   320      Fullscreen prompt editor & Web sandbox fullscreen preview
+ *   350/360  Nested ConfirmDialog (alert-dialog) & nested sub-modals
+ */
+body:has(.demo-shell) [data-slot='dialog-overlay'] {
   z-index: 300;
+  background: rgba(0, 0, 0, 0.68);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
-body:has(.demo-shell) [data-slot='dialog-content'],
-body:has(.demo-shell) [data-slot='alert-dialog-content'] {
+
+html[data-theme='light'] body:has(.demo-shell) [data-slot='dialog-overlay'] {
+  background: rgba(15, 23, 42, 0.36);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/* Floating TaskPanel stays non-blocking without modal backdrop */
+body:has(.demo-shell):has(.task-panel-floating)
+  [data-slot='dialog-portal']:has(.task-panel-floating)
+  [data-slot='dialog-overlay'],
+body:has(.demo-shell)
+  [data-slot='dialog-overlay']:has(~ .task-panel-floating) {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+body:has(.demo-shell)
+  [data-slot='dialog-content']:not(.task-panel-floating):not(.skill-editor-panel) {
   z-index: 310;
+  animation: ws-dialog-enter 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+body:has(.demo-shell) [data-slot='dialog-content'] {
+  z-index: 310;
+}
+
+/* Nested dialogs & ConfirmDialog (alert-dialog) always rise above primary dialogs (310) & fullscreen (320) */
+body:has(.demo-shell) [data-slot='alert-dialog-overlay'],
+body:has(.demo-shell) .ws-nested-dialog-overlay,
+[data-slot='dialog-portal']:has(.ws-nested-dialog) [data-slot='dialog-overlay'],
+[data-slot='dialog-portal']:has(.ws-nested-dialog-content)
+  [data-slot='dialog-overlay'],
+body:has(.demo-shell)
+  div:has(> .ws-nested-dialog)
+  > [data-slot='dialog-overlay'],
+body:has(.demo-shell)
+  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog) {
+  z-index: 350 !important;
+  background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+html[data-theme='light'] body:has(.demo-shell) [data-slot='alert-dialog-overlay'],
+html[data-theme='light'] body:has(.demo-shell) .ws-nested-dialog-overlay,
+html[data-theme='light']
+  [data-slot='dialog-portal']:has(.ws-nested-dialog)
+  [data-slot='dialog-overlay'],
+html[data-theme='light']
+  [data-slot='dialog-portal']:has(.ws-nested-dialog-content)
+  [data-slot='dialog-overlay'],
+html[data-theme='light']
+  body:has(.demo-shell)
+  div:has(> .ws-nested-dialog)
+  > [data-slot='dialog-overlay'],
+html[data-theme='light']
+  body:has(.demo-shell)
+  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog) {
+  background: rgba(15, 23, 42, 0.4);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+body:has(.demo-shell) [data-slot='alert-dialog-content'],
+body:has(.demo-shell) .ws-nested-dialog-content,
+body:has(.demo-shell) [data-slot='dialog-content'].ws-nested-dialog,
+body:has(.demo-shell) [data-slot='alert-dialog-content'].ws-nested-dialog {
+  z-index: 360 !important;
+  animation: ws-dialog-enter 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Popover, HelpPopover & floating TaskPanel subtle entrance transitions (W-45) */
+body:has(.demo-shell) [data-slot='popover-content'],
+body:has(.demo-shell) [data-slot='workspace-help-popover'],
+body:has(.demo-shell) .ws-help-popover-panel,
+body:has(.demo-shell) .task-panel-floating {
+  animation: ws-popover-enter 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ws-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ws-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:has(.demo-shell) [data-slot='dialog-content'],
+  body:has(.demo-shell) .ws-dialog-motion,
+  body:has(.demo-shell) [data-slot='alert-dialog-content'],
+  body:has(.demo-shell) .ws-nested-dialog-content,
+  body:has(.demo-shell) [data-slot='popover-content'],
+  body:has(.demo-shell) [data-slot='workspace-help-popover'],
+  body:has(.demo-shell) .ws-help-popover-panel,
+  body:has(.demo-shell) .task-panel-floating {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Header controls are siblings of the accessible heading, never its contents. */

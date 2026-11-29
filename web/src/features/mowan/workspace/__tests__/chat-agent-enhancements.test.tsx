@@ -319,7 +319,7 @@ describe('AdvancedSettingsDialog — 29 settings, ? HelpPopovers, 4 guards & lon
 
     await waitFor(() => {
       const takenOverRows = document.querySelectorAll('[data-takeover="true"]')
-      expect(takenOverRows.length).toBe(3) // web_search (contains max_search_count), web_fetch, max_tool_loops
+      expect(takenOverRows.length).toBe(4) // web_search, max_search_count, web_fetch, max_tool_loops
       expect(screen.getByTestId('adv-val-max_search_count').textContent).toBe(
         '20'
       )
@@ -340,10 +340,8 @@ describe('AdvancedSettingsDialog — 29 settings, ? HelpPopovers, 4 guards & lon
       )
     })
 
-    // 8. Unsaved-changes close confirmation modal
-    fireEvent.click(
-      screen.getByRole('button', { name: i18n.t('workspace.common.cancel') })
-    )
+    // 8. Unsaved-changes close confirmation modal (single full-width Save footer, close via header Close button)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await screen.findByText(
       i18n.t('workspace.advancedSettings.unsavedCloseTitle')
     )

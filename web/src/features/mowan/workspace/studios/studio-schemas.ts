@@ -21,10 +21,27 @@ import type { VideoFlow } from './types'
 
 export const IMAGE_MAX_COUNT = 50
 export const IMAGE_MAX_ASPECT_FACTOR = 3.0
+export const IMAGE_GIF_FRAME_OPTIONS = [4, 6, 9, 12, 16] as const
+export const IMAGE_GIF_INTERVAL_MIN_MS = 100
+export const IMAGE_GIF_INTERVAL_MAX_MS = 1000
+export const IMAGE_GIF_INTERVAL_PRESETS = [
+  100, 150, 200, 300, 500, 800, 1000,
+] as const
 export const VIDEO_MAX_SLOT_DURATION_SEC = 300
 export const VIDEO_SMART_DURATION_CAP_SEC = 30
 export const AUDIO_MAX_COUNT = 10
+export const AUDIO_TTS_MAX_COUNT = 50
+export const AUDIO_SAMPLE_RATES = [16000, 24000, 32000, 44100, 48000] as const
 export const HAILUO_VALID_BITRATES = [64000, 128000, 192000, 256000] as const
+export const TTS_EMOTION_OPTIONS = [
+  'auto',
+  'happy',
+  'sad',
+  'angry',
+  'fear',
+  'surprised',
+  'calm',
+] as const
 export const TTS_PITCH_OPTIONS = [
   'deep',
   'low',
@@ -51,6 +68,8 @@ export interface ImageParamsState {
   transparent: boolean
   outputFormat: string // 'PNG' | 'JPEG' | 'WEBP' | 'SVG' | 'GIF'
   mode: string // 'generate' | 'edit' | 'gif'
+  gifFrames: number // 4 | 6 | 9 | 12 | 16
+  gifIntervalMs: number // 100..1000
   version: string
   webSearch: boolean
   thinking: string // 'off' | 'auto' | 'high'
@@ -71,6 +90,8 @@ export const DEFAULT_IMAGE_PARAMS: ImageParamsState = {
   transparent: false,
   outputFormat: 'PNG',
   mode: 'generate',
+  gifFrames: 9,
+  gifIntervalMs: 200,
   version: '',
   webSearch: false,
   thinking: 'off',
@@ -84,9 +105,15 @@ export interface ImageStudioCapabilities {
   referenceMax: number
   supportsTransparent: boolean
   supportsGif: boolean
+  supportsQuality: boolean
+  supportsComplexity: boolean
+  supportsMode: boolean
   supportsWebSearch: boolean
   supportsThinking: boolean
   isMidjourney: boolean
+  qualities: string[]
+  complexities: string[]
+  modes: string[]
   versions: string[]
   ratios: string[]
   resolutions: string[]
@@ -104,16 +131,18 @@ export function resolveImageCapabilities(
       : {}
 
   const isMidjourney = lower.includes('midjourney') || lower.startsWith('mj')
+  const isSeedream = lower.includes('seedream') || lower.includes('doubao')
   let refMaxRaw = model.attachment_limits?.max_image_count || 4
   if (typeof schema.reference_max === 'number') {
     refMaxRaw = schema.reference_max
   } else if (typeof schema.max_references === 'number') {
     refMaxRaw = schema.max_references
   }
+  const referenceMax = Math.max(0, Math.min(16, refMaxRaw))
 
   let versions: string[] = []
   if (Array.isArray(schema.versions)) {
-    versions = schema.versions as string[]
+    versions = schema.versions.map(String)
   } else if (isMidjourney) {
     versions = ['v7', 'v6.1', 'niji6']
   }
@@ -140,7 +169,7 @@ export function resolveImageCapabilities(
     defaultResolution = '1K'
   }
   const resolutions = Array.isArray(schema.resolutions)
-    ? (schema.resolutions as string[])
+    ? schema.resolutions.map(String)
     : defaultResolutions
   if (
     !resolutions.includes(defaultResolution) &&
@@ -150,31 +179,80 @@ export function resolveImageCapabilities(
       resolutions.find((r) => r !== 'adaptive') ?? defaultResolution
   }
 
+  const supportsGif =
+    schema.supports_gif !== undefined
+      ? Boolean(schema.supports_gif)
+      : lower.includes('gif')
+
+  const qualities = Array.isArray(schema.qualities)
+    ? schema.qualities.map(String)
+    : ['standard', 'hd']
+  let supportsQuality = !isSeedream
+  if (schema.supports_quality !== undefined) {
+    supportsQuality = Boolean(schema.supports_quality)
+  } else if (Array.isArray(schema.qualities)) {
+    supportsQuality = schema.qualities.length > 0
+  }
+
+  const complexities = Array.isArray(schema.complexities)
+    ? schema.complexities.map(String)
+    : ['standard', 'high']
+  let supportsComplexity = !isSeedream
+  if (schema.supports_complexity !== undefined) {
+    supportsComplexity = Boolean(schema.supports_complexity)
+  } else if (Array.isArray(schema.complexities)) {
+    supportsComplexity = schema.complexities.length > 0
+  }
+
+  const rawModes = Array.isArray(schema.modes)
+    ? schema.modes.map(String)
+    : [
+        'generate',
+        ...(referenceMax > 0 ? ['edit'] : []),
+        ...(supportsGif ? ['gif'] : []),
+      ]
+  const modes = rawModes.filter((m) => (m === 'gif' ? supportsGif : true))
+  const supportsMode =
+    schema.supports_mode !== undefined
+      ? Boolean(schema.supports_mode) && modes.length > 0
+      : modes.length > 1
+
+  const rawFormats = Array.isArray(schema.output_formats)
+    ? schema.output_formats.map((f) => String(f).toUpperCase())
+    : ['PNG', 'JPEG', 'WEBP', 'SVG', ...(supportsGif ? ['GIF'] : [])]
+  const outputFormats = rawFormats.filter((fmt) =>
+    fmt === 'GIF' ? supportsGif : true
+  )
+
   return {
-    referenceMax: Math.max(0, Math.min(16, refMaxRaw)),
+    referenceMax,
     supportsTransparent:
       schema.supports_transparent !== undefined
         ? Boolean(schema.supports_transparent) && !isMidjourney
         : defaultSupportsTransparent,
-    supportsGif: Boolean(schema.supports_gif) || lower.includes('gif'),
+    supportsGif,
+    supportsQuality,
+    supportsComplexity,
+    supportsMode,
     supportsWebSearch:
-      Boolean(schema.supports_web_search) ||
-      lower.includes('nano-banana') ||
-      lower.includes('gemini'),
+      schema.supports_web_search !== undefined
+        ? Boolean(schema.supports_web_search)
+        : lower.includes('nano-banana') || lower.includes('gemini'),
     supportsThinking:
-      Boolean(schema.supports_thinking) ||
-      lower.includes('nano-banana') ||
-      lower.includes('gemini'),
+      schema.supports_thinking !== undefined
+        ? Boolean(schema.supports_thinking)
+        : lower.includes('nano-banana') || lower.includes('gemini'),
     isMidjourney,
+    qualities,
+    complexities,
+    modes,
     versions,
     ratios: Array.isArray(schema.ratios)
-      ? (schema.ratios as string[])
+      ? schema.ratios.map(String)
       : ['adaptive', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'],
     resolutions,
     defaultResolution,
-    outputFormats: Array.isArray(schema.output_formats)
-      ? (schema.output_formats as string[])
-      : ['PNG', 'JPEG', 'WEBP', 'SVG', 'GIF'],
+    outputFormats: outputFormats.length > 0 ? outputFormats : ['PNG'],
   }
 }
 
@@ -613,4 +691,207 @@ export function resolveMusicVersions(model: WorkspaceModelItem): string[] {
     return ['music-2.5+', 'music-2.5']
   }
   return ['chirp-v4', 'chirp-v3-5', 'chirp-v3-0']
+}
+
+export interface VideoStudioCapabilities {
+  flows: VideoFlow[]
+  durations: number[]
+  ratios: string[]
+  resolutions: string[]
+  maxCount: number
+  supportsSmartDuration: boolean
+  supportsCamera: boolean
+  supportsReferenceLink: boolean
+  supportsReferenceDoc: boolean
+  docFlows: VideoFlow[]
+}
+
+const DEFAULT_VIDEO_DOC_FLOWS: VideoFlow[] = [
+  'reference',
+  'omni',
+  'digital-human',
+  'mv',
+  'drama',
+  'edit',
+]
+
+export function resolveVideoCapabilities(
+  model: WorkspaceModelItem
+): VideoStudioCapabilities {
+  const schema =
+    model.param_schema && typeof model.param_schema === 'object'
+      ? (model.param_schema as Record<string, unknown>)
+      : {}
+  const lower = model.model_name.toLowerCase()
+
+  let rawFlows: unknown[] | null = null
+  if (Array.isArray(schema.flows)) {
+    rawFlows = schema.flows
+  } else if (Array.isArray(schema.modes)) {
+    rawFlows = schema.modes
+  }
+  const flows: VideoFlow[] = rawFlows
+    ? (rawFlows
+        .map((v) => String(v).trim().toLowerCase() as VideoFlow)
+        .filter((f) => VIDEO_FLOW_MAP.has(f)) as VideoFlow[])
+    : VIDEO_FLOW_SPECS.map((s) => s.id)
+
+  const rawDurations = Array.isArray(schema.durations)
+    ? schema.durations
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    : [4, 5, 8, 10, 15, 20, 30]
+
+  let rawRatios = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
+  if (Array.isArray(schema.ratios)) {
+    rawRatios = schema.ratios.map(String)
+  } else if (Array.isArray(schema.aspect_ratios)) {
+    rawRatios = schema.aspect_ratios.map(String)
+  }
+
+  const rawResolutions = Array.isArray(schema.resolutions)
+    ? schema.resolutions.map(String)
+    : ['720p', '1080p', '4K']
+
+  const maxCount =
+    typeof schema.max_count === 'number' && Number.isFinite(schema.max_count)
+      ? Math.max(1, Math.min(4, Math.trunc(schema.max_count)))
+      : 4
+
+  let supportsCamera = !lower.includes('upscale')
+  if (schema.supports_camera !== undefined) {
+    supportsCamera = Boolean(schema.supports_camera)
+  } else if (schema.supports_camera_plaza !== undefined) {
+    supportsCamera = Boolean(schema.supports_camera_plaza)
+  }
+
+  const supportsReferenceLink =
+    schema.supports_reference_link !== undefined
+      ? Boolean(schema.supports_reference_link)
+      : true
+
+  const supportsReferenceDoc =
+    schema.supports_reference_doc !== undefined
+      ? Boolean(schema.supports_reference_doc)
+      : true
+
+  const docFlows: VideoFlow[] = Array.isArray(schema.doc_flows)
+    ? (schema.doc_flows
+        .map((v) => String(v).trim().toLowerCase() as VideoFlow)
+        .filter((f) => VIDEO_FLOW_MAP.has(f)) as VideoFlow[])
+    : DEFAULT_VIDEO_DOC_FLOWS
+
+  return {
+    flows: flows.length > 0 ? flows : VIDEO_FLOW_SPECS.map((s) => s.id),
+    durations: rawDurations.length > 0 ? rawDurations : [5, 10],
+    ratios: rawRatios.length > 0 ? rawRatios : ['16:9'],
+    resolutions: rawResolutions.length > 0 ? rawResolutions : ['1080p'],
+    maxCount,
+    supportsSmartDuration: supportsSmartDuration(model),
+    supportsCamera,
+    supportsReferenceLink,
+    supportsReferenceDoc,
+    docFlows,
+  }
+}
+
+export function resolveVideoFlowSlots(
+  flow: VideoFlow,
+  caps: VideoStudioCapabilities
+): VideoSlotSpec[] {
+  const base = VIDEO_FLOW_MAP.get(flow)?.slots ?? []
+  if (
+    !caps.supportsReferenceDoc ||
+    !caps.docFlows.includes(flow) ||
+    base.some((s) => s.slot === 'referenceDoc')
+  ) {
+    return base
+  }
+  return [
+    ...base,
+    {
+      slot: 'referenceDoc',
+      labelKey: 'workspace.videoStudio.slots.scriptDoc',
+      acceptKinds: ['document'],
+      required: false,
+      maxItems: 1,
+    },
+  ]
+}
+
+export interface AudioStudioCapabilities {
+  defaultSubMode: 'music' | 'tts'
+  supportsSubModeSwitch: boolean
+  musicVersions: string[]
+  sampleRates: number[]
+  bitrates: number[]
+  supportsSampleRate: boolean
+  supportsBitrate: boolean
+  supportsVocalGender: boolean
+  musicMaxCount: number
+  ttsMaxCount: number
+}
+
+export function resolveAudioCapabilities(
+  model: WorkspaceModelItem
+): AudioStudioCapabilities {
+  const schema =
+    model.param_schema && typeof model.param_schema === 'object'
+      ? (model.param_schema as Record<string, unknown>)
+      : {}
+
+  const defaultSubMode = resolveAudioSubMode(model)
+  const supportsSubModeSwitch =
+    Boolean(schema.supports_both_modes) ||
+    (Array.isArray(schema.audio_modes) && schema.audio_modes.length > 1)
+
+  const sampleRates = Array.isArray(schema.sample_rates)
+    ? schema.sample_rates
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    : [...AUDIO_SAMPLE_RATES]
+
+  const bitrates = Array.isArray(schema.bitrates)
+    ? schema.bitrates
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    : [...HAILUO_VALID_BITRATES]
+
+  const supportsSampleRate =
+    schema.supports_sample_rate !== undefined
+      ? Boolean(schema.supports_sample_rate)
+      : sampleRates.length > 0
+
+  const supportsBitrate =
+    schema.supports_bitrate !== undefined
+      ? Boolean(schema.supports_bitrate)
+      : bitrates.length > 0
+
+  const supportsVocalGender =
+    schema.supports_vocal_gender !== undefined
+      ? Boolean(schema.supports_vocal_gender)
+      : true
+
+  const musicMaxCount =
+    typeof schema.music_max_count === 'number'
+      ? Math.max(1, Math.min(AUDIO_MAX_COUNT, Math.trunc(schema.music_max_count)))
+      : AUDIO_MAX_COUNT
+
+  const ttsMaxCount =
+    typeof schema.tts_max_count === 'number'
+      ? Math.max(1, Math.min(AUDIO_TTS_MAX_COUNT, Math.trunc(schema.tts_max_count)))
+      : AUDIO_TTS_MAX_COUNT
+
+  return {
+    defaultSubMode,
+    supportsSubModeSwitch,
+    musicVersions: resolveMusicVersions(model),
+    sampleRates: sampleRates.length > 0 ? sampleRates : [...AUDIO_SAMPLE_RATES],
+    bitrates: bitrates.length > 0 ? bitrates : [...HAILUO_VALID_BITRATES],
+    supportsSampleRate,
+    supportsBitrate,
+    supportsVocalGender,
+    musicMaxCount,
+    ttsMaxCount,
+  }
 }

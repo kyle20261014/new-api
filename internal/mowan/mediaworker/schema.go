@@ -1,8 +1,10 @@
 package mediaworker
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
@@ -54,6 +56,51 @@ func (MediaJob) TableName() string { return "mowan_media_jobs" }
 
 func init() {
 	workspace.RegisterMigration("mediaworker:mowan_media_jobs", Migrate)
+	workspace.RegisterAssetReferenceCounter("mediaworker:jobs", func(ctx context.Context, db *gorm.DB, userID int, assetIDs []string, out map[string]*workspace.AssetReferenceSummary) error {
+		idSet := make(map[string]struct{}, len(assetIDs))
+		orConds := make([]string, 0, len(assetIDs)+1)
+		orArgs := make([]any, 0, len(assetIDs)+1)
+		orConds = append(orConds, "saved_asset_id IN ?")
+		orArgs = append(orArgs, assetIDs)
+		for _, id := range assetIDs {
+			idSet[id] = struct{}{}
+			orConds = append(orConds, "input_refs_json LIKE ?")
+			orArgs = append(orArgs, "%"+id+"%")
+		}
+		var rows []struct {
+			SavedAssetID  string
+			InputRefsJSON string
+		}
+		if err := db.WithContext(ctx).Model(&MediaJob{}).
+			Select("saved_asset_id, input_refs_json").
+			Where("user_id = ?", userID).
+			Where("("+strings.Join(orConds, " OR ")+")", orArgs...).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			matched := map[string]struct{}{}
+			if _, ok := idSet[r.SavedAssetID]; ok {
+				matched[r.SavedAssetID] = struct{}{}
+			}
+			if strings.TrimSpace(r.InputRefsJSON) != "" {
+				var refs []InputRef
+				if common.UnmarshalJsonStr(r.InputRefsJSON, &refs) == nil {
+					for _, ref := range refs {
+						if _, ok := idSet[ref.ID]; ok {
+							matched[ref.ID] = struct{}{}
+						}
+					}
+				}
+			}
+			for aid := range matched {
+				if s, ok := out[aid]; ok {
+					s.MediaJobs++
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // Migrate idempotently migrates the mowan_media_jobs table.

@@ -26,7 +26,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -76,6 +76,25 @@ export function WorkspaceStage(props: WorkspaceStageProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [draftsByModel, setDraftsByModel] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    const onFillPrompt = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ prompt?: string; modelName?: string }>
+      ).detail
+      const promptText = detail?.prompt?.trim()
+      if (!promptText || !props.activeModel) return
+      if (detail?.modelName && detail.modelName !== props.activeModel.model_name) {
+        return
+      }
+      const key = `${props.activeModel.model_name}:${props.sessionEpoch}`
+      setDraftsByModel((prev) => ({ ...prev, [key]: promptText }))
+    }
+    window.addEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+    return () => {
+      window.removeEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+    }
+  }, [props.activeModel, props.sessionEpoch])
 
   for (const renderer of customStageRenderers) {
     const rendered = renderer(props)

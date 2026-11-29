@@ -903,14 +903,21 @@ func TranscribeAudioHandler(c *gin.Context) {
 // Multi-Model Parallel Compare (A8: 2-4 models concurrent SSE + independent stop/retry)
 // ============================================================================
 
+type CompareMessageInput struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 type CompareStreamRequest struct {
-	Models          []string `json:"models"`
-	Prompt          string   `json:"prompt"`
-	SystemPrompt    string   `json:"system_prompt"`
-	AttachmentIDs   []string `json:"attachment_ids"`
-	SpeedTier       string   `json:"speed_tier"`
-	DeepResearch    bool     `json:"deep_research"`
-	ClientMessageID string   `json:"client_message_id"`
+	Models              []string              `json:"models"`
+	Prompt              string                `json:"prompt"`
+	SystemPrompt        string                `json:"system_prompt"`
+	AttachmentIDs       []string              `json:"attachment_ids"`
+	SpeedTier           string                `json:"speed_tier"`
+	DeepResearch        bool                  `json:"deep_research"`
+	ClientMessageID     string                `json:"client_message_id"`
+	Messages            []CompareMessageInput `json:"messages,omitempty"`
+	UseAdvancedSettings bool                  `json:"use_advanced_settings,omitempty"`
 }
 
 func CompareStreamHandler(c *gin.Context) {
@@ -985,7 +992,14 @@ func CompareStreamHandler(c *gin.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runSingleCompareColumn(ctx, userID, colIdx, modelItem, nil, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, safeEmit)
+			runSingleCompareColumn(ctx, userID, colIdx, modelItem, nil, compareColumnOptions{
+				Prompt:              req.Prompt,
+				SystemPrompt:        req.SystemPrompt,
+				SpeedTier:           req.SpeedTier,
+				AttachmentIDs:       req.AttachmentIDs,
+				Messages:            req.Messages,
+				UseAdvancedSettings: req.UseAdvancedSettings,
+			}, executor, safeEmit)
 		}()
 	}
 	wg.Wait()
@@ -993,17 +1007,28 @@ func CompareStreamHandler(c *gin.Context) {
 }
 
 type CompareColumnStreamRequest struct {
-	ModelName     string   `json:"model_name"`
-	ColumnIndex   int      `json:"column_index"`
-	Prompt        string   `json:"prompt"`
-	SystemPrompt  string   `json:"system_prompt"`
-	AttachmentIDs []string `json:"attachment_ids"`
-	SpeedTier     string   `json:"speed_tier"`
-	DeepResearch  bool     `json:"deep_research"`
+	ModelName           string                `json:"model_name"`
+	ColumnIndex         int                   `json:"column_index"`
+	Prompt              string                `json:"prompt"`
+	SystemPrompt        string                `json:"system_prompt"`
+	AttachmentIDs       []string              `json:"attachment_ids"`
+	SpeedTier           string                `json:"speed_tier"`
+	DeepResearch        bool                  `json:"deep_research"`
+	Messages            []CompareMessageInput `json:"messages,omitempty"`
+	UseAdvancedSettings bool                  `json:"use_advanced_settings,omitempty"`
+}
+
+type compareColumnOptions struct {
+	Prompt              string
+	SystemPrompt        string
+	SpeedTier           string
+	AttachmentIDs       []string
+	Messages            []CompareMessageInput
+	UseAdvancedSettings bool
 }
 
 // CompareColumnStreamHandler streams a single model column independently so each column in CompareDialog
-// can be started, stopped, or retried without ever blocking sibling columns (A8).
+// can be started, stopped, or retried without ever blocking sibling columns (A8 / W-27).
 func CompareColumnStreamHandler(c *gin.Context) {
 	userID := c.GetInt("id")
 	if userID <= 0 {
@@ -1042,11 +1067,95 @@ func CompareColumnStreamHandler(c *gin.Context) {
 	}
 
 	setupSSEHeaders(c)
-	runSingleCompareColumn(ctx, userID, req.ColumnIndex, *item, nil, req.Prompt, req.SystemPrompt, req.SpeedTier, req.AttachmentIDs, executor, func(event string, data map[string]any) {
+	runSingleCompareColumn(ctx, userID, req.ColumnIndex, *item, nil, compareColumnOptions{
+		Prompt:              req.Prompt,
+		SystemPrompt:        req.SystemPrompt,
+		SpeedTier:           req.SpeedTier,
+		AttachmentIDs:       req.AttachmentIDs,
+		Messages:            req.Messages,
+		UseAdvancedSettings: req.UseAdvancedSettings,
+	}, executor, func(event string, data map[string]any) {
 		if c.Request.Context().Err() == nil {
 			_ = writeSSEEvent(c.Writer, event, data)
 		}
 	})
+}
+
+func normalizeCompareHistoryMessages(raw []CompareMessageInput, currentPrompt string, baseSystemPrompt string, userID int, convID string) (combinedSystem string, history []WorkspaceMessage, openAIHistory []map[string]any) {
+	systemParts := make([]string, 0, 2)
+	if s := strings.TrimSpace(baseSystemPrompt); s != "" {
+		systemParts = append(systemParts, s)
+	}
+	filtered := make([]CompareMessageInput, 0, len(raw))
+	for _, m := range raw {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		content := strings.TrimSpace(m.Content)
+		if content == "" {
+			continue
+		}
+		switch role {
+		case "system":
+			systemParts = append(systemParts, content)
+		case "user", "assistant":
+			filtered = append(filtered, CompareMessageInput{Role: role, Content: content})
+		}
+	}
+	// If the caller already included the current prompt as the trailing user message,
+	// deduplicate it so we never duplicate the latest turn.
+	if len(filtered) > 0 && filtered[len(filtered)-1].Role == "user" && filtered[len(filtered)-1].Content == strings.TrimSpace(currentPrompt) {
+		filtered = filtered[:len(filtered)-1]
+	}
+	combinedSystem = strings.TrimSpace(strings.Join(systemParts, "\n\n"))
+	turnIdx := 0
+	for i, m := range filtered {
+		if m.Role == "user" || turnIdx == 0 {
+			turnIdx++
+		}
+		history = append(history, WorkspaceMessage{
+			ID:             fmt.Sprintf("%s_hist_%d", convID, i+1),
+			ConversationID: convID,
+			UserID:         userID,
+			TurnIndex:      turnIdx,
+			Role:           m.Role,
+			Status:         "complete",
+			Content:        m.Content,
+		})
+		openAIHistory = append(openAIHistory, map[string]any{
+			"role":    m.Role,
+			"content": m.Content,
+		})
+	}
+	return combinedSystem, history, openAIHistory
+}
+
+func estimateOpenAIMessagesTokens(modelName string, msgs []map[string]any) int {
+	var b strings.Builder
+	for _, m := range msgs {
+		switch c := m["content"].(type) {
+		case string:
+			if c != "" {
+				b.WriteString(c)
+				b.WriteByte('\n')
+			}
+		case []map[string]any:
+			for _, part := range c {
+				if txt, ok := part["text"].(string); ok && txt != "" {
+					b.WriteString(txt)
+					b.WriteByte('\n')
+				}
+			}
+		case []any:
+			for _, rawPart := range c {
+				if part, ok := rawPart.(map[string]any); ok {
+					if txt, ok := part["text"].(string); ok && txt != "" {
+						b.WriteString(txt)
+						b.WriteByte('\n')
+					}
+				}
+			}
+		}
+	}
+	return tokenkit.Count(modelName, b.String())
 }
 
 func runSingleCompareColumn(
@@ -1055,10 +1164,7 @@ func runSingleCompareColumn(
 	colIdx int,
 	modelItem WorkspaceModelItem,
 	routing *ResolvedUserRouting,
-	prompt string,
-	systemPrompt string,
-	speedTier string,
-	attachmentIDs []string,
+	opts compareColumnOptions,
 	executor InternalChatRelayFunc,
 	emit func(event string, data map[string]any),
 ) {
@@ -1094,7 +1200,7 @@ func runSingleCompareColumn(
 		routing = resolvedRouting
 	}
 
-	assets, _, attErr := validateMessageAttachments(runCtx, model.DB, userID, modelItem.AttachmentLimits, attachmentIDs)
+	assets, attRefs, attErr := validateMessageAttachments(runCtx, model.DB, userID, modelItem.AttachmentLimits, opts.AttachmentIDs)
 	if attErr != nil {
 		emit("error", map[string]any{
 			"run_id":       runID,
@@ -1105,20 +1211,101 @@ func runSingleCompareColumn(
 		return
 	}
 
-	msgs := make([]map[string]any, 0, 2)
-	if strings.TrimSpace(systemPrompt) != "" {
-		msgs = append(msgs, map[string]any{"role": "system", "content": strings.TrimSpace(systemPrompt)})
+	compareConvID := "compare_" + runID
+	combinedSystem, historyMsgs, openAIHistory := normalizeCompareHistoryMessages(opts.Messages, opts.Prompt, opts.SystemPrompt, userID, compareConvID)
+
+	msgs := make([]map[string]any, 0, len(openAIHistory)+2)
+	if combinedSystem != "" {
+		msgs = append(msgs, map[string]any{"role": "system", "content": combinedSystem})
 	}
-	userContent, textForTokens := buildOpenAIUserContent(runCtx, model.DB, userID, prompt, "", assets)
+	msgs = append(msgs, openAIHistory...)
+	userContent, _ := buildOpenAIUserContent(runCtx, model.DB, userID, opts.Prompt, "", assets)
 	msgs = append(msgs, map[string]any{"role": "user", "content": userContent})
 
-	estPromptTok := tokenkit.Count(modelItem.ModelName, systemPrompt+"\n"+textForTokens)
-	if estPromptTok > DefaultMaxChatSubmitTokens {
+	relayDefaults, _ := LoadChatRelayDefaults(model.DB)
+	failoverRetries := relayDefaults.DefaultFailoverRetries
+	maxSubmitTokens := DefaultMaxChatSubmitTokens
+
+	var (
+		hooks   []ChatExecutionHooks
+		hookCtx *ChatHookContext
+	)
+	if opts.UseAdvancedSettings {
+		hooks = snapshotChatHooks()
+		hookCtx = &ChatHookContext{
+			UserID: userID,
+			Conversation: &WorkspaceConversation{
+				ID:              compareConvID,
+				UserID:          userID,
+				ModelName:       modelItem.ModelName,
+				Title:           "Multi-Model Compare",
+				SystemPrompt:    combinedSystem,
+				SpeedTier:       opts.SpeedTier,
+				RoutingStrategy: routing.Strategy,
+			},
+			UserMessage: &WorkspaceMessage{
+				ID:             runID + "_u",
+				ConversationID: compareConvID,
+				UserID:         userID,
+				TurnIndex:      len(historyMsgs) + 1,
+				Role:           "user",
+				Status:         "complete",
+				Content:        opts.Prompt,
+				Attachments:    JSONAssetRefSlice(attRefs),
+			},
+			AssistantMessage: &WorkspaceMessage{
+				ID:             runID,
+				ConversationID: compareConvID,
+				UserID:         userID,
+				TurnIndex:      len(historyMsgs) + 1,
+				Role:           "assistant",
+				Status:         "streaming",
+				ModelName:      modelItem.ModelName,
+			},
+			ModelItem:       modelItem,
+			HistoryMessages: historyMsgs,
+			Attachments:     attRefs,
+			SystemPrompt:    combinedSystem,
+			SpeedTier:       opts.SpeedTier,
+			Routing:         routing,
+			OpenAIMessages:  msgs,
+			ExtraParams: map[string]any{
+				"multi_model": true,
+			},
+		}
+		for _, h := range hooks {
+			if h.BeforePromptBuild != nil {
+				if hookErr := h.BeforePromptBuild(runCtx, hookCtx); hookErr != nil {
+					emit("error", map[string]any{
+						"run_id":       runID,
+						"column_index": colIdx,
+						"model_name":   modelItem.ModelName,
+						"error":        hookErr.Error(),
+						"latency_ms":   time.Since(startedAt).Milliseconds(),
+					})
+					return
+				}
+			}
+		}
+		if len(hookCtx.OpenAIMessages) > 0 {
+			msgs = hookCtx.OpenAIMessages
+		}
+		if v, ok := hookCtx.ExtraParams["_agentkit_max_submit_tokens"].(int); ok && v > 0 {
+			maxSubmitTokens = min(v, HardMaxChatSubmitTokens)
+		}
+		if v, ok := hookCtx.ExtraParams["_agentkit_failover_retries"].(int); ok && v >= MinWorkspaceFailoverRetries && v <= MaxWorkspaceFailoverRetries {
+			failoverRetries = v
+		}
+	}
+
+	estPromptTok := estimateOpenAIMessagesTokens(modelItem.ModelName, msgs)
+	if estPromptTok > maxSubmitTokens {
 		emit("error", map[string]any{
 			"run_id":       runID,
 			"column_index": colIdx,
 			"model_name":   modelItem.ModelName,
 			"error":        "Input exceeds single-message token limit",
+			"latency_ms":   time.Since(startedAt).Milliseconds(),
 		})
 		return
 	}
@@ -1135,6 +1322,138 @@ func runSingleCompareColumn(
 		StartedAt:      startedAt.Unix(),
 	}
 	_ = model.DB.WithContext(context.Background()).Create(&gen).Error
+
+	if opts.UseAdvancedSettings && hookCtx != nil {
+		for _, h := range hooks {
+			if h.CustomStreamExecutor == nil {
+				continue
+			}
+			hookRes, handled, execErr := h.CustomStreamExecutor(runCtx, hookCtx, func(ev ChatSSEEvent) error {
+				tagged := make(map[string]any, len(ev.Data)+3)
+				for k, v := range ev.Data {
+					tagged[k] = v
+				}
+				tagged["run_id"] = runID
+				tagged["column_index"] = colIdx
+				tagged["model_name"] = modelItem.ModelName
+				if ev.Event == "artifact" {
+					signWorkspaceMediaValue(tagged, userID)
+				}
+				emit(ev.Event, tagged)
+				return nil
+			})
+			if !handled {
+				continue
+			}
+			latencyMS := time.Since(startedAt).Milliseconds()
+			if hookRes == nil {
+				hookRes = &ChatHookResult{}
+			}
+			promptTok := hookRes.PromptTokens
+			if promptTok <= 0 {
+				promptTok = estPromptTok
+			}
+			compTok := hookRes.CompletionTokens
+			if compTok == 0 && (hookRes.Content != "" || hookRes.ReasoningContent != "") {
+				compTok = tokenkit.Count(modelItem.ModelName, hookRes.Content+hookRes.ReasoningContent)
+			}
+			reasonTok := hookRes.ReasoningTokens
+			if reasonTok == 0 && hookRes.ReasoningContent != "" {
+				reasonTok = tokenkit.Count(modelItem.ModelName, hookRes.ReasoningContent)
+			}
+			totalTok := hookRes.TotalTokens
+			if totalTok == 0 {
+				totalTok = promptTok + compTok
+			}
+			relayProto := hookRes.RelayProtocol
+			if relayProto == "" {
+				relayProto = ChatProtocolOpenAIChat
+			}
+			status := hookRes.Status
+			streamErr := hookRes.ErrorMessage
+			if status == "" {
+				status = "complete"
+			}
+			if runCtx.Err() != nil || errors.Is(execErr, context.Canceled) {
+				status = "interrupted"
+			} else if execErr != nil && status == "complete" {
+				if streamErr == "" {
+					streamErr = execErr.Error()
+				}
+				status = "error"
+			}
+			eventName := "done"
+			switch status {
+			case "interrupted":
+				eventName = "interrupted"
+			case "error":
+				eventName = "error"
+			}
+
+			gen.ChannelID = hookRes.ChannelID
+			gen.Status = status
+			gen.PromptTokens = promptTok
+			gen.CompletionTokens = compTok
+			gen.TotalTokens = totalTok
+			gen.QuotaCost = hookRes.QuotaCost
+			gen.ErrorMessage = streamErr
+			gen.FinishedAt = time.Now().Unix()
+			_ = model.DB.WithContext(context.Background()).Save(&gen).Error
+
+			usageEvent := map[string]any{
+				"run_id":            runID,
+				"column_index":      colIdx,
+				"model_name":        modelItem.ModelName,
+				"prompt_tokens":     promptTok,
+				"completion_tokens": compTok,
+				"reasoning_tokens":  reasonTok,
+				"total_tokens":      totalTok,
+				"quota_cost":        hookRes.QuotaCost,
+				"channel_id":        hookRes.ChannelID,
+				"channel_name":      hookRes.ChannelName,
+				"latency_ms":        latencyMS,
+				"relay_protocol":    relayProto,
+			}
+			if hookRes.CacheReadTokens > 0 {
+				usageEvent["cache_read_tokens"] = hookRes.CacheReadTokens
+			}
+			if hookRes.CacheCreationTokens > 0 {
+				usageEvent["cache_creation_tokens"] = hookRes.CacheCreationTokens
+			}
+			emit("usage", usageEvent)
+
+			doneEvent := map[string]any{
+				"run_id":            runID,
+				"column_index":      colIdx,
+				"model_name":        modelItem.ModelName,
+				"status":            status,
+				"content":           hookRes.Content,
+				"reasoning_content": hookRes.ReasoningContent,
+				"error":             streamErr,
+				"latency_ms":        latencyMS,
+				"prompt_tokens":     promptTok,
+				"completion_tokens": compTok,
+				"reasoning_tokens":  reasonTok,
+				"total_tokens":      totalTok,
+				"quota_cost":        hookRes.QuotaCost,
+				"channel_id":        hookRes.ChannelID,
+				"channel_name":      hookRes.ChannelName,
+			}
+			if hookRes.ExtraMeta != nil {
+				if arts, ok := hookRes.ExtraMeta["artifacts"]; ok {
+					doneEvent["artifacts"] = signWorkspaceMediaValue(arts, userID)
+				}
+				if te, ok := hookRes.ExtraMeta["tool_events"]; ok {
+					doneEvent["tool_events"] = te
+				}
+				if bw, ok := hookRes.ExtraMeta["budget_wrapup"]; ok {
+					doneEvent["budget_wrapup"] = bw
+				}
+			}
+			emit(eventName, doneEvent)
+			return
+		}
+	}
 
 	payloadMap := map[string]any{
 		"model":          modelItem.ModelName,
@@ -1157,8 +1476,6 @@ func runSingleCompareColumn(
 		streamErr     = ""
 	)
 
-	relayDefaults, _ := LoadChatRelayDefaults(model.DB)
-	failoverRetries := relayDefaults.DefaultFailoverRetries
 	relayRes, relayErr := executor(runCtx, InternalChatRelayRequest{
 		UserID:           userID,
 		ModelName:        modelItem.ModelName,
@@ -1169,7 +1486,7 @@ func runSingleCompareColumn(
 		ManualChannelID:  routing.ManualChannelID,
 		ParticipatingIDs: routing.ParticipatingChannels,
 		OrderedGroups:    routing.OrderedCandidateGroups,
-		SpeedTier:        speedTier,
+		SpeedTier:        opts.SpeedTier,
 		PayloadJSON:      payloadBytes,
 		OnRawSSELine: func(rawLine []byte) error {
 			trimmed := bytes.TrimSpace(rawLine)
@@ -1290,6 +1607,9 @@ func runSingleCompareColumn(
 	if compTok == 0 && (contentBuf.Len() > 0 || reasoningBuf.Len() > 0) {
 		compTok = tokenkit.Count(modelItem.ModelName, contentBuf.String()+reasoningBuf.String())
 	}
+	if reasonTok == 0 && reasoningBuf.Len() > 0 {
+		reasonTok = tokenkit.Count(modelItem.ModelName, reasoningBuf.String())
+	}
 	if totalTok == 0 {
 		totalTok = promptTok + compTok
 	}
@@ -1347,6 +1667,13 @@ func runSingleCompareColumn(
 		"reasoning_content": reasoningBuf.String(),
 		"error":             streamErr,
 		"latency_ms":        latencyMS,
+		"prompt_tokens":     promptTok,
+		"completion_tokens": compTok,
+		"reasoning_tokens":  reasonTok,
+		"total_tokens":      totalTok,
+		"quota_cost":        quotaCost,
+		"channel_id":        channelID,
+		"channel_name":      channelName,
 	})
 }
 

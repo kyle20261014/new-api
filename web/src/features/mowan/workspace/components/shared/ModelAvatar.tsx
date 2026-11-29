@@ -51,7 +51,7 @@ function resolveAvatarSizeClass(size: ModelAvatarProps['size']): string {
     case 'small':
       return 'size-6 rounded-[7px] text-[10px]'
     case 'hero':
-      return 'size-24 rounded-[22px] text-2xl'
+      return 'size-28 rounded-[24px] text-2xl'
     default:
       return ''
   }
@@ -78,7 +78,7 @@ export function ModelAvatar(props: ModelAvatarProps) {
   let lobePx = 20
   if (props.size === 'tiny') lobePx = 14
   else if (props.size === 'small') lobePx = 16
-  else if (props.size === 'hero') lobePx = 64
+  else if (props.size === 'hero') lobePx = 104
   let dataSize: string | undefined
   if (props.size === 'small' || props.size === 'tiny') {
     dataSize = props.size
@@ -111,13 +111,15 @@ export function ModelAvatar(props: ModelAvatarProps) {
             }
       }
       className={cn(
-        'model-icon inline-flex shrink-0 items-center justify-center overflow-hidden font-bold',
+        'model-icon relative inline-flex shrink-0 items-center justify-center overflow-visible font-bold',
         showImage && 'model-icon-image',
         sizeClass,
         props.className
       )}
     >
-      {iconContent}
+      <span className='inline-flex size-full items-center justify-center overflow-hidden rounded-[inherit]'>
+        {iconContent}
+      </span>
       {props.badgeNew ? (
         <span className='model-new-badge'>NEW</span>
       ) : null}

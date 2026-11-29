@@ -191,12 +191,31 @@ type WorkspaceGeneration struct {
 
 func (WorkspaceGeneration) TableName() string { return "mowan_generations" }
 
+// WorkspaceQRUploadSession stores short-lived (10-minute) single-use mobile QR upload tokens (W-53).
+// Stored in the shared database so single-instance and multi-instance deployments enforce
+// identical TTL expiration and atomic anti-replay semantics across SQLite/MySQL/PostgreSQL.
+type WorkspaceQRUploadSession struct {
+	Token            string          `gorm:"type:varchar(96);primaryKey" json:"token"`
+	UserID           int             `gorm:"index;not null" json:"user_id"`
+	Status           string          `gorm:"type:varchar(24);index;not null;default:'pending'" json:"status"` // pending | processing | uploaded | expired
+	AcceptKinds      JSONStringSlice `gorm:"column:accept_kinds_json;type:text" json:"accept_kinds"`
+	MaxCount         int             `gorm:"not null;default:10" json:"max_count"`
+	UploadedAssetIDs JSONStringSlice `gorm:"column:uploaded_asset_ids_json;type:text" json:"uploaded_asset_ids"`
+	ExpiresAt        int64           `gorm:"index;not null" json:"expires_at"`
+	UploadedAt       int64           `gorm:"not null;default:0" json:"uploaded_at"`
+	CreatedAt        int64           `gorm:"autoCreateTime;index" json:"created_at"`
+	UpdatedAt        int64           `gorm:"autoUpdateTime" json:"updated_at"`
+}
+
+func (WorkspaceQRUploadSession) TableName() string { return "mowan_workspace_qr_sessions" }
+
 func migrateChatAndAssets(db *gorm.DB) error {
 	if err := db.AutoMigrate(
 		&WorkspaceAsset{},
 		&WorkspaceConversation{},
 		&WorkspaceMessage{},
 		&WorkspaceGeneration{},
+		&WorkspaceQRUploadSession{},
 	); err != nil {
 		return fmt.Errorf("migrate chat and asset tables: %w", err)
 	}

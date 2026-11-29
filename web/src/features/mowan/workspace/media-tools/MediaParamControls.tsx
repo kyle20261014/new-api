@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
+import { FALLBACK_PRESET_VOICES } from '../studios/voice-presets'
 import type { MediaOperationId, MediaOperationParams } from './types'
 
 export interface MediaParamControlsProps {
@@ -36,6 +38,21 @@ export interface MediaParamControlsProps {
   params: MediaOperationParams
   onChange: (patch: Partial<MediaOperationParams>) => void
 }
+
+const CROP_RATIO_PRESETS: ReadonlyArray<{
+  id: string
+  ratio: [number, number] | null
+  labelKey?: string
+}> = [
+  { id: 'free', ratio: null, labelKey: 'workspace.mediaTools.params.cropFree' },
+  { id: '1:1', ratio: [1, 1] },
+  { id: '16:9', ratio: [16, 9] },
+  { id: '9:16', ratio: [9, 16] },
+  { id: '4:3', ratio: [4, 3] },
+  { id: '3:4', ratio: [3, 4] },
+]
+
+const DUB_VOICE_NONE = '__uploaded__'
 
 function parseOptionalNumber(raw: string): number | undefined {
   const trimmed = raw.trim()
@@ -55,6 +72,26 @@ export function MediaParamControls(props: MediaParamControlsProps) {
         {t('workspace.mediaTools.params.noExtraParams')}
       </p>
     )
+  }
+
+  const handleApplyCropPreset = (
+    presetId: string,
+    ratio: [number, number] | null
+  ) => {
+    if (!ratio) {
+      props.onChange({ crop_aspect: 'free' })
+      return
+    }
+    const baseWidth = Math.max(16, Math.min(8192, p.width ?? 512))
+    const nextHeight = Math.max(
+      16,
+      Math.min(8192, Math.round((baseWidth * ratio[1]) / ratio[0]))
+    )
+    props.onChange({
+      crop_aspect: presetId,
+      width: baseWidth,
+      height: nextHeight,
+    })
   }
 
   return (
@@ -176,9 +213,35 @@ export function MediaParamControls(props: MediaParamControlsProps) {
 
       {op === 'crop' ? (
         <>
+          <div className='space-y-1.5 sm:col-span-2'>
+            <Label className='text-xs'>
+              {t('workspace.mediaTools.params.cropPresetLabel')}
+            </Label>
+            <div className='flex flex-wrap gap-1.5'>
+              {CROP_RATIO_PRESETS.map((preset) => {
+                const active = (p.crop_aspect ?? 'free') === preset.id
+                return (
+                  <Button
+                    key={preset.id}
+                    type='button'
+                    size='sm'
+                    variant={active ? 'default' : 'outline'}
+                    data-testid={`media-crop-preset-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() =>
+                      handleApplyCropPreset(preset.id, preset.ratio)
+                    }
+                    className='h-7 rounded-md px-2.5 text-[11px]'
+                  >
+                    {preset.labelKey ? t(preset.labelKey) : preset.id}
+                  </Button>
+                )
+              })}
+            </div>
+          </div>
           <div className='space-y-1'>
             <Label htmlFor='media-param-x' className='text-xs'>
-              X (px)
+              {t('workspace.mediaTools.params.cropX')}
             </Label>
             <Input
               id='media-param-x'
@@ -193,7 +256,7 @@ export function MediaParamControls(props: MediaParamControlsProps) {
           </div>
           <div className='space-y-1'>
             <Label htmlFor='media-param-y' className='text-xs'>
-              Y (px)
+              {t('workspace.mediaTools.params.cropY')}
             </Label>
             <Input
               id='media-param-y'
@@ -372,7 +435,7 @@ export function MediaParamControls(props: MediaParamControlsProps) {
           </div>
           <div className='space-y-1'>
             <Label htmlFor='media-param-gif-fps' className='text-xs'>
-              FPS (5–24)
+              {t('workspace.mediaTools.params.gifFps')}
             </Label>
             <Input
               id='media-param-gif-fps'
@@ -454,6 +517,37 @@ export function MediaParamControls(props: MediaParamControlsProps) {
             </Select>
           </div>
           <div className='space-y-1'>
+            <Label className='text-xs'>
+              {t('workspace.mediaTools.params.dubVoiceLabel')}
+            </Label>
+            <Select
+              value={p.dub_voice_id || DUB_VOICE_NONE}
+              onValueChange={(val) => {
+                props.onChange({
+                  dub_voice_id:
+                    !val || val === DUB_VOICE_NONE ? undefined : val,
+                })
+              }}
+            >
+              <SelectTrigger
+                data-testid='media-param-dub-voice'
+                className='w-full text-xs'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DUB_VOICE_NONE}>
+                  {t('workspace.mediaTools.params.dubVoiceUploaded')}
+                </SelectItem>
+                {FALLBACK_PRESET_VOICES.map((voice) => (
+                  <SelectItem key={voice.id} value={voice.id}>
+                    {voice.name} · {voice.style}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='space-y-1'>
             <Label htmlFor='media-param-dub-vol' className='text-xs'>
               {t('workspace.mediaTools.params.dubVolume')}
             </Label>
@@ -467,6 +561,24 @@ export function MediaParamControls(props: MediaParamControlsProps) {
               onChange={(e) =>
                 props.onChange({
                   dub_volume: parseOptionalNumber(e.target.value),
+                })
+              }
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='media-param-dub-orig-vol' className='text-xs'>
+              {t('workspace.mediaTools.params.originalVolume')}
+            </Label>
+            <Input
+              id='media-param-dub-orig-vol'
+              type='number'
+              min={0}
+              max={5}
+              step={0.1}
+              value={p.original_volume ?? 0.3}
+              onChange={(e) =>
+                props.onChange({
+                  original_volume: parseOptionalNumber(e.target.value),
                 })
               }
             />

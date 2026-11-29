@@ -19,7 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 export { MessageArtifactRenderer } from './ArtifactRenderer'
 export { DocumentArtifactCard } from './DocumentArtifactCard'
 export { MarkmapCard } from './MarkmapCard'
-export { extractMessageArtifacts } from './parser'
+export {
+  type ArtifactExtractionOptions,
+  extractMessageArtifacts,
+  stripRenderedArtifactFences,
+} from './parser'
 export {
   buildVChartSpec,
   normalizeVChartType,

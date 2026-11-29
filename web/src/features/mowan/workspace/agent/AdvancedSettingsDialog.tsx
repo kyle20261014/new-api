@@ -63,8 +63,29 @@ import { ModelMultiSelectDialog } from './ModelMultiSelectDialog'
 import {
   computeEffectiveChunkThreshold,
   DEFAULT_ADVANCED_SETTINGS,
+  type AdvancedSettingsLimits,
   type UserAdvancedSettings,
 } from './types'
+
+const DEFAULT_ADVANCED_LIMITS: AdvancedSettingsLimits = {
+  max_search_count: 20,
+  max_history_turns: 50,
+  min_chunk_threshold: 10_000,
+  max_chunk_threshold: 1_000_000,
+  max_image_gen: 100,
+  max_video_gen: 30,
+  max_audio_gen: 30,
+  max_tool_loops: 100,
+  min_submit_tokens: 100_000,
+  max_submit_tokens: 1_000_000,
+  min_task_token_budget: 500_000,
+  max_task_token_budget: 3_000_000,
+  min_failover_retries: -1,
+  max_failover_retries: 5,
+  admin_default_failover_retries: 2,
+}
+
+const CLAMP_TOAST_THROTTLE_MS = 2000
 
 export interface AdvancedSettingsDialogProps {
   open: boolean
@@ -131,14 +152,31 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isMultiModel = Boolean(props.multiModelMode)
 
-  const [draft, setDraft] = useState<UserAdvancedSettings>(
+  const [draft, setDraftState] = useState<UserAdvancedSettings>(
     DEFAULT_ADVANCED_SETTINGS
   )
+  const [limits, setLimits] = useState<AdvancedSettingsLimits>(
+    DEFAULT_ADVANCED_LIMITS
+  )
+  const limitsRef = useRef<AdvancedSettingsLimits>(DEFAULT_ADVANCED_LIMITS)
+  useEffect(() => {
+    limitsRef.current = limits
+  }, [limits])
   const [adminDefaultFailover, setAdminDefaultFailover] = useState(2)
   const draftRef = useRef<UserAdvancedSettings>(draft)
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
+  const setDraft = useCallback(
+    (
+      updater:
+        | UserAdvancedSettings
+        | ((prev: UserAdvancedSettings) => UserAdvancedSettings)
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(draftRef.current) : updater
+      draftRef.current = next
+      setDraftState(next)
+    },
+    []
+  )
   const [baselineSnap, setBaselineSnap] = useState('')
   const [loading, setLoading] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -156,6 +194,15 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   const holdDelayRef = useRef<number | null>(null)
   const holdIntervalRef = useRef<number | null>(null)
+  const lastClampToastAtRef = useRef<Record<string, number>>({})
+
+  const showThrottledInfoToast = useCallback((key: string, message: string) => {
+    const now = Date.now()
+    const prevAt = lastClampToastAtRef.current[key] ?? 0
+    if (now - prevAt < CLAMP_TOAST_THROTTLE_MS) return
+    lastClampToastAtRef.current[key] = now
+    toast.info(message)
+  }, [])
 
   const stopLongPress = useCallback(() => {
     if (holdDelayRef.current !== null) {
@@ -169,8 +216,20 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   }, [])
 
   useEffect(() => {
-    return () => stopLongPress()
-  }, [stopLongPress])
+    if (!props.open) {
+      stopLongPress()
+      return
+    }
+    window.addEventListener('pointerup', stopLongPress)
+    window.addEventListener('pointercancel', stopLongPress)
+    window.addEventListener('blur', stopLongPress)
+    return () => {
+      window.removeEventListener('pointerup', stopLongPress)
+      window.removeEventListener('pointercancel', stopLongPress)
+      window.removeEventListener('blur', stopLongPress)
+      stopLongPress()
+    }
+  }, [props.open, stopLongPress])
 
   const loadSettings = useCallback(async () => {
     setLoading(true)
@@ -178,6 +237,12 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     setValidationErrorShown(false)
     try {
       const res = await getAdvancedSettings(isMultiModel)
+      const nextLimits: AdvancedSettingsLimits = {
+        ...DEFAULT_ADVANCED_LIMITS,
+        ...res.limits,
+      }
+      limitsRef.current = nextLimits
+      setLimits(nextLimits)
       const loaded: UserAdvancedSettings = {
         ...DEFAULT_ADVANCED_SETTINGS,
         ...res.settings,
@@ -190,10 +255,11 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
         audio_gen_models: res.settings.audio_gen_models ?? [],
       }
       const admDef =
-        res.limits?.admin_default_failover_retries ??
+        nextLimits.admin_default_failover_retries ??
         res.effective?.admin_default_failover_retries ??
         2
-      setAdminDefaultFailover(clamp(admDef, 0, 5))
+      const maxFailover = nextLimits.max_failover_retries ?? 5
+      setAdminDefaultFailover(clamp(admDef, 0, maxFailover))
       setDraft(loaded)
       setBaselineSnap(snapshotSettings(loaded))
     } catch (err) {
@@ -202,7 +268,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     } finally {
       setLoading(false)
     }
-  }, [isMultiModel, t])
+  }, [isMultiModel, setDraft, t])
 
   useEffect(() => {
     if (props.open) {
@@ -258,25 +324,30 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
   const adjustSubmitTokens = useCallback(
     (deltaSteps: number) => {
       const prev = draftRef.current
+      const lim = limitsRef.current
+      const minSubmit = lim.min_submit_tokens
+      const maxSubmit = lim.max_submit_tokens
+      const minChunk = lim.min_chunk_threshold
+      const maxChunk = lim.max_chunk_threshold
       let clampedToBudget = false
       let clampedChunk = false
       let nextSubmit = clamp(
         prev.max_submit_tokens + deltaSteps * 10_000,
-        100_000,
-        1_000_000
+        minSubmit,
+        maxSubmit
       )
       if (nextSubmit > prev.task_token_budget) {
-        nextSubmit = clamp(prev.task_token_budget, 100_000, 1_000_000)
+        nextSubmit = clamp(prev.task_token_budget, minSubmit, maxSubmit)
         clampedToBudget = true
       }
       let nextDoc = prev.doc_chunk_threshold
       let nextTool = prev.tool_chunk_threshold
       if (nextDoc > nextSubmit) {
-        nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
+        nextDoc = clamp(nextSubmit, minChunk, maxChunk)
         clampedChunk = true
       }
       if (nextTool > nextSubmit) {
-        nextTool = clamp(nextSubmit, 10_000, 1_000_000)
+        nextTool = clamp(nextSubmit, minChunk, maxChunk)
         clampedChunk = true
       }
       const next: UserAdvancedSettings = {
@@ -287,18 +358,44 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       }
       draftRef.current = next
       setDraft(next)
+      const hitHardMin = deltaSteps < 0 && nextSubmit <= minSubmit
+      const hitHardMax = deltaSteps > 0 && nextSubmit >= maxSubmit
+      if (
+        clampedToBudget ||
+        hitHardMin ||
+        hitHardMax ||
+        nextSubmit === prev.max_submit_tokens
+      ) {
+        stopLongPress()
+      }
       if (clampedToBudget) {
-        toast.info(t('workspace.advancedSettings.submitClampedToBudgetToast'))
+        showThrottledInfoToast(
+          'submit-budget',
+          t('workspace.advancedSettings.submitClampedToBudgetToast')
+        )
       } else if (clampedChunk) {
-        toast.info(t('workspace.advancedSettings.chunkClampedToSubmitToast'))
+        showThrottledInfoToast(
+          'chunk-submit',
+          t('workspace.advancedSettings.chunkClampedToSubmitToast')
+        )
       }
     },
-    [t]
+    [setDraft, showThrottledInfoToast, stopLongPress, t]
   )
 
   const startSubmitLongPress = (deltaSteps: number) => {
     stopLongPress()
     adjustSubmitTokens(deltaSteps)
+    const cur = draftRef.current
+    const lim = limitsRef.current
+    if (
+      (deltaSteps < 0 && cur.max_submit_tokens <= lim.min_submit_tokens) ||
+      (deltaSteps > 0 &&
+        (cur.max_submit_tokens >= lim.max_submit_tokens ||
+          cur.max_submit_tokens >= cur.task_token_budget))
+    ) {
+      return
+    }
     holdDelayRef.current = window.setTimeout(() => {
       holdIntervalRef.current = window.setInterval(() => {
         adjustSubmitTokens(deltaSteps)
@@ -308,25 +405,38 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
 
   const adjustTaskBudget = (deltaSteps: number) => {
     const prev = draftRef.current
+    const lim = limitsRef.current
     let cascaded = false
     const nextBudget = clamp(
       prev.task_token_budget + deltaSteps * 100_000,
-      500_000,
-      3_000_000
+      lim.min_task_token_budget,
+      lim.max_task_token_budget
     )
     let nextSubmit = prev.max_submit_tokens
     let nextDoc = prev.doc_chunk_threshold
     let nextTool = prev.tool_chunk_threshold
     if (nextSubmit > nextBudget) {
-      nextSubmit = clamp(nextBudget, 100_000, 1_000_000)
+      nextSubmit = clamp(
+        nextBudget,
+        lim.min_submit_tokens,
+        lim.max_submit_tokens
+      )
       cascaded = true
     }
     if (nextDoc > nextSubmit) {
-      nextDoc = clamp(nextSubmit, 10_000, 1_000_000)
+      nextDoc = clamp(
+        nextSubmit,
+        lim.min_chunk_threshold,
+        lim.max_chunk_threshold
+      )
       cascaded = true
     }
     if (nextTool > nextSubmit) {
-      nextTool = clamp(nextSubmit, 10_000, 1_000_000)
+      nextTool = clamp(
+        nextSubmit,
+        lim.min_chunk_threshold,
+        lim.max_chunk_threshold
+      )
       cascaded = true
     }
     const next: UserAdvancedSettings = {
@@ -339,7 +449,10 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     draftRef.current = next
     setDraft(next)
     if (cascaded) {
-      toast.info(t('workspace.advancedSettings.budgetCascadeClampToast'))
+      showThrottledInfoToast(
+        'budget-cascade',
+        t('workspace.advancedSettings.budgetCascadeClampToast')
+      )
     }
   }
 
@@ -348,17 +461,29 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     deltaSteps: number
   ) => {
     const prev = draftRef.current
+    const lim = limitsRef.current
     let exceeded = false
-    let nextVal = clamp(prev[field] + deltaSteps * 10_000, 10_000, 1_000_000)
+    let nextVal = clamp(
+      prev[field] + deltaSteps * 10_000,
+      lim.min_chunk_threshold,
+      lim.max_chunk_threshold
+    )
     if (nextVal > prev.max_submit_tokens) {
-      nextVal = clamp(prev.max_submit_tokens, 10_000, 1_000_000)
+      nextVal = clamp(
+        prev.max_submit_tokens,
+        lim.min_chunk_threshold,
+        lim.max_chunk_threshold
+      )
       exceeded = true
     }
     const next: UserAdvancedSettings = { ...prev, [field]: nextVal }
     draftRef.current = next
     setDraft(next)
     if (exceeded) {
-      toast.info(t('workspace.advancedSettings.chunkClampedToSubmitToast'))
+      showThrottledInfoToast(
+        `chunk-submit-${field}`,
+        t('workspace.advancedSettings.chunkClampedToSubmitToast')
+      )
     }
   }
 
@@ -487,7 +612,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
     deepResearchActive ? (
       <span
         data-testid='deep-research-takeover-badge'
-        className='gjsz-fee-tag tag-billed'
+        className='gjsz-fee-tag tag-takeover'
       >
         {t('workspace.advancedSettings.deepResearchTakeoverBadge')}
       </span>
@@ -501,11 +626,14 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       enabled: draft.image_gen,
       countKey: 'max_image_gen' as const,
       countVal: draft.max_image_gen,
-      countMax: 100,
+      countMax: limits.max_image_gen,
       models: draft.image_gen_models,
       onToggle: (v: boolean) => setDraft((p) => ({ ...p, image_gen: v })),
       onCount: (v: number) =>
-        setDraft((p) => ({ ...p, max_image_gen: clamp(v, 1, 100) })),
+        setDraft((p) => ({
+          ...p,
+          max_image_gen: clamp(v, 1, limitsRef.current.max_image_gen),
+        })),
     },
     {
       key: 'video_gen' as const,
@@ -514,11 +642,14 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       enabled: draft.video_gen,
       countKey: 'max_video_gen' as const,
       countVal: draft.max_video_gen,
-      countMax: 30,
+      countMax: limits.max_video_gen,
       models: draft.video_gen_models,
       onToggle: (v: boolean) => setDraft((p) => ({ ...p, video_gen: v })),
       onCount: (v: number) =>
-        setDraft((p) => ({ ...p, max_video_gen: clamp(v, 1, 30) })),
+        setDraft((p) => ({
+          ...p,
+          max_video_gen: clamp(v, 1, limitsRef.current.max_video_gen),
+        })),
     },
     {
       key: 'audio_gen' as const,
@@ -527,11 +658,14 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       enabled: draft.audio_gen,
       countKey: 'max_audio_gen' as const,
       countVal: draft.max_audio_gen,
-      countMax: 30,
+      countMax: limits.max_audio_gen,
       models: draft.audio_gen_models,
       onToggle: (v: boolean) => setDraft((p) => ({ ...p, audio_gen: v })),
       onCount: (v: number) =>
-        setDraft((p) => ({ ...p, max_audio_gen: clamp(v, 1, 30) })),
+        setDraft((p) => ({
+          ...p,
+          max_audio_gen: clamp(v, 1, limitsRef.current.max_audio_gen),
+        })),
     },
   ]
 
@@ -549,6 +683,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       <PrototypeDialog
         open={props.open}
         onOpenChange={handleRequestClose}
+        closeOnOutsideClick={false}
         title={t('workspace.advancedSettings.dialogTitle')}
         description={
           <span
@@ -588,54 +723,18 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
         titleClassName='gjsz-title-slot'
         headerClassName='gjsz-header-slot gjsz-header'
         contentClassName='gjsz-panel sm:max-w-none'
-        contentHeight='579.58px'
         bodyClassName='gjsz-body'
         footerClassName='gjsz-footer'
         footer={
-          <div className='flex w-full flex-col gap-2'>
-            {loadFailed ? (
-              <div
-                data-testid='adv-load-fail-lock'
-                className='text-destructive flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs'
-              >
-                <span className='inline-flex items-center gap-1.5'>
-                  <AlertTriangle size={14} aria-hidden='true' />
-                  <span>
-                    {t('workspace.advancedSettings.loadFailSaveBlocked')}
-                  </span>
-                </span>
-                <button
-                  type='button'
-                  className='secondary-button !px-2.5 !py-1 !text-xs'
-                  data-testid='adv-reload-btn'
-                  disabled={loading}
-                  onClick={() => void loadSettings()}
-                >
-                  <RefreshCw size={12} aria-hidden='true' />
-                  <span>{t('workspace.advancedSettings.reloadBtn')}</span>
-                </button>
-              </div>
-            ) : null}
-
-            <div className='flex w-full items-center gap-2'>
-              <button
-                type='button'
-                className='secondary-button shrink-0'
-                onClick={() => handleRequestClose(false)}
-              >
-                {t('workspace.common.cancel')}
-              </button>
-              <button
-                type='button'
-                className='gjsz-save flex-1'
-                data-testid='adv-save-btn'
-                disabled={saving || loading || loadFailed}
-                onClick={() => void handleSave()}
-              >
-                {t('workspace.advancedSettings.saveBtn')}
-              </button>
-            </div>
-          </div>
+          <button
+            type='button'
+            className='gjsz-save w-full'
+            data-testid='adv-save-btn'
+            disabled={saving || loading || loadFailed}
+            onClick={() => void handleSave()}
+          >
+            {t('workspace.advancedSettings.saveBtn')}
+          </button>
         }
       >
         <div
@@ -647,6 +746,30 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
             }
           }}
         >
+          {loadFailed ? (
+            <div
+              data-testid='adv-load-fail-lock'
+              className='text-destructive mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs'
+            >
+              <span className='inline-flex items-center gap-1.5'>
+                <AlertTriangle size={14} aria-hidden='true' />
+                <span>
+                  {t('workspace.advancedSettings.loadFailSaveBlocked')}
+                </span>
+              </span>
+              <button
+                type='button'
+                className='secondary-button !px-2.5 !py-1 !text-xs'
+                data-testid='adv-reload-btn'
+                disabled={loading}
+                onClick={() => void loadSettings()}
+              >
+                <RefreshCw size={12} aria-hidden='true' />
+                <span>{t('workspace.advancedSettings.reloadBtn')}</span>
+              </button>
+            </div>
+          ) : null}
+
           {/* SECTION 1: SMART TOOLS */}
           <div className='gjsz-card'>
             <div className='gjsz-card-label'>
@@ -655,6 +778,9 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               </span>
               <span>{t('workspace.advancedSettings.sectionSmartTools')}</span>
             </div>
+            <p className='gjsz-card-sub'>
+              {t('workspace.advancedSettings.sectionSmartToolsSub')}
+            </p>
 
             <div className='gjsz-rows'>
               {/* 1. Web Search + 2. Max Search Count */}
@@ -670,8 +796,8 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   <span className='gjsz-row-label'>
                     {t('workspace.advancedSettings.items.web_search.label')}
                   </span>
-                  <span className='gjsz-fee-tag tag-free'>
-                    {t('workspace.advancedSettings.freeTag')}
+                  <span className='gjsz-fee-tag tag-limited'>
+                    {t('workspace.advancedSettings.limitedFreeTag')}
                   </span>
                   {renderTakeoverBadge()}
                   {renderHelp('web_search', 'bottom')}
@@ -690,9 +816,13 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               {deepResearchActive || draft.web_search ? (
                 <div className='gjsz-sub-rows'>
                   <div
-                    className='gjsz-row'
+                    className={cn(
+                      'gjsz-row',
+                      deepResearchActive && 'opacity-65'
+                    )}
                     data-child='true'
                     data-adv-row='max_search_count'
+                    data-takeover={deepResearchActive ? 'true' : 'false'}
                   >
                     <div className='gjsz-row-main'>
                       <span className='gjsz-row-label'>
@@ -703,7 +833,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       {renderTakeoverBadge()}
                       {renderHelp('max_search_count', 'bottom')}
                     </div>
-                    <div className='stepper'>
+                    <div className='gjsz-stepper'>
                       <button
                         type='button'
                         disabled={
@@ -715,7 +845,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                             max_search_count: clamp(
                               p.max_search_count - 1,
                               1,
-                              20
+                              limitsRef.current.max_search_count
                             ),
                           }))
                         }
@@ -724,17 +854,20 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </button>
                       <span
                         data-testid='adv-val-max_search_count'
-                        className='stepper-value'
+                        className='gjsz-stepper-val'
                       >
                         {formatNumber(
-                          deepResearchActive ? 20 : draft.max_search_count,
+                          deepResearchActive
+                            ? limits.max_search_count
+                            : draft.max_search_count,
                           locale
                         )}
                       </span>
                       <button
                         type='button'
                         disabled={
-                          deepResearchActive || draft.max_search_count >= 20
+                          deepResearchActive ||
+                          draft.max_search_count >= limits.max_search_count
                         }
                         onClick={() =>
                           setDraft((p) => ({
@@ -742,7 +875,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                             max_search_count: clamp(
                               p.max_search_count + 1,
                               1,
-                              20
+                              limitsRef.current.max_search_count
                             ),
                           }))
                         }
@@ -767,8 +900,8 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   <span className='gjsz-row-label'>
                     {t('workspace.advancedSettings.items.web_fetch.label')}
                   </span>
-                  <span className='gjsz-fee-tag tag-free'>
-                    {t('workspace.advancedSettings.freeTag')}
+                  <span className='gjsz-fee-tag tag-limited'>
+                    {t('workspace.advancedSettings.limitedFreeTag')}
                   </span>
                   {renderTakeoverBadge()}
                   {renderHelp('web_fetch', 'bottom')}
@@ -829,7 +962,11 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                         onClick={() =>
                           setDraft((p) => ({
                             ...p,
-                            history_turns: clamp(p.history_turns - 1, 0, 50),
+                            history_turns: clamp(
+                              p.history_turns - 1,
+                              0,
+                              limitsRef.current.max_history_turns
+                            ),
                           }))
                         }
                       >
@@ -849,11 +986,17 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </span>
                       <button
                         type='button'
-                        disabled={draft.history_turns >= 50}
+                        disabled={
+                          draft.history_turns >= limits.max_history_turns
+                        }
                         onClick={() =>
                           setDraft((p) => ({
                             ...p,
-                            history_turns: clamp(p.history_turns + 1, 0, 50),
+                            history_turns: clamp(
+                              p.history_turns + 1,
+                              0,
+                              limitsRef.current.max_history_turns
+                            ),
                           }))
                         }
                       >
@@ -865,7 +1008,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               ) : (
                 <p
                   data-testid='adv-carry-history-off-hint'
-                  className='mx-2 my-1 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-300'
+                  className='mx-2 my-1 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300'
                 >
                   {!draft.history_recall
                     ? t('workspace.advancedSettings.carryHistoryAllOffHint')
@@ -1002,7 +1145,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               {draft.history_recall && draft.cross_chat_recall ? (
                 <p
                   data-testid='adv-cross-chat-privacy-hint'
-                  className='mx-2 my-1 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-600 dark:text-sky-300'
+                  className='mx-2 my-1 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-700 dark:text-sky-300'
                 >
                   {t('workspace.advancedSettings.crossChatPrivacyNotice')}
                 </p>
@@ -1075,10 +1218,13 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </span>
                       {renderHelp('doc_chunk_threshold')}
                     </div>
-                    <div className='stepper'>
+                    <div className='gjsz-stepper'>
                       <button
                         type='button'
-                        disabled={draft.doc_chunk_threshold <= 10_000}
+                        disabled={
+                          draft.doc_chunk_threshold <=
+                          limits.min_chunk_threshold
+                        }
                         onClick={() =>
                           adjustChunkThreshold('doc_chunk_threshold', -1)
                         }
@@ -1087,7 +1233,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </button>
                       <span
                         data-testid='adv-val-doc_chunk_threshold'
-                        className='stepper-value'
+                        className='gjsz-stepper-val'
                       >
                         {formatNumber(draft.doc_chunk_threshold, locale)}
                       </span>
@@ -1096,7 +1242,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                         data-testid='adv-inc-doc_chunk_threshold'
                         disabled={
                           draft.doc_chunk_threshold >=
-                          Math.min(1_000_000, draft.max_submit_tokens)
+                          limits.max_chunk_threshold
                         }
                         onClick={() =>
                           adjustChunkThreshold('doc_chunk_threshold', 1)
@@ -1109,7 +1255,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   {draft.doc_chunk_threshold > cap70 ? (
                     <p
                       data-testid='adv-effective-doc-chunk-hint'
-                      className='px-3 pb-1 text-[11px] text-amber-500'
+                      className='px-3 pb-1 text-[11px] text-amber-700 dark:text-amber-400'
                     >
                       {t('workspace.advancedSettings.effectiveThresholdHint', {
                         value: formatNumber(effectiveDocChunk, locale),
@@ -1130,10 +1276,13 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </span>
                       {renderHelp('tool_chunk_threshold')}
                     </div>
-                    <div className='stepper'>
+                    <div className='gjsz-stepper'>
                       <button
                         type='button'
-                        disabled={draft.tool_chunk_threshold <= 10_000}
+                        disabled={
+                          draft.tool_chunk_threshold <=
+                          limits.min_chunk_threshold
+                        }
                         onClick={() =>
                           adjustChunkThreshold('tool_chunk_threshold', -1)
                         }
@@ -1142,7 +1291,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                       </button>
                       <span
                         data-testid='adv-val-tool_chunk_threshold'
-                        className='stepper-value'
+                        className='gjsz-stepper-val'
                       >
                         {formatNumber(draft.tool_chunk_threshold, locale)}
                       </span>
@@ -1151,7 +1300,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                         data-testid='adv-inc-tool_chunk_threshold'
                         disabled={
                           draft.tool_chunk_threshold >=
-                          Math.min(1_000_000, draft.max_submit_tokens)
+                          limits.max_chunk_threshold
                         }
                         onClick={() =>
                           adjustChunkThreshold('tool_chunk_threshold', 1)
@@ -1164,7 +1313,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   {draft.tool_chunk_threshold > cap70 ? (
                     <p
                       data-testid='adv-effective-tool-chunk-hint'
-                      className='px-3 pb-1 text-[11px] text-amber-500'
+                      className='px-3 pb-1 text-[11px] text-amber-700 dark:text-amber-400'
                     >
                       {t('workspace.advancedSettings.effectiveThresholdHint', {
                         value: formatNumber(effectiveToolChunk, locale),
@@ -1240,7 +1389,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               {!isMultiModel && deepResearchActive ? (
                 <p
                   data-testid='adv-deep-research-active-hint'
-                  className='mx-2 my-1 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-500'
+                  className='mx-2 my-1 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-400'
                 >
                   {t('workspace.advancedSettings.deepResearchActiveHint')}
                 </p>
@@ -1256,6 +1405,9 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               </span>
               <span>{t('workspace.advancedSettings.sectionAiGeneration')}</span>
             </div>
+            <p className='gjsz-card-sub'>
+              {t('workspace.advancedSettings.sectionAiGenerationSub')}
+            </p>
 
             <div className='gjsz-rows'>
               {mediaGenRows.map((row) => {
@@ -1306,7 +1458,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                             </span>
                             {renderHelp(row.countKey)}
                           </div>
-                          <div className='stepper'>
+                          <div className='gjsz-stepper'>
                             <button
                               type='button'
                               disabled={row.countVal <= 1}
@@ -1316,7 +1468,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                             </button>
                             <span
                               data-testid={`adv-val-${row.countKey}`}
-                              className='stepper-value'
+                              className='gjsz-stepper-val'
                             >
                               {formatNumber(row.countVal, locale)}
                             </span>
@@ -1368,8 +1520,8 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                             className={cn(
                               'px-3 pb-1 text-[11px]',
                               invalid
-                                ? 'font-medium text-rose-500'
-                                : 'text-amber-500'
+                                ? 'font-medium text-rose-700 dark:text-rose-400'
+                                : 'text-amber-700 dark:text-amber-400'
                             )}
                           >
                             {t(
@@ -1408,8 +1560,8 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                           `workspace.advancedSettings.items.${item.key}.label`
                         )}
                       </span>
-                      <span className='gjsz-fee-tag tag-free'>
-                        {t('workspace.advancedSettings.freeTag')}
+                      <span className='gjsz-fee-tag tag-limited'>
+                        {t('workspace.advancedSettings.limitedFreeTag')}
                       </span>
                       {renderHelp(item.key)}
                     </div>
@@ -1440,11 +1592,12 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               </span>
             </div>
 
-            <div className='gjsz-rows'>
+            <div className='gjsz-rows gjsz-cost-grid'>
               {/* 27. Max Tool Loops */}
               <div
                 className={cn('gjsz-row', deepResearchActive && 'opacity-65')}
                 data-adv-row='max_tool_loops'
+                data-span='full'
                 data-takeover={deepResearchActive ? 'true' : 'false'}
               >
                 <div className='gjsz-row-main'>
@@ -1454,14 +1607,18 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   {renderTakeoverBadge()}
                   {renderHelp('max_tool_loops', 'top')}
                 </div>
-                <div className='stepper'>
+                <div className='gjsz-stepper'>
                   <button
                     type='button'
                     disabled={deepResearchActive || draft.max_tool_loops <= 1}
                     onClick={() =>
                       setDraft((p) => ({
                         ...p,
-                        max_tool_loops: clamp(p.max_tool_loops - 1, 1, 100),
+                        max_tool_loops: clamp(
+                          p.max_tool_loops - 1,
+                          1,
+                          limitsRef.current.max_tool_loops
+                        ),
                       }))
                     }
                   >
@@ -1469,20 +1626,29 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </button>
                   <span
                     data-testid='adv-val-max_tool_loops'
-                    className='stepper-value'
+                    className='gjsz-stepper-val'
                   >
                     {formatNumber(
-                      deepResearchActive ? 60 : draft.max_tool_loops,
+                      deepResearchActive
+                        ? Math.min(60, limits.max_tool_loops)
+                        : draft.max_tool_loops,
                       locale
                     )}
                   </span>
                   <button
                     type='button'
-                    disabled={deepResearchActive || draft.max_tool_loops >= 100}
+                    disabled={
+                      deepResearchActive ||
+                      draft.max_tool_loops >= limits.max_tool_loops
+                    }
                     onClick={() =>
                       setDraft((p) => ({
                         ...p,
-                        max_tool_loops: clamp(p.max_tool_loops + 1, 1, 100),
+                        max_tool_loops: clamp(
+                          p.max_tool_loops + 1,
+                          1,
+                          limitsRef.current.max_tool_loops
+                        ),
                       }))
                     }
                   >
@@ -1495,6 +1661,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               <div
                 className='gjsz-row'
                 data-token='true'
+                data-key='maxSubmitTokens'
                 data-adv-row='max_submit_tokens'
               >
                 <div className='gjsz-row-main'>
@@ -1505,13 +1672,15 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </span>
                   {renderHelp('max_submit_tokens', 'top')}
                 </div>
-                <div className='stepper'>
+                <div className='gjsz-stepper'>
                   <button
                     type='button'
                     className='select-none'
                     data-testid='adv-dec-max_submit_tokens'
                     aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} -`}
-                    disabled={draft.max_submit_tokens <= 100_000}
+                    disabled={
+                      draft.max_submit_tokens <= limits.min_submit_tokens
+                    }
                     onPointerDown={(e) => {
                       e.preventDefault()
                       startSubmitLongPress(-1)
@@ -1530,9 +1699,9 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </button>
                   <span
                     data-testid='adv-val-max_submit_tokens'
-                    className='stepper-value'
+                    className='gjsz-stepper-val stepper-value'
                   >
-                    {formatNumber(draft.max_submit_tokens, locale)} tokens
+                    {formatNumber(draft.max_submit_tokens, locale)}
                   </span>
                   <button
                     type='button'
@@ -1540,8 +1709,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                     data-testid='adv-inc-max_submit_tokens'
                     aria-label={`${t('workspace.advancedSettings.items.max_submit_tokens.label')} +`}
                     disabled={
-                      draft.max_submit_tokens >=
-                      Math.min(1_000_000, draft.task_token_budget)
+                      draft.max_submit_tokens >= limits.max_submit_tokens
                     }
                     onPointerDown={(e) => {
                       e.preventDefault()
@@ -1566,6 +1734,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               <div
                 className='gjsz-row'
                 data-token='true'
+                data-key='taskBudget'
                 data-adv-row='task_token_budget'
               >
                 <div className='gjsz-row-main'>
@@ -1576,25 +1745,29 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </span>
                   {renderHelp('task_token_budget', 'top')}
                 </div>
-                <div className='stepper'>
+                <div className='gjsz-stepper'>
                   <button
                     type='button'
                     data-testid='adv-dec-task_token_budget'
-                    disabled={draft.task_token_budget <= 500_000}
+                    disabled={
+                      draft.task_token_budget <= limits.min_task_token_budget
+                    }
                     onClick={() => adjustTaskBudget(-1)}
                   >
                     −
                   </button>
                   <span
                     data-testid='adv-val-task_token_budget'
-                    className='stepper-value'
+                    className='gjsz-stepper-val stepper-value'
                   >
-                    {formatNumber(draft.task_token_budget, locale)} tokens
+                    {formatNumber(draft.task_token_budget, locale)}
                   </span>
                   <button
                     type='button'
                     data-testid='adv-inc-task_token_budget'
-                    disabled={draft.task_token_budget >= 3_000_000}
+                    disabled={
+                      draft.task_token_budget >= limits.max_task_token_budget
+                    }
                     onClick={() => adjustTaskBudget(1)}
                   >
                     +
@@ -1603,7 +1776,11 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
               </div>
 
               {/* 30. Failover Auto-Retry Count (admin default + user override) */}
-              <div className='gjsz-row' data-adv-row='failover_retries'>
+              <div
+                className='gjsz-row'
+                data-adv-row='failover_retries'
+                data-span='full'
+              >
                 <div className='gjsz-row-main'>
                   <span className='gjsz-row-label'>
                     {t(
@@ -1612,18 +1789,21 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </span>
                   {renderHelp('failover_retries', 'top')}
                 </div>
-                <div className='stepper'>
+                <div className='gjsz-stepper'>
                   <button
                     type='button'
                     data-testid='adv-dec-failover_retries'
-                    disabled={(draft.failover_retries ?? -1) <= -1}
+                    disabled={
+                      (draft.failover_retries ?? -1) <=
+                      (limits.min_failover_retries ?? -1)
+                    }
                     onClick={() =>
                       setDraft((p) => ({
                         ...p,
                         failover_retries: clamp(
                           (p.failover_retries ?? -1) - 1,
-                          -1,
-                          5
+                          limitsRef.current.min_failover_retries ?? -1,
+                          limitsRef.current.max_failover_retries ?? 5
                         ),
                       }))
                     }
@@ -1632,7 +1812,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   </button>
                   <span
                     data-testid='adv-val-failover_retries'
-                    className='stepper-value'
+                    className='gjsz-stepper-val'
                   >
                     {(() => {
                       const val = draft.failover_retries ?? -1
@@ -1654,14 +1834,17 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
                   <button
                     type='button'
                     data-testid='adv-inc-failover_retries'
-                    disabled={(draft.failover_retries ?? -1) >= 5}
+                    disabled={
+                      (draft.failover_retries ?? -1) >=
+                      (limits.max_failover_retries ?? 5)
+                    }
                     onClick={() =>
                       setDraft((p) => ({
                         ...p,
                         failover_retries: clamp(
                           (p.failover_retries ?? -1) + 1,
-                          -1,
-                          5
+                          limitsRef.current.min_failover_retries ?? -1,
+                          limitsRef.current.max_failover_retries ?? 5
                         ),
                       }))
                     }
@@ -1679,6 +1862,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       <ConfirmDialog
         open={deepResearchConfirmOpen}
         onOpenChange={setDeepResearchConfirmOpen}
+        className='ws-nested-dialog'
         title={t('workspace.advancedSettings.deepResearchConfirmTitle')}
         desc={t('workspace.advancedSettings.deepResearchConfirmDesc')}
         cancelBtnText={t('workspace.common.cancel')}
@@ -1693,6 +1877,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       <ConfirmDialog
         open={smartContextOffConfirmOpen}
         onOpenChange={setSmartContextOffConfirmOpen}
+        className='ws-nested-dialog'
         destructive
         title={t('workspace.advancedSettings.smartContextOffConfirmTitle')}
         desc={
@@ -1717,6 +1902,7 @@ export function AdvancedSettingsDialog(props: AdvancedSettingsDialogProps) {
       <ConfirmDialog
         open={unsavedCloseConfirmOpen}
         onOpenChange={setUnsavedCloseConfirmOpen}
+        className='ws-nested-dialog'
         destructive
         title={t('workspace.advancedSettings.unsavedCloseTitle')}
         desc={t('workspace.advancedSettings.unsavedCloseDesc')}

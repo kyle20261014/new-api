@@ -27,6 +27,7 @@ const (
 	workspaceUploadsURLPrefix  = "/api/mowan/workspace/uploads/"
 	workspaceMediaJobURLPrefix = "/api/mowan/workspace/media/jobs/"
 	workspaceMediaJobURLSuffix = "/output"
+	workspaceVoiceSamplePrefix = "/api/mowan/workspace/studios/voices/sample/"
 )
 
 func workspaceMediaSigningKey() []byte {
@@ -50,6 +51,10 @@ func isSignableWorkspaceMediaPath(cleanPath string) bool {
 	}
 	if strings.HasPrefix(cleanPath, workspaceMediaJobURLPrefix) && strings.HasSuffix(cleanPath, workspaceMediaJobURLSuffix) {
 		return true
+	}
+	if strings.HasPrefix(cleanPath, workspaceVoiceSamplePrefix) {
+		rest := strings.TrimPrefix(cleanPath, workspaceVoiceSamplePrefix)
+		return rest != "" && !strings.Contains(rest, "/")
 	}
 	return false
 }

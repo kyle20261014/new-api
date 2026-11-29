@@ -77,6 +77,7 @@ export interface MediaOperationParams {
   keep_aspect?: boolean
   x?: number
   y?: number
+  crop_aspect?: string
   degrees?: number
   direction?: 'horizontal' | 'vertical' | 'both'
   start_sec?: number
@@ -85,12 +86,29 @@ export interface MediaOperationParams {
   timestamp_sec?: number
   fps?: number
   mode?: 'replace' | 'mix'
+  dub_voice_id?: string
   dub_volume?: number
   bgm_volume?: number
   original_volume?: number
   speed?: number
   volume?: number
   gain_db?: number
+}
+
+export interface MediaConfirmPlan {
+  operation: MediaOperationId
+  params: MediaOperationParams
+  targets?: ChatMediaTarget[]
+}
+
+export interface MediaConfirmRequest {
+  kind?: MediaKind
+  conversationId?: string
+  targets?: ChatMediaTarget[]
+  initialOperationId: MediaOperationId
+  initialParams?: Partial<MediaOperationParams>
+  onConfirm?: (plan: MediaConfirmPlan) => void
+  onCancel?: () => void
 }
 
 export interface MediaInputRef {

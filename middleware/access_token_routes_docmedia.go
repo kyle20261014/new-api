@@ -12,6 +12,7 @@ func init() {
 	accessTokenRouteRules["GET /api/mowan/workspace/media/jobs"] = accessTokenScopeRule("profile:read")
 	accessTokenRouteRules["GET /api/mowan/workspace/media/jobs/:id"] = accessTokenScopeRule("profile:read")
 	accessTokenRouteRules["GET /api/mowan/workspace/media/jobs/:id/output"] = accessTokenScopeRule("profile:read")
+	accessTokenRouteRules["POST /api/mowan/workspace/media/jobs/:id/cancel"] = accessTokenScopeRule("profile:write")
 	accessTokenRouteRules["POST /api/mowan/workspace/media/jobs/:id/save-asset"] = accessTokenScopeRule("profile:write")
 	accessTokenRouteRules["DELETE /api/mowan/workspace/media/jobs/:id"] = accessTokenScopeRule("profile:write")
 	accessTokenRouteRules["POST /api/mowan/workspace/media/chat-execute"] = accessTokenScopeRule("profile:write")

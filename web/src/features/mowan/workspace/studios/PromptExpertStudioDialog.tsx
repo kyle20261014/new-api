@@ -24,6 +24,7 @@ import {
   History,
   ImagePlus,
   Loader2,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -33,6 +34,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -44,13 +46,15 @@ import { cn } from '@/lib/utils'
 
 import { ReferenceAssetPickerDialog } from '../assets'
 import { PrototypeDialog as Dialog } from '../components/shared'
-import type { WorkspaceModelItem } from '../types'
+import { SMART_ROUTING_STRATEGIES } from '../constants'
+import type { AutoRoutingStrategy, WorkspaceModelItem } from '../types'
 import {
   createPromptExpert,
   deletePromptExpert,
   generateExpertPrompt,
   listPromptExpertHistory,
   listPromptExperts,
+  updatePromptExpert,
 } from './api'
 import { CAMERA_PRESET_MAP } from './camera-presets'
 import type { PromptExpertItem, StudioRefAsset } from './types'
@@ -71,23 +75,60 @@ export interface PromptExpertStudioDialogProps {
   ) => void
 }
 
+function expectedKindForSlot(slot: string): 'image' | 'video' | 'audio' | 'document' {
+  const lower = slot.toLowerCase()
+  if (lower.includes('video') || lower.includes('motion')) return 'video'
+  if (lower.includes('audio')) return 'audio'
+  if (lower.includes('doc') || lower.includes('script')) return 'document'
+  return 'image'
+}
+
 /**
- * Shared 3-Column `AI 帮写提示词` Expert Studio Modal (A13 Image & A14 Video):
- * - Column 1 (`专家会看到的`): refs (<= 16) + idea + video duration + `是否让专家推荐运镜`
- * - Column 2 (`选一位专家`): Official / My Experts tabs + inline `+ 新建自定义专家` + Missing-Reference Guard
- * - Column 3 (`写出来的提示词`): permitted chat model picker + Generate + versioned history + Copy + 1-click Apply
+ * Checks both `min_ref_images` / `requires_ref` AND `expert.required_slots` completeness (W-41).
  */
-function isExpertMissingRefs(
+function evaluateExpertRefReadiness(
   expert: PromptExpertItem,
-  refCount: number
-): boolean {
+  refs: StudioRefAsset[]
+): { blocked: boolean; minRequired: number; missingSlots: string[] } {
   let minReq = 0
   if (expert.min_ref_images > 0) {
     minReq = expert.min_ref_images
   } else if (expert.requires_ref) {
     minReq = 1
   }
-  return refCount < minReq
+
+  const requiredSlots = Array.isArray(expert.required_slots)
+    ? expert.required_slots.filter(Boolean)
+    : []
+  const missingSlots: string[] = []
+
+  if (requiredSlots.length > 0) {
+    const usedIndices = new Set<number>()
+    for (const reqSlot of requiredSlots) {
+      // 1. Exact slot match
+      const exactIdx = refs.findIndex(
+        (r, i) => !usedIndices.has(i) && r.slot === reqSlot
+      )
+      if (exactIdx >= 0) {
+        usedIndices.add(exactIdx)
+        continue
+      }
+      // 2. Compatible media kind fallback
+      const expectedKind = expectedKindForSlot(reqSlot)
+      const kindIdx = refs.findIndex(
+        (r, i) => !usedIndices.has(i) && (r.kind || 'image') === expectedKind
+      )
+      if (kindIdx >= 0) {
+        usedIndices.add(kindIdx)
+        continue
+      }
+      missingSlots.push(reqSlot)
+    }
+    minReq = Math.max(minReq, requiredSlots.length)
+  }
+
+  const blocked = refs.length < minReq || missingSlots.length > 0
+  return { blocked, minRequired: Math.max(1, minReq), missingSlots }
 }
 
 function expertCardClassName(blocked: boolean, selected: boolean): string {
@@ -100,6 +141,24 @@ function expertCardClassName(blocked: boolean, selected: boolean): string {
   return 'border-border bg-card hover:border-sky-500/50'
 }
 
+function normalizeAutoStrategy(raw?: string): AutoRoutingStrategy {
+  if (
+    raw === 'balanced' ||
+    raw === 'price' ||
+    raw === 'speed' ||
+    raw === 'success'
+  ) {
+    return raw
+  }
+  return 'balanced'
+}
+
+/**
+ * Shared 3-Column `AI 帮写提示词` Expert Studio Modal (W-41 / A13 & A14):
+ * - Column 1 (`专家会看到的`): refs (<= 16) + idea + video duration (incl. 4s) + camera rec toggle
+ * - Column 2 (`选一位专家`): Official / My Experts tabs + create & edit (`updatePromptExpert`) + Missing-Reference & `required_slots` Guard
+ * - Column 3 (`写出来的提示词`): chat model picker + routing strategy switcher + Generate + versioned history + Copy + 1-click Apply
+ */
 export function PromptExpertStudioDialog(props: PromptExpertStudioDialogProps) {
   if (!props.open) return null
   return <PromptExpertStudioDialogContent {...props} />
@@ -123,14 +182,21 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
 
   const [expertTab, setExpertTab] = useState<'official' | 'user'>('official')
   const [selectedExpertId, setSelectedExpertId] = useState('')
-  const [creatingExpert, setCreatingExpert] = useState(false)
-  const [newExpertName, setNewExpertName] = useState('')
-  const [newExpertDesc, setNewExpertDesc] = useState('')
-  const [newExpertPrompt, setNewExpertPrompt] = useState('')
-  const [newExpertMinRef, setNewExpertMinRef] = useState(0)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingExpertId, setEditingExpertId] = useState<string | null>(null)
+  const [draftExpertName, setDraftExpertName] = useState('')
+  const [draftExpertDesc, setDraftExpertDesc] = useState('')
+  const [draftExpertPrompt, setDraftExpertPrompt] = useState('')
+  const [draftExpertMinRef, setDraftExpertMinRef] = useState(0)
+  const [deleteTarget, setDeleteTarget] = useState<PromptExpertItem | null>(
+    null
+  )
 
   const [chatModel, setChatModel] = useState(
     props.chatModels[0]?.model_name ?? ''
+  )
+  const [routingStrategy, setRoutingStrategy] = useState<AutoRoutingStrategy>(
+    () => normalizeAutoStrategy(props.routingStrategy)
   )
   const [generatedPrompt, setGeneratedPrompt] = useState('')
   const [recommendedCameras, setRecommendedCameras] = useState<string[]>([])
@@ -156,36 +222,72 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   )
 
   const selectedExpert = useMemo(() => {
-    const refCount = refs.length
     const found = allExperts.find((e) => e.id === selectedExpertId)
-    if (found && !isExpertMissingRefs(found, refCount)) return found
-    const firstValid = allExperts.find((e) => !isExpertMissingRefs(e, refCount))
+    if (found && !evaluateExpertRefReadiness(found, refs).blocked) return found
+    const firstValid = allExperts.find(
+      (e) => !evaluateExpertRefReadiness(e, refs).blocked
+    )
     return firstValid ?? found ?? null
-  }, [allExperts, selectedExpertId, refs.length])
+  }, [allExperts, selectedExpertId, refs])
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      createPromptExpert({
+  const resetEditorForm = () => {
+    setEditorOpen(false)
+    setEditingExpertId(null)
+    setDraftExpertName('')
+    setDraftExpertDesc('')
+    setDraftExpertPrompt('')
+    setDraftExpertMinRef(0)
+  }
+
+  const openCreateEditor = () => {
+    setEditingExpertId(null)
+    setDraftExpertName('')
+    setDraftExpertDesc('')
+    setDraftExpertPrompt('')
+    setDraftExpertMinRef(0)
+    setEditorOpen(true)
+  }
+
+  const openEditExpert = (expert: PromptExpertItem) => {
+    setEditingExpertId(expert.id)
+    setDraftExpertName(expert.name)
+    setDraftExpertDesc(expert.description)
+    setDraftExpertPrompt(expert.system_prompt)
+    setDraftExpertMinRef(expert.min_ref_images || 0)
+    setEditorOpen(true)
+  }
+
+  const saveExpertMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
         kind: props.kind,
-        name: newExpertName.trim(),
-        description: newExpertDesc.trim(),
-        system_prompt: newExpertPrompt.trim(),
-        requires_ref: newExpertMinRef > 0,
-        min_ref_images: newExpertMinRef,
+        name: draftExpertName.trim(),
+        description: draftExpertDesc.trim(),
+        system_prompt: draftExpertPrompt.trim(),
+        requires_ref: draftExpertMinRef > 0,
+        min_ref_images: draftExpertMinRef,
         supports_camera_rec: props.kind === 'video',
-      }),
-    onSuccess: (created) => {
+      }
+      if (editingExpertId) {
+        return updatePromptExpert(editingExpertId, payload)
+      }
+      return createPromptExpert(payload)
+    },
+    onSuccess: (saved) => {
+      const wasEditing = Boolean(editingExpertId)
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'experts', props.kind],
       })
-      setCreatingExpert(false)
-      setNewExpertName('')
-      setNewExpertDesc('')
-      setNewExpertPrompt('')
-      setNewExpertMinRef(0)
+      resetEditorForm()
       setExpertTab('user')
-      setSelectedExpertId(created.id)
-      toast.success(t('workspace.promptExpert.createdToast'))
+      setSelectedExpertId(saved.id)
+      toast.success(
+        wasEditing
+          ? t('workspace.promptExpert.updatedToast', {
+              defaultValue: 'Custom expert updated',
+            })
+          : t('workspace.promptExpert.createdToast')
+      )
     },
     onError: (err) => handleServerError(err),
   })
@@ -193,6 +295,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deletePromptExpert(id),
     onSuccess: () => {
+      setDeleteTarget(null)
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'experts', props.kind],
       })
@@ -213,7 +316,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
         expert_id: selectedExpert.id,
         idea: idea.trim(),
         model_name: chatModel || props.chatModels[0]?.model_name || '',
-        routing_strategy: props.routingStrategy,
+        routing_strategy: routingStrategy,
         reference_assets: refs,
         target_duration_sec: props.kind === 'video' ? durationSec : 0,
         recommend_camera: props.kind === 'video' && recommendCamera,
@@ -231,7 +334,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   })
 
   const selectedBlocked = selectedExpert
-    ? isExpertMissingRefs(selectedExpert, refs.length)
+    ? evaluateExpertRefReadiness(selectedExpert, refs).blocked
     : true
 
   return (
@@ -280,15 +383,17 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                       key={`${ref.asset_id || ref.url || idx}`}
                       className='border-border bg-card relative aspect-square overflow-hidden rounded-lg border'
                     >
-                      {ref.url ? (
+                      {ref.url && (ref.kind || 'image') === 'image' ? (
                         <img
                           src={ref.url}
                           alt={ref.name || `ref-${idx + 1}`}
                           className='size-full object-cover'
                         />
                       ) : (
-                        <div className='text-muted-foreground flex size-full items-center justify-center text-[10px]'>
-                          {ref.name || `#${idx + 1}`}
+                        <div className='text-muted-foreground flex size-full items-center justify-center px-1 text-center text-[10px]'>
+                          <span className='line-clamp-2'>
+                            {ref.name || ref.slot || `#${idx + 1}`}
+                          </span>
                         </div>
                       )}
                       <button
@@ -338,11 +443,12 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                   </label>
                   <select
                     id='expert-video-duration'
+                    data-testid='expert-video-duration-select'
                     value={durationSec}
                     onChange={(e) => setDurationSec(Number(e.target.value))}
                     className='border-input bg-background h-7 rounded-md border px-2 text-xs'
                   >
-                    {[5, 8, 10, 15, 20, 30].map((d) => (
+                    {[4, 5, 8, 10, 15, 20, 30].map((d) => (
                       <option key={d} value={d}>
                         {d}s
                       </option>
@@ -364,7 +470,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
             ) : null}
           </section>
 
-          {/* Column 2: Choose an Expert (with Missing-Ref Guard) */}
+          {/* Column 2: Choose an Expert (with Missing-Ref & required_slots Guard + Edit My Experts) */}
           <section className='border-border bg-muted/20 flex flex-col gap-2.5 rounded-xl border p-3'>
             <div className='flex items-center justify-between gap-2'>
               <span className='text-foreground font-semibold'>
@@ -374,7 +480,11 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                 type='button'
                 size='sm'
                 variant='outline'
-                onClick={() => setCreatingExpert((v) => !v)}
+                onClick={() =>
+                  editorOpen && !editingExpertId
+                    ? resetEditorForm()
+                    : openCreateEditor()
+                }
                 className='h-7 gap-1 px-2 text-[11px]'
               >
                 <Plus className='size-3.5' aria-hidden='true' />
@@ -387,6 +497,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                 <button
                   key={tab}
                   type='button'
+                  data-testid={`expert-tab-${tab}`}
                   onClick={() => setExpertTab(tab)}
                   className={cn(
                     'rounded-full border px-2.5 py-1 text-[11px] font-medium',
@@ -400,27 +511,33 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
               ))}
             </div>
 
-            {creatingExpert ? (
-              <div className='border-border bg-card space-y-2 rounded-lg border p-2.5'>
+            {editorOpen ? (
+              <div
+                data-testid='expert-custom-editor-form'
+                className='border-border bg-card space-y-2 rounded-lg border p-2.5'
+              >
                 <Input
-                  value={newExpertName}
-                  onChange={(e) => setNewExpertName(e.target.value)}
+                  data-testid='expert-editor-name-input'
+                  value={draftExpertName}
+                  onChange={(e) => setDraftExpertName(e.target.value)}
                   placeholder={t(
                     'workspace.promptExpert.customNamePlaceholder'
                   )}
                   className='h-8 text-xs'
                 />
                 <Input
-                  value={newExpertDesc}
-                  onChange={(e) => setNewExpertDesc(e.target.value)}
+                  data-testid='expert-editor-desc-input'
+                  value={draftExpertDesc}
+                  onChange={(e) => setDraftExpertDesc(e.target.value)}
                   placeholder={t(
                     'workspace.promptExpert.customDescPlaceholder'
                   )}
                   className='h-8 text-xs'
                 />
                 <Textarea
-                  value={newExpertPrompt}
-                  onChange={(e) => setNewExpertPrompt(e.target.value)}
+                  data-testid='expert-editor-prompt-input'
+                  value={draftExpertPrompt}
+                  onChange={(e) => setDraftExpertPrompt(e.target.value)}
                   placeholder={t(
                     'workspace.promptExpert.customSystemPromptPlaceholder'
                   )}
@@ -434,9 +551,9 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                     type='number'
                     min={0}
                     max={16}
-                    value={newExpertMinRef}
+                    value={draftExpertMinRef}
                     onChange={(e) =>
-                      setNewExpertMinRef(
+                      setDraftExpertMinRef(
                         Math.max(0, Math.min(16, Number(e.target.value) || 0))
                       )
                     }
@@ -448,7 +565,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                     type='button'
                     size='sm'
                     variant='ghost'
-                    onClick={() => setCreatingExpert(false)}
+                    onClick={resetEditorForm}
                     className='h-7 text-[11px]'
                   >
                     {t('workspace.common.cancel')}
@@ -456,15 +573,20 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                   <Button
                     type='button'
                     size='sm'
+                    data-testid='expert-editor-save-btn'
                     disabled={
-                      !newExpertName.trim() ||
-                      !newExpertPrompt.trim() ||
-                      createMutation.isPending
+                      !draftExpertName.trim() ||
+                      !draftExpertPrompt.trim() ||
+                      saveExpertMutation.isPending
                     }
-                    onClick={() => createMutation.mutate()}
+                    onClick={() => saveExpertMutation.mutate()}
                     className='h-7 text-[11px]'
                   >
-                    {t('workspace.promptExpert.saveCustomBtn')}
+                    {editingExpertId
+                      ? t('workspace.promptExpert.updateCustomBtn', {
+                          defaultValue: 'Update Expert',
+                        })
+                      : t('workspace.promptExpert.saveCustomBtn')}
                   </Button>
                 </div>
               </div>
@@ -472,22 +594,22 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
 
             <div className='max-h-[300px] space-y-2 overflow-y-auto pr-1'>
               {visibleExperts.map((expert) => {
-                const blocked = isExpertMissingRefs(expert, refs.length)
+                const readiness = evaluateExpertRefReadiness(expert, refs)
                 const selected = selectedExpert?.id === expert.id
                 return (
                   <div
                     key={expert.id}
                     data-testid={`expert-card-${expert.id}`}
-                    data-blocked={blocked ? 'true' : 'false'}
+                    data-blocked={readiness.blocked ? 'true' : 'false'}
                     className={cn(
                       'rounded-xl border p-2.5 transition-colors',
-                      expertCardClassName(blocked, selected)
+                      expertCardClassName(readiness.blocked, selected)
                     )}
                   >
                     <div className='flex items-start justify-between gap-1.5'>
                       <button
                         type='button'
-                        disabled={blocked}
+                        disabled={readiness.blocked}
                         onClick={() => setSelectedExpertId(expert.id)}
                         className='min-w-0 flex-1 text-left disabled:cursor-not-allowed'
                       >
@@ -495,7 +617,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                           <span className='text-foreground truncate font-semibold'>
                             {expert.name}
                           </span>
-                          {selected && !blocked ? (
+                          {selected && !readiness.blocked ? (
                             <Check
                               className='size-3.5 shrink-0 text-sky-500'
                               aria-hidden='true'
@@ -508,23 +630,37 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                       </button>
 
                       {expert.scope === 'user' ? (
-                        <button
-                          type='button'
-                          aria-label={t(
-                            'workspace.promptExpert.deleteCustomAria'
-                          )}
-                          onClick={() => deleteMutation.mutate(expert.id)}
-                          className='text-muted-foreground hover:text-destructive p-1'
-                        >
-                          <Trash2 className='size-3.5' aria-hidden='true' />
-                        </button>
+                        <div className='flex shrink-0 items-center gap-0.5'>
+                          <button
+                            type='button'
+                            data-testid={`expert-edit-${expert.id}`}
+                            aria-label={t(
+                              'workspace.promptExpert.editCustomAria',
+                              { defaultValue: 'Edit custom expert' }
+                            )}
+                            onClick={() => openEditExpert(expert)}
+                            className='text-muted-foreground hover:text-foreground p-1'
+                          >
+                            <Pencil className='size-3.5' aria-hidden='true' />
+                          </button>
+                          <button
+                            type='button'
+                            aria-label={t(
+                              'workspace.promptExpert.deleteCustomAria'
+                            )}
+                            onClick={() => setDeleteTarget(expert)}
+                            className='text-muted-foreground hover:text-destructive p-1'
+                          >
+                            <Trash2 className='size-3.5' aria-hidden='true' />
+                          </button>
+                        </div>
                       ) : null}
                     </div>
 
-                    {blocked ? (
+                    {readiness.blocked ? (
                       <div
                         data-testid={`expert-missing-ref-guard-${expert.id}`}
-                        className='mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400'
+                        className='mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400'
                       >
                         <AlertCircle
                           className='size-3.5 shrink-0'
@@ -532,11 +668,11 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                         />
                         <span>
                           {t('workspace.promptExpert.missingRefGuard', {
-                            min: formatNumber(
-                              Math.max(1, expert.min_ref_images),
-                              locale
-                            ),
+                            min: formatNumber(readiness.minRequired, locale),
                           })}
+                          {readiness.missingSlots.length > 0
+                            ? ` · ${readiness.missingSlots.join(', ')}`
+                            : ''}
                         </span>
                       </div>
                     ) : null}
@@ -546,7 +682,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
             </div>
           </section>
 
-          {/* Column 3: Generated Prompt & Versioned History */}
+          {/* Column 3: Generated Prompt, Routing Strategy & Versioned History */}
           <section className='border-border bg-muted/20 flex flex-col gap-2.5 rounded-xl border p-3'>
             <div className='text-foreground font-semibold'>
               {t('workspace.promptExpert.col3Title')}
@@ -571,6 +707,44 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* W-41: Smart Routing Strategy Switcher */}
+            <div className='space-y-1'>
+              <span className='text-muted-foreground text-[11px]'>
+                {t('workspace.promptExpert.routingStrategyLabel', {
+                  defaultValue: 'Smart Routing Strategy',
+                })}
+              </span>
+              <div
+                role='radiogroup'
+                aria-label={t('workspace.promptExpert.routingStrategyLabel', {
+                  defaultValue: 'Smart Routing Strategy',
+                })}
+                className='grid grid-cols-2 gap-1'
+              >
+                {SMART_ROUTING_STRATEGIES.map((strat) => {
+                  const active = routingStrategy === strat.id
+                  return (
+                    <button
+                      key={strat.id}
+                      type='button'
+                      role='radio'
+                      aria-checked={active}
+                      data-testid={`expert-routing-${strat.id}`}
+                      onClick={() => setRoutingStrategy(strat.id)}
+                      className={cn(
+                        'rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors',
+                        active
+                          ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                          : 'border-border bg-card text-muted-foreground hover:bg-accent'
+                      )}
+                    >
+                      {t(strat.labelKey)}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             <Button
@@ -697,24 +871,52 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
       <ReferenceAssetPickerDialog
         open={refPickerOpen}
         onOpenChange={setRefPickerOpen}
-        allowedKinds={['image']}
+        allowedKinds={
+          props.kind === 'video'
+            ? ['image', 'video', 'audio', 'document']
+            : ['image']
+        }
         maxSelect={Math.max(1, 16 - refs.length)}
         onConfirm={(picked) => {
           setRefs((prev) => {
             const next = [...prev]
             for (const asset of picked) {
               if (next.length >= 16) break
+              let slot = 'reference'
+              if (asset.kind === 'video') slot = 'referenceVideo'
+              else if (asset.kind === 'audio') slot = 'referenceAudio'
+              else if (asset.kind === 'document') slot = 'referenceDoc'
               next.push({
                 asset_id: asset.id,
                 url: asset.url,
                 name: asset.name,
                 kind: asset.kind,
                 mime_type: asset.mime_type,
-                slot: 'reference',
+                slot,
               })
             }
             return next
           })
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+        destructive
+        isLoading={deleteMutation.isPending}
+        title={t('workspace.promptExpert.deleteCustomAria')}
+        desc={t('workspace.promptExpert.deleteConfirmDesc', {
+          name: deleteTarget?.name ?? '',
+          defaultValue:
+            'Delete custom expert "{{name}}"? This action cannot be undone.',
+        })}
+        handleConfirm={() => {
+          if (deleteTarget) {
+            deleteMutation.mutate(deleteTarget.id)
+          }
         }}
       />
     </>

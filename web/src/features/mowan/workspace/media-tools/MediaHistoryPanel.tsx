@@ -16,14 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Download, FolderPlus, History, Trash2 } from 'lucide-react'
+import { Download, FolderPlus, History, Trash2, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber, formatTimestampToDate } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 
 import { getMediaJobOutputUrl } from './api'
 import { MEDIA_OPERATION_MAP } from './operations'
@@ -33,9 +33,11 @@ export interface MediaHistoryPanelProps {
   jobs: MediaJobRecord[]
   isLoading: boolean
   savingJobId: string | null
+  cancellingJobId?: string | null
   onSelectPreview: (job: MediaJobRecord) => void
   onSaveAsset: (jobId: string) => void
   onDeleteJob: (jobId: string) => void
+  onCancelJob?: (jobId: string) => void
 }
 
 function statusToVariant(status: MediaJobStatus): StatusVariant {
@@ -43,6 +45,18 @@ function statusToVariant(status: MediaJobStatus): StatusVariant {
   if (status === 'failed') return 'danger'
   if (status === 'running' || status === 'queued') return 'warning'
   return 'neutral'
+}
+
+function formatLocalizedTimestamp(unixSec: number, locale?: string): string {
+  if (!unixSec || !Number.isFinite(unixSec)) return '-'
+  const ms = unixSec < 1e12 ? unixSec * 1000 : unixSec
+  return new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms))
 }
 
 export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
@@ -64,12 +78,15 @@ export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
     <div className='space-y-2' data-testid='media-tools-history-list'>
       {props.jobs.map((job) => {
         const opDef = MEDIA_OPERATION_MAP[job.operation]
+        const isLocalCanvas = job.id.startsWith('canvas_')
+        const isActive = job.status === 'queued' || job.status === 'running'
         const sizeKb = job.output_size_bytes
           ? `${formatNumber(job.output_size_bytes / 1024, locale)} KB`
           : '-'
         return (
           <div
             key={job.id}
+            data-testid={`media-history-row-${job.id}`}
             className='border-border bg-card flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs'
           >
             <div className='min-w-0 space-y-0.5'>
@@ -85,6 +102,11 @@ export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
                 <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[10px]'>
                   {t(`workspace.mediaTools.origin.${job.source_origin}`)}
                 </span>
+                {isLocalCanvas ? (
+                  <span className='rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300'>
+                    Canvas
+                  </span>
+                ) : null}
               </div>
               <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-[11px]'>
                 <span className='truncate'>
@@ -93,7 +115,9 @@ export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
                 <span>·</span>
                 <span>{sizeKb}</span>
                 <span>·</span>
-                <span>{formatTimestampToDate(job.created_at)}</span>
+                <span data-testid={`media-history-time-${job.id}`}>
+                  {formatLocalizedTimestamp(job.created_at, locale)}
+                </span>
               </div>
               {job.error_message ? (
                 <div className='text-destructive text-[11px]'>
@@ -103,6 +127,19 @@ export function MediaHistoryPanel(props: MediaHistoryPanelProps) {
             </div>
 
             <div className='flex shrink-0 items-center gap-1.5'>
+              {isActive && props.onCancelJob && !isLocalCanvas ? (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  disabled={props.cancellingJobId === job.id}
+                  onClick={() => props.onCancelJob?.(job.id)}
+                  className='h-7 gap-1 px-2.5 text-[11px]'
+                >
+                  <XCircle className='size-3' aria-hidden='true' />
+                  <span>{t('workspace.common.cancel')}</span>
+                </Button>
+              ) : null}
               {job.status === 'succeeded' ? (
                 <>
                   <Button

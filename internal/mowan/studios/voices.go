@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/gin-gonic/gin"
@@ -25,16 +26,18 @@ import (
 
 const SystemTaskTypeClonedVoiceExpiry = "mowan_cloned_voice_expiry"
 
-// PresetVoiceItem describes one preset voice in the 7-category 40-voice TTS catalog (A15).
+// PresetVoiceItem describes one preset voice in the 7-category 40-voice TTS catalog (A15 / W-42).
 type PresetVoiceItem struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Category   string `json:"category"`
-	Gender     string `json:"gender"` // female | male
-	Languages  string `json:"languages"`
-	Style      string `json:"style"`
-	SampleURL  string `json:"sample_url"`
-	IsOfficial bool   `json:"is_official"`
+	ID               string `json:"id"`
+	UpstreamVoiceID  string `json:"upstream_voice_id,omitempty"`
+	Name             string `json:"name"`
+	Category         string `json:"category"`
+	Gender           string `json:"gender"` // female | male
+	Languages        string `json:"languages"`
+	Style            string `json:"style"`
+	SampleURL        string `json:"sample_url"`
+	PreviewAvailable bool   `json:"preview_available"`
+	IsOfficial       bool   `json:"is_official"`
 }
 
 // PresetVoices holds 40 preset voices spanning 7 scenario categories (>= 38 required by A15).
@@ -544,8 +547,14 @@ func HandleListVoices(c *gin.Context) {
 		return
 	}
 	fees := LoadVoiceCloneFeeConfig(model.DB)
+	presets := make([]PresetVoiceItem, len(PresetVoices))
+	for i, v := range PresetVoices {
+		v.SampleURL = middleware.SignWorkspaceMediaURL(v.SampleURL, userID)
+		v.PreviewAvailable = IsPresetVoicePreviewAvailable(v)
+		presets[i] = v
+	}
 	common.ApiSuccess(c, gin.H{
-		"preset_voices": PresetVoices,
+		"preset_voices": presets,
 		"cloned_voices": cloned,
 		"clone_fees":    fees,
 	})

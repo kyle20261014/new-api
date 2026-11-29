@@ -17,7 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Mic, Pause, Play, Plus, Search, Trash2 } from 'lucide-react'
+import {
+  Check,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -61,9 +70,10 @@ function getClonedBadgeVariant(
 }
 
 /**
- * 7-Category 38+ (40) Preset Voice Picker + "My Cloned Voices" Tab (A15):
- * - Scenario category tabs + gender filter + keyword search
- * - Local audio preview playback (`sample_url`)
+ * 7-Category 38+ (40) Preset Voice Picker + "My Cloned Voices" Tab (W-42 / A15):
+ * - Prototype `.voice-grid`/`.voice-card` styling with soft gender gradient tinting
+ * - Scenario category tabs with per-category item counts + gender filter + search
+ * - Real human voice preview via `voice.sample_url` with waveform animation & error Toast (never swallows errors)
  * - 7-day expiry / permanent activation status indicator for cloned voices
  */
 export function VoicePickerDialog(props: VoicePickerDialogProps) {
@@ -78,37 +88,150 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
   )
   const [keyword, setKeyword] = useState('')
   const [playingId, setPlayingId] = useState<string | null>(null)
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ClonedVoiceItem | null>(null)
+
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const blobCacheRef = useRef<Map<string, string>>(new Map())
+  const previewSeqRef = useRef(0)
 
   const presets =
     props.presetVoices.length > 0 ? props.presetVoices : FALLBACK_PRESET_VOICES
 
   useEffect(() => {
     if (!props.open && audioRef.current) {
+      previewSeqRef.current += 1
       audioRef.current.pause()
       setPlayingId(null)
+      setLoadingPreviewId(null)
     }
   }, [props.open])
 
-  const toggleSamplePreview = (voice: PresetVoiceItem) => {
+  useEffect(() => {
+    const cache = blobCacheRef.current
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause()
+      }
+      for (const url of cache.values()) {
+        URL.revokeObjectURL(url)
+      }
+      cache.clear()
+    }
+  }, [])
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    counts.set('all', presets.length)
+    for (const v of presets) {
+      counts.set(v.category, (counts.get(v.category) ?? 0) + 1)
+    }
+    return counts
+  }, [presets])
+
+  const toggleSamplePreview = async (voice: PresetVoiceItem) => {
     if (playingId === voice.id) {
+      previewSeqRef.current += 1
       audioRef.current?.pause()
       setPlayingId(null)
+      setLoadingPreviewId(null)
       return
     }
-    if (!audioRef.current) {
-      const audio = new Audio()
-      const handleStop = () => setPlayingId(null)
-      audio.addEventListener('ended', handleStop)
-      audio.addEventListener('error', handleStop)
-      audioRef.current = audio
+    if (!voice.sample_url) {
+      toast.error(
+        t('workspace.audioStudio.voicePreviewUnavailable', {
+          defaultValue: 'Voice preview is currently unavailable',
+        })
+      )
+      return
     }
-    audioRef.current.src = voice.sample_url
-    setPlayingId(voice.id)
-    void audioRef.current.play().catch(() => {
-      setPlayingId(null)
-    })
+
+    const reqSeq = ++previewSeqRef.current
+    audioRef.current?.pause()
+    setPlayingId(null)
+    setLoadingPreviewId(voice.id)
+
+    try {
+      let playbackUrl = blobCacheRef.current.get(voice.id) ?? ''
+      if (!playbackUrl) {
+        const isRelativeApi = voice.sample_url.startsWith('/')
+        if (isRelativeApi && typeof fetch === 'function') {
+          const res = await fetch(voice.sample_url, {
+            credentials: 'include',
+          })
+          if (previewSeqRef.current !== reqSeq) return
+          if (!res.ok) {
+            let serverMsg = ''
+            try {
+              const json = (await res.json()) as { message?: string }
+              serverMsg = json?.message ?? ''
+            } catch {
+              // ignore non-JSON error body
+            }
+            toast.error(
+              serverMsg ||
+                t('workspace.audioStudio.voicePreviewFailed', {
+                  defaultValue: 'Failed to play voice preview',
+                })
+            )
+            setLoadingPreviewId(null)
+            return
+          }
+          const blob = await res.blob()
+          if (previewSeqRef.current !== reqSeq) return
+          if (blob.size === 0) {
+            toast.error(
+              t('workspace.audioStudio.voicePreviewUnavailable', {
+                defaultValue: 'Voice preview is currently unavailable',
+              })
+            )
+            setLoadingPreviewId(null)
+            return
+          }
+          playbackUrl = URL.createObjectURL(blob)
+          blobCacheRef.current.set(voice.id, playbackUrl)
+        } else {
+          playbackUrl = voice.sample_url
+        }
+      }
+
+      if (!audioRef.current) {
+        const audio = new Audio()
+        audio.addEventListener('ended', () => {
+          setPlayingId(null)
+        })
+        audio.addEventListener('error', () => {
+          setPlayingId(null)
+          setLoadingPreviewId(null)
+          toast.error(
+            t('workspace.audioStudio.voicePreviewFailed', {
+              defaultValue: 'Failed to play voice preview',
+            })
+          )
+        })
+        audioRef.current = audio
+      }
+
+      audioRef.current.src = playbackUrl
+      audioRef.current.currentTime = 0
+      await audioRef.current.play()
+      if (previewSeqRef.current !== reqSeq) {
+        audioRef.current.pause()
+        return
+      }
+      setLoadingPreviewId(null)
+      setPlayingId(voice.id)
+    } catch {
+      if (previewSeqRef.current === reqSeq) {
+        setPlayingId(null)
+        setLoadingPreviewId(null)
+        toast.error(
+          t('workspace.audioStudio.voicePreviewFailed', {
+            defaultValue: 'Failed to play voice preview',
+          })
+        )
+      }
+    }
   }
 
   const filteredPresets = useMemo(() => {
@@ -181,7 +304,7 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
       )
     }
     return (
-      <div className='grid max-h-[360px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2'>
+      <div className='voice-grid grid max-h-[360px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2'>
         {filteredCloned.map((cv) => {
           const selected = props.selectedClonedVoiceId === cv.id
           const expired = cv.status === 'expired'
@@ -189,11 +312,12 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
             <div
               key={cv.id}
               data-testid={`cloned-voice-item-${cv.id}`}
+              data-active={selected}
               className={cn(
-                'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+                'voice-card flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors',
                 selected
-                  ? 'border-sky-500 bg-sky-500/10'
-                  : 'border-border bg-card',
+                  ? 'border-violet-500 bg-violet-500/12'
+                  : 'border-border bg-gradient-to-br from-violet-500/[0.06] via-transparent to-transparent',
                 expired && 'opacity-60'
               )}
             >
@@ -208,10 +332,10 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
               >
                 <div className='flex items-center gap-1.5'>
                   <Mic
-                    className='size-3.5 shrink-0 text-sky-500'
+                    className='size-3.5 shrink-0 text-violet-500'
                     aria-hidden='true'
                   />
-                  <span className='text-foreground truncate font-semibold'>
+                  <span className='voice-name text-foreground truncate font-semibold'>
                     {cv.name}
                   </span>
                   <Badge
@@ -221,7 +345,7 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                     {t(`workspace.voiceClone.status.${cv.status}`)}
                   </Badge>
                 </div>
-                <div className='text-muted-foreground mt-0.5 text-[11px]'>
+                <div className='voice-meta text-muted-foreground mt-0.5 text-[11px]'>
                   {renderClonedVoiceNotice(cv)}
                 </div>
               </button>
@@ -266,7 +390,7 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                 props.onOpenChange(false)
                 props.onOpenCloneDialog()
               }}
-              className='gap-1.5 text-xs'
+              className='gap-1.5 border-violet-500/40 text-xs text-violet-600 hover:bg-violet-500/10 dark:text-violet-300'
             >
               <Plus className='size-3.5' aria-hidden='true' />
               <span>{t('workspace.voiceClone.createNewBtn')}</span>
@@ -292,7 +416,7 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                 className={cn(
                   'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                   activeTab === 'presets'
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                    ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
                     : 'border-border text-muted-foreground hover:bg-accent'
                 )}
               >
@@ -307,7 +431,7 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                 className={cn(
                   'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                   activeTab === 'cloned'
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                    ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
                     : 'border-border text-muted-foreground hover:bg-accent'
                 )}
               >
@@ -320,21 +444,34 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
             <div className='flex items-center gap-2'>
               {activeTab === 'presets' ? (
                 <div className='flex items-center gap-1'>
-                  {(['all', 'female', 'male'] as const).map((g) => (
-                    <button
-                      key={g}
-                      type='button'
-                      onClick={() => setGenderFilter(g)}
-                      className={cn(
-                        'rounded-full border px-2 py-0.5 text-[11px]',
-                        genderFilter === g
-                          ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300'
-                          : 'border-border text-muted-foreground'
-                      )}
-                    >
-                      {t(`workspace.audioStudio.gender.${g}`)}
-                    </button>
-                  ))}
+                  {(['all', 'female', 'male'] as const).map((g) => {
+                    let chipTone = 'border-border text-muted-foreground'
+                    if (genderFilter === g) {
+                      if (g === 'female') {
+                        chipTone =
+                          'border-rose-400/70 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                      } else if (g === 'male') {
+                        chipTone =
+                          'border-indigo-400/70 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                      } else {
+                        chipTone =
+                          'border-violet-500 bg-violet-500/12 text-violet-700 dark:text-violet-300'
+                      }
+                    }
+                    return (
+                      <button
+                        key={g}
+                        type='button'
+                        onClick={() => setGenderFilter(g)}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                          chipTone
+                        )}
+                      >
+                        {t(`workspace.audioStudio.gender.${g}`)}
+                      </button>
+                    )
+                  })}
                 </div>
               ) : null}
 
@@ -357,23 +494,30 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
 
           {activeTab === 'presets' ? (
             <>
+              {/* Category tabs with per-category counts (W-42) */}
               <div className='flex flex-wrap items-center gap-1.5'>
-                {VOICE_SCENARIO_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type='button'
-                    data-testid={`voice-cat-${cat.id}`}
-                    onClick={() => setCategoryFilter(cat.value)}
-                    className={cn(
-                      'rounded-full border px-2.5 py-1 text-[11px] transition-colors',
-                      categoryFilter === cat.value
-                        ? 'border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground hover:bg-accent'
-                    )}
-                  >
-                    {t(cat.labelKey)}
-                  </button>
-                ))}
+                {VOICE_SCENARIO_CATEGORIES.map((cat) => {
+                  const catCount = categoryCounts.get(cat.value) ?? 0
+                  return (
+                    <button
+                      key={cat.id}
+                      type='button'
+                      data-testid={`voice-cat-${cat.id}`}
+                      onClick={() => setCategoryFilter(cat.value)}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors',
+                        categoryFilter === cat.value
+                          ? 'border-violet-500 bg-violet-500/15 font-medium text-violet-700 dark:text-violet-300'
+                          : 'border-border text-muted-foreground hover:bg-accent'
+                      )}
+                    >
+                      <span>{t(cat.labelKey)}</span>
+                      <span className='opacity-70'>
+                        ({formatNumber(catCount, locale)})
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
 
               {filteredPresets.length === 0 ? (
@@ -382,21 +526,45 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                   description={t('workspace.audioStudio.noVoicesDesc')}
                 />
               ) : (
-                <div className='grid max-h-[360px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2'>
+                <div className='voice-grid grid max-h-[360px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2'>
                   {filteredPresets.map((voice) => {
                     const selected =
                       !props.selectedClonedVoiceId &&
                       props.selectedVoiceId === voice.id
                     const isPlaying = playingId === voice.id
+                    const isLoadingPreview = loadingPreviewId === voice.id
+                    const isFemale = voice.gender === 'female'
+                    const idleCardTone = isFemale
+                      ? 'border-border bg-gradient-to-br from-rose-500/[0.07] via-pink-500/[0.03] to-transparent hover:border-rose-400/50'
+                      : 'border-border bg-gradient-to-br from-indigo-500/[0.07] via-sky-500/[0.03] to-transparent hover:border-indigo-400/50'
+
+                    let previewIcon = (
+                      <Play className='size-3.5' aria-hidden='true' />
+                    )
+                    if (isLoadingPreview) {
+                      previewIcon = (
+                        <Loader2
+                          className='size-3.5 animate-spin'
+                          aria-hidden='true'
+                        />
+                      )
+                    } else if (isPlaying) {
+                      previewIcon = (
+                        <Pause className='size-3.5' aria-hidden='true' />
+                      )
+                    }
+
                     return (
                       <div
                         key={voice.id}
                         data-testid={`voice-item-${voice.id}`}
+                        data-active={selected}
+                        data-gender={voice.gender}
                         className={cn(
-                          'flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors',
+                          'voice-card flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors',
                           selected
-                            ? 'border-sky-500 bg-sky-500/10'
-                            : 'border-border bg-card hover:bg-accent/40'
+                            ? 'border-violet-500 bg-violet-500/12 ring-1 ring-violet-500/30'
+                            : idleCardTone
                         )}
                       >
                         <button
@@ -408,40 +576,65 @@ export function VoicePickerDialog(props: VoicePickerDialogProps) {
                           className='min-w-0 flex-1 text-left'
                         >
                           <div className='flex items-center gap-1.5'>
-                            <span className='text-foreground truncate font-semibold'>
+                            <span className='voice-name text-foreground truncate font-semibold'>
                               {voice.name}
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                                isFemale
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                  : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                              )}
+                            >
+                              {t(`workspace.audioStudio.gender.${voice.gender}`)}
                             </span>
                             {selected ? (
                               <Check
-                                className='size-3.5 shrink-0 text-sky-500'
+                                className='size-3.5 shrink-0 text-violet-500'
                                 aria-hidden='true'
                               />
                             ) : null}
                           </div>
-                          <div className='text-muted-foreground mt-0.5 truncate text-[11px]'>
+                          <div className='voice-meta text-muted-foreground mt-0.5 truncate text-[11px]'>
                             {voice.category} · {voice.style} · {voice.languages}
                           </div>
                         </button>
 
-                        <Button
-                          type='button'
-                          size='icon'
-                          variant='outline'
-                          aria-label={t(
-                            'workspace.audioStudio.previewVoiceAria',
-                            {
-                              name: voice.name,
-                            }
-                          )}
-                          onClick={() => toggleSamplePreview(voice)}
-                          className='size-8 shrink-0 rounded-full'
-                        >
+                        <div className='flex shrink-0 items-center gap-1.5'>
                           {isPlaying ? (
-                            <Pause className='size-3.5' aria-hidden='true' />
-                          ) : (
-                            <Play className='size-3.5' aria-hidden='true' />
-                          )}
-                        </Button>
+                            <span
+                              data-testid={`voice-wave-${voice.id}`}
+                              aria-hidden='true'
+                              className='inline-flex h-4 items-end gap-[2px]'
+                            >
+                              <span className='h-2 w-[2.5px] rounded-full bg-violet-500 motion-safe:animate-pulse' />
+                              <span className='h-3.5 w-[2.5px] rounded-full bg-violet-500 [animation-delay:150ms] motion-safe:animate-pulse' />
+                              <span className='h-2.5 w-[2.5px] rounded-full bg-violet-500 [animation-delay:300ms] motion-safe:animate-pulse' />
+                            </span>
+                          ) : null}
+                          <Button
+                            type='button'
+                            size='icon'
+                            variant={isPlaying ? 'default' : 'outline'}
+                            data-testid={`voice-preview-btn-${voice.id}`}
+                            disabled={isLoadingPreview}
+                            aria-label={t(
+                              'workspace.audioStudio.previewVoiceAria',
+                              {
+                                name: voice.name,
+                              }
+                            )}
+                            onClick={() => void toggleSamplePreview(voice)}
+                            className={cn(
+                              'voice-play size-8 shrink-0 rounded-full',
+                              isPlaying &&
+                                'bg-violet-600 text-white hover:bg-violet-700'
+                            )}
+                          >
+                            {previewIcon}
+                          </Button>
+                        </div>
                       </div>
                     )
                   })}

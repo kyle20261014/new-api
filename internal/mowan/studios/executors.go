@@ -146,12 +146,30 @@ type GatewayTaskSyncResult struct {
 	ActualDurationSec int
 }
 
+// VoicePreviewTTSRequest synthesizes a short one-time preview clip for a preset voice
+// that is persisted permanently into the server disk cache (W-42).
+type VoicePreviewTTSRequest struct {
+	VoiceID         string
+	UpstreamVoiceID string
+	VoiceName       string
+	Gender          string
+	Languages       string
+	Text            string
+	OutputFormat    string // mp3 | wav | ogg
+}
+
+type VoicePreviewTTSResult struct {
+	AudioBytes  []byte
+	ContentType string
+}
+
 type (
 	ImageExecutorFunc          func(ctx context.Context, req ImageSubmitRequest) (*StudioExecutionResult, error)
 	VideoExecutorFunc          func(ctx context.Context, req VideoSubmitRequest) (*StudioExecutionResult, error)
 	VideoRemixExecutorFunc     func(ctx context.Context, req VideoRemixRequest) (*StudioExecutionResult, error)
 	AudioMusicExecutorFunc     func(ctx context.Context, req AudioMusicSubmitRequest) (*StudioExecutionResult, error)
 	AudioTTSExecutorFunc       func(ctx context.Context, req AudioTTSSubmitRequest) (*StudioExecutionResult, error)
+	AudioVoicePreviewTTSFunc   func(ctx context.Context, req VoicePreviewTTSRequest) (*VoicePreviewTTSResult, error)
 	TextCompletionExecutorFunc func(ctx context.Context, req TextCompletionRequest) (*TextCompletionResult, error)
 	TaskSyncExecutorFunc       func(ctx context.Context, userID int, protocol, gatewayTaskID string) (*GatewayTaskSyncResult, error)
 	AudioDurationProbeFunc     func(ctx context.Context, filename string, mimeType string, data []byte) (float64, error)
@@ -159,14 +177,15 @@ type (
 
 // ExecutorSet bundles all gateway runtime bridges injected by controller.
 type ExecutorSet struct {
-	Image          ImageExecutorFunc
-	Video          VideoExecutorFunc
-	VideoRemix     VideoRemixExecutorFunc
-	AudioMusic     AudioMusicExecutorFunc
-	AudioTTS       AudioTTSExecutorFunc
-	TextCompletion TextCompletionExecutorFunc
-	TaskSync       TaskSyncExecutorFunc
-	ProbeDuration  AudioDurationProbeFunc
+	Image           ImageExecutorFunc
+	Video           VideoExecutorFunc
+	VideoRemix      VideoRemixExecutorFunc
+	AudioMusic      AudioMusicExecutorFunc
+	AudioTTS        AudioTTSExecutorFunc
+	VoicePreviewTTS AudioVoicePreviewTTSFunc
+	TextCompletion  TextCompletionExecutorFunc
+	TaskSync        TaskSyncExecutorFunc
+	ProbeDuration   AudioDurationProbeFunc
 }
 
 var (
@@ -192,6 +211,9 @@ func SetExecutors(set ExecutorSet) {
 	}
 	if set.AudioTTS != nil {
 		executors.AudioTTS = set.AudioTTS
+	}
+	if set.VoicePreviewTTS != nil {
+		executors.VoicePreviewTTS = set.VoicePreviewTTS
 	}
 	if set.TextCompletion != nil {
 		executors.TextCompletion = set.TextCompletion

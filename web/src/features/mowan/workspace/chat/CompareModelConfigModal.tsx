@@ -60,6 +60,7 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
   const [draftModels, setDraftModels] = useState<string[]>(props.selectedModels)
   const [draftSummary, setDraftSummary] = useState<string>(props.summaryModel)
   const [picker, setPicker] = useState<'answer' | 'summary' | null>(null)
+  const [replaceIndex, setReplaceIndex] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const pickerTriggerRef = useRef<HTMLElement | null>(null)
 
@@ -70,8 +71,14 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
 
   const availableModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
+    const replacingModel =
+      replaceIndex !== null ? draftModels[replaceIndex] : undefined
     return props.chatModels.filter((m) => {
-      if (picker === 'answer' && draftModels.includes(m.model_name)) {
+      if (
+        picker === 'answer' &&
+        draftModels.includes(m.model_name) &&
+        m.model_name !== replacingModel
+      ) {
         return false
       }
       if (!q) return true
@@ -82,7 +89,7 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
         (m.summary || '').toLowerCase().includes(q)
       )
     })
-  }, [draftModels, picker, props.chatModels, searchQuery])
+  }, [draftModels, picker, props.chatModels, replaceIndex, searchQuery])
 
   const isValid =
     draftModels.length >= 2 &&
@@ -197,6 +204,20 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
                       </span>
                       <button
                         type='button'
+                        className='change-btn'
+                        {...SELECTOR_SCOPE}
+                        disabled={props.disabled}
+                        onClick={(event) => {
+                          pickerTriggerRef.current = event.currentTarget
+                          setSearchQuery('')
+                          setReplaceIndex(index)
+                          setPicker('answer')
+                        }}
+                      >
+                        {t('workspace.compare.replaceBtn')}
+                      </button>
+                      <button
+                        type='button'
                         className='remove-btn'
                         {...SELECTOR_SCOPE}
                         disabled={props.disabled || draftModels.length <= 2}
@@ -224,6 +245,7 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
                   onClick={(event) => {
                     pickerTriggerRef.current = event.currentTarget
                     setSearchQuery('')
+                    setReplaceIndex(null)
                     setPicker('answer')
                   }}
                 >
@@ -422,17 +444,25 @@ export function CompareModelConfigModal(props: CompareModelConfigModalProps) {
                           disabled={
                             props.disabled ||
                             (picker === 'answer' &&
+                              replaceIndex === null &&
                               draftModels.length >= maxModels)
                           }
                           onClick={() => {
                             if (picker === 'summary') {
                               setDraftSummary(m.model_name)
+                            } else if (replaceIndex !== null) {
+                              setDraftModels((prev) =>
+                                prev.map((id, idx) =>
+                                  idx === replaceIndex ? m.model_name : id
+                                )
+                              )
                             } else if (
                               draftModels.length < maxModels &&
                               !draftModels.includes(m.model_name)
                             ) {
                               setDraftModels((prev) => [...prev, m.model_name])
                             }
+                            setReplaceIndex(null)
                             setPicker(null)
                           }}
                         >
