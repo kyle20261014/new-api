@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -492,4 +494,165 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
+}
+
+func TestTestChannelSupportsDeepSeekToolsSearchAndFetch(t *testing.T) {
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.Option{}, &model.Channel{}, &model.Ability{}))
+
+	origMemCache := common.MemoryCacheEnabled
+	origLogConsume := common.LogConsumeEnabled
+	common.MemoryCacheEnabled = false
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = origMemCache
+		common.LogConsumeEnabled = origLogConsume
+	})
+
+	service.InitHttpClient()
+
+	testUser := &model.User{
+		Id:       901,
+		Username: "ds_channel_tester",
+		Role:     common.RoleRootUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+		Quota:    1000000,
+	}
+	require.NoError(t, db.Create(testUser).Error)
+
+	var (
+		mu       sync.Mutex
+		hitPaths []string
+		hitBody  map[string]string
+		fetchRsp = `{"title":"Example Domain","content":"Example page content"}`
+	)
+	hitBody = map[string]string{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		hitPaths = append(hitPaths, r.URL.Path)
+		hitBody[r.URL.Path] = string(raw)
+		curFetchRsp := fetchRsp
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/tools/search":
+			_, _ = io.WriteString(w, `{"results":[{"title":"DeepSeek","url":"https://deepseek.com/"}]}`)
+		case "/v1/tools/fetch":
+			_, _ = io.WriteString(w, curFetchRsp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"wrong endpoint: `+r.URL.Path+`"}}`)
+		}
+	}))
+	defer upstream.Close()
+
+	baseURL := upstream.URL
+	dsChannel := &model.Channel{
+		Id:      918,
+		Type:    constant.ChannelTypeDeepSeek,
+		Name:    "DeepSeek Official",
+		Key:     "sk-test-deepseek",
+		BaseURL: &baseURL,
+		Status:  common.ChannelStatusEnabled,
+		Models:  "deepseek-flash,deepseek-v4-pro,deepseek-search,deepseek-fetch",
+		Group:   "default",
+	}
+
+	t.Run("deepseek-fetch auto-detect endpoint and stream flag coerced to non-stream", func(t *testing.T) {
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekFetchModel, "", true)
+		require.NoError(t, res.localErr)
+		require.Nil(t, res.newAPIError)
+	})
+
+	t.Run("deepseek-fetch explicit endpoint", func(t *testing.T) {
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekFetchModel, string(constant.EndpointTypeDeepSeekToolsFetch), false)
+		require.NoError(t, res.localErr)
+		require.Nil(t, res.newAPIError)
+	})
+
+	t.Run("deepseek-search auto-detect endpoint", func(t *testing.T) {
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekSearchModel, "", false)
+		require.NoError(t, res.localErr)
+		require.Nil(t, res.newAPIError)
+	})
+
+	t.Run("deepseek-search explicit endpoint", func(t *testing.T) {
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekSearchModel, string(constant.EndpointTypeDeepSeekToolsSearch), true)
+		require.NoError(t, res.localErr)
+		require.Nil(t, res.newAPIError)
+	})
+
+	t.Run("unsupported channel type fails fast without hitting chat completions", func(t *testing.T) {
+		oaiChannel := &model.Channel{
+			Id:      919,
+			Type:    constant.ChannelTypeOpenAI,
+			Name:    "OpenAI",
+			Key:     "sk-test-oai",
+			BaseURL: &baseURL,
+			Status:  common.ChannelStatusEnabled,
+			Models:  constant.DeepSeekFetchModel,
+			Group:   "default",
+		}
+		res := testChannel(context.Background(), oaiChannel, testUser.Id, constant.DeepSeekFetchModel, "", false)
+		require.Error(t, res.localErr)
+		assert.Contains(t, res.localErr.Error(), "/v1/tools/fetch")
+	})
+
+	t.Run("rejects HTTP 200 non-JSON proxy error page", func(t *testing.T) {
+		mu.Lock()
+		fetchRsp = "<html><body>502 Bad Gateway</body></html>"
+		mu.Unlock()
+		t.Cleanup(func() {
+			mu.Lock()
+			fetchRsp = `{"title":"Example Domain","content":"Example page content"}`
+			mu.Unlock()
+		})
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekFetchModel, "", false)
+		require.Error(t, res.localErr)
+		assert.Contains(t, res.localErr.Error(), "not valid JSON")
+	})
+
+	t.Run("billable vs empty fetch response settles expected test quota", func(t *testing.T) {
+		prevLog := common.LogConsumeEnabled
+		common.LogConsumeEnabled = true
+		t.Cleanup(func() { common.LogConsumeEnabled = prevLog })
+
+		mu.Lock()
+		fetchRsp = `{"title":"Example Domain","content":"Example page content"}`
+		mu.Unlock()
+		res := testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekFetchModel, "", false)
+		require.NoError(t, res.localErr)
+
+		mu.Lock()
+		fetchRsp = `{"title":"Empty","content":""}`
+		mu.Unlock()
+		res = testChannel(context.Background(), dsChannel, testUser.Id, constant.DeepSeekFetchModel, "", false)
+		require.NoError(t, res.localErr)
+
+		var logs []model.Log
+		require.NoError(t, db.Where("model_name = ? AND token_name = ?", constant.DeepSeekFetchModel, "Model test").Order("id asc").Find(&logs).Error)
+		require.Len(t, logs, 2)
+		assert.Equal(t, 375, logs[0].Quota, "billable DeepSeek fetch test must settle built-in fixed request quota (375)")
+		assert.Equal(t, 0, logs[1].Quota, "empty DeepSeek fetch response must not be billed")
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{
+		"/v1/tools/fetch",
+		"/v1/tools/fetch",
+		"/v1/tools/search",
+		"/v1/tools/search",
+		"/v1/tools/fetch",
+		"/v1/tools/fetch",
+		"/v1/tools/fetch",
+	}, hitPaths)
+	assert.Contains(t, hitBody["/v1/tools/fetch"], `"url"`)
+	assert.Contains(t, hitBody["/v1/tools/search"], `"query"`)
 }

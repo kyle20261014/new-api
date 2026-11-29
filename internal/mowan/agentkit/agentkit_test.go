@@ -2021,3 +2021,171 @@ func TestWebSearchDefaultCountFetchFullURLAndReasoningContentInToolLoop(t *testi
 	assert.Equal(t, longURL, res.ToolEvents[1].Sources[0].URL, "web_fetch source URL must not be truncated")
 	assert.Equal(t, "Responses API | DeepSeek API Docs", res.ToolEvents[1].DisplayArgs)
 }
+
+func TestAgentKitNormalizesPascalCaseToolNamesAndRespectsDisabledSwitch(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 996, "claude_webfetch_alias_user", common.RoleCommonUser)
+
+	prevRelay := getToolChatRelayExecutor()
+	prevSearch := getWebSearchExecutor()
+	prevFetch := getWebFetchExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetWebSearchExecutor(prevSearch)
+		SetWebFetchExecutor(prevFetch)
+	})
+
+	t.Run("normalizes WebFetch and WebSearch to canonical enabled tools", func(t *testing.T) {
+		var gotSearchQuery string
+		var gotFetchURL string
+		SetWebSearchExecutor(func(_ context.Context, req WebSearchRequest) (*WebSearchResult, error) {
+			gotSearchQuery = req.Query
+			return &WebSearchResult{
+				RawJSON: `{"results":[{"title":"Qingteng Tech","url":"https://www.scqtkj.com","snippet":"Official site"}]}`,
+			}, nil
+		})
+		SetWebFetchExecutor(func(_ context.Context, req WebFetchRequest) (*WebFetchResult, error) {
+			gotFetchURL = req.URL
+			return &WebFetchResult{
+				Title:   "四川青霆科技有限公司",
+				Content: "官网正文内容",
+				RawJSON: `{"title":"四川青霆科技有限公司","content":"官网正文内容"}`,
+			}, nil
+		})
+
+		var step atomic.Int32
+		var turn2ToolUseNames []string
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			switch step.Add(1) {
+			case 1:
+				// Simulate Claude native /v1/messages returning PascalCase "WebSearch" and "WebFetch"
+				lines := []string{
+					`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{}}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"四川青霆科技\"}"}}`,
+					`{"type":"content_block_stop","index":0}`,
+					`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_f1","name":"WebFetch","input":{}}}`,
+					`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"url\":\"https://www.scqtkj.com\"}"}}`,
+					`{"type":"content_block_stop","index":1}`,
+					`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":30}}`,
+				}
+				for _, line := range lines {
+					require.NoError(t, req.OnRawSSELine([]byte(line)))
+				}
+				return &InternalToolChatRelayResult{ChannelID: 19, ChannelName: "魔丸号池"}, nil
+			default:
+				var payload struct {
+					Messages []struct {
+						Role    string `json:"role"`
+						Content []struct {
+							Type string `json:"type"`
+							Name string `json:"name"`
+						} `json:"content"`
+					} `json:"messages"`
+				}
+				require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+				for _, m := range payload.Messages {
+					if m.Role != "assistant" {
+						continue
+					}
+					for _, blk := range m.Content {
+						if blk.Type == "tool_use" {
+							turn2ToolUseNames = append(turn2ToolUseNames, blk.Name)
+						}
+					}
+				}
+				lines := []string{
+					`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"已成功抓取官网信息。"}}`,
+					`{"type":"content_block_stop","index":0}`,
+					`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":15}}`,
+				}
+				for _, line := range lines {
+					require.NoError(t, req.OnRawSSELine([]byte(line)))
+				}
+				return &InternalToolChatRelayResult{ChannelID: 19, ChannelName: "魔丸号池"}, nil
+			}
+		})
+
+		var emittedEvents []workspace.ChatSSEEvent
+		s := DefaultUserAdvancedSettings(user.Id)
+		s.WebSearch = true
+		s.WebFetch = true
+		res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID:          user.Id,
+			ConversationID:  "conv_claude_alias",
+			AssistantMsgID:  "msg_claude_alias",
+			ModelName:       "claude-opus-5-5",
+			Settings:        ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("调研四川青霆科技官网")},
+			DB:              db,
+			EmitSSE: func(ev workspace.ChatSSEEvent) error {
+				emittedEvents = append(emittedEvents, ev)
+				return nil
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "四川青霆科技", gotSearchQuery)
+		assert.Equal(t, "https://www.scqtkj.com", gotFetchURL)
+		assert.Equal(t, "已成功抓取官网信息。", res.Content)
+		assert.Equal(t, []string{"web_search", "web_fetch"}, turn2ToolUseNames, "replayed tool_use names must use canonical registered names")
+
+		require.Len(t, res.ToolEvents, 2)
+		assert.Equal(t, "web_search", res.ToolEvents[0].Name)
+		assert.Empty(t, res.ToolEvents[0].Error)
+		assert.Equal(t, "web_fetch", res.ToolEvents[1].Name)
+		assert.Empty(t, res.ToolEvents[1].Error)
+		assert.Equal(t, "四川青霆科技有限公司", res.ToolEvents[1].DisplayArgs)
+		require.Len(t, res.ToolEvents[1].Sources, 1)
+		assert.Equal(t, "https://www.scqtkj.com", res.ToolEvents[1].Sources[0].URL)
+
+		var sawToolCallWebFetch, sawToolResultWebFetch bool
+		for _, ev := range emittedEvents {
+			if ev.Event == "tool_call" && ev.Data["name"] == "web_fetch" {
+				sawToolCallWebFetch = true
+			}
+			if ev.Event == "tool_result" && ev.Data["name"] == "web_fetch" && ev.Data["error"] == "" {
+				sawToolResultWebFetch = true
+			}
+		}
+		assert.True(t, sawToolCallWebFetch, "SSE tool_call event must emit canonical web_fetch name")
+		assert.True(t, sawToolResultWebFetch, "SSE tool_result event must emit canonical web_fetch name without error")
+	})
+
+	t.Run("does not bypass disabled web_fetch setting when WebFetch is emitted", func(t *testing.T) {
+		var fetchCalled bool
+		SetWebFetchExecutor(func(_ context.Context, req WebFetchRequest) (*WebFetchResult, error) {
+			fetchCalled = true
+			return &WebFetchResult{Title: "Should not run", Content: "nope"}, nil
+		})
+
+		var step atomic.Int32
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			switch step.Add(1) {
+			case 1:
+				raw := `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_wf_dis","type":"function","function":{"name":"WebFetch","arguments":"{\"url\":\"https://www.scqtkj.com\"}"}}]}}]}`
+				require.NoError(t, req.OnRawSSELine([]byte(raw)))
+				return &InternalToolChatRelayResult{ChannelID: 19, ChannelName: "魔丸号池"}, nil
+			default:
+				require.NoError(t, req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Unable to fetch."}}]}`)))
+				return &InternalToolChatRelayResult{ChannelID: 19, ChannelName: "魔丸号池"}, nil
+			}
+		})
+
+		s := DefaultUserAdvancedSettings(user.Id)
+		s.WebSearch = true
+		s.WebFetch = false
+		res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID:          user.Id,
+			ConversationID:  "conv_webfetch_disabled",
+			AssistantMsgID:  "msg_webfetch_disabled",
+			ModelName:       "deepseek-flash",
+			Settings:        ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("抓取官网")},
+			DB:              db,
+		})
+		require.NoError(t, err)
+		assert.False(t, fetchCalled, "disabled web_fetch must NEVER execute even via PascalCase WebFetch alias")
+		require.Len(t, res.ToolEvents, 1)
+		assert.Contains(t, res.ToolEvents[0].Error, "disabled in Advanced Settings or unavailable")
+	})
+}

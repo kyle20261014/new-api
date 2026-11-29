@@ -144,6 +144,13 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			requestPath = "/v1/responses"
 		}
 
+		// DeepSeek Search / Fetch tool routing models
+		if testModel == constant.DeepSeekSearchModel {
+			requestPath = "/v1/tools/search"
+		} else if testModel == constant.DeepSeekFetchModel {
+			requestPath = "/v1/tools/fetch"
+		}
+
 	}
 	// Gemini 原生流式通过 URL action（:streamGenerateContent）表达而非请求体字段，
 	// GeminiChatRequest.IsStream 依据请求 URL 判定，合成请求路径需与生产入口保持一致
@@ -199,6 +206,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			relayFormat = types.RelayFormatOpenAIImage
 		case constant.EndpointTypeEmbeddings:
 			relayFormat = types.RelayFormatEmbedding
+		case constant.EndpointTypeDeepSeekToolsSearch, constant.EndpointTypeDeepSeekToolsFetch:
+			relayFormat = types.RelayFormatDeepSeekTools
 		default:
 			relayFormat = types.RelayFormatOpenAI
 		}
@@ -226,6 +235,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		if strings.HasPrefix(c.Request.URL.Path, "/v1/responses/compact") {
 			relayFormat = types.RelayFormatOpenAIResponsesCompaction
 		}
+		if c.Request.URL.Path == "/v1/tools/search" || c.Request.URL.Path == "/v1/tools/fetch" {
+			relayFormat = types.RelayFormatDeepSeekTools
+		}
+	}
+	if relayFormat == types.RelayFormatDeepSeekTools {
+		isStream = false
 	}
 
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
@@ -279,6 +294,21 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			context:     c,
 			localErr:    fmt.Errorf("responses compaction test is not supported for api type %d", apiType),
 			newAPIError: types.NewError(fmt.Errorf("unsupported api type: %d", apiType), types.ErrorCodeInvalidApiType),
+		}
+	}
+	if info.RelayMode == relayconstant.RelayModeToolsSearch || info.RelayMode == relayconstant.RelayModeToolsFetch {
+		switch channel.Type {
+		case constant.ChannelTypeDeepSeek,
+			constant.ChannelTypeNewAPI,
+			constant.ChannelTypeSub2API,
+			constant.ChannelTypeAdvancedCustom:
+		default:
+			err := fmt.Errorf("channel does not support %s", c.Request.URL.Path)
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewError(err, types.ErrorCodeInvalidRequest),
+			}
 		}
 	}
 	adaptor := relay.GetAdaptor(apiType)
@@ -370,6 +400,16 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				context:     c,
 				localErr:    errors.New("invalid response compaction request type"),
 				newAPIError: types.NewError(errors.New("invalid response compaction request type"), types.ErrorCodeConvertRequestFailed),
+			}
+		}
+	case relayconstant.RelayModeToolsSearch, relayconstant.RelayModeToolsFetch:
+		if dsReq, ok := request.(*dto.DeepSeekToolsRequest); ok {
+			convertedRequest = dsReq.RawBody
+		} else {
+			return testResult{
+				context:     c,
+				localErr:    errors.New("invalid deepseek tools request type"),
+				newAPIError: types.NewError(errors.New("invalid deepseek tools request type"), types.ErrorCodeConvertRequestFailed),
 			}
 		}
 	default:
@@ -464,41 +504,94 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			}
 		}
 	}
-	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
-	if respErr != nil {
-		return testResult{
-			context:     c,
-			localErr:    respErr,
-			newAPIError: respErr,
+	var (
+		usage    *dto.Usage
+		respBody []byte
+		billable = true
+	)
+	if info.RelayMode == relayconstant.RelayModeToolsSearch || info.RelayMode == relayconstant.RelayModeToolsFetch {
+		if httpResp == nil {
+			err := errors.New("invalid http response")
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			}
 		}
-	}
-	usage, usageErr := coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
-	if usageErr != nil {
-		return testResult{
-			context:     c,
-			localErr:    usageErr,
-			newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+		respBody, err = readTestResponseBody(httpResp.Body, false)
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
+			}
 		}
-	}
-	result := w.Result()
-	respBody, err := readTestResponseBody(result.Body, isStream)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
+		if bodyErr := validateTestResponseBody(respBody, false); bodyErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    bodyErr,
+				newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			}
 		}
-	}
-	if bodyErr := validateTestResponseBody(respBody, isStream); bodyErr != nil {
-		return testResult{
-			context:     c,
-			localErr:    bodyErr,
-			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+		if len(bytes.TrimSpace(respBody)) == 0 || !ojson.ValidBytes(respBody) {
+			bodyErr := errors.New("deepseek tools response body is not valid JSON")
+			return testResult{
+				context:     c,
+				localErr:    bodyErr,
+				newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			}
+		}
+		if info.RelayMode == relayconstant.RelayModeToolsFetch {
+			billable = ojson.GetBytes(respBody, "content").String() != ""
+		} else {
+			results := ojson.GetBytes(respBody, "results")
+			billable = results.IsArray() && len(results.Array()) > 0
+		}
+		usage = &dto.Usage{}
+	} else {
+		usageA, respErr := adaptor.DoResponse(c, httpResp, info)
+		if respErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    respErr,
+				newAPIError: respErr,
+			}
+		}
+		var usageErr error
+		usage, usageErr = coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
+		if usageErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    usageErr,
+				newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			}
+		}
+		result := w.Result()
+		respBody, err = readTestResponseBody(result.Body, isStream)
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
+			}
+		}
+		if bodyErr := validateTestResponseBody(respBody, isStream); bodyErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    bodyErr,
+				newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			}
 		}
 	}
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 
-	quota, tieredResult := settleTestQuota(info, priceData, usage)
+	var (
+		quota        int
+		tieredResult *billingexpr.TieredResult
+	)
+	if billable {
+		quota, tieredResult = settleTestQuota(info, priceData, usage)
+	}
 	tok := time.Now()
 	milliseconds := tok.Sub(tik).Milliseconds()
 	consumedTime := float64(milliseconds) / 1000.0
@@ -764,6 +857,16 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 					MaxOutputTokens: lo.ToPtr(uint(3000)),
 				},
 			}
+		case constant.EndpointTypeDeepSeekToolsSearch:
+			return &dto.DeepSeekToolsRequest{
+				Model:   model,
+				RawBody: json.RawMessage(`{"query":"DeepSeek","count":1}`),
+			}
+		case constant.EndpointTypeDeepSeekToolsFetch:
+			return &dto.DeepSeekToolsRequest{
+				Model:   model,
+				RawBody: json.RawMessage(`{"url":"https://example.com/"}`),
+			}
 		case constant.EndpointTypeOpenAI:
 			req := &dto.GeneralOpenAIRequest{
 				Model:  model,
@@ -810,6 +913,20 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 			Model:  model,
 			Input:  json.RawMessage(`[{"role":"user","content":"hi"}]`),
 			Stream: lo.ToPtr(isStream),
+		}
+	}
+
+	// DeepSeek Search / Fetch tool routing models
+	if model == constant.DeepSeekSearchModel {
+		return &dto.DeepSeekToolsRequest{
+			Model:   model,
+			RawBody: json.RawMessage(`{"query":"DeepSeek","count":1}`),
+		}
+	}
+	if model == constant.DeepSeekFetchModel {
+		return &dto.DeepSeekToolsRequest{
+			Model:   model,
+			RawBody: json.RawMessage(`{"url":"https://example.com/"}`),
 		}
 	}
 
