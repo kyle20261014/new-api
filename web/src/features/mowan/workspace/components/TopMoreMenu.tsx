@@ -64,6 +64,7 @@ export interface TopMoreMenuProps {
   onSelectMenuItem: (item: AuthorizedTopMenuItemId) => void
   onUpdatePrefs: (patch: Partial<UserPrefs>) => void
   onChangeLocale: (stored: WorkspaceStoredLocale, uiCode: string) => void
+  onOpenBgImage?: () => void
 }
 
 function accentStyle(
@@ -711,7 +712,6 @@ export function TopMoreMenu(props: TopMoreMenuProps) {
                       aria-label={hex}
                       onClick={() =>
                         props.onUpdatePrefs({
-                          theme_preset: 'light',
                           custom_bg_color: hex,
                         })
                       }
@@ -742,7 +742,15 @@ export function TopMoreMenu(props: TopMoreMenuProps) {
               <button
                 type='button'
                 className='zhu-ti-xia-la-bei-jing'
-                onClick={() => selectItem('theme')}
+                onClick={() => {
+                  setThemeOpen(false)
+                  setOpen(false)
+                  if (props.onOpenBgImage) {
+                    props.onOpenBgImage()
+                  } else {
+                    props.onSelectMenuItem('theme')
+                  }
+                }}
               >
                 <span className='zhu-ti-xia-la-bj-icon' aria-hidden='true'>
                   <ImageIcon size={15} />

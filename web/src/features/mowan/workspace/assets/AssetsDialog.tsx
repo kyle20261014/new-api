@@ -18,7 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  AlertTriangle,
   Check,
+  CheckSquare,
   Download,
   Eye,
   FileText,
@@ -26,6 +28,7 @@ import {
   Image as ImageIcon,
   Lock,
   Pencil,
+  QrCode,
   Sparkles,
   Trash2,
   Unlock,
@@ -44,9 +47,12 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { hasMediaToolsHandler, openMediaTools } from '../chat/extensions'
 import { PrototypeDialog as Dialog } from '../components/shared'
 import {
+  batchDeleteWorkspaceAssets,
   createWorkspaceTextAsset,
   deleteWorkspaceAsset,
   formatAssetBytes,
+  getWorkspaceAssetReferences,
+  getWorkspaceAssetsReferences,
   inferAssetKindFromFile,
   listWorkspaceAssets,
   semanticTagLabelKey,
@@ -55,16 +61,19 @@ import {
 } from './api'
 import {
   AssetCardVisual,
+  AssetGridLoadingState,
   AssetRetentionBanner,
   AssetTextSubModal,
   AssetUploadSubModal,
   type UploadableAssetKind,
 } from './asset-picker-ui'
+import { QrUploadDialog } from './QrUploadDialog'
 import {
   ASSET_MAX_DESCRIPTION_LENGTH,
   ASSET_MAX_NAME_LENGTH,
   ASSET_MAX_TEXT_CONTENT_LENGTH,
   type AssetKindFilter,
+  type AssetReferenceSummary,
   type AssetSemanticTag,
   type AssetSemanticTagFilter,
   type WorkspaceAssetItem,
@@ -102,6 +111,59 @@ const ALL_UPLOAD_KINDS: UploadableAssetKind[] = [
   'document',
 ]
 
+const PAGE_SIZE = 40
+
+function buildReferenceParts(
+  summary: AssetReferenceSummary,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  locale: string | undefined
+): string[] {
+  const parts: string[] = []
+  if (summary.conversations > 0) {
+    parts.push(
+      t('workspace.assets.refCountConversations', {
+        count: formatNumber(summary.conversations, locale),
+      })
+    )
+  }
+  if (summary.messages > 0) {
+    parts.push(
+      t('workspace.assets.refCountMessages', {
+        count: formatNumber(summary.messages, locale),
+      })
+    )
+  }
+  if (summary.studio_tasks > 0) {
+    parts.push(
+      t('workspace.assets.refCountStudioTasks', {
+        count: formatNumber(summary.studio_tasks, locale),
+      })
+    )
+  }
+  if (summary.media_jobs > 0) {
+    parts.push(
+      t('workspace.assets.refCountMediaJobs', {
+        count: formatNumber(summary.media_jobs, locale),
+      })
+    )
+  }
+  if (summary.memories > 0) {
+    parts.push(
+      t('workspace.assets.refCountMemories', {
+        count: formatNumber(summary.memories, locale),
+      })
+    )
+  }
+  if (summary.cloned_voices > 0) {
+    parts.push(
+      t('workspace.assets.refCountVoices', {
+        count: formatNumber(summary.cloned_voices, locale),
+      })
+    )
+  }
+  return parts
+}
+
 export function AssetsDialog(props: AssetsDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -111,12 +173,18 @@ export function AssetsDialog(props: AssetsDialogProps) {
   const [semanticFilter, setSemanticFilter] =
     useState<AssetSemanticTagFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [pageLimit, setPageLimit] = useState(PAGE_SIZE)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectedMap, setSelectedMap] = useState<
     Map<string, WorkspaceAssetItem>
   >(() => new Map())
 
+  const [batchMode, setBatchMode] = useState(false)
+  const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([])
+  const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false)
+
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [qrUploadOpen, setQrUploadOpen] = useState(false)
   const [uploadInitialKind, setUploadInitialKind] =
     useState<UploadableAssetKind>('image')
   const [uploadInitialFile, setUploadInitialFile] = useState<File | null>(null)
@@ -143,31 +211,74 @@ export function AssetsDialog(props: AssetsDialogProps) {
     if (!props.open) return
     setSelectedIds([])
     setSelectedMap(new Map())
+    setBatchMode(false)
+    setBatchSelectedIds([])
+    setBatchDeleteConfirmOpen(false)
+    setPageLimit(PAGE_SIZE)
     setUploadOpen(false)
+    setQrUploadOpen(false)
     setUploadInitialFile(null)
     setTextModalOpen(false)
     setEditingAsset(null)
+    setPreviewAsset(null)
+    setDeleteTarget(null)
   }, [props.open])
+
+  const effectiveSemantic: AssetSemanticTagFilter =
+    kindTab === 'all' || kindTab === 'image' ? semanticFilter : 'all'
+
+  useEffect(() => {
+    setPageLimit(PAGE_SIZE)
+  }, [kindTab, effectiveSemantic, searchQuery])
 
   const assetsQuery = useQuery({
     queryKey: [
       'workspace',
       'assets',
       kindTab,
-      kindTab === 'all' || kindTab === 'image' ? semanticFilter : 'all',
+      effectiveSemantic,
       searchQuery.trim(),
+      pageLimit,
     ],
     queryFn: ({ signal }) =>
       listWorkspaceAssets(
         {
           kind: kindTab,
-          semantic_tag:
-            kindTab === 'all' || kindTab === 'image' ? semanticFilter : 'all',
+          semantic_tag: effectiveSemantic,
           q: searchQuery.trim() || undefined,
+          limit: pageLimit,
+          offset: 0,
         },
         signal
       ),
+    placeholderData: (prev) => prev,
     enabled: props.open,
+  })
+
+  const singleRefQuery = useQuery({
+    queryKey: ['workspace', 'assets', 'references', deleteTarget?.id ?? ''],
+    queryFn: ({ signal }) =>
+      deleteTarget
+        ? getWorkspaceAssetReferences(deleteTarget.id, signal)
+        : Promise.resolve(null),
+    enabled: props.open && deleteTarget !== null,
+    retry: false,
+  })
+
+  const batchRefQuery = useQuery({
+    queryKey: [
+      'workspace',
+      'assets',
+      'batch-references',
+      batchSelectedIds.join(','),
+    ],
+    queryFn: ({ signal }) =>
+      batchSelectedIds.length > 0
+        ? getWorkspaceAssetsReferences(batchSelectedIds, signal)
+        : Promise.resolve({ items: {}, total_references: 0 }),
+    enabled:
+      props.open && batchDeleteConfirmOpen && batchSelectedIds.length > 0,
+    retry: false,
   })
 
   const invalidateAssets = () => {
@@ -229,8 +340,9 @@ export function AssetsDialog(props: AssetsDialogProps) {
       id: string
       patch: Parameters<typeof updateWorkspaceAsset>[1]
     }) => updateWorkspaceAsset(payload.id, payload.patch),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       setEditingAsset(null)
+      setPreviewAsset((cur) => (cur && cur.id === updated.id ? updated : cur))
       invalidateAssets()
       toast.success(t('workspace.assets.updatedToast'))
     },
@@ -241,9 +353,29 @@ export function AssetsDialog(props: AssetsDialogProps) {
     mutationFn: (id: string) => deleteWorkspaceAsset(id),
     onSuccess: (_data, deletedId) => {
       setDeleteTarget(null)
+      setPreviewAsset((cur) => (cur && cur.id === deletedId ? null : cur))
       setSelectedIds((prev) => prev.filter((id) => id !== deletedId))
+      setBatchSelectedIds((prev) => prev.filter((id) => id !== deletedId))
       invalidateAssets()
       toast.success(t('workspace.assets.deletedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const batchDeleteMutation = useMutation({
+    mutationFn: (ids: string[]) => batchDeleteWorkspaceAssets(ids),
+    onSuccess: (res) => {
+      const deletedSet = new Set(res.deleted_ids ?? [])
+      setBatchDeleteConfirmOpen(false)
+      setBatchSelectedIds([])
+      setBatchMode(false)
+      setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)))
+      invalidateAssets()
+      toast.success(
+        t('workspace.assets.batchDeletedToast', {
+          count: formatNumber(res.deleted_count, locale),
+        })
+      )
     },
     onError: (err) => handleServerError(err),
   })
@@ -283,6 +415,14 @@ export function AssetsDialog(props: AssetsDialogProps) {
 
   const toggleSelect = (asset: WorkspaceAssetItem) => {
     if (!props.onSelectAsset) {
+      if (batchMode) {
+        setBatchSelectedIds((prev) =>
+          prev.includes(asset.id)
+            ? prev.filter((id) => id !== asset.id)
+            : [...prev, asset.id]
+        )
+        return
+      }
       setPreviewAsset(asset)
       return
     }
@@ -315,11 +455,16 @@ export function AssetsDialog(props: AssetsDialogProps) {
   }
 
   const hasSubModal =
-    uploadOpen || textModalOpen || editingAsset !== null || previewAsset !== null
+    uploadOpen ||
+    qrUploadOpen ||
+    textModalOpen ||
+    editingAsset !== null ||
+    previewAsset !== null
 
   const handleDialogOpenChange = (next: boolean) => {
     if (!next && hasSubModal) {
       setUploadOpen(false)
+      setQrUploadOpen(false)
       setTextModalOpen(false)
       setEditingAsset(null)
       setPreviewAsset(null)
@@ -329,8 +474,20 @@ export function AssetsDialog(props: AssetsDialogProps) {
   }
 
   const items = assetsQuery.data?.items ?? []
+  const totalCount = assetsQuery.data?.total ?? items.length
+  const hasMore = items.length < totalCount
   const mediaToolsReady = hasMediaToolsHandler()
   const isPickerMode = Boolean(props.onSelectAsset)
+  const allBatchSelected =
+    items.length > 0 && items.every((item) => batchSelectedIds.includes(item.id))
+
+  const handleToggleSelectAllBatch = () => {
+    if (allBatchSelected) {
+      setBatchSelectedIds([])
+    } else {
+      setBatchSelectedIds(items.map((item) => item.id))
+    }
+  }
 
   let uploadButtonLabel = t('workspace.assets.uploadFileAction')
   if (kindTab === 'image') {
@@ -341,6 +498,276 @@ export function AssetsDialog(props: AssetsDialogProps) {
     uploadButtonLabel = t('workspace.assets.uploadAudioAction')
   } else if (kindTab === 'document') {
     uploadButtonLabel = t('workspace.assets.uploadDocAction')
+  }
+
+  const renderFooter = () => {
+    if (isPickerMode) {
+      return (
+        <>
+          <span className='zcxzq-selected-count'>
+            {t('workspace.assets.selectedCount', {
+              count: formatNumber(selectedIds.length, locale),
+            })}
+          </span>
+          <div className='zcxzq-footer-btns'>
+            <button
+              type='button'
+              className='zcxzq-btn-secondary'
+              onClick={() => props.onOpenChange(false)}
+            >
+              {t('workspace.common.cancel')}
+            </button>
+            <button
+              type='button'
+              className='zcxzq-btn-primary'
+              disabled={selectedIds.length === 0}
+              onClick={handleConfirmSelected}
+            >
+              {selectedIds.length > 0
+                ? t('workspace.assets.confirmSelectionBtn', {
+                    count: formatNumber(selectedIds.length, locale),
+                  })
+                : t('workspace.assets.confirmSelectionEmptyBtn')}
+            </button>
+          </div>
+        </>
+      )
+    }
+    if (batchMode) {
+      return (
+        <>
+          <span className='zcxzq-selected-count'>
+            {t('workspace.assets.selectedCount', {
+              count: formatNumber(batchSelectedIds.length, locale),
+            })}
+          </span>
+          <div className='zcxzq-footer-btns'>
+            <button
+              type='button'
+              className='zcxzq-btn-secondary'
+              onClick={handleToggleSelectAllBatch}
+            >
+              {allBatchSelected
+                ? t('workspace.assets.deselectAllBtn')
+                : t('workspace.assets.selectAllBtn')}
+            </button>
+            <button
+              type='button'
+              className='zcxzq-btn-secondary'
+              onClick={() => {
+                setBatchMode(false)
+                setBatchSelectedIds([])
+              }}
+            >
+              {t('workspace.common.cancel')}
+            </button>
+            <button
+              type='button'
+              className='zcxzq-btn-primary !bg-destructive !text-white'
+              data-testid='assets-batch-delete-btn'
+              disabled={
+                batchSelectedIds.length === 0 || batchDeleteMutation.isPending
+              }
+              onClick={() => setBatchDeleteConfirmOpen(true)}
+            >
+              {t('workspace.assets.batchDeleteBtn', {
+                count: formatNumber(batchSelectedIds.length, locale),
+              })}
+            </button>
+          </div>
+        </>
+      )
+    }
+    return (
+      <>
+        <span className='zcxzq-selected-count'>
+          {t('workspace.assets.totalCount', {
+            count: formatNumber(totalCount, locale),
+          })}
+        </span>
+        <div className='zcxzq-footer-btns'>
+          <button
+            type='button'
+            className='zcxzq-btn-secondary'
+            onClick={() => props.onOpenChange(false)}
+          >
+            {t('workspace.common.close')}
+          </button>
+        </div>
+      </>
+    )
+  }
+
+  const renderGridBody = () => {
+    if (assetsQuery.isPending && items.length === 0) {
+      return <AssetGridLoadingState />
+    }
+    if (items.length === 0) {
+      return (
+        <div className='zcxzq-empty'>
+          <div className='zcxzq-empty-icon' aria-hidden='true'>
+            📦
+          </div>
+          <div className='zcxzq-empty-title'>
+            {t('workspace.assets.emptyPrototypeTitle')}
+          </div>
+        </div>
+      )
+    }
+    return (
+      <>
+        <div className='zcxzq-grid'>
+          {items.map((asset) => {
+            const isBatchSelected =
+              !isPickerMode && batchMode && batchSelectedIds.includes(asset.id)
+            const selected =
+              (isPickerMode && selectedIds.includes(asset.id)) ||
+              isBatchSelected
+            return (
+              <div
+                key={asset.id}
+                data-testid={`asset-card-${asset.id}`}
+                role='button'
+                tabIndex={0}
+                aria-pressed={isPickerMode || batchMode ? selected : undefined}
+                className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
+                onClick={() => toggleSelect(asset)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    toggleSelect(asset)
+                  }
+                }}
+              >
+                <div className='zcxzq-card-media'>
+                  <AssetCardVisual asset={asset} />
+
+                  {isPickerMode || batchMode ? (
+                    <span
+                      className={
+                        selected ? 'zcxzq-checkmark checked' : 'zcxzq-checkmark'
+                      }
+                      aria-hidden='true'
+                    >
+                      {selected ? <Check size={11} strokeWidth={3} /> : null}
+                    </span>
+                  ) : null}
+                  {!isPickerMode && !batchMode && asset.locked ? (
+                    <span
+                      className='ws-zcxzq-lock-indicator'
+                      title={t('workspace.assets.unlockBtn')}
+                    >
+                      <Lock size={10} aria-hidden='true' />
+                    </span>
+                  ) : null}
+
+                  {!batchMode ? (
+                    <div
+                      className='zcxzq-card-actions'
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {props.onSelectAsset ? (
+                        <>
+                          <button
+                            type='button'
+                            className='ws-zcxzq-action-use'
+                            onClick={() => {
+                              props.onSelectAsset?.(asset)
+                              props.onOpenChange(false)
+                            }}
+                          >
+                            {t('workspace.assets.useAssetBtn')}
+                          </button>
+                          <button
+                            type='button'
+                            className='zcxzq-edit-btn'
+                            aria-label={t('workspace.assets.previewBtn')}
+                            title={t('workspace.assets.previewBtn')}
+                            onClick={() => setPreviewAsset(asset)}
+                          >
+                            <Eye size={10} aria-hidden='true' />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type='button'
+                            className='zcxzq-edit-btn'
+                            aria-label={t('workspace.assets.previewBtn')}
+                            title={t('workspace.assets.previewBtn')}
+                            onClick={() => setPreviewAsset(asset)}
+                          >
+                            <Eye size={10} aria-hidden='true' />
+                          </button>
+                          <button
+                            type='button'
+                            className='zcxzq-edit-btn'
+                            aria-label={t('workspace.assets.editBtn')}
+                            title={t('workspace.assets.editBtn')}
+                            onClick={() => startEdit(asset)}
+                          >
+                            <Pencil size={10} aria-hidden='true' />
+                          </button>
+                          <button
+                            type='button'
+                            className='zcxzq-delete-btn'
+                            aria-label={t('workspace.assets.deleteBtn')}
+                            title={t('workspace.assets.deleteBtn')}
+                            onClick={() => setDeleteTarget(asset)}
+                          >
+                            <Trash2 size={10} aria-hidden='true' />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className='zcxzq-meta'>
+                  <div className='zcxzq-name' title={asset.name}>
+                    {asset.name}
+                  </div>
+                  <div className='zcxzq-voice'>
+                    <span>{formatAssetBytes(asset.size_bytes, locale)}</span>
+                    {' · '}
+                    <span
+                      className={
+                        asset.permanent
+                          ? 'ws-zcxzq-ret-perm'
+                          : 'ws-zcxzq-ret-temp'
+                      }
+                    >
+                      {asset.permanent
+                        ? t('workspace.assets.permanentBadge')
+                        : t('workspace.assets.retention30dBadge')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {hasMore ? (
+          <div className='mt-3 flex justify-center'>
+            <button
+              type='button'
+              className='zcxzq-btn-secondary !text-xs'
+              data-testid='assets-load-more-btn'
+              disabled={assetsQuery.isFetching}
+              onClick={() => setPageLimit((prev) => prev + PAGE_SIZE)}
+            >
+              {assetsQuery.isFetching
+                ? t('workspace.assets.loading')
+                : t('workspace.assets.loadMoreBtn', {
+                    loaded: formatNumber(items.length, locale),
+                    total: formatNumber(totalCount, locale),
+                  })}
+            </button>
+          </div>
+        ) : null}
+      </>
+    )
   }
 
   return (
@@ -360,55 +787,7 @@ export function AssetsDialog(props: AssetsDialogProps) {
         closeClassName='zcxzq-close'
         bodyClassName='zcxzq-dialog-inner'
         footerClassName='zcxzq-footer'
-        footer={
-          isPickerMode ? (
-            <>
-              <span className='zcxzq-selected-count'>
-                {t('workspace.assets.selectedCount', {
-                  count: formatNumber(selectedIds.length, locale),
-                })}
-              </span>
-              <div className='zcxzq-footer-btns'>
-                <button
-                  type='button'
-                  className='zcxzq-btn-secondary'
-                  onClick={() => props.onOpenChange(false)}
-                >
-                  {t('workspace.common.cancel')}
-                </button>
-                <button
-                  type='button'
-                  className='zcxzq-btn-primary'
-                  disabled={selectedIds.length === 0}
-                  onClick={handleConfirmSelected}
-                >
-                  {selectedIds.length > 0
-                    ? t('workspace.assets.confirmSelectionBtn', {
-                        count: formatNumber(selectedIds.length, locale),
-                      })
-                    : t('workspace.assets.confirmSelectionEmptyBtn')}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className='zcxzq-selected-count'>
-                {t('workspace.assets.totalCount', {
-                  count: formatNumber(items.length, locale),
-                })}
-              </span>
-              <div className='zcxzq-footer-btns'>
-                <button
-                  type='button'
-                  className='zcxzq-btn-secondary'
-                  onClick={() => props.onOpenChange(false)}
-                >
-                  {t('workspace.common.close')}
-                </button>
-              </div>
-            </>
-          )
-        }
+        footer={renderFooter()}
       >
         <div className='zcxzq-shell'>
           <div className='zcxzq-toolbar'>
@@ -421,6 +800,30 @@ export function AssetsDialog(props: AssetsDialogProps) {
                 placeholder={t('workspace.assets.searchPlaceholder')}
                 aria-label={t('workspace.assets.searchPlaceholder')}
               />
+              {!isPickerMode && items.length > 0 ? (
+                <button
+                  type='button'
+                  className={
+                    batchMode
+                      ? 'zcxzq-create-btn inline-flex items-center gap-1'
+                      : 'zcxzq-btn-secondary inline-flex items-center gap-1 !px-2.5 !py-1.5 !text-xs'
+                  }
+                  data-testid='assets-batch-toggle-btn'
+                  onClick={() => {
+                    setBatchMode((prev) => {
+                      if (prev) setBatchSelectedIds([])
+                      return !prev
+                    })
+                  }}
+                >
+                  <CheckSquare size={12} aria-hidden='true' />
+                  <span>
+                    {batchMode
+                      ? t('workspace.assets.exitBatchModeBtn')
+                      : t('workspace.assets.batchManageBtn')}
+                  </span>
+                </button>
+              ) : null}
               {kindTab === 'text' ? (
                 <button
                   type='button'
@@ -437,6 +840,15 @@ export function AssetsDialog(props: AssetsDialogProps) {
                     onClick={() => setTextModalOpen(true)}
                   >
                     {t('workspace.assets.newTextAction')}
+                  </button>
+                  <button
+                    type='button'
+                    className='zcxzq-create-btn inline-flex items-center gap-1'
+                    data-testid='assets-qr-upload-btn'
+                    onClick={() => setQrUploadOpen(true)}
+                  >
+                    <QrCode size={12} aria-hidden='true' />
+                    <span>{t('workspace.assets.qrUploadBtn')}</span>
                   </button>
                   <button
                     type='button'
@@ -511,198 +923,15 @@ export function AssetsDialog(props: AssetsDialogProps) {
               e.preventDefault()
               setIsDragging(true)
             }}
-            onDragLeave={() => setIsDragging(false)}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                return
+              }
+              setIsDragging(false)
+            }}
             onDrop={handleDrop}
           >
-            {items.length === 0 ? (
-              <div className='zcxzq-empty'>
-                <div className='zcxzq-empty-icon' aria-hidden='true'>
-                  📦
-                </div>
-                <div className='zcxzq-empty-title'>
-                  {t('workspace.assets.emptyPrototypeTitle')}
-                </div>
-              </div>
-            ) : (
-              <div className='zcxzq-grid'>
-                {items.map((asset) => {
-                  const selected =
-                    isPickerMode && selectedIds.includes(asset.id)
-                  return (
-                    <div
-                      key={asset.id}
-                      data-testid={`asset-card-${asset.id}`}
-                      role='button'
-                      tabIndex={0}
-                      aria-pressed={isPickerMode ? selected : undefined}
-                      className={selected ? 'zcxzq-card selected' : 'zcxzq-card'}
-                      onClick={() => toggleSelect(asset)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          toggleSelect(asset)
-                        }
-                      }}
-                    >
-                      <div className='zcxzq-card-media'>
-                        <AssetCardVisual asset={asset} />
-
-                        {isPickerMode ? (
-                          <span
-                            className={
-                              selected
-                                ? 'zcxzq-checkmark checked'
-                                : 'zcxzq-checkmark'
-                            }
-                            aria-hidden='true'
-                          >
-                            {selected ? (
-                              <Check size={11} strokeWidth={3} />
-                            ) : null}
-                          </span>
-                        ) : null}
-                        {!isPickerMode && asset.locked ? (
-                          <span
-                            className='ws-zcxzq-lock-indicator'
-                            title={t('workspace.assets.unlockBtn')}
-                          >
-                            <Lock size={10} aria-hidden='true' />
-                          </span>
-                        ) : null}
-
-                        <div
-                          className='zcxzq-card-actions'
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <button
-                            type='button'
-                            className='zcxzq-edit-btn'
-                            aria-label={t('workspace.assets.previewBtn')}
-                            title={t('workspace.assets.previewBtn')}
-                            onClick={() => setPreviewAsset(asset)}
-                          >
-                            <Eye size={10} aria-hidden='true' />
-                          </button>
-                          <button
-                            type='button'
-                            className='zcxzq-edit-btn'
-                            aria-label={t('workspace.assets.editBtn')}
-                            title={t('workspace.assets.editBtn')}
-                            onClick={() => startEdit(asset)}
-                          >
-                            <Pencil size={10} aria-hidden='true' />
-                          </button>
-                          {!asset.permanent ? (
-                            <button
-                              type='button'
-                              className='zcxzq-edit-btn'
-                              aria-label={
-                                asset.locked
-                                  ? t('workspace.assets.unlockBtn')
-                                  : t('workspace.assets.lockBtn')
-                              }
-                              title={
-                                asset.locked
-                                  ? t('workspace.assets.unlockBtn')
-                                  : t('workspace.assets.lockBtn')
-                              }
-                              onClick={() =>
-                                updateMutation.mutate({
-                                  id: asset.id,
-                                  patch: { locked: !asset.locked },
-                                })
-                              }
-                            >
-                              {asset.locked ? (
-                                <Lock size={10} aria-hidden='true' />
-                              ) : (
-                                <Unlock size={10} aria-hidden='true' />
-                              )}
-                            </button>
-                          ) : null}
-                          {asset.url ? (
-                            <a
-                              href={`${asset.url}?download=1`}
-                              download={asset.name}
-                              className='zcxzq-edit-btn'
-                              aria-label={t('workspace.assets.downloadBtn')}
-                              title={t('workspace.assets.downloadBtn')}
-                            >
-                              <Download size={10} aria-hidden='true' />
-                            </a>
-                          ) : null}
-                          {mediaToolsReady &&
-                          (asset.kind === 'image' ||
-                            asset.kind === 'audio' ||
-                            asset.kind === 'video') ? (
-                            <button
-                              type='button'
-                              className='zcxzq-edit-btn'
-                              aria-label={t('workspace.assets.openMediaTools')}
-                              title={t('workspace.assets.openMediaTools')}
-                              onClick={() =>
-                                openMediaTools({
-                                  assetId: asset.id,
-                                  kind: asset.kind,
-                                  url: asset.url,
-                                  name: asset.name,
-                                })
-                              }
-                            >
-                              <Film size={10} aria-hidden='true' />
-                            </button>
-                          ) : null}
-                          <button
-                            type='button'
-                            className='zcxzq-delete-btn'
-                            aria-label={t('workspace.assets.deleteBtn')}
-                            title={t('workspace.assets.deleteBtn')}
-                            onClick={() => setDeleteTarget(asset)}
-                          >
-                            <Trash2 size={10} aria-hidden='true' />
-                          </button>
-                          {props.onSelectAsset ? (
-                            <button
-                              type='button'
-                              className='ws-zcxzq-action-use'
-                              onClick={() => {
-                                props.onSelectAsset?.(asset)
-                                props.onOpenChange(false)
-                              }}
-                            >
-                              {t('workspace.assets.useAssetBtn')}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className='zcxzq-meta'>
-                        <div className='zcxzq-name' title={asset.name}>
-                          {asset.name}
-                        </div>
-                        <div className='zcxzq-voice'>
-                          <span>
-                            {formatAssetBytes(asset.size_bytes, locale)}
-                          </span>
-                          {' · '}
-                          <span
-                            className={
-                              asset.permanent
-                                ? 'ws-zcxzq-ret-perm'
-                                : 'ws-zcxzq-ret-temp'
-                            }
-                          >
-                            {asset.permanent
-                              ? t('workspace.assets.permanentBadge')
-                              : t('workspace.assets.retention30dBadge')}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+            {renderGridBody()}
           </div>
         </div>
 
@@ -759,8 +988,9 @@ export function AssetsDialog(props: AssetsDialogProps) {
               </div>
               <div className='zcxzq-sub-body'>
                 <label className='zcxzq-sub-label' htmlFor='ws-edit-asset-name'>
-                  {t('workspace.assets.nameLabel')} ({editName.length}/
-                  {ASSET_MAX_NAME_LENGTH})
+                  {t('workspace.assets.nameLabel')} (
+                  {formatNumber(editName.length, locale)}/
+                  {formatNumber(ASSET_MAX_NAME_LENGTH, locale)})
                 </label>
                 <input
                   id='ws-edit-asset-name'
@@ -772,8 +1002,9 @@ export function AssetsDialog(props: AssetsDialogProps) {
                 />
 
                 <label className='zcxzq-sub-label' htmlFor='ws-edit-asset-desc'>
-                  {t('workspace.assets.descLabel')} ({editDesc.length}/
-                  {ASSET_MAX_DESCRIPTION_LENGTH})
+                  {t('workspace.assets.descLabel')} (
+                  {formatNumber(editDesc.length, locale)}/
+                  {formatNumber(ASSET_MAX_DESCRIPTION_LENGTH, locale)})
                 </label>
                 <input
                   id='ws-edit-asset-desc'
@@ -818,7 +1049,8 @@ export function AssetsDialog(props: AssetsDialogProps) {
                       htmlFor='ws-edit-asset-text'
                     >
                       {t('workspace.assets.textContentLabel')} (
-                      {editTextContent.length}/{ASSET_MAX_TEXT_CONTENT_LENGTH})
+                      {formatNumber(editTextContent.length, locale)}/
+                      {formatNumber(ASSET_MAX_TEXT_CONTENT_LENGTH, locale)})
                     </label>
                     <textarea
                       id='ws-edit-asset-text'
@@ -936,43 +1168,215 @@ export function AssetsDialog(props: AssetsDialogProps) {
                     <div className='zcxzq-upload-meta'>
                       <FileText
                         size={18}
-                        className='shrink-0 text-sky-400'
+                        className='shrink-0 text-sky-600 dark:text-sky-400'
                         aria-hidden='true'
                       />
                       <span className='zcxzq-upload-fname'>
                         {previewAsset.name} ·{' '}
                         {formatAssetBytes(previewAsset.size_bytes, locale)}
                       </span>
-                      <a
-                        href={`${previewAsset.url}?download=1`}
-                        download={previewAsset.name}
-                        className='zcxzq-btn-primary inline-flex items-center gap-1'
-                      >
-                        <Download size={12} aria-hidden='true' />
-                        <span>{t('workspace.assets.downloadBtn')}</span>
-                      </a>
                     </div>
                   </div>
                 ) : null}
+              </div>
+              <div className='zcxzq-sub-footer flex-wrap'>
+                {!previewAsset.permanent ? (
+                  <button
+                    type='button'
+                    className='zcxzq-btn-secondary inline-flex items-center gap-1'
+                    disabled={updateMutation.isPending}
+                    onClick={() =>
+                      updateMutation.mutate({
+                        id: previewAsset.id,
+                        patch: { locked: !previewAsset.locked },
+                      })
+                    }
+                  >
+                    {previewAsset.locked ? (
+                      <Unlock size={12} aria-hidden='true' />
+                    ) : (
+                      <Lock size={12} aria-hidden='true' />
+                    )}
+                    <span>
+                      {previewAsset.locked
+                        ? t('workspace.assets.unlockBtn')
+                        : t('workspace.assets.lockBtn')}
+                    </span>
+                  </button>
+                ) : null}
+                {previewAsset.url ? (
+                  <a
+                    href={`${previewAsset.url}?download=1`}
+                    download={previewAsset.name}
+                    className='zcxzq-btn-secondary inline-flex items-center gap-1'
+                  >
+                    <Download size={12} aria-hidden='true' />
+                    <span>{t('workspace.assets.downloadBtn')}</span>
+                  </a>
+                ) : null}
+                {mediaToolsReady &&
+                (previewAsset.kind === 'image' ||
+                  previewAsset.kind === 'audio' ||
+                  previewAsset.kind === 'video') ? (
+                  <button
+                    type='button'
+                    className='zcxzq-btn-secondary inline-flex items-center gap-1'
+                    onClick={() => {
+                      openMediaTools({
+                        assetId: previewAsset.id,
+                        kind: previewAsset.kind,
+                        url: previewAsset.url,
+                        name: previewAsset.name,
+                      })
+                      setPreviewAsset(null)
+                    }}
+                  >
+                    <Film size={12} aria-hidden='true' />
+                    <span>{t('workspace.assets.openMediaTools')}</span>
+                  </button>
+                ) : null}
+                <button
+                  type='button'
+                  className='zcxzq-btn-secondary inline-flex items-center gap-1'
+                  onClick={() => {
+                    const target = previewAsset
+                    setPreviewAsset(null)
+                    startEdit(target)
+                  }}
+                >
+                  <Pencil size={12} aria-hidden='true' />
+                  <span>{t('workspace.assets.editBtn')}</span>
+                </button>
+                <button
+                  type='button'
+                  className='zcxzq-btn-secondary text-destructive inline-flex items-center gap-1'
+                  onClick={() => setDeleteTarget(previewAsset)}
+                >
+                  <Trash2 size={12} aria-hidden='true' />
+                  <span>{t('workspace.assets.deleteBtn')}</span>
+                </button>
               </div>
             </div>
           </div>
         ) : null}
       </Dialog>
 
+      <QrUploadDialog
+        open={qrUploadOpen}
+        onOpenChange={setQrUploadOpen}
+        allowedKinds={ALL_UPLOAD_KINDS}
+        nested
+        onUploaded={(uploadedAssets) => {
+          invalidateAssets()
+          if (props.onSelectAsset && uploadedAssets.length > 0) {
+            setSelectedMap((prev) => {
+              const next = new Map(prev)
+              for (const asset of uploadedAssets) {
+                next.set(asset.id, asset)
+              }
+              return next
+            })
+            setSelectedIds((prev) => {
+              const next = [...prev]
+              for (const asset of uploadedAssets) {
+                if (!next.includes(asset.id)) next.push(asset.id)
+              }
+              return next
+            })
+          }
+        }}
+      />
+
       <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null)
         }}
+        className='ws-nested-dialog'
         destructive
         title={t('workspace.assets.deleteConfirmTitle')}
-        desc={t('workspace.assets.deleteConfirmDesc', {
-          name: deleteTarget?.name ?? '',
-        })}
+        desc={
+          <div className='space-y-2'>
+            <p>
+              {t('workspace.assets.deleteConfirmDesc', {
+                name: deleteTarget?.name ?? '',
+              })}
+            </p>
+            {singleRefQuery.data && singleRefQuery.data.total_references > 0 ? (
+              <div
+                data-testid='asset-delete-reference-warning'
+                className='flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300'
+              >
+                <AlertTriangle
+                  size={14}
+                  className='mt-0.5 shrink-0'
+                  aria-hidden='true'
+                />
+                <div className='space-y-0.5'>
+                  <p className='font-medium'>
+                    {t('workspace.assets.deleteRefWarningTitle', {
+                      count: formatNumber(
+                        singleRefQuery.data.total_references,
+                        locale
+                      ),
+                    })}
+                  </p>
+                  <p className='opacity-90'>
+                    {buildReferenceParts(singleRefQuery.data, t, locale).join(
+                      ' · '
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        }
         isLoading={deleteMutation.isPending}
         handleConfirm={() => {
           if (deleteTarget) deleteMutation.mutate(deleteTarget.id)
+        }}
+      />
+
+      <ConfirmDialog
+        open={batchDeleteConfirmOpen}
+        onOpenChange={setBatchDeleteConfirmOpen}
+        className='ws-nested-dialog'
+        destructive
+        title={t('workspace.assets.batchDeleteConfirmTitle')}
+        desc={
+          <div className='space-y-2'>
+            <p>
+              {t('workspace.assets.batchDeleteConfirmDesc', {
+                count: formatNumber(batchSelectedIds.length, locale),
+              })}
+            </p>
+            {batchRefQuery.data && batchRefQuery.data.total_references > 0 ? (
+              <div
+                data-testid='asset-batch-delete-reference-warning'
+                className='flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300'
+              >
+                <AlertTriangle
+                  size={14}
+                  className='mt-0.5 shrink-0'
+                  aria-hidden='true'
+                />
+                <p className='font-medium'>
+                  {t('workspace.assets.batchDeleteRefWarning', {
+                    count: formatNumber(
+                      batchRefQuery.data.total_references,
+                      locale
+                    ),
+                  })}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        }
+        isLoading={batchDeleteMutation.isPending}
+        handleConfirm={() => {
+          if (batchSelectedIds.length > 0) {
+            batchDeleteMutation.mutate(batchSelectedIds)
+          }
         }}
       />
     </>

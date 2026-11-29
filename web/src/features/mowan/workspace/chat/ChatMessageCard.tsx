@@ -41,6 +41,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
+import { stripRenderedArtifactFences } from '../artifacts/parser'
 import { formatAssetBytes } from '../assets/api'
 import type { AssetKind } from '../assets/types'
 import { ModelAvatar } from '../components/shared'
@@ -52,6 +53,7 @@ import {
   type ToolEventMeta,
 } from './ChatToolCalls'
 import {
+  type ChatMessageArtifactSettings,
   getChatMessageActions,
   getChatMessageArtifactRendererEntries,
   hasMediaToolsHandler,
@@ -62,18 +64,36 @@ import type { FailedSendRetryPayload, WorkspaceMessageItem } from './types'
 function renderAttachmentKindIcon(kind: AssetKind) {
   switch (kind) {
     case 'image':
-      return <ImageIcon size={12} className='text-sky-400' aria-hidden='true' />
+      return (
+        <ImageIcon
+          size={12}
+          className='text-sky-600 dark:text-sky-400'
+          aria-hidden='true'
+        />
+      )
     case 'video':
       return (
-        <FileVideo size={12} className='text-purple-400' aria-hidden='true' />
+        <FileVideo
+          size={12}
+          className='text-purple-600 dark:text-purple-400'
+          aria-hidden='true'
+        />
       )
     case 'audio':
       return (
-        <FileAudio size={12} className='text-emerald-400' aria-hidden='true' />
+        <FileAudio
+          size={12}
+          className='text-emerald-600 dark:text-emerald-400'
+          aria-hidden='true'
+        />
       )
     default:
       return (
-        <FileText size={12} className='text-amber-400' aria-hidden='true' />
+        <FileText
+          size={12}
+          className='text-amber-700 dark:text-amber-400'
+          aria-hidden='true'
+        />
       )
   }
 }
@@ -97,6 +117,7 @@ export interface ChatMessageCardProps {
   privacyMode: boolean
   isStreaming: boolean
   isLatestAssistant?: boolean
+  artifactSettings?: ChatMessageArtifactSettings
   onQuote: (message: WorkspaceMessageItem) => void
   onEditResend: (message: WorkspaceMessageItem, newPrompt: string) => void
   onRegenerate: (message: WorkspaceMessageItem) => void
@@ -221,17 +242,57 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
     return Math.min(100, Math.round((cacheReadTokens / denom) * 1000) / 10)
   })()
 
-  const formattedTime = (() => {
+  const exactTimeTitle = (() => {
     const ts = msg.created_at > 1e12 ? msg.created_at : msg.created_at * 1000
     if (!ts) return ''
     try {
       return new Intl.DateTimeFormat(locale ?? 'zh-CN', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(ts)
+    } catch {
+      return ''
+    }
+  })()
+
+  const formattedTime = (() => {
+    const ts = msg.created_at > 1e12 ? msg.created_at : msg.created_at * 1000
+    if (!ts) return ''
+    const diffMs = Date.now() - ts
+    if (diffMs < 60_000 && diffMs >= -60_000) {
+      return t('workspace.chat.timeJustNow')
+    }
+    try {
+      const rtf =
+        typeof Intl !== 'undefined' &&
+        typeof Intl.RelativeTimeFormat === 'function'
+          ? new Intl.RelativeTimeFormat(locale ?? 'zh-CN', {
+              numeric: 'auto',
+              style: 'short',
+            })
+          : null
+      if (rtf && diffMs > 0) {
+        const mins = Math.floor(diffMs / 60_000)
+        if (mins < 60) return rtf.format(-mins, 'minute')
+        const hours = Math.floor(mins / 60)
+        if (hours < 24) return rtf.format(-hours, 'hour')
+        const days = Math.floor(hours / 24)
+        if (days < 7) return rtf.format(-days, 'day')
+      }
+      return new Intl.DateTimeFormat(locale ?? 'zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
         hour12: false,
       }).format(ts)
     } catch {
-      return ''
+      return exactTimeTitle
     }
   })()
 
@@ -291,7 +352,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                             sourceOrigin: 'chat_attachment',
                           })
                         }
-                        className='ml-1 hover:text-sky-400'
+                        className='ml-1 hover:text-sky-600 dark:hover:text-sky-400'
                       >
                         <Film size={12} aria-hidden='true' />
                       </button>
@@ -396,7 +457,9 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                 </button>
               ) : null}
               {formattedTime ? (
-                <span className='wo-time'>{formattedTime}</span>
+                <span className='wo-time' title={exactTimeTitle || undefined}>
+                  {formattedTime}
+                </span>
               ) : null}
             </div>
           ) : null}
@@ -432,11 +495,19 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
   }
 
   let statusLabel = ''
-  if (msg.status === 'interrupted') {
+  if (msg.status === 'complete') {
+    statusLabel = t('workspace.chat.statusComplete')
+  } else if (msg.status === 'interrupted') {
     statusLabel = t('workspace.chat.statusInterrupted')
   } else if (msg.status === 'error') {
     statusLabel = t('workspace.chat.statusError')
   }
+
+  const displayMarkdownContent =
+    artifactRendererEntries.length > 0 && msg.content
+      ? stripRenderedArtifactFences(msg.content, props.artifactSettings)
+          .cleanedContent
+      : msg.content
 
   const reasoningSnippet = msg.reasoning_content
     ? msg.reasoning_content.trim().slice(0, 64)
@@ -498,7 +569,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                   />
                 </button>
                 {reasoningOpen ? (
-                  <div className='think-content seg-think-body'>
+                  <div className='think-content seg-think-body transition-all duration-200'>
                     <div className='think-content-inner whitespace-pre-wrap'>
                       {msg.reasoning_content}
                     </div>
@@ -546,7 +617,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                             sourceOrigin: 'chat_attachment',
                           })
                         }
-                        className='ml-1 hover:text-sky-400'
+                        className='ml-1 hover:text-sky-600 dark:hover:text-sky-400'
                       >
                         <Film size={12} aria-hidden='true' />
                       </button>
@@ -566,11 +637,14 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
             ) : null}
 
             {/* Markdown Streamed Content */}
-            <div className='message-content'>
-              <div className='prose prose-sm dark:prose-invert max-w-none break-words'>
-                {msg.content ? (
+            <div
+              className='message-content'
+              data-streaming={isActivelyStreaming ? 'true' : 'false'}
+            >
+              <div className='prose prose-sm dark:prose-invert max-w-none break-words [&>*:last-child]:inline'>
+                {displayMarkdownContent ? (
                   <Response final={!isActivelyStreaming}>
-                    {msg.content}
+                    {displayMarkdownContent}
                   </Response>
                 ) : null}
                 {!msg.content && isActivelyStreaming && !activeTool?.name ? (
@@ -583,8 +657,13 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                     {streamPhaseLabel}
                   </span>
                 ) : null}
+                {isActivelyStreaming ? (
+                  <span
+                    className='stream-caret inline-block align-baseline'
+                    data-active='true'
+                  />
+                ) : null}
               </div>
-              <span className='stream-caret' data-active={isActivelyStreaming} />
             </div>
 
             {msg.status === 'interrupted' ? (
@@ -666,6 +745,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                     {renderFn({
                       message: msg,
                       isStreaming: isActivelyStreaming,
+                      artifactSettings: props.artifactSettings,
                     })}
                   </div>
                 ))}
@@ -677,7 +757,9 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
               <div className='qipao-context-tags'>
                 {msg.channel_name ? <span>{msg.channel_name}</span> : null}
                 {speedTier ? <span>{speedTier}</span> : null}
-                {budgetWrapup ? <span>Budget Wrap-Up</span> : null}
+                {budgetWrapup ? (
+                  <span>{t('workspace.chat.budgetWrapUpTag')}</span>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -778,7 +860,7 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                 <span className='meta-item meta-tokens message-tokens'>
                   {formatNumber(msg.total_tokens, locale)} tokens
                 </span>
-                <span className='meta-cost'>⚡ {quotaDisplay}</span>
+                <span className='meta-item meta-cost'>{quotaDisplay}</span>
               </button>
               {statusLabel ? (
                 <span className={`meta-status message-done ${statusTone}`}>

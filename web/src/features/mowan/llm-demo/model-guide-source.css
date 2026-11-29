@@ -182,12 +182,26 @@
   height: 2rem;
   color: #00cae0;
   position: relative;
-  z-index: 1;
+  z-index: 2;
+}
+
+.header-icon-premium
+  [data-slot='workspace-model-avatar']:where(
+    .source-model-guide,
+    .source-model-guide *
+  ),
+.header-icon-premium
+  .model-icon:where(.source-model-guide, .source-model-guide *),
+.header-icon-premium img:where(.source-model-guide, .source-model-guide *) {
+  position: relative;
+  z-index: 2;
 }
 
 .icon-ring:where(.source-model-guide, .source-model-guide *) {
   position: absolute;
   inset: 0;
+  z-index: 0;
+  pointer-events: none;
   border-radius: 1rem;
   background: linear-gradient(135deg, #00cae033, #7850ff1a);
   border: 1px solid rgba(0, 202, 224, 0.3);
@@ -1010,4 +1024,19 @@ html[data-theme='light']
 }
 .source-model-guide .demo-dialog-header-icon {
   flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-orb-1:where(.source-model-guide, .source-model-guide *),
+  .bg-orb-2:where(.source-model-guide, .source-model-guide *),
+  .bg-orb-3:where(.source-model-guide, .source-model-guide *),
+  .spinner-ring-1:where(.source-model-guide, .source-model-guide *),
+  .spinner-ring-2:where(.source-model-guide, .source-model-guide *),
+  .spinner-dot:where(.source-model-guide, .source-model-guide *) {
+    animation: none !important;
+  }
+
+  .close-btn-premium:where(.source-model-guide, .source-model-guide *) {
+    transition-duration: 0.01ms !important;
+  }
 }

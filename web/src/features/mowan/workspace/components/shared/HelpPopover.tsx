@@ -304,7 +304,7 @@ export function HelpPopover(props: HelpPopoverProps) {
               data-slot='workspace-help-popover'
               style={panelStyle}
               className={cn(
-                'rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-xl',
+                'ws-help-popover-panel animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-xl duration-150',
                 props.className
               )}
               onPointerDown={(event) => event.stopPropagation()}

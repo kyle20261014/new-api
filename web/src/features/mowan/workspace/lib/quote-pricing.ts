@@ -27,6 +27,16 @@ import { toIntlLocale } from '@/i18n/languages'
 
 import type { WorkspaceCatalogQuote } from '../types'
 
+function normalizeQuoteCurrency(
+  raw: string | undefined
+): RoutingCandidate['quote']['currency'] {
+  const trimmed = raw?.trim().toUpperCase() ?? ''
+  if (/^[A-Z]{3}$/.test(trimmed)) {
+    return trimmed as RoutingCandidate['quote']['currency']
+  }
+  return 'USD'
+}
+
 function toRoutingCandidateQuote(
   quote: WorkspaceCatalogQuote
 ): RoutingCandidate['quote'] {
@@ -34,7 +44,7 @@ function toRoutingCandidateQuote(
     comparison: quote.comparison,
     reason: quote.reason,
     estimated_total: quote.estimated_total,
-    currency: 'USD',
+    currency: normalizeQuoteCurrency(quote.currency),
     prices: quote.prices,
     expression: quote.expression,
   }

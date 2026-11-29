@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Music, Play, Upload, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { toIntlLocale } from '@/i18n/languages'
@@ -51,6 +51,47 @@ const UPLOAD_LIMITS: Record<UploadableAssetKind, number> = {
   video: 300 * 1024 * 1024,
   audio: 50 * 1024 * 1024,
   document: 100 * 1024 * 1024,
+}
+
+const SKELETON_SLOTS = ['s1', 's2', 's3', 's4', 's5', 's6'] as const
+
+function uploadModalTitleKey(kind: UploadableAssetKind): string {
+  switch (kind) {
+    case 'image':
+      return 'workspace.assets.uploadImageTitle'
+    case 'video':
+      return 'workspace.assets.uploadVideoTitle'
+    case 'audio':
+      return 'workspace.assets.uploadAudioTitle'
+    case 'document':
+      return 'workspace.assets.uploadDocTitle'
+  }
+}
+
+export function AssetGridLoadingState() {
+  const { t } = useTranslation()
+  return (
+    <div
+      className='zcxzq-grid'
+      role='status'
+      aria-live='polite'
+      aria-label={t('workspace.assets.loading')}
+      data-testid='assets-loading-skeleton'
+    >
+      {SKELETON_SLOTS.map((slot) => (
+        <div
+          key={slot}
+          className='zcxzq-card pointer-events-none animate-pulse'
+        >
+          <div className='zcxzq-card-media bg-muted/50' />
+          <div className='zcxzq-meta space-y-1.5'>
+            <div className='bg-muted/60 h-3 w-3/4 rounded' />
+            <div className='bg-muted/40 h-2.5 w-1/2 rounded' />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function assetKindLabelKey(kind: AssetKind): string {
@@ -221,22 +262,73 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
   const [role, setRole] = useState<AssetSemanticTag>(props.initialRole ?? '')
   const [error, setError] = useState('')
 
+  const validateFile = useCallback(
+    (
+      candidate: File
+    ):
+      | { ok: true; kind: UploadableAssetKind }
+      | { ok: false; message: string } => {
+      const inferred = inferAssetKindFromFile(candidate)
+      if (
+        inferred === 'text' ||
+        !props.allowedKinds.includes(inferred as UploadableAssetKind)
+      ) {
+        return {
+          ok: false,
+          message: t('workspace.assets.unsupportedKindError', {
+            kind: inferred,
+          }),
+        }
+      }
+      const targetKind = inferred as UploadableAssetKind
+      const maxBytes = UPLOAD_LIMITS[targetKind]
+      if (candidate.size > maxBytes) {
+        return {
+          ok: false,
+          message: t('workspace.assets.fileSizeExceededError', {
+            kind: t(assetKindLabelKey(targetKind)),
+            limit: formatAssetBytes(maxBytes, locale),
+            actual: formatAssetBytes(candidate.size, locale),
+          }),
+        }
+      }
+      return { ok: true, kind: targetKind }
+    },
+    [locale, props.allowedKinds, t]
+  )
+
   useEffect(() => {
     if (!props.open) return
     setKind(props.initialKind)
-    const nextFile = props.initialFile ?? null
-    setFile(nextFile)
-    setName(
-      nextFile
-        ? nextFile.name
-            .replace(/\.[^.]+$/, '')
-            .slice(0, ASSET_MAX_NAME_LENGTH)
-        : ''
-    )
     setDescription('')
     setRole(props.initialRole ?? '')
+    const nextFile = props.initialFile ?? null
+    if (nextFile) {
+      const check = validateFile(nextFile)
+      if (!check.ok) {
+        setFile(null)
+        setName('')
+        setError(check.message)
+        return
+      }
+      setKind(check.kind)
+      setFile(nextFile)
+      setName(
+        nextFile.name.replace(/\.[^.]+$/, '').slice(0, ASSET_MAX_NAME_LENGTH)
+      )
+      setError('')
+      return
+    }
+    setFile(null)
+    setName('')
     setError('')
-  }, [props.open, props.initialKind, props.initialFile, props.initialRole])
+  }, [
+    props.open,
+    props.initialKind,
+    props.initialFile,
+    props.initialRole,
+    validateFile,
+  ])
 
   const previewUrl = useMemo(() => {
     if (!file || kind !== 'image') return ''
@@ -253,20 +345,13 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
   if (!props.open) return null
 
   const chooseFile = (candidate: File) => {
-    const inferred = inferAssetKindFromFile(candidate)
-    if (
-      inferred === 'text' ||
-      !props.allowedKinds.includes(inferred as UploadableAssetKind)
-    ) {
-      setError(
-        t('workspace.assets.unsupportedKindError', {
-          kind: inferred,
-        })
-      )
+    const check = validateFile(candidate)
+    if (!check.ok) {
+      setFile(null)
+      setError(check.message)
       return
     }
-    const targetKind = inferred as UploadableAssetKind
-    setKind(targetKind)
+    setKind(check.kind)
     setFile(candidate)
     setError('')
     setName(
@@ -281,14 +366,21 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
       setError(t('workspace.assets.uploadFileRequired'))
       return
     }
+    const check = validateFile(file)
+    if (!check.ok) {
+      setError(check.message)
+      return
+    }
     const trimmed = name.trim().slice(0, ASSET_MAX_NAME_LENGTH) || file.name
     props.onSubmit({
       file,
       name: trimmed,
       description: description.trim().slice(0, ASSET_MAX_DESCRIPTION_LENGTH),
-      semantic_tag: kind === 'image' ? role : '',
+      semantic_tag: check.kind === 'image' ? role : '',
     })
   }
+
+  const modalTitle = t(uploadModalTitleKey(kind))
 
   return (
     <div className='zcxzq-sub-mask' onClick={props.onClose}>
@@ -296,11 +388,11 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
         className='zcxzq-sub-modal zcxzq-upload-modal'
         role='dialog'
         aria-modal='true'
-        aria-label={t('workspace.assets.uploadModalTitle')}
+        aria-label={modalTitle}
         onClick={(event) => event.stopPropagation()}
       >
         <div className='zcxzq-sub-header'>
-          <h4>{t('workspace.assets.uploadModalTitle')}</h4>
+          <h4>{modalTitle}</h4>
           <button
             type='button'
             className='zcxzq-close'
@@ -428,8 +520,9 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
           ) : null}
 
           <label className='zcxzq-sub-label' htmlFor='ws-zcxzq-upload-name'>
-            {t('workspace.assets.nameLabel')} ({name.length}/
-            {ASSET_MAX_NAME_LENGTH})
+            {t('workspace.assets.nameLabel')} (
+            {formatNumber(name.length, locale)}/
+            {formatNumber(ASSET_MAX_NAME_LENGTH, locale)})
           </label>
           <input
             id='ws-zcxzq-upload-name'
@@ -442,8 +535,9 @@ export function AssetUploadSubModal(props: AssetUploadSubModalProps) {
           />
 
           <label className='zcxzq-sub-label' htmlFor='ws-zcxzq-upload-desc'>
-            {t('workspace.assets.descLabel')} ({description.length}/
-            {ASSET_MAX_DESCRIPTION_LENGTH})
+            {t('workspace.assets.descLabel')} (
+            {formatNumber(description.length, locale)}/
+            {formatNumber(ASSET_MAX_DESCRIPTION_LENGTH, locale)})
           </label>
           <textarea
             id='ws-zcxzq-upload-desc'
@@ -518,7 +612,8 @@ export interface AssetTextSubModalProps {
 }
 
 export function AssetTextSubModal(props: AssetTextSubModalProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [name, setName] = useState(props.initialName ?? '')
   const [desc, setDesc] = useState(props.initialDesc ?? '')
   const [content, setContent] = useState(props.initialContent ?? '')
@@ -555,8 +650,9 @@ export function AssetTextSubModal(props: AssetTextSubModalProps) {
 
         <div className='zcxzq-sub-body'>
           <label className='zcxzq-sub-label' htmlFor='ws-zcxzq-text-name'>
-            {t('workspace.assets.nameLabel')} ({name.length}/
-            {ASSET_MAX_NAME_LENGTH})
+            {t('workspace.assets.nameLabel')} (
+            {formatNumber(name.length, locale)}/
+            {formatNumber(ASSET_MAX_NAME_LENGTH, locale)})
           </label>
           <input
             id='ws-zcxzq-text-name'
@@ -571,8 +667,9 @@ export function AssetTextSubModal(props: AssetTextSubModalProps) {
           {props.showDescription ? (
             <>
               <label className='zcxzq-sub-label' htmlFor='ws-zcxzq-text-desc'>
-                {t('workspace.assets.descLabel')} ({desc.length}/
-                {ASSET_MAX_DESCRIPTION_LENGTH})
+                {t('workspace.assets.descLabel')} (
+                {formatNumber(desc.length, locale)}/
+                {formatNumber(ASSET_MAX_DESCRIPTION_LENGTH, locale)})
               </label>
               <input
                 id='ws-zcxzq-text-desc'
@@ -598,7 +695,8 @@ export function AssetTextSubModal(props: AssetTextSubModalProps) {
             onChange={(event) => setContent(event.target.value)}
           />
           <div className='zcxzq-sub-counter'>
-            {content.length} / {ASSET_MAX_TEXT_CONTENT_LENGTH} ·{' '}
+            {formatNumber(content.length, locale)} /{' '}
+            {formatNumber(ASSET_MAX_TEXT_CONTENT_LENGTH, locale)} ·{' '}
             {t('workspace.assets.permanentBadge')}
           </div>
         </div>

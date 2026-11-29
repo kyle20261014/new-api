@@ -100,6 +100,7 @@ export interface TaskListParams {
   sample_rate?: string
   bitrate?: string
   voice_gender?: string
+  model_version?: string
 }
 
 export interface ImageGeneratePayload {
@@ -116,6 +117,8 @@ export interface ImageGeneratePayload {
   transparent?: boolean
   output_format?: string
   mode?: string
+  gif_frames?: number
+  gif_interval_ms?: number
   version?: string
   web_search?: boolean
   thinking?: string
@@ -286,6 +289,7 @@ export interface PresetVoiceItem {
   style: string
   sample_url: string
   is_official: boolean
+  preview_available?: boolean
 }
 
 export interface ClonedVoiceItem {

@@ -71,8 +71,10 @@ export const CAMERA_CATEGORY_TABS: ReadonlyArray<{
  * (`<key>.webp` + `<key>-anim.webp`) under `web/public/images/mowan/workspace/yunjing/`.
  */
 export const CAMERA_PRESETS: ReadonlyArray<CameraPresetItem> = [
-  // 1. Basic (1)
+  // 1. Basic (3)
   makeCameraPreset('fixed', 'basic', true),
+  makeCameraPreset('follow', 'basic'),
+  makeCameraPreset('handheld', 'basic'),
 
   // 2. Push / Pull / Zoom (5)
   makeCameraPreset('push_in', 'push_pull'),
@@ -97,9 +99,7 @@ export const CAMERA_PRESETS: ReadonlyArray<CameraPresetItem> = [
   makeCameraPreset('orbit_down', 'orbit'),
   makeCameraPreset('roll_push', 'orbit'),
 
-  // 5. Special Perspectives (5)
-  makeCameraPreset('follow', 'special'),
-  makeCameraPreset('handheld', 'special'),
+  // 5. Special Perspectives (3)
   makeCameraPreset('aerial', 'special'),
   makeCameraPreset('drone', 'special'),
   makeCameraPreset('first_person', 'special'),

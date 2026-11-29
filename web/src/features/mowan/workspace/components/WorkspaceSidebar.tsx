@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   ChevronDown,
+  ChevronRight,
   Lightbulb,
   Pin,
   Plus,
@@ -47,7 +48,10 @@ import {
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
-import { WORKSPACE_CATEGORY_TABS } from '../constants'
+import {
+  WORKSPACE_CATEGORY_BADGE_KEYS,
+  WORKSPACE_CATEGORY_TABS,
+} from '../constants'
 import {
   WORKSPACE_VISIBLE_AGENTS,
   getLocalizedAgentCopy,
@@ -93,13 +97,6 @@ function vendorDotColor(vendor: string): string {
     hash = (hash * 31 + vendor.charCodeAt(index)) % 360
   }
   return `hsl(${hash}, 62%, 55%)`
-}
-
-const CATEGORY_BADGE_KEYS: Record<WorkspaceModelItem['category'], string> = {
-  chat: 'workspace.catalog.tabChat',
-  image: 'workspace.catalog.tabImage',
-  video: 'workspace.catalog.tabVideo',
-  audio: 'workspace.catalog.tabAudio',
 }
 
 function AgentGlyph() {
@@ -148,6 +145,7 @@ function OpenApiGlyph() {
 export interface WorkspaceSidebarProps {
   collapsed: boolean
   mobileOpen: boolean
+  isMobileViewport?: boolean
   mainView: WorkspaceMainView
   categoryTab: WorkspaceCategoryTab
   activeModelName: string
@@ -213,6 +211,35 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     sidebarMode = 'inspiration'
   }
 
+  const { displayedVendors, displayedVendorTotal } = useMemo(() => {
+    if (props.categoryTab !== 'mine') {
+      return {
+        displayedVendors: props.vendors,
+        displayedVendorTotal: props.models.length,
+      }
+    }
+    const mineModelsInCatalog = props.models.filter((item) =>
+      props.mineModels.includes(item.model_name)
+    )
+    const counts = new Map<string, number>()
+    for (const item of mineModelsInCatalog) {
+      counts.set(item.vendor, (counts.get(item.vendor) ?? 0) + 1)
+    }
+    const items: VendorCountItem[] = [...counts.entries()]
+      .map(([vendor, count]) => ({ vendor, count }))
+      .sort((a, b) => b.count - a.count || a.vendor.localeCompare(b.vendor))
+    return {
+      displayedVendors: items,
+      displayedVendorTotal: mineModelsInCatalog.length,
+    }
+  }, [props.categoryTab, props.mineModels, props.models, props.vendors])
+
+  const effectiveVendorFilter =
+    vendorFilter === 'all' ||
+    displayedVendors.some((v) => v.vendor === vendorFilter)
+      ? vendorFilter
+      : 'all'
+
   const filteredModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const base = props.models.filter((item) => {
@@ -224,7 +251,10 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       ) {
         return false
       }
-      if (vendorFilter !== 'all' && item.vendor !== vendorFilter) {
+      if (
+        effectiveVendorFilter !== 'all' &&
+        item.vendor !== effectiveVendorFilter
+      ) {
         return false
       }
       if (!q) return true
@@ -244,12 +274,12 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       return a.display_name.localeCompare(b.display_name)
     })
   }, [
+    effectiveVendorFilter,
     props.categoryTab,
     props.mineModels,
     props.models,
     props.pinnedModels,
     searchQuery,
-    vendorFilter,
   ])
 
   const activeModelIndex = filteredModels.findIndex(
@@ -394,7 +424,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const updateSpotlight = (
     row: HTMLElement,
     clientX: number,
-    clientY: number
+    clientY: number,
+    isOverActive: boolean
   ) => {
     const list = modelListRef.current
     const layer = spotlightRef.current
@@ -412,11 +443,19 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     layer.style.setProperty('--boli-y', `${y}px`)
     layer.style.setProperty('--boli-gx', `${gx}px`)
     layer.style.setProperty('--boli-gy', `${gy}px`)
+    if (isOverActive) {
+      layer.dataset.overActive = 'true'
+    } else {
+      delete layer.dataset.overActive
+    }
     layer.classList.add('boli-fuceng-xianshi')
   }
 
   const hideSpotlight = () => {
-    spotlightRef.current?.classList.remove('boli-fuceng-xianshi')
+    if (spotlightRef.current) {
+      spotlightRef.current.classList.remove('boli-fuceng-xianshi')
+      delete spotlightRef.current.dataset.overActive
+    }
     setFlyout(null)
   }
 
@@ -427,7 +466,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     setFlyout({ model, top, left: rect.right + 12 })
   }
 
-  const isSidebarOpen = props.mobileOpen || !props.collapsed
+  const isSidebarOpen = props.isMobileViewport
+    ? props.mobileOpen
+    : props.mobileOpen || !props.collapsed
 
   return (
     <>
@@ -507,7 +548,6 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             aria-current={props.mainView === 'llm' ? 'page' : undefined}
             onClick={() => {
               props.onSelectMainView('llm')
-              props.onSelectCategoryTab('all')
               setVisibleCount(20)
               if (modelListRef.current) {
                 modelListRef.current.scrollTop = 0
@@ -621,16 +661,16 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                 <button
                   ref={vendorBtnRef}
                   type='button'
-                  className={`vendor-filter-btn${vendorFilter !== 'all' ? ' vendor-filter-btn-on' : ''}${vendorMenuOpen ? ' vendor-filter-btn-open' : ''}`}
+                  className={`vendor-filter-btn${effectiveVendorFilter !== 'all' ? ' vendor-filter-btn-on' : ''}${vendorMenuOpen ? ' vendor-filter-btn-open' : ''}`}
                   aria-haspopup='menu'
                   aria-expanded={vendorMenuOpen}
                   title={t('workspace.catalog.allVendors')}
                   onClick={() => setVendorMenuOpen((open) => !open)}
                 >
                   <span className='vendor-filter-label'>
-                    {vendorFilter === 'all'
+                    {effectiveVendorFilter === 'all'
                       ? t('workspace.catalog.allVendors')
-                      : vendorFilter}
+                      : effectiveVendorFilter}
                   </span>
                   <ChevronDown
                     className='vendor-filter-arrow'
@@ -654,8 +694,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                         <button
                           type='button'
                           role='menuitemradio'
-                          aria-checked={vendorFilter === 'all'}
-                          className={`vendor-menu-item${vendorFilter === 'all' ? ' active' : ''}`}
+                          aria-checked={effectiveVendorFilter === 'all'}
+                          className={`vendor-menu-item${effectiveVendorFilter === 'all' ? ' active' : ''}`}
                           onClick={() => {
                             setVendorFilter('all')
                             setVisibleCount(20)
@@ -666,16 +706,16 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                             {t('workspace.catalog.allVendors')}
                           </span>
                           <span className='vendor-menu-count'>
-                            {formatNumber(props.models.length, locale)}
+                            {formatNumber(displayedVendorTotal, locale)}
                           </span>
                         </button>
-                        {props.vendors.map((v) => (
+                        {displayedVendors.map((v) => (
                           <button
                             key={v.vendor}
                             type='button'
                             role='menuitemradio'
-                            aria-checked={vendorFilter === v.vendor}
-                            className={`vendor-menu-item${vendorFilter === v.vendor ? ' active' : ''}`}
+                            aria-checked={effectiveVendorFilter === v.vendor}
+                            className={`vendor-menu-item${effectiveVendorFilter === v.vendor ? ' active' : ''}`}
                             onClick={() => {
                               setVendorFilter(v.vendor)
                               setVisibleCount(20)
@@ -803,6 +843,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                 visibleModels.map((item) => {
                   const isActive = props.activeModelName === item.model_name
                   const isPinned = props.pinnedModels.includes(item.model_name)
+                  const pinLabel = isPinned
+                    ? t('workspace.catalog.unpinAction')
+                    : t('workspace.catalog.pinAction')
                   return (
                     <div
                       key={item.model_name}
@@ -812,31 +855,21 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                       className='model-row'
                       data-active={isActive}
                       onMouseEnter={(event) => {
-                        if (isActive) {
-                          spotlightRef.current?.classList.remove(
-                            'boli-fuceng-xianshi'
-                          )
-                        } else {
-                          updateSpotlight(
-                            event.currentTarget,
-                            event.clientX,
-                            event.clientY
-                          )
-                        }
+                        updateSpotlight(
+                          event.currentTarget,
+                          event.clientX,
+                          event.clientY,
+                          isActive
+                        )
                         showModelFlyout(item, event.currentTarget)
                       }}
                       onMouseMove={(event) => {
-                        if (isActive) {
-                          spotlightRef.current?.classList.remove(
-                            'boli-fuceng-xianshi'
-                          )
-                        } else {
-                          updateSpotlight(
-                            event.currentTarget,
-                            event.clientX,
-                            event.clientY
-                          )
-                        }
+                        updateSpotlight(
+                          event.currentTarget,
+                          event.clientX,
+                          event.clientY,
+                          isActive
+                        )
                       }}
                       onClick={() => {
                         props.onSelectModel(item.model_name)
@@ -870,8 +903,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                           className='pin-button'
                           data-pinned={isPinned}
                           aria-pressed={isPinned}
-                          data-tip={t('workspace.catalog.pinAction')}
-                          aria-label={t('workspace.catalog.pinAction')}
+                          data-tip={pinLabel}
+                          aria-label={pinLabel}
                           onClick={(event) => {
                             event.stopPropagation()
                             props.onTogglePinModel(item.model_name)
@@ -892,7 +925,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                               className='model-category'
                               data-cat={item.category}
                             >
-                              {t(CATEGORY_BADGE_KEYS[item.category])}
+                              {t(WORKSPACE_CATEGORY_BADGE_KEYS[item.category])}
                             </span>
                           ) : null}
                           {props.categoryTab !== 'all' &&
@@ -995,8 +1028,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                         className='model-icon inline-flex items-center justify-center font-bold'
                         style={{
                           background:
-                            'linear-gradient(135deg, rgba(139,92,246,0.32), rgba(6,182,212,0.22))',
-                          color: '#c4b5fd',
+                            'linear-gradient(135deg, rgba(139,92,246,0.28), rgba(6,182,212,0.2))',
+                          color: 'var(--color-primary, var(--text-primary))',
                         }}
                       >
                         {copy.name.slice(0, 1)}
@@ -1072,6 +1105,11 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                     : `⚡ ${formatQuotaWithCurrency(props.userQuota, { locale })}`}
                 </div>
               </div>
+              <ChevronRight
+                size={15}
+                className='user-chip-chevron shrink-0 opacity-60'
+                aria-hidden='true'
+              />
             </button>
           </div>
         </div>
@@ -1103,7 +1141,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                     className='model-category'
                     data-cat={flyout.model.category}
                   >
-                    {t(CATEGORY_BADGE_KEYS[flyout.model.category])}
+                    {t(WORKSPACE_CATEGORY_BADGE_KEYS[flyout.model.category])}
                   </span>
                 </div>
                 <p className='model-hover-tooltip-desc'>

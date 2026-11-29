@@ -24,28 +24,42 @@ import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
 const workspaceSearchSchema = z.object({
-  view: z.enum(['llm', 'agents', 'inspiration']).optional().catch(undefined),
+  view: z
+    .enum(['llm', 'agents', 'inspiration', 'profile'])
+    .optional()
+    .catch(undefined),
   tab: z
     .enum(['all', 'chat', 'image', 'video', 'audio', 'mine'])
     .optional()
     .catch(undefined),
   model: z.string().optional().catch(undefined),
+  conv: z.string().optional().catch(undefined),
   audioMode: z.enum(['tts', 'music']).optional().catch(undefined),
   agent: z.string().optional().catch(undefined),
 })
 
 function WorkspaceRoutePage() {
-  const navigate = useNavigate()
+  const navigate = useNavigate({ from: Route.fullPath })
   const search = Route.useSearch()
   return (
     <WorkspaceApp
       initialView={search.view}
       initialTab={search.tab}
       initialModel={search.model}
+      initialConv={search.conv}
       initialAudioMode={search.audioMode}
       initialAgentId={search.agent}
+      onSyncSearch={(nextSearch) => {
+        void navigate({
+          search: nextSearch,
+          replace: true,
+        })
+      }}
       onNavigateToConsole={() => {
         void navigate({ to: '/dashboard' })
+      }}
+      onNavigateToPath={(to) => {
+        void navigate({ to })
       }}
     />
   )

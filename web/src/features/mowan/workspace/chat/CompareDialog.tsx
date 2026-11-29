@@ -21,7 +21,9 @@ import {
   ArrowLeft,
   Brain,
   ChevronDown,
+  Download,
   FileText,
+  History,
   Info,
   Layers,
   Paperclip,
@@ -29,6 +31,7 @@ import {
   RotateCcw,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -46,6 +49,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Response } from '@/components/ai-elements/response'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
@@ -53,18 +57,33 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { dispatchOpenAdvancedSettings } from '../agent/api'
+import { MessageArtifactRenderer } from '../artifacts/ArtifactRenderer'
+import { stripRenderedArtifactFences } from '../artifacts/parser'
 import {
   assetToAttachmentRef,
   formatAssetBytes,
+  inferAssetKindFromFile,
   uploadWorkspaceAsset,
 } from '../assets/api'
 import { ReferenceAssetPickerDialog } from '../assets/ReferenceAssetPickerDialog'
 import type { MessageAttachmentRef } from '../assets/types'
 import { ModelAvatar } from '../components/shared'
+import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceModelItem } from '../types'
 import { stopWorkspaceCompareRun, streamCompareColumn } from './api'
+import {
+  type WorkspaceAttachmentLimits,
+  validateAttachmentAddition,
+} from './attachment-validation'
+import { ChatToolCalls, type ToolEventMeta } from './ChatToolCalls'
 import { CompareModelConfigModal } from './CompareModelConfigModal'
-import type { CompareColumnState } from './types'
+import { triggerTextDownload } from './export-utils'
+import type { ChatMessageArtifactSettings } from './extensions'
+import type {
+  CompareColumnState,
+  CompareHistoryMessage,
+  WorkspaceMessageItem,
+} from './types'
 
 import './compare-workspace.css'
 
@@ -82,6 +101,8 @@ const MAX_COMPARE_MODELS = 4
 const MAX_COMPARE_ATTACHMENTS = 10
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
 const LONG_CONTENT_FOLD_THRESHOLD = 460
+const COMPARE_SESSION_STORAGE_KEY = 'mowan:workspace:compare-session:v1'
+const MAX_PERSISTED_COMPARE_ROUNDS = 20
 
 export interface CompareDialogProps {
   open: boolean
@@ -90,6 +111,7 @@ export interface CompareDialogProps {
   defaultModelName: string
   privacyMode: boolean
   sessionEpoch?: number
+  artifactSettings?: ChatMessageArtifactSettings
 }
 
 interface CompareSummaryState {
@@ -100,9 +122,18 @@ interface CompareSummaryState {
   reasoning: string
   content: string
   error: string
+  promptTokens: number
+  completionTokens: number
+  reasoningTokens: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
   totalTokens: number
   quotaCost: number
   latencyMs: number
+  channelName: string
+  artifacts?: unknown[]
+  toolEvents?: unknown[]
+  budgetWrapup?: boolean
 }
 
 interface CompareRound {
@@ -112,6 +143,201 @@ interface CompareRound {
   columns: CompareColumnState[]
   summaryModel: string
   summary: CompareSummaryState | null
+}
+
+interface PersistedCompareSession {
+  selectedModels: string[]
+  summaryModel: string
+  rounds: CompareRound[]
+  savedAt: number
+}
+
+function formatCompareLatency(
+  latencyMs: number,
+  locale: string | undefined
+): string {
+  if (!latencyMs || latencyMs <= 0) return ''
+  if (latencyMs < 1000) {
+    return `${formatNumber(Math.round(latencyMs), locale)} ms`
+  }
+  const seconds = Math.round((latencyMs / 1000) * 10) / 10
+  return `${formatNumber(seconds, locale)} s`
+}
+
+function buildSyntheticCompareMessage(
+  id: string,
+  modelName: string,
+  content: string,
+  artifacts?: unknown[],
+  budgetWrapup?: boolean
+): WorkspaceMessageItem {
+  return {
+    id,
+    conversation_id: 'compare',
+    user_id: 0,
+    turn_index: 1,
+    role: 'assistant',
+    status: 'complete',
+    origin_message_id: id,
+    content,
+    reasoning_content: '',
+    attachments: [],
+    meta: {
+      ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
+      ...(budgetWrapup ? { budget_wrapup: true } : {}),
+    },
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    reasoning_tokens: 0,
+    total_tokens: 0,
+    quota_cost: 0,
+    channel_id: 0,
+    channel_name: '',
+    model_name: modelName,
+    latency_ms: 0,
+    created_at: 0,
+    updated_at: 0,
+  }
+}
+
+function buildColumnHistoryMessages(
+  priorRounds: CompareRound[],
+  modelName: string
+): CompareHistoryMessage[] {
+  const history: CompareHistoryMessage[] = []
+  for (const prev of priorRounds) {
+    const userText = prev.prompt.trim()
+    if (!userText) continue
+    history.push({ role: 'user', content: userText })
+    const matchedCol = prev.columns.find((c) => c.modelName === modelName)
+    const assistantText = matchedCol?.content.trim()
+    if (assistantText) {
+      history.push({ role: 'assistant', content: assistantText })
+    }
+  }
+  return history
+}
+
+function buildCompareSessionMarkdown(rounds: CompareRound[]): string {
+  const lines: string[] = [
+    '# Multi-Model Compare Session',
+    '',
+    `- Exported: ${new Date().toISOString()}`,
+    `- Rounds: ${rounds.length}`,
+    '',
+    '---',
+    '',
+  ]
+  for (let i = 0; i < rounds.length; i += 1) {
+    const round = rounds[i]
+    lines.push(`## Round ${i + 1}`, '', '### Prompt', '', round.prompt, '')
+    for (const col of round.columns) {
+      const meta: string[] = []
+      if (col.totalTokens > 0) meta.push(`${col.totalTokens} tokens`)
+      if (col.reasoningTokens > 0) {
+        meta.push(`reasoning ${col.reasoningTokens} tokens`)
+      }
+      if (col.latencyMs > 0) meta.push(`${col.latencyMs} ms`)
+      if (col.channelName) meta.push(col.channelName)
+      const metaSuffix = meta.length > 0 ? ` (${meta.join(' · ')})` : ''
+      lines.push(`### ${col.displayName}${metaSuffix}`, '')
+      if (col.reasoning.trim()) {
+        lines.push(
+          '<details>',
+          '<summary>Reasoning</summary>',
+          '',
+          col.reasoning.trim(),
+          '',
+          '</details>',
+          ''
+        )
+      }
+      lines.push(col.content || col.error || `_${col.status}_`, '')
+    }
+    if (round.summary && (round.summary.content || round.summary.error)) {
+      lines.push(`### Summary (${round.summary.displayName})`, '')
+      if (round.summary.reasoning.trim()) {
+        lines.push(
+          '<details>',
+          '<summary>Reasoning</summary>',
+          '',
+          round.summary.reasoning.trim(),
+          '',
+          '</details>',
+          ''
+        )
+      }
+      lines.push(round.summary.content || round.summary.error, '')
+    }
+    lines.push('---', '')
+  }
+  return lines.join('\n')
+}
+
+function loadSavedCompareSession(): PersistedCompareSession | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(COMPARE_SESSION_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<PersistedCompareSession>
+    if (!Array.isArray(parsed.rounds) || parsed.rounds.length === 0) {
+      return null
+    }
+    return {
+      selectedModels: Array.isArray(parsed.selectedModels)
+        ? parsed.selectedModels
+        : [],
+      summaryModel:
+        typeof parsed.summaryModel === 'string' ? parsed.summaryModel : '',
+      rounds: parsed.rounds,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveCompareSession(session: PersistedCompareSession): void {
+  if (typeof window === 'undefined') return
+  try {
+    const sanitizedRounds = session.rounds
+      .slice(-MAX_PERSISTED_COMPARE_ROUNDS)
+      .map((round) => ({
+        ...round,
+        columns: round.columns.map((col) => ({
+          ...col,
+          status: col.status === 'streaming' ? 'interrupted' : col.status,
+        })),
+        summary: round.summary
+          ? {
+              ...round.summary,
+              status:
+                round.summary.status === 'streaming' ||
+                round.summary.status === 'waiting'
+                  ? 'interrupted'
+                  : round.summary.status,
+            }
+          : null,
+      }))
+    window.localStorage.setItem(
+      COMPARE_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        ...session,
+        rounds: sanitizedRounds,
+      })
+    )
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSavedCompareSession(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(COMPARE_SESSION_STORAGE_KEY)
+  } catch {
+    // ignore
+  }
 }
 
 function generateRoundId(): string {
@@ -147,6 +373,9 @@ function createInitialColumn(
     quotaCost: 0,
     latencyMs: 0,
     channelName: '',
+    artifacts: [],
+    toolEvents: [],
+    budgetWrapup: false,
   }
 }
 
@@ -461,6 +690,9 @@ export function CompareDialog(props: CompareDialogProps) {
   const [refPickerOpen, setRefPickerOpen] = useState(false)
 
   const [rounds, setRounds] = useState<CompareRound[]>([])
+  const [savedSession, setSavedSession] =
+    useState<PersistedCompareSession | null>(() => loadSavedCompareSession())
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
   const [expandedReasoning, setExpandedReasoning] = useState<
     Record<string, boolean>
   >({})
@@ -471,6 +703,8 @@ export function CompareDialog(props: CompareDialogProps) {
     {}
   )
 
+  const roundsRef = useRef<CompareRound[]>(rounds)
+  roundsRef.current = rounds
   const controllersRef = useRef<Map<string, AbortController>>(new Map())
   const summaryTriggeredRef = useRef<Set<string>>(new Set())
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -527,6 +761,65 @@ export function CompareDialog(props: CompareDialogProps) {
       ),
     [rounds]
   )
+
+  // Persist finished compare sessions locally so users can resume across reloads (W-27)
+  useEffect(() => {
+    if (rounds.length === 0 || isAnyStreaming) return
+    const payload: PersistedCompareSession = {
+      selectedModels,
+      summaryModel,
+      rounds,
+      savedAt: Date.now(),
+    }
+    saveCompareSession(payload)
+    setSavedSession(payload)
+  }, [isAnyStreaming, rounds, selectedModels, summaryModel])
+
+  const effectiveCompareLimits = useMemo<WorkspaceAttachmentLimits>(() => {
+    const activeModels = selectedModels
+      .map((name) => modelByName.get(name))
+      .filter((m): m is WorkspaceModelItem => Boolean(m))
+    if (activeModels.length === 0) {
+      return {
+        max_count: MAX_COMPARE_ATTACHMENTS,
+        max_image_count: MAX_COMPARE_ATTACHMENTS,
+        max_doc_count: MAX_COMPARE_ATTACHMENTS,
+        max_single_mb: 100,
+        max_total_mb: 300,
+        supported_types: ['image', 'document', 'audio', 'video'],
+      }
+    }
+    const maxCount = Math.min(
+      MAX_COMPARE_ATTACHMENTS,
+      ...activeModels.map((m) => m.attachment_limits?.max_count || MAX_COMPARE_ATTACHMENTS)
+    )
+    const maxSingleMb = Math.min(
+      100,
+      ...activeModels.map((m) => m.attachment_limits?.max_single_mb || 100)
+    )
+    const maxTotalMb = Math.min(
+      300,
+      ...activeModels.map((m) => m.attachment_limits?.max_total_mb || 300)
+    )
+    return {
+      max_count: Math.max(1, maxCount),
+      max_image_count: Math.min(
+        MAX_COMPARE_ATTACHMENTS,
+        ...activeModels.map(
+          (m) => m.attachment_limits?.max_image_count || MAX_COMPARE_ATTACHMENTS
+        )
+      ),
+      max_doc_count: Math.min(
+        MAX_COMPARE_ATTACHMENTS,
+        ...activeModels.map(
+          (m) => m.attachment_limits?.max_doc_count || MAX_COMPARE_ATTACHMENTS
+        )
+      ),
+      max_single_mb: Math.max(1, maxSingleMb),
+      max_total_mb: Math.max(1, maxTotalMb),
+      supported_types: ['image', 'document', 'audio', 'video'],
+    }
+  }, [modelByName, selectedModels])
 
   const scrollToBottom = useCallback(() => {
     const el = scrollContainerRef.current
@@ -611,13 +904,23 @@ export function CompareDialog(props: CompareDialogProps) {
       colIndex: number,
       modelName: string,
       promptText: string,
-      attachmentIds: string[]
+      attachmentIds: string[],
+      historyMessages?: CompareHistoryMessage[]
     ) => {
       const ctrlKey = `${roundId}:${colIndex}`
       const prevCtrl = controllersRef.current.get(ctrlKey)
       if (prevCtrl) prevCtrl.abort()
       const ctrl = new AbortController()
       controllersRef.current.set(ctrlKey, ctrl)
+
+      const resolvedHistory =
+        historyMessages ??
+        (() => {
+          const allRounds = roundsRef.current
+          const targetIdx = allRounds.findIndex((r) => r.id === roundId)
+          const prior = targetIdx >= 0 ? allRounds.slice(0, targetIdx) : allRounds
+          return buildColumnHistoryMessages(prior, modelName)
+        })()
 
       setRounds((prev) =>
         prev.map((round) =>
@@ -644,6 +947,9 @@ export function CompareDialog(props: CompareDialogProps) {
                         quotaCost: 0,
                         latencyMs: 0,
                         channelName: '',
+                        artifacts: [],
+                        toolEvents: [],
+                        budgetWrapup: false,
                       }
                     : col
                 ),
@@ -656,6 +962,8 @@ export function CompareDialog(props: CompareDialogProps) {
           model_name: modelName,
           column_index: colIndex,
           prompt: promptText,
+          ...(resolvedHistory.length > 0 ? { messages: resolvedHistory } : {}),
+          use_advanced_settings: true,
           attachment_ids: attachmentIds.length > 0 ? attachmentIds : undefined,
         },
         (ev) => {
@@ -689,6 +997,32 @@ export function CompareDialog(props: CompareDialogProps) {
                         col.content +
                         (typeof d.delta === 'string' ? d.delta : ''),
                     }
+                  }
+                  if (ev.event === 'artifact' && d.artifact) {
+                    return {
+                      ...col,
+                      artifacts: [...(col.artifacts ?? []), d.artifact],
+                    }
+                  }
+                  if (ev.event === 'tool_result') {
+                    return {
+                      ...col,
+                      toolEvents: [
+                        ...(col.toolEvents ?? []),
+                        {
+                          id: d.tool_id,
+                          name: d.name,
+                          summary: d.summary,
+                          display_args: d.display_args,
+                          item_count: d.item_count,
+                          sources: d.sources,
+                          error: d.error,
+                        },
+                      ],
+                    }
+                  }
+                  if (ev.event === 'budget_wrapup') {
+                    return { ...col, budgetWrapup: true }
                   }
                   if (ev.event === 'usage') {
                     return {
@@ -725,20 +1059,49 @@ export function CompareDialog(props: CompareDialogProps) {
                     return {
                       ...col,
                       status: 'complete',
+                      promptTokens: Number(
+                        d.prompt_tokens ?? col.promptTokens
+                      ),
+                      completionTokens: Number(
+                        d.completion_tokens ?? col.completionTokens
+                      ),
+                      reasoningTokens: Number(
+                        d.reasoning_tokens ?? col.reasoningTokens
+                      ),
+                      totalTokens: Number(d.total_tokens ?? col.totalTokens),
+                      quotaCost: Number(d.quota_cost ?? col.quotaCost),
                       latencyMs: Number(d.latency_ms ?? col.latencyMs),
+                      channelName:
+                        typeof d.channel_name === 'string' && d.channel_name
+                          ? d.channel_name
+                          : col.channelName,
+                      artifacts: Array.isArray(d.artifacts)
+                        ? d.artifacts
+                        : col.artifacts,
+                      toolEvents: Array.isArray(d.tool_events)
+                        ? d.tool_events
+                        : col.toolEvents,
                     }
                   }
                   if (ev.event === 'interrupted') {
                     return {
                       ...col,
                       status: 'interrupted',
+                      reasoningTokens: Number(
+                        d.reasoning_tokens ?? col.reasoningTokens
+                      ),
                       latencyMs: Number(d.latency_ms ?? col.latencyMs),
+                      channelName:
+                        typeof d.channel_name === 'string' && d.channel_name
+                          ? d.channel_name
+                          : col.channelName,
                     }
                   }
                   if (ev.event === 'error') {
                     return {
                       ...col,
                       status: 'error',
+                      latencyMs: Number(d.latency_ms ?? col.latencyMs),
                       error:
                         typeof d.error === 'string'
                           ? d.error
@@ -842,9 +1205,18 @@ export function CompareDialog(props: CompareDialogProps) {
                   reasoning: '',
                   content: '',
                   error: '',
+                  promptTokens: 0,
+                  completionTokens: 0,
+                  reasoningTokens: 0,
+                  cacheReadTokens: 0,
+                  cacheCreationTokens: 0,
                   totalTokens: 0,
                   quotaCost: 0,
                   latencyMs: 0,
+                  channelName: '',
+                  artifacts: [],
+                  toolEvents: [],
+                  budgetWrapup: false,
                 },
               }
         )
@@ -865,6 +1237,7 @@ export function CompareDialog(props: CompareDialogProps) {
           column_index: -1,
           prompt: synthesisUserPrompt,
           system_prompt: synthesisSystemPrompt,
+          use_advanced_settings: true,
         },
         (ev) => {
           const d = ev.data
@@ -902,14 +1275,66 @@ export function CompareDialog(props: CompareDialogProps) {
                   },
                 }
               }
+              if (ev.event === 'artifact' && d.artifact) {
+                return {
+                  ...r,
+                  summary: {
+                    ...s,
+                    artifacts: [...(s.artifacts ?? []), d.artifact],
+                  },
+                }
+              }
+              if (ev.event === 'tool_result') {
+                return {
+                  ...r,
+                  summary: {
+                    ...s,
+                    toolEvents: [
+                      ...(s.toolEvents ?? []),
+                      {
+                        id: d.tool_id,
+                        name: d.name,
+                        summary: d.summary,
+                        display_args: d.display_args,
+                        item_count: d.item_count,
+                        sources: d.sources,
+                        error: d.error,
+                      },
+                    ],
+                  },
+                }
+              }
+              if (ev.event === 'budget_wrapup') {
+                return {
+                  ...r,
+                  summary: { ...s, budgetWrapup: true },
+                }
+              }
               if (ev.event === 'usage') {
                 return {
                   ...r,
                   summary: {
                     ...s,
+                    promptTokens: Number(d.prompt_tokens ?? s.promptTokens),
+                    completionTokens: Number(
+                      d.completion_tokens ?? s.completionTokens
+                    ),
+                    reasoningTokens: Number(
+                      d.reasoning_tokens ?? s.reasoningTokens
+                    ),
+                    cacheReadTokens: Number(
+                      d.cache_read_tokens ?? s.cacheReadTokens ?? 0
+                    ),
+                    cacheCreationTokens: Number(
+                      d.cache_creation_tokens ?? s.cacheCreationTokens ?? 0
+                    ),
                     totalTokens: Number(d.total_tokens ?? s.totalTokens),
                     quotaCost: Number(d.quota_cost ?? s.quotaCost),
                     latencyMs: Number(d.latency_ms ?? s.latencyMs),
+                    channelName:
+                      typeof d.channel_name === 'string'
+                        ? d.channel_name
+                        : s.channelName,
                   },
                 }
               }
@@ -919,7 +1344,26 @@ export function CompareDialog(props: CompareDialogProps) {
                   summary: {
                     ...s,
                     status: 'complete',
+                    promptTokens: Number(d.prompt_tokens ?? s.promptTokens),
+                    completionTokens: Number(
+                      d.completion_tokens ?? s.completionTokens
+                    ),
+                    reasoningTokens: Number(
+                      d.reasoning_tokens ?? s.reasoningTokens
+                    ),
+                    totalTokens: Number(d.total_tokens ?? s.totalTokens),
+                    quotaCost: Number(d.quota_cost ?? s.quotaCost),
                     latencyMs: Number(d.latency_ms ?? s.latencyMs),
+                    channelName:
+                      typeof d.channel_name === 'string' && d.channel_name
+                        ? d.channel_name
+                        : s.channelName,
+                    artifacts: Array.isArray(d.artifacts)
+                      ? d.artifacts
+                      : s.artifacts,
+                    toolEvents: Array.isArray(d.tool_events)
+                      ? d.tool_events
+                      : s.toolEvents,
                   },
                 }
               }
@@ -929,6 +1373,9 @@ export function CompareDialog(props: CompareDialogProps) {
                   summary: {
                     ...s,
                     status: 'interrupted',
+                    reasoningTokens: Number(
+                      d.reasoning_tokens ?? s.reasoningTokens
+                    ),
                     latencyMs: Number(d.latency_ms ?? s.latencyMs),
                   },
                 }
@@ -939,6 +1386,7 @@ export function CompareDialog(props: CompareDialogProps) {
                   summary: {
                     ...s,
                     status: 'error',
+                    latencyMs: Number(d.latency_ms ?? s.latencyMs),
                     error:
                       typeof d.error === 'string'
                         ? d.error
@@ -1062,6 +1510,52 @@ export function CompareDialog(props: CompareDialogProps) {
     )
   }
 
+  const handleStopAll = useCallback(() => {
+    const activeRunIds: string[] = []
+    for (const round of roundsRef.current) {
+      for (const col of round.columns) {
+        if (col.status === 'streaming' && col.runId) {
+          activeRunIds.push(col.runId)
+        }
+      }
+      if (round.summary?.status === 'streaming' && round.summary.runId) {
+        activeRunIds.push(round.summary.runId)
+      }
+    }
+    abortAllRuns()
+    for (const runId of activeRunIds) {
+      void stopWorkspaceCompareRun(runId).catch(() => {
+        // best effort
+      })
+    }
+    setRounds((prev) =>
+      prev.map((round) => ({
+        ...round,
+        columns: round.columns.map((col) =>
+          col.status === 'streaming' ? { ...col, status: 'interrupted' } : col
+        ),
+        summary: round.summary
+          ? {
+              ...round.summary,
+              status:
+                round.summary.status === 'streaming' ||
+                round.summary.status === 'waiting'
+                  ? 'interrupted'
+                  : round.summary.status,
+            }
+          : null,
+      }))
+    )
+  }, [abortAllRuns])
+
+  const handleRequestClose = () => {
+    if (isAnyStreaming) {
+      setLeaveConfirmOpen(true)
+      return
+    }
+    props.onOpenChange(false)
+  }
+
   const handleDeleteRound = (roundId: string) => {
     for (const [key, ctrl] of controllersRef.current.entries()) {
       if (key.startsWith(`${roundId}:`)) {
@@ -1070,33 +1564,99 @@ export function CompareDialog(props: CompareDialogProps) {
       }
     }
     summaryTriggeredRef.current.delete(roundId)
-    setRounds((prev) => prev.filter((r) => r.id !== roundId))
+    setRounds((prev) => {
+      const next = prev.filter((r) => r.id !== roundId)
+      if (next.length === 0) {
+        clearSavedCompareSession()
+        setSavedSession(null)
+      }
+      return next
+    })
   }
 
   const handleNewCompare = () => {
-    abortAllRuns()
+    handleStopAll()
     summaryTriggeredRef.current.clear()
+    clearSavedCompareSession()
+    setSavedSession(null)
     setRounds([])
     setPrompt('')
     setAttachments([])
   }
 
-  const handleUploadFile = async (file: File) => {
-    if (attachments.length >= MAX_COMPARE_ATTACHMENTS) {
-      toast.warning(
-        t('workspace.compare.maxAttachmentsWarning', {
-          max: MAX_COMPARE_ATTACHMENTS,
-        })
-      )
-      return
+  const handleExportCompareMarkdown = () => {
+    if (rounds.length === 0) return
+    const md = buildCompareSessionMarkdown(rounds)
+    const stamp = new Date().toISOString().slice(0, 19).replaceAll(/[:T]/g, '-')
+    triggerTextDownload(
+      `compare-session-${stamp}.md`,
+      'text/markdown;charset=utf-8',
+      md
+    )
+    toast.success(t('workspace.history.exportedToast'))
+  }
+
+  const handleRestoreSavedSession = () => {
+    if (!savedSession || savedSession.rounds.length === 0) return
+    const validSelected = savedSession.selectedModels.filter((id) =>
+      modelByName.has(id)
+    )
+    if (validSelected.length >= 2) {
+      setCustomSelectedModels(validSelected)
     }
+    if (
+      savedSession.summaryModel &&
+      modelByName.has(savedSession.summaryModel)
+    ) {
+      setSummaryModel(savedSession.summaryModel)
+    }
+    setRounds(savedSession.rounds)
+  }
+
+  const handleUploadFiles = async (files: File[]) => {
+    if (files.length === 0) return
+    const runningAttachments = [...attachments]
+    const acceptedFiles: File[] = []
+    let firstError: string | null = null
+
+    for (const file of files) {
+      const kind = inferAssetKindFromFile(file)
+      const err = validateAttachmentAddition(
+        { kind, size_bytes: file.size },
+        runningAttachments,
+        effectiveCompareLimits,
+        t,
+        locale
+      )
+      if (err) {
+        if (!firstError) firstError = err
+        continue
+      }
+      acceptedFiles.push(file)
+      runningAttachments.push({
+        asset_id: `pending_cmp_${acceptedFiles.length}`,
+        kind,
+        name: file.name,
+        mime_type: file.type,
+        size_bytes: file.size,
+        url: '',
+      })
+    }
+
+    if (firstError) {
+      toast.error(firstError)
+    }
+    if (acceptedFiles.length === 0) return
+
     setUploadingFile(true)
     try {
-      const uploaded = await uploadWorkspaceAsset(file)
-      const ref = assetToAttachmentRef(uploaded)
-      setAttachments((prev) =>
-        prev.some((a) => a.asset_id === ref.asset_id) ? prev : [...prev, ref]
-      )
+      for (const file of acceptedFiles) {
+        const uploaded = await uploadWorkspaceAsset(file)
+        const ref = assetToAttachmentRef(uploaded)
+        setAttachments((prev) =>
+          prev.some((a) => a.asset_id === ref.asset_id) ? prev : [...prev, ref]
+        )
+      }
     } catch (err) {
       handleServerError(err)
     } finally {
@@ -1158,20 +1718,41 @@ export function CompareDialog(props: CompareDialogProps) {
             reasoning: '',
             content: '',
             error: '',
+            promptTokens: 0,
+            completionTokens: 0,
+            reasoningTokens: 0,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
             totalTokens: 0,
             quotaCost: 0,
             latencyMs: 0,
+            channelName: '',
+            artifacts: [],
+            toolEvents: [],
+            budgetWrapup: false,
           }
         : null,
     }
 
+    const priorRoundsSnapshot = roundsRef.current
     isPinnedToBottomRef.current = true
     setRounds((prev) => [...prev, newRound])
     setPrompt('')
     setAttachments([])
 
     for (const col of nextCols) {
-      runColumn(roundId, col.columnIndex, col.modelName, trimmed, attachmentIds)
+      const history = buildColumnHistoryMessages(
+        priorRoundsSnapshot,
+        col.modelName
+      )
+      runColumn(
+        roundId,
+        col.columnIndex,
+        col.modelName,
+        trimmed,
+        attachmentIds,
+        history
+      )
     }
   }
 
@@ -1206,20 +1787,60 @@ export function CompareDialog(props: CompareDialogProps) {
               type='button'
               data-testid='compare-back-btn'
               className='ws-compare-pill-btn'
-              onClick={() => props.onOpenChange(false)}
+              onClick={handleRequestClose}
             >
               <ArrowLeft size={14} aria-hidden='true' />
               <span>{t('workspace.compare.backToChat')}</span>
             </button>
-            {rounds.length > 0 ? (
+            {isAnyStreaming ? (
               <button
                 type='button'
-                data-testid='compare-new-session-btn'
-                className='ws-compare-pill-btn is-gold'
-                onClick={handleNewCompare}
+                data-testid='compare-stop-all-btn'
+                className='ws-compare-pill-btn border-destructive/50 text-destructive'
+                onClick={handleStopAll}
               >
-                <Plus size={14} aria-hidden='true' />
-                <span>{t('workspace.compare.newSessionBtn')}</span>
+                <Square size={12} fill='currentColor' aria-hidden='true' />
+                <span>{t('workspace.compare.stopAllBtn')}</span>
+              </button>
+            ) : null}
+            {rounds.length > 0 ? (
+              <>
+                <button
+                  type='button'
+                  data-testid='compare-export-md-btn'
+                  className='ws-compare-pill-btn'
+                  disabled={isAnyStreaming}
+                  onClick={handleExportCompareMarkdown}
+                >
+                  <Download size={13} aria-hidden='true' />
+                  <span>{t('workspace.compare.exportMarkdownBtn')}</span>
+                </button>
+                <button
+                  type='button'
+                  data-testid='compare-new-session-btn'
+                  className='ws-compare-pill-btn is-gold'
+                  onClick={handleNewCompare}
+                >
+                  <Plus size={14} aria-hidden='true' />
+                  <span>{t('workspace.compare.newSessionBtn')}</span>
+                </button>
+              </>
+            ) : null}
+            {rounds.length === 0 &&
+            savedSession &&
+            savedSession.rounds.length > 0 ? (
+              <button
+                type='button'
+                data-testid='compare-restore-session-btn'
+                className='ws-compare-pill-btn'
+                onClick={handleRestoreSavedSession}
+              >
+                <History size={13} aria-hidden='true' />
+                <span>
+                  {t('workspace.compare.restoreSessionBtn', {
+                    count: formatNumber(savedSession.rounds.length, locale),
+                  })}
+                </span>
               </button>
             ) : null}
           </div>
@@ -1247,14 +1868,43 @@ export function CompareDialog(props: CompareDialogProps) {
 
         {/* Center Chat / Welcome Area */}
         <div className='chat-area' {...PAGE_SCOPE}>
-          {rounds.length === 0 ? (
+          {props.chatModels.length < 2 ? (
+            <div
+              data-testid='compare-insufficient-models-empty'
+              className='flex h-full flex-col items-center justify-center p-8 text-center'
+            >
+              <AlertCircle
+                size={36}
+                className='text-muted-foreground mb-3'
+                aria-hidden='true'
+              />
+              <h2 className='text-foreground text-base font-semibold'>
+                {t('workspace.compare.insufficientModelsTitle')}
+              </h2>
+              <p className='text-muted-foreground mt-1.5 max-w-md text-xs'>
+                {t('workspace.compare.insufficientModelsDesc')}
+              </p>
+              <button
+                type='button'
+                className='ws-compare-pill-btn mt-4'
+                onClick={() => props.onOpenChange(false)}
+              >
+                <ArrowLeft size={13} aria-hidden='true' />
+                <span>{t('workspace.compare.backToChat')}</span>
+              </button>
+            </div>
+          ) : null}
+
+          {props.chatModels.length >= 2 && rounds.length === 0 ? (
             <CompareWelcomeHero
               onSelectExample={(text) => {
                 setPrompt(text)
                 textareaRef.current?.focus()
               }}
             />
-          ) : (
+          ) : null}
+
+          {props.chatModels.length >= 2 && rounds.length > 0 ? (
             <div
               ref={scrollContainerRef}
               data-testid='compare-scroll-container'
@@ -1297,7 +1947,7 @@ export function CompareDialog(props: CompareDialogProps) {
                               {round.attachments.map((att) => (
                                 <span
                                   key={att.asset_id}
-                                  className='inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px]'
+                                  className='border-border/60 bg-muted/60 text-foreground inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]'
                                 >
                                   <Paperclip size={10} aria-hidden='true' />
                                   <span className='max-w-[140px] truncate'>
@@ -1341,13 +1991,33 @@ export function CompareDialog(props: CompareDialogProps) {
                           const quotaStr = props.privacyMode
                             ? '🔒••••'
                             : formatQuotaWithCurrency(col.quotaCost, { locale })
+                          const latencyStr = formatCompareLatency(
+                            col.latencyMs,
+                            locale
+                          )
+                          const colToolEvents = Array.isArray(col.toolEvents)
+                            ? (col.toolEvents as ToolEventMeta[])
+                            : []
+                          const colDisplayContent = col.content
+                            ? stripRenderedArtifactFences(
+                                col.content,
+                                props.artifactSettings
+                              ).cleanedContent
+                            : ''
+                          const syntheticColMsg = buildSyntheticCompareMessage(
+                            `cmp_col_${round.id}_${col.columnIndex}`,
+                            col.modelName,
+                            col.content,
+                            col.artifacts,
+                            col.budgetWrapup
+                          )
 
                           return (
                             <article
                               key={`${col.columnIndex}-${col.modelName}`}
                               data-testid={`compare-col-${col.modelName}`}
                               aria-label={col.displayName}
-                              className={`moxing-huida-ka ${statusMeta.cardClass}`}
+                              className={`moxing-huida-ka transition-colors duration-200 ${statusMeta.cardClass}`}
                               {...CARD_SCOPE}
                             >
                               <header className='ka-header' {...CARD_SCOPE}>
@@ -1368,14 +2038,39 @@ export function CompareDialog(props: CompareDialogProps) {
                                   >
                                     {col.displayName}
                                   </span>
+                                  {!isAnyStreaming ? (
+                                    <button
+                                      type='button'
+                                      className='ka-action-btn'
+                                      {...CARD_SCOPE}
+                                      aria-label={t(
+                                        'workspace.compare.configTitle'
+                                      )}
+                                      title={t('workspace.compare.configTitle')}
+                                      onClick={() => setConfigOpen(true)}
+                                    >
+                                      <SlidersHorizontal
+                                        size={11}
+                                        aria-hidden='true'
+                                      />
+                                    </button>
+                                  ) : null}
+                                  {modelItem &&
+                                  modelItem.selectable_channel_count > 1 ? (
+                                    <SmartRoutingPicker model={modelItem} />
+                                  ) : null}
                                 </div>
 
                                 <div className='header-right' {...CARD_SCOPE}>
-                                  {col.totalTokens > 0 || col.quotaCost > 0 ? (
+                                  {col.totalTokens > 0 ||
+                                  col.quotaCost > 0 ||
+                                  col.latencyMs > 0 ? (
                                     <button
                                       type='button'
+                                      data-testid={`compare-col-usage-toggle-${col.modelName}`}
+                                      aria-expanded={isUsageOpen}
                                       className={`meta-usage ${isUsageOpen ? 'is-open' : ''}`}
-                                      title={`${formatNumber(col.latencyMs, locale)} ms`}
+                                      title={latencyStr || undefined}
                                       onClick={() =>
                                         setOpenUsageCard((prev) => ({
                                           ...prev,
@@ -1384,23 +2079,36 @@ export function CompareDialog(props: CompareDialogProps) {
                                       }
                                       {...CARD_SCOPE}
                                     >
-                                      <span
-                                        className='meta-tokens'
-                                        {...CARD_SCOPE}
-                                      >
-                                        {t('workspace.compare.tokenCount', {
-                                          count: formatNumber(
-                                            col.totalTokens,
-                                            locale
-                                          ),
-                                        })}
-                                      </span>
-                                      <span
-                                        className='meta-cost'
-                                        {...CARD_SCOPE}
-                                      >
-                                        ⚡ {quotaStr}
-                                      </span>
+                                      {col.totalTokens > 0 ? (
+                                        <span
+                                          className='meta-tokens'
+                                          {...CARD_SCOPE}
+                                        >
+                                          {t('workspace.compare.tokenCount', {
+                                            count: formatNumber(
+                                              col.totalTokens,
+                                              locale
+                                            ),
+                                          })}
+                                        </span>
+                                      ) : null}
+                                      {latencyStr ? (
+                                        <span
+                                          data-testid={`compare-col-latency-${col.modelName}`}
+                                          className='meta-latency opacity-80'
+                                          {...CARD_SCOPE}
+                                        >
+                                          {latencyStr}
+                                        </span>
+                                      ) : null}
+                                      {col.quotaCost > 0 ? (
+                                        <span
+                                          className='meta-cost'
+                                          {...CARD_SCOPE}
+                                        >
+                                          {quotaStr}
+                                        </span>
+                                      ) : null}
                                     </button>
                                   ) : null}
 
@@ -1483,8 +2191,13 @@ export function CompareDialog(props: CompareDialogProps) {
                               </header>
 
                               {isUsageOpen &&
-                              (col.totalTokens > 0 || col.quotaCost > 0) ? (
-                                <div className='border-border/50 bg-muted/25 flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-[11px]'>
+                              (col.totalTokens > 0 ||
+                                col.quotaCost > 0 ||
+                                col.latencyMs > 0) ? (
+                                <div
+                                  data-testid={`compare-col-usage-details-${col.modelName}`}
+                                  className='border-border/50 bg-muted/25 flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-[11px]'
+                                >
                                   <span>
                                     {t('workspace.chat.usagePromptTokens')}:{' '}
                                     <strong>
@@ -1500,6 +2213,18 @@ export function CompareDialog(props: CompareDialogProps) {
                                       )}
                                     </strong>
                                   </span>
+                                  {col.reasoningTokens > 0 ? (
+                                    <span>
+                                      {t('workspace.chat.usageReasoningTokens')}
+                                      :{' '}
+                                      <strong>
+                                        {formatNumber(
+                                          col.reasoningTokens,
+                                          locale
+                                        )}
+                                      </strong>
+                                    </span>
+                                  ) : null}
                                   {(col.cacheReadTokens ?? 0) > 0 ? (
                                     <span>
                                       {t('workspace.chat.usageCacheReadTokens')}
@@ -1524,6 +2249,12 @@ export function CompareDialog(props: CompareDialogProps) {
                                           locale
                                         )}
                                       </strong>
+                                    </span>
+                                  ) : null}
+                                  {latencyStr ? (
+                                    <span>
+                                      {t('workspace.chat.usageLatency')}:{' '}
+                                      <strong>{latencyStr}</strong>
                                     </span>
                                   ) : null}
                                   {col.channelName ? (
@@ -1577,7 +2308,7 @@ export function CompareDialog(props: CompareDialogProps) {
                                     </button>
                                     {isReasoningOpen ? (
                                       <div
-                                        className='think-content'
+                                        className='think-content transition-all duration-200'
                                         {...CARD_SCOPE}
                                       >
                                         <div
@@ -1591,16 +2322,31 @@ export function CompareDialog(props: CompareDialogProps) {
                                   </>
                                 ) : null}
 
-                                {col.content ? (
+                                {colToolEvents.length > 0 ? (
+                                  <ChatToolCalls
+                                    toolEvents={colToolEvents}
+                                    artifacts={col.artifacts}
+                                  />
+                                ) : null}
+
+                                {colDisplayContent ? (
                                   <div
                                     className='answer-content prose prose-sm dark:prose-invert max-w-none'
                                     {...CARD_SCOPE}
                                   >
                                     <Response final={col.status !== 'streaming'}>
-                                      {col.content}
+                                      {colDisplayContent}
                                     </Response>
                                   </div>
                                 ) : null}
+
+                                <div className='mt-2'>
+                                  <MessageArtifactRenderer
+                                    message={syntheticColMsg}
+                                    isStreaming={col.status === 'streaming'}
+                                    artifactSettings={props.artifactSettings}
+                                  />
+                                </div>
 
                                 {!col.content &&
                                 !col.error &&
@@ -1723,14 +2469,40 @@ export function CompareDialog(props: CompareDialogProps) {
                                 const isSumReasonOpen = Boolean(
                                   expandedReasoning[sumKey]
                                 )
+                                const isSumUsageOpen = Boolean(
+                                  openUsageCard[sumKey]
+                                )
                                 const sumQuotaStr = props.privacyMode
                                   ? '🔒••••'
                                   : formatQuotaWithCurrency(sum.quotaCost, {
                                       locale,
                                     })
+                                const sumLatencyStr = formatCompareLatency(
+                                  sum.latencyMs,
+                                  locale
+                                )
+                                const sumToolEvents = Array.isArray(
+                                  sum.toolEvents
+                                )
+                                  ? (sum.toolEvents as ToolEventMeta[])
+                                  : []
+                                const sumDisplayContent = sum.content
+                                  ? stripRenderedArtifactFences(
+                                      sum.content,
+                                      props.artifactSettings
+                                    ).cleanedContent
+                                  : ''
+                                const syntheticSumMsg =
+                                  buildSyntheticCompareMessage(
+                                    `cmp_sum_${round.id}`,
+                                    sum.modelName,
+                                    sum.content,
+                                    sum.artifacts,
+                                    sum.budgetWrapup
+                                  )
                                 return (
                                   <article
-                                    className={`moxing-huida-ka is-summary-card ${sumStatusMeta.cardClass}`}
+                                    className={`moxing-huida-ka is-summary-card transition-colors duration-200 ${sumStatusMeta.cardClass}`}
                                     {...CARD_SCOPE}
                                   >
                                     <header
@@ -1767,33 +2539,55 @@ export function CompareDialog(props: CompareDialogProps) {
                                         {...CARD_SCOPE}
                                       >
                                         {sum.totalTokens > 0 ||
-                                        sum.quotaCost > 0 ? (
-                                          <span
-                                            className='meta-usage is-open'
-                                            title={`${formatNumber(sum.latencyMs, locale)} ms`}
+                                        sum.quotaCost > 0 ||
+                                        sum.latencyMs > 0 ? (
+                                          <button
+                                            type='button'
+                                            data-testid='compare-summary-usage-toggle'
+                                            aria-expanded={isSumUsageOpen}
+                                            className={`meta-usage ${isSumUsageOpen ? 'is-open' : ''}`}
+                                            title={sumLatencyStr || undefined}
+                                            onClick={() =>
+                                              setOpenUsageCard((prev) => ({
+                                                ...prev,
+                                                [sumKey]: !prev[sumKey],
+                                              }))
+                                            }
                                             {...CARD_SCOPE}
                                           >
-                                            <span
-                                              className='meta-tokens'
-                                              {...CARD_SCOPE}
-                                            >
-                                              {t(
-                                                'workspace.compare.tokenCount',
-                                                {
-                                                  count: formatNumber(
-                                                    sum.totalTokens,
-                                                    locale
-                                                  ),
-                                                }
-                                              )}
-                                            </span>
-                                            <span
-                                              className='meta-cost'
-                                              {...CARD_SCOPE}
-                                            >
-                                              ⚡ {sumQuotaStr}
-                                            </span>
-                                          </span>
+                                            {sum.totalTokens > 0 ? (
+                                              <span
+                                                className='meta-tokens'
+                                                {...CARD_SCOPE}
+                                              >
+                                                {t(
+                                                  'workspace.compare.tokenCount',
+                                                  {
+                                                    count: formatNumber(
+                                                      sum.totalTokens,
+                                                      locale
+                                                    ),
+                                                  }
+                                                )}
+                                              </span>
+                                            ) : null}
+                                            {sumLatencyStr ? (
+                                              <span
+                                                className='meta-latency opacity-80'
+                                                {...CARD_SCOPE}
+                                              >
+                                                {sumLatencyStr}
+                                              </span>
+                                            ) : null}
+                                            {sum.quotaCost > 0 ? (
+                                              <span
+                                                className='meta-cost'
+                                                {...CARD_SCOPE}
+                                              >
+                                                {sumQuotaStr}
+                                              </span>
+                                            ) : null}
+                                          </button>
                                         ) : null}
 
                                         <div
@@ -1839,6 +2633,93 @@ export function CompareDialog(props: CompareDialogProps) {
                                         ) : null}
                                       </div>
                                     </header>
+
+                                    {isSumUsageOpen &&
+                                    (sum.totalTokens > 0 ||
+                                      sum.quotaCost > 0 ||
+                                      sum.latencyMs > 0) ? (
+                                      <div
+                                        data-testid='compare-summary-usage-details'
+                                        className='border-border/50 bg-muted/25 flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-[11px]'
+                                      >
+                                        <span>
+                                          {t('workspace.chat.usagePromptTokens')}
+                                          :{' '}
+                                          <strong>
+                                            {formatNumber(
+                                              sum.promptTokens,
+                                              locale
+                                            )}
+                                          </strong>
+                                        </span>
+                                        <span>
+                                          {t(
+                                            'workspace.chat.usageCompletionTokens'
+                                          )}
+                                          :{' '}
+                                          <strong>
+                                            {formatNumber(
+                                              sum.completionTokens,
+                                              locale
+                                            )}
+                                          </strong>
+                                        </span>
+                                        {sum.reasoningTokens > 0 ? (
+                                          <span>
+                                            {t(
+                                              'workspace.chat.usageReasoningTokens'
+                                            )}
+                                            :{' '}
+                                            <strong>
+                                              {formatNumber(
+                                                sum.reasoningTokens,
+                                                locale
+                                              )}
+                                            </strong>
+                                          </span>
+                                        ) : null}
+                                        {(sum.cacheReadTokens ?? 0) > 0 ? (
+                                          <span>
+                                            {t(
+                                              'workspace.chat.usageCacheReadTokens'
+                                            )}
+                                            :{' '}
+                                            <strong>
+                                              {formatNumber(
+                                                sum.cacheReadTokens ?? 0,
+                                                locale
+                                              )}
+                                            </strong>
+                                          </span>
+                                        ) : null}
+                                        {(sum.cacheCreationTokens ?? 0) > 0 ? (
+                                          <span>
+                                            {t(
+                                              'workspace.chat.usageCacheCreationTokens'
+                                            )}
+                                            :{' '}
+                                            <strong>
+                                              {formatNumber(
+                                                sum.cacheCreationTokens ?? 0,
+                                                locale
+                                              )}
+                                            </strong>
+                                          </span>
+                                        ) : null}
+                                        {sumLatencyStr ? (
+                                          <span>
+                                            {t('workspace.chat.usageLatency')}:{' '}
+                                            <strong>{sumLatencyStr}</strong>
+                                          </span>
+                                        ) : null}
+                                        {sum.channelName ? (
+                                          <span>
+                                            {t('workspace.chat.usageChannel')}:{' '}
+                                            <strong>{sum.channelName}</strong>
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
 
                                     <div
                                       className='ka-content'
@@ -1886,7 +2767,7 @@ export function CompareDialog(props: CompareDialogProps) {
                                           </button>
                                           {isSumReasonOpen ? (
                                             <div
-                                              className='think-content'
+                                              className='think-content transition-all duration-200'
                                               {...CARD_SCOPE}
                                             >
                                               <div
@@ -1900,7 +2781,14 @@ export function CompareDialog(props: CompareDialogProps) {
                                         </>
                                       ) : null}
 
-                                      {sum.content ? (
+                                      {sumToolEvents.length > 0 ? (
+                                        <ChatToolCalls
+                                          toolEvents={sumToolEvents}
+                                          artifacts={sum.artifacts}
+                                        />
+                                      ) : null}
+
+                                      {sumDisplayContent ? (
                                         <div
                                           className='answer-content prose prose-sm dark:prose-invert max-w-none'
                                           {...CARD_SCOPE}
@@ -1908,10 +2796,22 @@ export function CompareDialog(props: CompareDialogProps) {
                                           <Response
                                             final={sum.status !== 'streaming'}
                                           >
-                                            {sum.content}
+                                            {sumDisplayContent}
                                           </Response>
                                         </div>
                                       ) : null}
+
+                                      <div className='mt-2'>
+                                        <MessageArtifactRenderer
+                                          message={syntheticSumMsg}
+                                          isStreaming={
+                                            sum.status === 'streaming'
+                                          }
+                                          artifactSettings={
+                                            props.artifactSettings
+                                          }
+                                        />
+                                      </div>
 
                                       {!sum.content &&
                                       !sum.error &&
@@ -2003,7 +2903,7 @@ export function CompareDialog(props: CompareDialogProps) {
                 })}
               </div>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Bottom Floating Composer + Right-Side Model Selector Trigger */}
@@ -2159,6 +3059,22 @@ export function CompareDialog(props: CompareDialogProps) {
                     <Settings2 size={12} aria-hidden='true' />
                     <span>{t('workspace.advancedSettings.pillLabel')}</span>
                   </button>
+
+                  <button
+                    type='button'
+                    data-testid='compare-skills-btn'
+                    className='ws-compare-pill-btn'
+                    onClick={() => {
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(
+                          new CustomEvent('mowan-workspace:open-skills')
+                        )
+                      }
+                    }}
+                  >
+                    <Sparkles size={12} aria-hidden='true' />
+                    <span>{t('workspace.skills.pillLabel')}</span>
+                  </button>
                 </div>
 
                 <button
@@ -2256,15 +3172,30 @@ export function CompareDialog(props: CompareDialogProps) {
 
         <input
           ref={fileInputRef}
+          data-testid='compare-file-input'
           type='file'
+          multiple
           hidden
           onChange={(e) => {
-            const file = e.target.files?.[0]
-            if (file) void handleUploadFile(file)
+            const picked = e.target.files ? [...e.target.files] : []
+            if (picked.length > 0) void handleUploadFiles(picked)
             e.target.value = ''
           }}
         />
       </div>
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        onOpenChange={setLeaveConfirmOpen}
+        destructive
+        title={t('workspace.compare.leaveWhileStreamingTitle')}
+        desc={t('workspace.compare.leaveWhileStreamingDesc')}
+        handleConfirm={() => {
+          setLeaveConfirmOpen(false)
+          handleStopAll()
+          props.onOpenChange(false)
+        }}
+      />
 
       {/* Model Configuration Modal + Searchable Sub-Picker */}
       {configOpen ? (

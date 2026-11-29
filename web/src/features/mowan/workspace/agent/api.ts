@@ -43,6 +43,8 @@ import type {
 export const EVENT_OPEN_CONVERSATION = 'mowan:open-conversation'
 export const EVENT_OPEN_ADVANCED_SETTINGS = 'mowan:open-advanced-settings'
 export const EVENT_ADVANCED_SETTINGS_SAVED = 'mowan:advanced-settings-saved'
+export const EVENT_OPEN_MEMORY = 'mowan-workspace:open-memory'
+export const EVENT_OPEN_SKILLS = 'mowan-workspace:open-skills'
 
 export interface OpenAdvancedSettingsDetail {
   scrollToRow?: string
@@ -391,4 +393,15 @@ export async function reportWorkspaceSkill(
     payload
   )
   requireServerSuccess(res.data)
+}
+
+export async function installWorkspaceSkill(
+  id: string
+): Promise<WorkspaceSkillItem> {
+  const res = await api.post<ApiResponse<WorkspaceSkillItem>>(
+    `/api/mowan/workspace/agent/skills/${encodeURIComponent(id)}/install`
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing installed skill payload')
+  return body.data
 }

@@ -682,7 +682,7 @@
 
 html[data-theme='light']
   .jngc-panel:where(.source-skills-portal, .source-skills-portal *) {
-  background: #fff;
+  background: var(--bg-elevated, #ffffff);
   border-color: #00000014;
   box-shadow:
     0 2rem 5rem #0000001f,
@@ -731,9 +731,9 @@ html[data-theme='light']
 
 html[data-theme='light']
   .jngc-search:where(.source-skills-portal, .source-skills-portal *) {
-  background: #f6f7f9;
+  background: var(--bg-panel, #f6f7f9);
   border-color: #00000024;
-  color: #828c9e;
+  color: #64748b;
 }
 
 html[data-theme='light']
@@ -1614,7 +1614,7 @@ html[data-theme='light'] .jngc-overlay {
 }
 
 html[data-theme='light'] .jngc-confirm-panel {
-  background: #fff;
+  background: var(--bg-elevated, #ffffff);
   border-color: #00000014;
   box-shadow:
     0 2rem 5rem #0000001f,
@@ -1820,5 +1820,19 @@ html[data-theme='light'] .jngc-content-view::-webkit-scrollbar-thumb {
 @media (max-width: 680px) {
   .jngc-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jngc-spinner,
+  .jngc-spin {
+    animation: none !important;
+  }
+
+  .jngc-fade-enter-active,
+  .jngc-fade-leave-active,
+  .jngc-fade-enter-active .jngc-panel,
+  .jngc-fade-enter-active .jngc-confirm-panel {
+    transition-duration: 0.01ms !important;
   }
 }

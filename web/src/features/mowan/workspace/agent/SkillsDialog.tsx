@@ -16,12 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClientContext } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Check,
   DollarSign,
+  Download,
   Flag,
   ImagePlus,
+  Loader2,
   Lock,
   Pencil,
   Pin,
@@ -35,7 +38,14 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -54,6 +64,7 @@ import {
   deactivateWorkspaceSkill,
   deleteWorkspaceSkill,
   dispatchOpenAdvancedSettings,
+  installWorkspaceSkill,
   listWorkspaceSkills,
   polishSkillPrompt,
   reportWorkspaceSkill,
@@ -79,7 +90,7 @@ export interface SkillsDialogProps {
   onActiveSkillsChanged?: (summary: ActiveSkillsSummary) => void
 }
 
-type SkillsPanelView = 'list' | 'editor' | 'detail'
+type SkillsPanelView = 'list' | 'editor'
 type SkillTargetMode = 'on_demand' | 'resident'
 
 function resolveSkillMarkClass(
@@ -119,6 +130,7 @@ function normalizeSkillSourceTag(
 export function SkillsDialog(props: SkillsDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const queryClient = useContext(QueryClientContext)
 
   const [panelView, setPanelView] = useState<SkillsPanelView>('list')
   const [detailSkillId, setDetailSkillId] = useState<string | null>(null)
@@ -173,12 +185,30 @@ export function SkillsDialog(props: SkillsDialogProps) {
   const importInputRef = useRef<HTMLInputElement>(null)
   const avatarInputRef = useRef<HTMLInputElement>(null)
 
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceSkillItem | null>(
+    null
+  )
+  const [deletingSkill, setDeletingSkill] = useState(false)
+  const [installingId, setInstallingId] = useState<string | null>(null)
+
   const [reportTarget, setReportTarget] = useState<WorkspaceSkillItem | null>(
     null
   )
   const [reportReason, setReportReason] = useState('spam')
   const [reportDetail, setReportDetail] = useState('')
   const [submittingReport, setSubmittingReport] = useState(false)
+
+  const syncActiveSkillsCache = useCallback(
+    (summary?: ActiveSkillsSummary) => {
+      if (summary) {
+        queryClient?.setQueryData(['workspace', 'agent', 'active-skills'], summary)
+      }
+      void queryClient?.invalidateQueries({
+        queryKey: ['workspace', 'agent', 'active-skills'],
+      })
+    },
+    [queryClient]
+  )
 
   const onActiveSkillsChangedRef = useRef(props.onActiveSkillsChanged)
   useEffect(() => {
@@ -194,7 +224,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
             source,
             category,
             q: query.trim() || undefined,
-            sort: sortBy,
+            sort: source === 'community' ? sortBy : undefined,
           },
           signal
         )
@@ -219,6 +249,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
       setPanelView('list')
       setDetailSkillId(null)
       setPendingImport(null)
+      setDeleteTarget(null)
+      setReportTarget(null)
       setDragActive(false)
       return
     }
@@ -235,9 +267,13 @@ export function SkillsDialog(props: SkillsDialogProps) {
     [skills, detailSkillId]
   )
 
+  const residentLimit = activeSummary.resident_limit || 30_000
+  const isOverResidentLimit = (skill: WorkspaceSkillItem) =>
+    !skill.content_hidden && [...(skill.content || '')].length > residentLimit
+
   const contentLimit =
     formTargetMode === 'resident'
-      ? activeSummary.resident_limit || 30_000
+      ? residentLimit
       : activeSummary.on_demand_max_len || 50_000
   const contentOverLimit = formContent.length > contentLimit
 
@@ -246,6 +282,14 @@ export function SkillsDialog(props: SkillsDialogProps) {
     mode: 'resident' | 'on_demand',
     autoEnableFree = false
   ) => {
+    if (mode === 'resident' && isOverResidentLimit(skill)) {
+      toast.warning(
+        t('workspace.skills.residentOverLimitTitle', {
+          max: formatNumber(residentLimit, locale),
+        })
+      )
+      return
+    }
     try {
       const res = await activateWorkspaceSkill(skill.id, {
         mode,
@@ -269,6 +313,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
       if (res.activated && res.active) {
         setActiveSummary(res.active)
         props.onActiveSkillsChanged?.(res.active)
+        syncActiveSkillsCache(res.active)
         setFreeDepPrompt(null)
         toast.success(
           mode === 'resident'
@@ -287,6 +332,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
       const active = await deactivateWorkspaceSkill(skill.id)
       setActiveSummary(active)
       props.onActiveSkillsChanged?.(active)
+      syncActiveSkillsCache(active)
       toast.success(
         t('workspace.skills.deactivatedToast', { name: skill.name })
       )
@@ -296,21 +342,42 @@ export function SkillsDialog(props: SkillsDialogProps) {
     }
   }
 
-  const handleDeleteSkill = async (skill: WorkspaceSkillItem) => {
+  const handleConfirmDeleteSkill = async () => {
+    if (!deleteTarget || deletingSkill) return
+    setDeletingSkill(true)
     try {
-      await deleteWorkspaceSkill(skill.id)
+      await deleteWorkspaceSkill(deleteTarget.id)
       toast.success(t('workspace.skills.deletedToast'))
-      if (detailSkillId === skill.id) {
+      if (detailSkillId === deleteTarget.id) {
         setDetailSkillId(null)
-        setPanelView('list')
       }
+      setDeleteTarget(null)
+      syncActiveSkillsCache()
       void loadSkills()
     } catch (err) {
       handleServerError(err)
+    } finally {
+      setDeletingSkill(false)
+    }
+  }
+
+  const handleInstallSkill = async (skill: WorkspaceSkillItem) => {
+    if (installingId || skill.check_only || skill.is_owner) return
+    setInstallingId(skill.id)
+    try {
+      await installWorkspaceSkill(skill.id)
+      toast.success(t('workspace.skills.installedToast', { name: skill.name }))
+      syncActiveSkillsCache()
+      void loadSkills()
+    } catch (err) {
+      handleServerError(err)
+    } finally {
+      setInstallingId(null)
     }
   }
 
   const openCreateEditor = () => {
+    setDetailSkillId(null)
     setEditingSkillId(null)
     setFormName('')
     setFormAvatar('')
@@ -327,6 +394,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
   }
 
   const openEditEditor = (skill: WorkspaceSkillItem) => {
+    setDetailSkillId(null)
     setEditingSkillId(skill.id)
     setFormName(skill.name)
     setFormAvatar(skill.avatar === '✨' ? '' : skill.avatar || '')
@@ -352,12 +420,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
 
   const openDetail = (skill: WorkspaceSkillItem) => {
     setDetailSkillId(skill.id)
-    setPanelView('detail')
   }
 
   const closeDetail = () => {
     setDetailSkillId(null)
-    setPanelView('list')
   }
 
   const handleAvatarUpload = async (file: File) => {
@@ -539,32 +605,22 @@ export function SkillsDialog(props: SkillsDialogProps) {
     []
   )
 
-  const activeView: SkillsPanelView =
-    panelView === 'detail' && !detailSkill ? 'list' : panelView
+  const activeView: SkillsPanelView = panelView
 
   let dialogTitle = t('workspace.skills.dialogTitle')
   if (activeView === 'editor') {
     dialogTitle = editingSkillId
       ? t('workspace.skills.editDialogTitle')
       : t('workspace.skills.createDialogTitle')
-  } else if (activeView === 'detail' && detailSkill) {
-    dialogTitle = detailSkill.name
   }
 
   let dialogDescription = t('workspace.skills.dialogDesc')
   if (activeView === 'editor') {
     dialogDescription = t('workspace.skills.editorSubtitle')
-  } else if (activeView === 'detail' && detailSkill) {
-    dialogDescription = t('workspace.skills.detailAuthorMeta', {
-      author:
-        detailSkill.author_name || t('workspace.skills.sources.official'),
-      count: formatNumber(detailSkill.install_count, locale),
-    })
   }
 
-  let dialogHeaderLeading: React.ReactNode
-  if (activeView === 'editor') {
-    dialogHeaderLeading = (
+  const dialogHeaderLeading: React.ReactNode =
+    activeView === 'editor' ? (
       <button
         type='button'
         className='jngc-back'
@@ -574,20 +630,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
       >
         <ArrowLeft size={15} strokeWidth={2.2} aria-hidden='true' />
       </button>
-    )
-  } else if (activeView === 'detail') {
-    dialogHeaderLeading = (
-      <button
-        type='button'
-        className='jngc-back'
-        data-testid='skill-detail-back-btn'
-        aria-label={t('workspace.skills.backToPlaza')}
-        onClick={closeDetail}
-      >
-        <ArrowLeft size={15} strokeWidth={2.2} aria-hidden='true' />
-      </button>
-    )
-  }
+    ) : undefined
 
   const dialogHeaderIcon =
     activeView === 'list' ? (
@@ -645,6 +688,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
       <PrototypeDialog
         open={props.open}
         onOpenChange={props.onOpenChange}
+        closeOnOutsideClick={false}
         title={dialogTitle}
         description={dialogDescription}
         headerLeading={dialogHeaderLeading}
@@ -844,7 +888,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
                         data-testid='skill-editor-char-count'
                         className={cn(
                           'ml-1.5 font-normal opacity-75',
-                          contentOverLimit && '!text-red-400 !opacity-100'
+                          contentOverLimit &&
+                            '!text-red-600 !opacity-100 dark:!text-red-400'
                         )}
                       >
                         ({formatNumber(formContent.length, locale)} /{' '}
@@ -890,7 +935,15 @@ export function SkillsDialog(props: SkillsDialogProps) {
                         disabled={polishing || !formContent.trim()}
                         onClick={() => void handlePolish()}
                       >
-                        <Wand2 size={11} aria-hidden='true' />
+                        {polishing ? (
+                          <Loader2
+                            size={11}
+                            className='animate-spin'
+                            aria-hidden='true'
+                          />
+                        ) : (
+                          <Wand2 size={11} aria-hidden='true' />
+                        )}
                         <span>
                           {polishing
                             ? t('workspace.skills.polishingBtn')
@@ -909,7 +962,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
                     placeholder={t('workspace.skills.contentPlaceholder')}
                   />
                   {contentOverLimit ? (
-                    <span className='jngc-field-hint !text-red-400'>
+                    <span className='jngc-field-hint !text-red-600 dark:!text-red-400'>
                       {t('workspace.skills.contentOverLimitHint', {
                         max: formatNumber(contentLimit, locale),
                       })}
@@ -1033,180 +1086,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
           </>
         ) : null}
 
-        {activeView === 'detail' && detailSkill
-          ? (() => {
-            const isResident = detailSkill.active_mode === 'resident'
-            const isOnDemand = detailSkill.active_mode === 'on_demand'
-            const sourceTag = normalizeSkillSourceTag(detailSkill.source)
-            const hasAvatarImg = isAvatarImageUrl(detailSkill.avatar)
-            return (
-              <>
-                <div className='jngc-body' data-testid='skill-detail-view'>
-                  <div className='jngc-detail-head'>
-                    <span className='jngc-card-avatar jngc-detail-avatar'>
-                      {hasAvatarImg ? (
-                        <img src={detailSkill.avatar} alt='' />
-                      ) : (
-                        <span className='jngc-card-letter'>
-                          {detailSkill.avatar || detailSkill.name.slice(0, 1)}
-                        </span>
-                      )}
-                    </span>
-                    <div className='min-w-0 flex-1'>
-                      <div className='jngc-card-tags !mt-0'>
-                        <span className={`jngc-tag tag-${sourceTag}`}>
-                          {t(`workspace.skills.sources.${sourceTag}`)}
-                        </span>
-                        <span className='jngc-tag tag-cat'>
-                          {t(
-                            `workspace.skills.categories.${detailSkill.category}`
-                          )}
-                        </span>
-                        {isResident ? (
-                          <span className='jngc-tag tag-resident'>
-                            <Pin size={9} aria-hidden='true' />
-                            {t('workspace.skills.residentBadge')}
-                          </span>
-                        ) : null}
-                        {detailSkill.check_only ? (
-                          <span className='jngc-tag tag-cat'>
-                            <Lock size={9} aria-hidden='true' />
-                            {t('workspace.skills.checkOnlyBadge')}
-                          </span>
-                        ) : null}
-                      </div>
-                      {detailSkill.description ? (
-                        <p className='jngc-detail-desc'>
-                          {detailSkill.description}
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {detailSkill.required_tools.length > 0 ? (
-                    <div className='jngc-field mb-3'>
-                      <span className='jngc-field-label'>
-                        {t('workspace.skills.requiredToolsLabel')}
-                      </span>
-                      <div className='jngc-cats !mb-0'>
-                        {detailSkill.required_tools.map((tk) => {
-                          const isPaid = (
-                            PAID_SKILL_TOOL_KEYS as readonly string[]
-                          ).includes(tk)
-                          return (
-                            <span key={tk} className='jngc-cat active'>
-                              <span>
-                                {t(
-                                  `workspace.advancedSettings.items.${tk}.label`
-                                )}
-                              </span>
-                              {isPaid ? (
-                                <span className='jngc-cat-fee'>$</span>
-                              ) : null}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className='jngc-field'>
-                    <span className='jngc-field-label'>
-                      {t('workspace.skills.detailContentLabel')}
-                    </span>
-                    <div className='jngc-content-view'>
-                      {detailSkill.content_hidden ? (
-                        <span className='italic opacity-75'>
-                          {t('workspace.skills.checkOnlyHiddenNotice')}
-                        </span>
-                      ) : (
-                        detailSkill.content
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className='jngc-footer jngc-detail-footer'>
-                  <button
-                    type='button'
-                    className='jngc-cancel'
-                    onClick={closeDetail}
-                  >
-                    {t('workspace.skills.backToPlaza')}
-                  </button>
-                  <button
-                    type='button'
-                    className={cn(
-                      'jngc-mini-btn jngc-detail-action',
-                      isResident && 'on'
-                    )}
-                    onClick={() =>
-                      isResident
-                        ? void handleDeactivate(detailSkill)
-                        : void handleActivate(detailSkill, 'resident')
-                    }
-                  >
-                    <Pin size={12} aria-hidden='true' />
-                    <span>
-                      {isResident
-                        ? t('workspace.skills.residentActiveBtn')
-                        : t('workspace.skills.setResidentBtn')}
-                    </span>
-                  </button>
-                  {detailSkill.is_owner ? (
-                    <>
-                      <button
-                        type='button'
-                        className='jngc-mini-btn jngc-detail-action'
-                        onClick={() => openEditEditor(detailSkill)}
-                      >
-                        <Pencil size={12} aria-hidden='true' />
-                        <span>{t('workspace.skills.editBtn')}</span>
-                      </button>
-                      <button
-                        type='button'
-                        className='jngc-mini-btn danger jngc-detail-action'
-                        onClick={() => void handleDeleteSkill(detailSkill)}
-                      >
-                        <Trash2 size={12} aria-hidden='true' />
-                        <span>{t('workspace.skills.deleteBtn')}</span>
-                      </button>
-                    </>
-                  ) : null}
-                  {!detailSkill.is_owner && detailSkill.source !== 'official' ? (
-                    <button
-                      type='button'
-                      className='jngc-mini-btn danger jngc-detail-action'
-                      onClick={() => setReportTarget(detailSkill)}
-                    >
-                      <Flag size={12} aria-hidden='true' />
-                      <span>{t('workspace.skills.reportBtn')}</span>
-                    </button>
-                  ) : null}
-                  <button
-                    type='button'
-                    className='jngc-save'
-                    onClick={() =>
-                      isOnDemand
-                        ? void handleDeactivate(detailSkill)
-                        : void handleActivate(detailSkill, 'on_demand')
-                    }
-                  >
-                    {isOnDemand ? (
-                      <Check size={14} className='mr-1' aria-hidden='true' />
-                    ) : null}
-                    <span>
-                      {isOnDemand
-                        ? t('workspace.skills.onDemandActiveBtn')
-                        : t('workspace.skills.enableOnDemandBtn')}
-                    </span>
-                  </button>
-                </div>
-              </>
-            )
-          })()
-          : null}
-
         {activeView === 'list' ? (
           <>
             {/* Prototype Resident vs On-Demand Mode Explain Banner */}
@@ -1318,7 +1197,37 @@ export function SkillsDialog(props: SkillsDialogProps) {
               </div>
             </div>
 
-            {/* Prototype Category Chips + Sort Pills */}
+            {/* Community-Only Sort Bar & Free Check-Use Hint */}
+            {source === 'community' ? (
+              <div
+                className='mb-2 flex flex-wrap items-center justify-between gap-2'
+                data-testid='skills-community-bar'
+              >
+                <div className='flex items-center gap-1'>
+                  {(['composite', 'latest', 'most_installed'] as const).map(
+                    (order) => (
+                      <button
+                        key={order}
+                        type='button'
+                        data-testid={`skills-sort-${order}`}
+                        className={cn(
+                          'jngc-sort-control !ml-0',
+                          sortBy === order && 'is-active'
+                        )}
+                        onClick={() => setSortBy(order)}
+                      >
+                        {t(`workspace.skills.sort.${order}`)}
+                      </button>
+                    )
+                  )}
+                </div>
+                <span className='jngc-status-auto'>
+                  {t('workspace.skills.communityFreeUseHint')}
+                </span>
+              </div>
+            ) : null}
+
+            {/* Prototype Category Chips (10 total: All + 9 categories) */}
             <div className='jngc-cats'>
               <button
                 type='button'
@@ -1340,24 +1249,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   {t(`workspace.skills.categories.${cat}`)}
                 </button>
               ))}
-              <div className='ml-auto flex items-center gap-1'>
-                {(['composite', 'latest', 'most_installed'] as const).map(
-                  (order) => (
-                    <button
-                      key={order}
-                      type='button'
-                      data-testid={`skills-sort-${order}`}
-                      className={cn(
-                        'jngc-sort-control',
-                        sortBy === order && 'is-active'
-                      )}
-                      onClick={() => setSortBy(order)}
-                    >
-                      {t(`workspace.skills.sort.${order}`)}
-                    </button>
-                  )
-                )}
-              </div>
             </div>
 
             {/* Prototype 3-Column Scrollable Skills Grid */}
@@ -1378,6 +1269,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   {skills.map((skill) => {
                     const isResident = skill.active_mode === 'resident'
                     const isOnDemand = skill.active_mode === 'on_demand'
+                    const overResidentLimit =
+                      !isResident && isOverResidentLimit(skill)
                     const markClass = resolveSkillMarkClass(
                       isResident,
                       isOnDemand
@@ -1391,6 +1284,22 @@ export function SkillsDialog(props: SkillsDialogProps) {
                         data-testid={`skill-card-${skill.id}`}
                         className={`jngc-card ${isOnDemand ? 'checked' : ''} ${isResident ? 'resident' : ''}`}
                       >
+                        <button
+                          type='button'
+                          role='checkbox'
+                          aria-checked={isOnDemand || isResident}
+                          className='jngc-card-select'
+                          data-testid={`skill-card-select-${skill.id}`}
+                          aria-label={`${t('workspace.skills.enableOnDemandBtn')} ${skill.name}`}
+                          onClick={() => {
+                            if (isResident || isOnDemand) {
+                              void handleDeactivate(skill)
+                            } else {
+                              void handleActivate(skill, 'on_demand')
+                            }
+                          }}
+                        />
+
                         <div className='jngc-card-top'>
                           <span className='jngc-card-avatar'>
                             {isAvatarUrl ? (
@@ -1452,17 +1361,33 @@ export function SkillsDialog(props: SkillsDialogProps) {
                           {skill.description}
                         </p>
 
+                        {skill.author_name ? (
+                          <div className='jngc-card-author pointer-events-none relative z-[2]'>
+                            <span
+                              className='jngc-author-letter'
+                              aria-hidden='true'
+                            >
+                              {skill.author_name.slice(0, 1).toUpperCase()}
+                            </span>
+                            <span>
+                              {t('workspace.skills.sharedByAuthor', {
+                                author: skill.author_name,
+                              })}
+                            </span>
+                          </div>
+                        ) : null}
+
                         {skill.content_hidden ? (
                           <p
                             data-testid={`skill-content-hidden-${skill.id}`}
-                            className='mowan-workspace-muted rounded-md bg-white/5 px-2 py-1 text-[10px] italic'
+                            className='bg-muted/60 text-muted-foreground border-border/50 pointer-events-none relative z-[2] rounded-md border px-2 py-1 text-[10px] italic'
                           >
                             {t('workspace.skills.checkOnlyHiddenNotice')}
                           </p>
                         ) : null}
 
                         {skill.required_tools.length > 0 ? (
-                          <div className='flex flex-wrap gap-1'>
+                          <div className='pointer-events-none relative z-[2] flex flex-wrap gap-1'>
                             {skill.required_tools.map((tk) => {
                               const isPaid = (
                                 PAID_SKILL_TOOL_KEYS as readonly string[]
@@ -1494,6 +1419,14 @@ export function SkillsDialog(props: SkillsDialogProps) {
                             {t('workspace.skills.installCountLabel', {
                               count: formatNumber(skill.install_count, locale),
                             })}
+                            {typeof skill.use_count === 'number' ? (
+                              <>
+                                {' · '}
+                                {t('workspace.skills.useCountLabel', {
+                                  count: formatNumber(skill.use_count, locale),
+                                })}
+                              </>
+                            ) : null}
                           </span>
                           <span className='jngc-card-actions'>
                             <button
@@ -1520,6 +1453,20 @@ export function SkillsDialog(props: SkillsDialogProps) {
                               type='button'
                               className={`jngc-mini-btn ${isResident ? 'on' : ''}`}
                               data-testid={`skill-resident-btn-${skill.id}`}
+                              disabled={overResidentLimit}
+                              title={
+                                overResidentLimit
+                                  ? t(
+                                      'workspace.skills.residentOverLimitTitle',
+                                      {
+                                        max: formatNumber(
+                                          residentLimit,
+                                          locale
+                                        ),
+                                      }
+                                    )
+                                  : undefined
+                              }
                               onClick={() =>
                                 isResident
                                   ? void handleDeactivate(skill)
@@ -1534,6 +1481,24 @@ export function SkillsDialog(props: SkillsDialogProps) {
                               </span>
                             </button>
 
+                            {!skill.is_owner && !skill.check_only ? (
+                              <button
+                                type='button'
+                                className='jngc-mini-btn'
+                                data-testid={`skill-install-btn-${skill.id}`}
+                                title={t('workspace.skills.installBtnTitle')}
+                                disabled={installingId === skill.id}
+                                onClick={() => void handleInstallSkill(skill)}
+                              >
+                                <Download size={10} aria-hidden='true' />
+                                <span>
+                                  {installingId === skill.id
+                                    ? t('workspace.skills.installingBtn')
+                                    : t('workspace.skills.installBtn')}
+                                </span>
+                              </button>
+                            ) : null}
+
                             {skill.is_owner ? (
                               <>
                                 <button
@@ -1547,8 +1512,9 @@ export function SkillsDialog(props: SkillsDialogProps) {
                                 <button
                                   type='button'
                                   className='jngc-mini-btn icon-only danger'
+                                  data-testid={`skill-delete-btn-${skill.id}`}
                                   aria-label={t('workspace.skills.deleteAria')}
-                                  onClick={() => void handleDeleteSkill(skill)}
+                                  onClick={() => setDeleteTarget(skill)}
                                 >
                                   <Trash2 size={11} aria-hidden='true' />
                                 </button>
@@ -1578,12 +1544,271 @@ export function SkillsDialog(props: SkillsDialogProps) {
         ) : null}
       </PrototypeDialog>
 
+      {/* Read-Only Skill Detail Overlay Sub-Dialog (W-34 / W-36) */}
+      {detailSkill
+        ? (() => {
+            const isResident = detailSkill.active_mode === 'resident'
+            const isOnDemand = detailSkill.active_mode === 'on_demand'
+            const overResidentLimit =
+              !isResident && isOverResidentLimit(detailSkill)
+            const sourceTag = normalizeSkillSourceTag(detailSkill.source)
+            const hasAvatarImg = isAvatarImageUrl(detailSkill.avatar)
+            return (
+              <PrototypeDialog
+                open={detailSkill !== null}
+                onOpenChange={(next) => {
+                  if (!next) closeDetail()
+                }}
+                nested
+                title={detailSkill.name}
+                description={
+                  <>
+                    {t('workspace.skills.detailAuthorMeta', {
+                      author:
+                        detailSkill.author_name ||
+                        t('workspace.skills.sources.official'),
+                      count: formatNumber(detailSkill.install_count, locale),
+                    })}
+                    {typeof detailSkill.use_count === 'number'
+                      ? ` · ${t('workspace.skills.useCountLabel', {
+                          count: formatNumber(detailSkill.use_count, locale),
+                        })}`
+                      : ''}
+                  </>
+                }
+                contentClassName='source-skills-portal jngc-confirm-panel wide ws-nested-dialog sm:max-w-2xl'
+                titleClassName='jngc-confirm-title'
+                descriptionClassName='jngc-confirm-text'
+                footerClassName='jngc-footer jngc-detail-footer !p-0 !m-0 !pt-3'
+                footer={
+                  <>
+                    <button
+                      type='button'
+                      className='jngc-cancel'
+                      data-testid='skill-detail-back-btn'
+                      onClick={closeDetail}
+                    >
+                      {t('workspace.common.close')}
+                    </button>
+                    <button
+                      type='button'
+                      className={cn(
+                        'jngc-mini-btn jngc-detail-action',
+                        isResident && 'on'
+                      )}
+                      data-testid='skill-detail-resident-btn'
+                      disabled={overResidentLimit}
+                      title={
+                        overResidentLimit
+                          ? t('workspace.skills.residentOverLimitTitle', {
+                              max: formatNumber(residentLimit, locale),
+                            })
+                          : undefined
+                      }
+                      onClick={() =>
+                        isResident
+                          ? void handleDeactivate(detailSkill)
+                          : void handleActivate(detailSkill, 'resident')
+                      }
+                    >
+                      <Pin size={12} aria-hidden='true' />
+                      <span>
+                        {isResident
+                          ? t('workspace.skills.residentActiveBtn')
+                          : t('workspace.skills.setResidentBtn')}
+                      </span>
+                    </button>
+                    {!detailSkill.is_owner && !detailSkill.check_only ? (
+                      <button
+                        type='button'
+                        className='jngc-mini-btn jngc-detail-action'
+                        data-testid='skill-detail-install-btn'
+                        title={t('workspace.skills.installBtnTitle')}
+                        disabled={installingId === detailSkill.id}
+                        onClick={() => void handleInstallSkill(detailSkill)}
+                      >
+                        <Download size={12} aria-hidden='true' />
+                        <span>
+                          {installingId === detailSkill.id
+                            ? t('workspace.skills.installingBtn')
+                            : t('workspace.skills.installToMineBtn')}
+                        </span>
+                      </button>
+                    ) : null}
+                    {detailSkill.is_owner ? (
+                      <>
+                        <button
+                          type='button'
+                          className='jngc-mini-btn jngc-detail-action'
+                          onClick={() => openEditEditor(detailSkill)}
+                        >
+                          <Pencil size={12} aria-hidden='true' />
+                          <span>{t('workspace.skills.editBtn')}</span>
+                        </button>
+                        <button
+                          type='button'
+                          className='jngc-mini-btn danger jngc-detail-action'
+                          onClick={() => setDeleteTarget(detailSkill)}
+                        >
+                          <Trash2 size={12} aria-hidden='true' />
+                          <span>{t('workspace.skills.deleteBtn')}</span>
+                        </button>
+                      </>
+                    ) : null}
+                    {!detailSkill.is_owner &&
+                    detailSkill.source !== 'official' ? (
+                      <button
+                        type='button'
+                        className='jngc-mini-btn danger jngc-detail-action'
+                        onClick={() => setReportTarget(detailSkill)}
+                      >
+                        <Flag size={12} aria-hidden='true' />
+                        <span>{t('workspace.skills.reportBtn')}</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type='button'
+                      className='jngc-save'
+                      onClick={() =>
+                        isOnDemand
+                          ? void handleDeactivate(detailSkill)
+                          : void handleActivate(detailSkill, 'on_demand')
+                      }
+                    >
+                      {isOnDemand ? (
+                        <Check size={14} className='mr-1' aria-hidden='true' />
+                      ) : null}
+                      <span>
+                        {isOnDemand
+                          ? t('workspace.skills.onDemandActiveBtn')
+                          : t('workspace.skills.enableOnDemandBtn')}
+                      </span>
+                    </button>
+                  </>
+                }
+              >
+                <div className='jngc-body max-h-[60vh]' data-testid='skill-detail-view'>
+                  <div className='jngc-detail-head'>
+                    <span className='jngc-card-avatar jngc-detail-avatar'>
+                      {hasAvatarImg ? (
+                        <img src={detailSkill.avatar} alt='' />
+                      ) : (
+                        <span className='jngc-card-letter'>
+                          {detailSkill.avatar || detailSkill.name.slice(0, 1)}
+                        </span>
+                      )}
+                    </span>
+                    <div className='min-w-0 flex-1'>
+                      <div className='jngc-card-tags !mt-0'>
+                        <span className={`jngc-tag tag-${sourceTag}`}>
+                          {t(`workspace.skills.sources.${sourceTag}`)}
+                        </span>
+                        <span className='jngc-tag tag-cat'>
+                          {t(
+                            `workspace.skills.categories.${detailSkill.category}`
+                          )}
+                        </span>
+                        {isResident ? (
+                          <span className='jngc-tag tag-resident'>
+                            <Pin size={9} aria-hidden='true' />
+                            {t('workspace.skills.residentBadge')}
+                          </span>
+                        ) : null}
+                        {detailSkill.check_only ? (
+                          <span className='jngc-tag tag-cat'>
+                            <Lock size={9} aria-hidden='true' />
+                            {t('workspace.skills.checkOnlyBadge')}
+                          </span>
+                        ) : null}
+                      </div>
+                      {detailSkill.description ? (
+                        <p className='jngc-detail-desc'>
+                          {detailSkill.description}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {overResidentLimit ? (
+                    <p className='mb-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300'>
+                      {t('workspace.skills.residentOverLimitTitle', {
+                        max: formatNumber(residentLimit, locale),
+                      })}
+                    </p>
+                  ) : null}
+
+                  {detailSkill.required_tools.length > 0 ? (
+                    <div className='jngc-field mb-3'>
+                      <span className='jngc-field-label'>
+                        {t('workspace.skills.requiredToolsLabel')}
+                      </span>
+                      <div className='jngc-cats !mb-0'>
+                        {detailSkill.required_tools.map((tk) => {
+                          const isPaid = (
+                            PAID_SKILL_TOOL_KEYS as readonly string[]
+                          ).includes(tk)
+                          return (
+                            <span key={tk} className='jngc-cat active'>
+                              <span>
+                                {t(
+                                  `workspace.advancedSettings.items.${tk}.label`
+                                )}
+                              </span>
+                              {isPaid ? (
+                                <span className='jngc-cat-fee'>$</span>
+                              ) : null}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className='jngc-field'>
+                    <span className='jngc-field-label'>
+                      {t('workspace.skills.detailContentLabel')}
+                    </span>
+                    <div className='jngc-content-view'>
+                      {detailSkill.content_hidden ? (
+                        <span className='italic opacity-75'>
+                          {t('workspace.skills.checkOnlyHiddenNotice')}
+                        </span>
+                      ) : (
+                        detailSkill.content
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </PrototypeDialog>
+            )
+          })()
+        : null}
+
+      {/* Delete Skill Confirmation Modal (W-08 / W-36) */}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null)
+        }}
+        className='ws-nested-dialog'
+        destructive
+        title={t('workspace.skills.deleteConfirmTitle')}
+        desc={t('workspace.skills.deleteConfirmDesc', {
+          name: deleteTarget?.name ?? '',
+        })}
+        cancelBtnText={t('workspace.common.cancel')}
+        confirmText={t('workspace.skills.deleteBtn')}
+        isLoading={deletingSkill}
+        handleConfirm={() => void handleConfirmDeleteSkill()}
+      />
+
       {/* Free Tools Missing -> 1-Click Auto-Enable Dialog (A19) */}
       <ConfirmDialog
         open={freeDepPrompt !== null}
         onOpenChange={(next) => {
           if (!next) setFreeDepPrompt(null)
         }}
+        className='ws-nested-dialog'
         title={t('workspace.skills.freeToolDepTitle')}
         desc={
           <div
@@ -1615,6 +1840,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
         onOpenChange={(next) => {
           if (!next) setPaidDepPrompt(null)
         }}
+        className='ws-nested-dialog'
         title={t('workspace.skills.paidToolDepTitle')}
         desc={
           <div
@@ -1659,9 +1885,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
         onOpenChange={(next) => {
           if (!next) setPendingImport(null)
         }}
+        nested
         title={t('workspace.skills.importConflictTitle')}
         description={t('workspace.skills.importConflictDesc')}
-        contentClassName='jngc-confirm-panel wide'
+        contentClassName='jngc-confirm-panel wide ws-nested-dialog'
         titleClassName='jngc-confirm-title'
         descriptionClassName='jngc-confirm-text'
         footerClassName='jngc-confirm-actions !p-0 !m-0 !pt-3'
@@ -1711,9 +1938,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
         onOpenChange={(next) => {
           if (!next) setReportTarget(null)
         }}
+        nested
         title={t('workspace.skills.reportDialogTitle')}
         description={reportTarget?.name}
-        contentClassName='jngc-confirm-panel wide'
+        contentClassName='jngc-confirm-panel wide ws-nested-dialog'
         titleClassName='jngc-confirm-title'
         descriptionClassName='jngc-confirm-text'
         footerClassName='jngc-confirm-actions !p-0 !m-0 !pt-3'

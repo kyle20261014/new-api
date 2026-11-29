@@ -27,7 +27,15 @@ import {
   Plus,
   X,
 } from 'lucide-react'
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -38,9 +46,14 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { applySourceRemBase } from '../llm-demo/lib/source-rem'
+import {
+  dispatchOpenAdvancedSettings,
+  dispatchOpenConversation,
+} from './agent/api'
 import { getWorkspaceBootstrap, updateWorkspacePrefs } from './api'
 import { ModelGuideDialog } from './components/ModelGuideDialog'
 import { ModelPickerDialog } from './components/ModelPickerDialog'
+import { OpenApiDialog } from './components/OpenApiDialog'
 import { ProfileCenterView } from './components/ProfileCenterView'
 import {
   TopMenuDialogs,
@@ -52,6 +65,7 @@ import { WorkspaceStage } from './components/WorkspaceStage'
 import {
   WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
   WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
+  WORKSPACE_THEME_CACHE_STORAGE_KEY,
   storedLocaleToUiCode,
 } from './constants'
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
@@ -66,6 +80,7 @@ import type {
   WorkspaceCategoryTab,
   WorkspaceMainView,
   WorkspaceStoredLocale,
+  WorkspaceThemePreset,
 } from './types'
 import './agent/register'
 import './chat/register'
@@ -85,6 +100,9 @@ import '../llm-demo/skills-portal-source.css'
 import '../llm-demo/skills-portal-adapter.css'
 import '../llm-demo/source-collapse.css'
 import '../llm-demo/dialog-flow.css'
+import '../llm-demo/workspaces.css'
+import '../llm-demo/source-independent-music.css'
+import './studios/camera-plaza.css'
 import './workspace.css'
 
 const LazyDemoPreviewBridge = lazy(async () => {
@@ -120,6 +138,69 @@ const DEFAULT_SUPPORT: SupportConfig = {
   notice: '',
 }
 
+const BODY_HOST_THEME_ATTRS = [
+  'data-theme-preset',
+  'data-theme-font',
+  'data-theme-radius',
+  'data-theme-scale',
+  'data-theme-content-layout',
+] as const
+
+const ALLOWED_THEME_PRESETS = new Set<WorkspaceThemePreset>([
+  'dark',
+  'light',
+  'mint',
+  'sky',
+  'system',
+])
+
+function readCachedWorkspaceTheme(): Partial<
+  Pick<UserPrefs, 'theme_preset' | 'custom_bg_color' | 'custom_bg_url'>
+> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_THEME_CACHE_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const result: Partial<
+      Pick<UserPrefs, 'theme_preset' | 'custom_bg_color' | 'custom_bg_url'>
+    > = {}
+    if (
+      typeof parsed.theme_preset === 'string' &&
+      ALLOWED_THEME_PRESETS.has(parsed.theme_preset as WorkspaceThemePreset)
+    ) {
+      result.theme_preset = parsed.theme_preset as WorkspaceThemePreset
+    }
+    if (typeof parsed.custom_bg_color === 'string') {
+      result.custom_bg_color = parsed.custom_bg_color
+    }
+    if (typeof parsed.custom_bg_url === 'string') {
+      result.custom_bg_url = parsed.custom_bg_url
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function writeCachedWorkspaceTheme(
+  prefs: Pick<UserPrefs, 'theme_preset' | 'custom_bg_color' | 'custom_bg_url'>
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      WORKSPACE_THEME_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        theme_preset: prefs.theme_preset,
+        custom_bg_color: prefs.custom_bg_color,
+        custom_bg_url: prefs.custom_bg_url,
+      })
+    )
+  } catch {
+    // ignore restricted storage
+  }
+}
+
 function readStoredActiveModel(): string {
   if (typeof window === 'undefined') return ''
   try {
@@ -147,20 +228,51 @@ function persistActiveModel(modelName: string): void {
   }
 }
 
-function clearPersistedConversation(): void {
+function readStoredConversation(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return (
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY) ?? ''
+    )
+  } catch {
+    return ''
+  }
+}
+
+function persistConversation(convId: string): void {
   if (typeof window === 'undefined') return
   try {
-    window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    if (convId) {
+      window.sessionStorage.setItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY, convId)
+    } else {
+      window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    }
   } catch {
     // ignore restricted storage
   }
 }
 
+function clearPersistedConversation(): void {
+  persistConversation('')
+}
+
+export interface WorkspaceSearchSync {
+  view?: WorkspaceMainView
+  tab?: WorkspaceCategoryTab
+  model?: string
+  conv?: string
+  audioMode?: 'tts' | 'music'
+  agent?: string
+}
+
 export interface WorkspaceAppProps {
   onNavigateToConsole?: () => void
-  initialView?: Exclude<WorkspaceMainView, 'profile'>
+  onNavigateToPath?: (to: '/dashboard' | '/keys' | '/usage-logs') => void
+  onSyncSearch?: (search: WorkspaceSearchSync) => void
+  initialView?: WorkspaceMainView
   initialTab?: WorkspaceCategoryTab
   initialModel?: string
+  initialConv?: string
   initialAudioMode?: 'tts' | 'music'
   initialAgentId?: string
 }
@@ -174,10 +286,10 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     i18n.resolvedLanguage || i18n.language
   )
 
-  const initialView: Exclude<WorkspaceMainView, 'profile'> =
-    props?.initialView ?? 'llm'
+  const initialView: WorkspaceMainView = props?.initialView ?? 'llm'
   const initialTab: WorkspaceCategoryTab = props?.initialTab ?? 'all'
   const normalizedInitialModel = props?.initialModel?.trim() ?? ''
+  const normalizedInitialConv = props?.initialConv?.trim() ?? ''
   const initialAudioMode = props?.initialAudioMode
   const hasExplicitModelOrCategoryTarget = Boolean(
     normalizedInitialModel ||
@@ -190,26 +302,41 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     props?.initialView ?? null,
     props?.initialTab ?? null,
     normalizedInitialModel || null,
+    normalizedInitialConv || null,
     props?.initialAudioMode ?? null,
     props?.initialAgentId ?? null,
   ])
 
   const [mainView, setMainView] = useState<WorkspaceMainView>(initialView)
-  const [previousView, setPreviousView] =
-    useState<Exclude<WorkspaceMainView, 'profile'>>(initialView)
+  const [previousView, setPreviousView] = useState<
+    Exclude<WorkspaceMainView, 'profile'>
+  >(initialView === 'profile' ? 'llm' : initialView)
   const [categoryTab, setCategoryTab] =
     useState<WorkspaceCategoryTab>(initialTab)
   const [requestedAudioMode, setRequestedAudioMode] = useState<
     'tts' | 'music' | undefined
   >(initialAudioMode)
+  const [activeConvId, setActiveConvId] = useState(() => {
+    if (normalizedInitialConv) {
+      persistConversation(normalizedInitialConv)
+      return normalizedInitialConv
+    }
+    if (hasExplicitModelOrCategoryTarget) {
+      return ''
+    }
+    return readStoredConversation()
+  })
   const [selectedModelName, setSelectedModelName] = useState(() => {
     if (normalizedInitialModel) {
-      if (normalizedInitialModel !== readStoredActiveModel()) {
+      if (
+        !normalizedInitialConv &&
+        normalizedInitialModel !== readStoredActiveModel()
+      ) {
         clearPersistedConversation()
       }
       return normalizedInitialModel
     }
-    if (hasExplicitModelOrCategoryTarget) {
+    if (hasExplicitModelOrCategoryTarget && !normalizedInitialConv) {
       clearPersistedConversation()
       return ''
     }
@@ -222,7 +349,17 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   )
   const [sessionEpoch, setSessionEpoch] = useState(1)
   const deepLinkKeyRef = useRef(deepLinkKey)
+  const pendingSelfSyncKeyRef = useRef<string | null>(null)
+  const onSyncSearchRef = useRef(props?.onSyncSearch)
+  onSyncSearchRef.current = props?.onSyncSearch
 
+  const [isMobileViewport, setIsMobileViewport] = useState(() => {
+    if (typeof window === 'undefined') return false
+    return (
+      window.matchMedia?.('(max-width: 760px)').matches ??
+      window.innerWidth <= 760
+    )
+  })
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === 'undefined') return false
     return (
@@ -235,13 +372,32 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
 
   const [guideOpen, setGuideOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [openApiOpen, setOpenApiOpen] = useState(false)
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ActiveTopDialog>(null)
   const [chatScrollTopVisible, setChatScrollTopVisible] = useState(false)
 
   const floatingExpandRef = useRef<HTMLButtonElement>(null)
+  const mobileFabRef = useRef<HTMLButtonElement>(null)
+  const mobileMenuRef = useRef<HTMLDivElement>(null)
   const pendingFocusExpandRef = useRef(false)
   const hydratedPrefsRef = useRef(false)
+  const cachedThemeRef = useRef(readCachedWorkspaceTheme())
+
+  // Track narrow-screen viewport (`<= 760px`) via matchMedia so mobile drawer stays completely decoupled from desktop collapse state (W-02).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(max-width: 760px)')
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsMobileViewport(event.matches)
+      if (!event.matches) {
+        setMobileDrawerOpen(false)
+      }
+    }
+    setIsMobileViewport(mq.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
 
   // Match prototype root rem scaling while mounted on /workspace, restoring host rem on unmount.
   useEffect(() => {
@@ -252,15 +408,43 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     )
   }, [])
 
-  // Sync body.sidebar-open class used by prototype collapse button CSS.
+  // Sync body.sidebar-open class used by prototype collapse button CSS (decoupled on mobile <=760px).
+  const effectiveSidebarOpen = isMobileViewport ? mobileDrawerOpen : !collapsed
   useEffect(() => {
     if (typeof document === 'undefined') return
     const prev = document.body.classList.contains('sidebar-open')
-    document.body.classList.toggle('sidebar-open', !collapsed)
+    document.body.classList.toggle('sidebar-open', effectiveSidebarOpen)
     return () => {
       document.body.classList.toggle('sidebar-open', prev)
     }
-  }, [collapsed])
+  }, [effectiveSidebarOpen])
+
+  // Dismiss mobile quick shortcut menu on Escape or outside click.
+  useEffect(() => {
+    if (!mobileFabOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (
+        mobileFabRef.current?.contains(target) ||
+        mobileMenuRef.current?.contains(target)
+      ) {
+        return
+      }
+      setMobileFabOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileFabOpen(false)
+        mobileFabRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [mobileFabOpen])
 
   const [systemDark, setSystemDark] = useState(() => {
     if (typeof window === 'undefined') return true
@@ -281,7 +465,14 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     queryFn: ({ signal }) => getWorkspaceBootstrap(signal),
   })
 
-  const prefs = bootstrapQuery.data?.prefs ?? DEFAULT_PREFS
+  const fallbackPrefs = useMemo<UserPrefs>(
+    () => ({
+      ...DEFAULT_PREFS,
+      ...cachedThemeRef.current,
+    }),
+    []
+  )
+  const prefs = bootstrapQuery.data?.prefs ?? fallbackPrefs
   const models = useMemo(
     () => bootstrapQuery.data?.models ?? [],
     [bootstrapQuery.data?.models]
@@ -293,7 +484,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const support = bootstrapQuery.data?.support ?? DEFAULT_SUPPORT
   const unreadCount = bootstrapQuery.data?.unread_message_count ?? 0
 
-  // Track chat scroll-to-top orb visibility emitted by CloudChatStage.
+  // Track chat scroll-to-top orb visibility and active conversation changes emitted by CloudChatStage.
   useEffect(() => {
     const onVisibility = (event: Event) => {
       const visible = Boolean(
@@ -301,14 +492,28 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       )
       setChatScrollTopVisible(visible)
     }
+    const onConvChanged = (event: Event) => {
+      const convId =
+        (event as CustomEvent<{ conversationId?: string | null }>).detail
+          ?.conversationId ?? ''
+      setActiveConvId(convId || '')
+    }
     window.addEventListener(
       'mowan-workspace:chat-scroll-top-visibility',
       onVisibility
+    )
+    window.addEventListener(
+      'mowan-workspace:active-conversation-changed',
+      onConvChanged
     )
     return () => {
       window.removeEventListener(
         'mowan-workspace:chat-scroll-top-visibility',
         onVisibility
+      )
+      window.removeEventListener(
+        'mowan-workspace:active-conversation-changed',
+        onConvChanged
       )
     }
   }, [])
@@ -318,6 +523,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     if (!bootstrapQuery.data || hydratedPrefsRef.current) return
     hydratedPrefsRef.current = true
     const loadedPrefs = bootstrapQuery.data.prefs
+    writeCachedWorkspaceTheme(loadedPrefs)
     if (typeof window !== 'undefined' && window.innerWidth >= 1367) {
       setCollapsed(Boolean(loadedPrefs.sidebar_collapsed))
       window.localStorage.setItem(
@@ -343,6 +549,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const prefsMutation = useMutation({
     mutationFn: (patch: Partial<UserPrefs>) => updateWorkspacePrefs(patch),
     onSuccess: (saved) => {
+      writeCachedWorkspaceTheme(saved)
       queryClient.setQueryData(
         ['workspace', 'bootstrap'],
         (old: typeof bootstrapQuery.data) =>
@@ -353,6 +560,14 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   })
 
   const handleUpdatePrefs = (patch: Partial<UserPrefs>) => {
+    const nextMerged = { ...prefs, ...patch }
+    if (
+      patch.theme_preset !== undefined ||
+      patch.custom_bg_color !== undefined ||
+      patch.custom_bg_url !== undefined
+    ) {
+      writeCachedWorkspaceTheme(nextMerged)
+    }
     queryClient.setQueryData(
       ['workspace', 'bootstrap'],
       (old: typeof bootstrapQuery.data) =>
@@ -370,23 +585,40 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   }
 
   useEffect(() => {
+    if (pendingSelfSyncKeyRef.current === deepLinkKey) {
+      pendingSelfSyncKeyRef.current = null
+      deepLinkKeyRef.current = deepLinkKey
+      return
+    }
     if (deepLinkKeyRef.current === deepLinkKey) return
     deepLinkKeyRef.current = deepLinkKey
     setMainView(initialView)
-    setPreviousView(initialView)
+    if (initialView !== 'profile') {
+      setPreviousView(initialView)
+    }
     setCategoryTab(initialTab)
     setRequestedAudioMode(initialAudioMode)
     if (props?.initialAgentId) {
       setActiveAgentId(resolveWorkspaceAgentId(props.initialAgentId))
     }
+    if (normalizedInitialConv) {
+      persistConversation(normalizedInitialConv)
+      setActiveConvId(normalizedInitialConv)
+      dispatchOpenConversation(normalizedInitialConv)
+    }
     if (normalizedInitialModel) {
-      if (normalizedInitialModel !== readStoredActiveModel()) {
+      if (
+        !normalizedInitialConv &&
+        normalizedInitialModel !== readStoredActiveModel()
+      ) {
         clearPersistedConversation()
+        setActiveConvId('')
       }
       setSelectedModelName(normalizedInitialModel)
       persistActiveModel(normalizedInitialModel)
-    } else if (hasExplicitModelOrCategoryTarget) {
+    } else if (hasExplicitModelOrCategoryTarget && !normalizedInitialConv) {
       clearPersistedConversation()
+      setActiveConvId('')
       setSelectedModelName('')
     }
   }, [
@@ -395,6 +627,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     initialAudioMode,
     initialTab,
     initialView,
+    normalizedInitialConv,
     normalizedInitialModel,
     props?.initialAgentId,
   ])
@@ -449,6 +682,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const handleUserSelectModel = (modelName: string) => {
     if (modelName !== activeModelName) {
       clearPersistedConversation()
+      setActiveConvId('')
     }
     setRequestedAudioMode(undefined)
     setSelectedModelName(modelName)
@@ -460,6 +694,51 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     setSelectedModelName(modelName)
     persistActiveModel(modelName)
   }
+
+  // Bidirectional URL deep-link sync (W-14): reflect active view/tab/model/conv/agent back to URL query.
+  useEffect(() => {
+    const syncFn = onSyncSearchRef.current
+    if (!syncFn) return
+    if (mainView === 'llm' && !bootstrapQuery.data) return
+    const nextSearch: WorkspaceSearchSync = {
+      view: mainView === 'llm' ? undefined : mainView,
+      tab:
+        mainView === 'llm' && categoryTab !== 'all' ? categoryTab : undefined,
+      model:
+        mainView === 'llm' && activeModelName ? activeModelName : undefined,
+      conv:
+        mainView === 'llm' && !isMedia && activeConvId
+          ? activeConvId
+          : undefined,
+      audioMode:
+        mainView === 'llm' && activeCategory === 'audio' && requestedAudioMode
+          ? requestedAudioMode
+          : undefined,
+      agent: mainView === 'agents' && activeAgentId ? activeAgentId : undefined,
+    }
+    const nextKey = JSON.stringify([
+      nextSearch.view ?? null,
+      nextSearch.tab ?? null,
+      nextSearch.model ?? null,
+      nextSearch.conv ?? null,
+      nextSearch.audioMode ?? null,
+      nextSearch.agent ?? null,
+    ])
+    if (nextKey === deepLinkKeyRef.current) return
+    pendingSelfSyncKeyRef.current = nextKey
+    deepLinkKeyRef.current = nextKey
+    syncFn(nextSearch)
+  }, [
+    activeAgentId,
+    activeCategory,
+    activeConvId,
+    activeModelName,
+    bootstrapQuery.data,
+    categoryTab,
+    isMedia,
+    mainView,
+    requestedAudioMode,
+  ])
 
   // When switching category tabs in sidebar, auto-select the first available model of that category (matching prototype)
   const handleSelectCategoryTab = (tab: WorkspaceCategoryTab) => {
@@ -539,6 +818,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const handleNewChat = () => {
     handleSelectMainView('llm')
     clearPersistedConversation()
+    setActiveConvId('')
     if (activeModel && activeModel.category !== 'chat') {
       const firstChat = models.find((m) => m.category === 'chat')
       if (firstChat) {
@@ -552,15 +832,19 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     setSessionEpoch((e) => e + 1)
   }
 
-  const handleOpenConsole = () => {
+  const handleNavigateToPath = (to: '/dashboard' | '/keys' | '/usage-logs') => {
     setMobileDrawerOpen(false)
     setMobileFabOpen(false)
-    if (props?.onNavigateToConsole) {
+    if (props?.onNavigateToPath) {
+      props.onNavigateToPath(to)
+      return
+    }
+    if (to === '/dashboard' && props?.onNavigateToConsole) {
       props.onNavigateToConsole()
       return
     }
     if (typeof window !== 'undefined') {
-      window.location.assign('/dashboard')
+      window.location.assign(to)
     }
   }
 
@@ -575,23 +859,64 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     [prefs.custom_bg_color, prefs.custom_bg_url, prefs.theme_preset, systemDark]
   )
 
-  // Snapshot and restore host document theme attributes cleanly on mount/unmount.
-  useEffect(() => {
+  // Snapshot and isolate host document & body theme attributes cleanly on mount/unmount (W-01).
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
+    const body = document.body
     const wasDark = root.classList.contains('dark')
     const prevTheme = root.getAttribute('data-theme')
-    const prevPreset = root.getAttribute('data-theme-preset')
+    const prevHtmlThemePreset = root.getAttribute('data-theme-preset')
+    const prevWorkspacePreset = root.getAttribute('data-workspace-preset')
     const prevTint = root.getAttribute('data-tint')
     const prevTintPage = root.style.getPropertyValue('--tint-page')
     const prevCustomBg = root.style.getPropertyValue('--mowan-custom-bg')
     const prevCustomImg = root.style.getPropertyValue('--mowan-custom-bg-image')
+
+    const savedBodyAttrs = new Map<string, string | null>()
+    for (const attr of BODY_HOST_THEME_ATTRS) {
+      savedBodyAttrs.set(attr, body.getAttribute(attr))
+    }
+
+    root.removeAttribute('data-theme-preset')
+    for (const attr of BODY_HOST_THEME_ATTRS) {
+      body.removeAttribute(attr)
+    }
+
+    // Host ThemeCustomizationProvider applies data-theme-* to <body> in useEffect
+    // (after child useLayoutEffect). Strip any re-applied host attributes while
+    // WorkspaceApp is mounted, remembering the latest host value to restore on unmount.
+    let bodyObserver: MutationObserver | null = null
+    if (typeof MutationObserver !== 'undefined') {
+      bodyObserver = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          if (mutation.type !== 'attributes' || !mutation.attributeName) continue
+          const attr = mutation.attributeName
+          const nextVal = body.getAttribute(attr)
+          if (nextVal !== null) {
+            savedBodyAttrs.set(attr, nextVal)
+            body.removeAttribute(attr)
+          }
+        }
+      })
+      bodyObserver.observe(body, {
+        attributes: true,
+        attributeFilter: [...BODY_HOST_THEME_ATTRS],
+      })
+    }
+
     return () => {
+      bodyObserver?.disconnect()
       root.classList.toggle('dark', wasDark)
       if (prevTheme === null) root.removeAttribute('data-theme')
       else root.setAttribute('data-theme', prevTheme)
-      if (prevPreset === null) root.removeAttribute('data-theme-preset')
-      else root.setAttribute('data-theme-preset', prevPreset)
+      if (prevHtmlThemePreset === null) root.removeAttribute('data-theme-preset')
+      else root.setAttribute('data-theme-preset', prevHtmlThemePreset)
+      if (prevWorkspacePreset === null) {
+        root.removeAttribute('data-workspace-preset')
+      } else {
+        root.setAttribute('data-workspace-preset', prevWorkspacePreset)
+      }
       if (prevTint === null) root.removeAttribute('data-tint')
       else root.setAttribute('data-tint', prevTint)
       if (prevTintPage) root.style.setProperty('--tint-page', prevTintPage)
@@ -606,16 +931,21 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       } else {
         root.style.removeProperty('--mowan-custom-bg-image')
       }
+      for (const [attr, prevVal] of savedBodyAttrs.entries()) {
+        if (prevVal === null) body.removeAttribute(attr)
+        else body.setAttribute(attr, prevVal)
+      }
     }
   }, [])
 
-  // Keep document attributes & CSS variables synced identically to DemoApp.tsx
-  useEffect(() => {
+  // Keep workspace document attributes & CSS variables synced before paint (W-01 & W-47).
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return
     const root = document.documentElement
     root.classList.toggle('dark', palette.mode === 'dark')
     root.setAttribute('data-theme', palette.mode)
-    root.setAttribute('data-theme-preset', prefs.theme_preset)
+    root.setAttribute('data-workspace-preset', prefs.theme_preset)
+    root.removeAttribute('data-theme-preset')
     if (palette.tint) {
       root.setAttribute('data-tint', palette.tint)
     } else {
@@ -662,7 +992,12 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
 
   if (bootstrapQuery.isLoading) {
     return (
-      <div className='bg-background flex h-dvh w-full items-center justify-center'>
+      <div
+        data-theme={palette.mode}
+        data-workspace-preset={prefs.theme_preset}
+        style={{ backgroundColor: palette.bgHex, color: palette.fgHex }}
+        className='flex h-dvh w-full items-center justify-center'
+      >
         <LoadingState />
       </div>
     )
@@ -676,16 +1011,14 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       data-theme={palette.mode}
       data-tint={palette.tint ?? undefined}
       data-theme-mode={palette.mode}
-      data-theme-preset={prefs.theme_preset}
+      data-workspace-preset={prefs.theme_preset}
       style={palette.style}
-      className={cn(
-        'demo-shell mowan-workspace-root',
-        palette.mode === 'dark' ? 'dark' : ''
-      )}
+      className='demo-shell mowan-workspace-root'
     >
       <WorkspaceSidebar
         collapsed={collapsed}
         mobileOpen={mobileDrawerOpen}
+        isMobileViewport={isMobileViewport}
         mainView={mainView}
         categoryTab={categoryTab}
         activeModelName={activeModelName}
@@ -698,24 +1031,20 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         userDisplayName={userDisplayName}
         userQuota={userQuota}
         onToggleCollapse={() => {
-          if (
-            mobileDrawerOpen ||
-            (typeof window !== 'undefined' && window.innerWidth <= 760)
-          ) {
+          if (isMobileViewport || mobileDrawerOpen) {
             setMobileDrawerOpen(false)
-            setCollapsed(true)
             return
           }
           handleToggleSidebar()
         }}
         onCloseMobile={() => {
           setMobileDrawerOpen(false)
-          if (typeof window !== 'undefined' && window.innerWidth <= 760) {
-            setCollapsed(true)
-          }
         }}
         onSelectMainView={handleSelectMainView}
-        onOpenOpenApi={handleOpenConsole}
+        onOpenOpenApi={() => {
+          setMobileDrawerOpen(false)
+          setOpenApiOpen(true)
+        }}
         onOpenProfile={() => {
           if (mainView !== 'profile') {
             setPreviousView(mainView)
@@ -735,8 +1064,8 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         onSelectAgent={(id) => setActiveAgentId(resolveWorkspaceAgentId(id))}
       />
 
-      {/* Prototype Floating Expand Button when Left Sidebar is Collapsed (A1) */}
-      {collapsed ? (
+      {/* Prototype Floating Expand Button when Left Sidebar is Collapsed on Desktop (A1) */}
+      {!isMobileViewport && collapsed ? (
         <button
           ref={floatingExpandRef}
           type='button'
@@ -774,6 +1103,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           onSelectMenuItem={handleTopMenuAction}
           onUpdatePrefs={handleUpdatePrefs}
           onChangeLocale={handleChangeLocale}
+          onOpenBgImage={() => setActiveDialog('bgImage')}
         />
       </div>
 
@@ -785,7 +1115,6 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
             className='mobile-menu-button icon-button'
             aria-label={t('workspace.shell.openMobileDrawer')}
             onClick={() => {
-              setCollapsed(false)
               setMobileDrawerOpen(true)
             }}
           >
@@ -803,12 +1132,14 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               <ListTodo size={14} aria-hidden='true' />{' '}
               {t('workspace.studios.taskListTitle')}
             </button>
-          ) : (
+          ) : null}
+
+          {!isMedia && mainView !== 'profile' ? (
             <button type='button' className='new-chat' onClick={handleNewChat}>
               <Plus size={18} strokeWidth={3.333} aria-hidden='true' />{' '}
               {t('workspace.topbar.newChat')}
             </button>
-          )}
+          ) : null}
 
           {!isMedia && mainView === 'llm' ? (
             <button
@@ -908,12 +1239,15 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         </div>
       </main>
 
-      {/* Narrow-Screen Floating Quick Menu (`mobile-quick-fab`, A1) */}
+      {/* Narrow-Screen Floating Quick Menu (`mobile-quick-fab`, A1 / W-15) */}
       <button
+        ref={mobileFabRef}
         type='button'
         data-testid='mobile-quick-fab'
         className='mobile-quick-fab'
         aria-label={t('workspace.shell.mobileQuickMenuAria')}
+        aria-expanded={mobileFabOpen}
+        aria-haspopup='menu'
         onClick={() => setMobileFabOpen((v) => !v)}
       >
         {mobileFabOpen ? (
@@ -925,10 +1259,67 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
 
       {mobileFabOpen ? (
         <div
+          ref={mobileMenuRef}
           role='menu'
           className='mobile-shortcut-menu'
           aria-label={t('workspace.shell.mobileQuickMenuAria')}
         >
+          {mainView === 'llm' && !isMedia ? (
+            <>
+              <button
+                type='button'
+                role='menuitem'
+                onClick={() => {
+                  setMobileFabOpen(false)
+                  dispatchOpenAdvancedSettings()
+                }}
+              >
+                {t('workspace.advancedSettings.pillLabel')}
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                onClick={() => {
+                  setMobileFabOpen(false)
+                  window.dispatchEvent(new Event('mowan-workspace:open-memory'))
+                }}
+              >
+                {t('workspace.memory.pillLabel')}
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                onClick={() => {
+                  setMobileFabOpen(false)
+                  window.dispatchEvent(new Event('mowan-workspace:open-skills'))
+                }}
+              >
+                {t('workspace.skills.pillLabel')}
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                onClick={() => {
+                  setMobileFabOpen(false)
+                  window.dispatchEvent(
+                    new Event('mowan-workspace:open-compare')
+                  )
+                }}
+              >
+                {t('workspace.compare.openBtn')}
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                onClick={() => {
+                  setMobileFabOpen(false)
+                  window.dispatchEvent(new Event('mowan-workspace:open-assets'))
+                }}
+              >
+                {t('workspace.assets.dialogTitle')}
+              </button>
+            </>
+          ) : null}
           <button
             type='button'
             role='menuitem'
@@ -951,19 +1342,28 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               {t('workspace.studios.taskListTitle')}
             </button>
           ) : null}
-          <button type='button' role='menuitem' onClick={handleOpenConsole}>
-            {t('workspace.tiles.openApi')}
-          </button>
           <button
             type='button'
             role='menuitem'
             onClick={() => {
               setMobileFabOpen(false)
-              setGuideOpen(true)
+              setOpenApiOpen(true)
             }}
           >
-            {t('workspace.guide.title')}
+            {t('workspace.tiles.openApi')}
           </button>
+          {mainView === 'llm' && activeModel ? (
+            <button
+              type='button'
+              role='menuitem'
+              onClick={() => {
+                setMobileFabOpen(false)
+                setGuideOpen(true)
+              }}
+            >
+              {t('workspace.guide.title')}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -983,10 +1383,25 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
         />
       ) : null}
 
+      <OpenApiDialog
+        open={openApiOpen}
+        onOpenChange={setOpenApiOpen}
+        activeModelName={activeModelName}
+        activeCategory={activeCategory}
+        onNavigateToPath={handleNavigateToPath}
+      />
+
       <ModelGuideDialog
         open={guideOpen}
         onOpenChange={setGuideOpen}
         model={activeModel}
+        onTryPrompt={(prompt) => {
+          window.dispatchEvent(
+            new CustomEvent('mowan-workspace:fill-prompt', {
+              detail: { prompt, modelName: activeModelName },
+            })
+          )
+        }}
       />
 
       <ModelPickerDialog
@@ -1004,8 +1419,11 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       <TopMenuDialogs
         activeDialog={activeDialog}
         onClose={() => setActiveDialog(null)}
+        onSwitchDialog={setActiveDialog}
         prefs={prefs}
         support={support}
+        userDisplayName={userDisplayName}
+        privacyMode={prefs.privacy_mode}
         onUpdatePrefs={handleUpdatePrefs}
       />
 

@@ -68,6 +68,7 @@ export async function submitMediaJob(payload: {
   files?: File[]
   inputRefs?: MediaInputRef[]
   sync?: boolean
+  signal?: AbortSignal
 }): Promise<MediaJobRecord> {
   if (payload.files && payload.files.length > 0) {
     const form = new FormData()
@@ -88,7 +89,8 @@ export async function submitMediaJob(payload: {
     }
     const res = await api.post<ApiResponse<MediaJobRecord>>(
       '/api/mowan/workspace/media/jobs',
-      form
+      form,
+      { signal: payload.signal }
     )
     const body = requireServerSuccess(res.data)
     if (!body.data) throw new Error('Missing submitted media job')
@@ -104,10 +106,22 @@ export async function submitMediaJob(payload: {
       conversation_id: payload.conversationId ?? '',
       input_refs: payload.inputRefs ?? [],
       sync: Boolean(payload.sync),
-    }
+    },
+    { signal: payload.signal }
   )
   const body = requireServerSuccess(res.data)
   if (!body.data) throw new Error('Missing submitted media job')
+  return body.data
+}
+
+export async function cancelMediaJob(
+  jobId: string
+): Promise<{ cancelled: boolean; job: MediaJobRecord }> {
+  const res = await api.post<
+    ApiResponse<{ cancelled: boolean; job: MediaJobRecord }>
+  >(`/api/mowan/workspace/media/jobs/${encodeURIComponent(jobId)}/cancel`)
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing cancel media job response')
   return body.data
 }
 

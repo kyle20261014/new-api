@@ -18,20 +18,33 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Activity,
   ArrowUp,
   AudioLines,
   CornerDownLeft,
+  Disc3,
   Eraser,
+  FileAudio,
+  Gauge,
+  Hash,
   HelpCircle,
+  Layers,
   Loader2,
+  Maximize2,
   Mic,
   Music,
   Plus,
+  SlidersHorizontal,
+  Smile,
   Sparkles,
+  Tag,
+  Type,
+  Users,
   Volume2,
   Wand2,
+  X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -39,6 +52,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
+import { TextAssetPickerDialog } from '../assets'
 import { BillingRuleModal, HelpPopover } from '../components/shared'
 import { SmartRoutingPicker } from '../components/SmartRoutingControls'
 import type { WorkspaceStageProps } from '../components/WorkspaceStage'
@@ -46,21 +60,26 @@ import { openMediaProcessor } from '../media-tools'
 import type { WorkspaceModelItem } from '../types'
 import { generateStudioMusic, generateStudioTTS, listStudioVoices } from './api'
 import { CloneVoiceDialog } from './CloneVoiceDialog'
+import { FullscreenPromptDialog } from './FullscreenPromptDialog'
 import { LyricsGeneratorDialog } from './LyricsGeneratorDialog'
 import { MediaTaskFeed } from './MediaTaskFeed'
 import {
   AUDIO_MAX_COUNT,
+  AUDIO_TTS_MAX_COUNT,
   HAILUO_VALID_BITRATES,
-  resolveAudioSubMode,
-  resolveMusicVersions,
+  resolveAudioCapabilities,
+  TTS_EMOTION_OPTIONS,
   TTS_PITCH_OPTIONS,
   TTS_SFX_OPTIONS,
 } from './studio-schemas'
+import { formatCatalogQuote } from './studio-quote'
+import { StudioCountPill, StudioSelectPill } from './StudioParamControls'
 import type {
   AudioMusicGeneratePayload,
   AudioTTSGeneratePayload,
   StudioTaskItem,
 } from './types'
+import { useStudioVoiceInput } from './useStudioVoiceInput'
 import {
   estimateTTSBillableChars,
   FALLBACK_PRESET_VOICES,
@@ -85,6 +104,17 @@ function normalizeTTSPitch(raw: unknown): string {
   return 'standard'
 }
 
+function normalizeTTSEmotion(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if (!s || s === 'neutral') return 'auto'
+  if (s === 'gentle') return 'calm'
+  if (s === 'excited') return 'happy'
+  if ((TTS_EMOTION_OPTIONS as readonly string[]).includes(s)) return s
+  return 'auto'
+}
+
 function normalizeTTSSfx(raw: unknown): string {
   const s = String(raw ?? '')
     .trim()
@@ -93,10 +123,11 @@ function normalizeTTSSfx(raw: unknown): string {
   return 'none'
 }
 
-function normalizeHailuoBitrate(raw: unknown): number {
+function normalizeBitrate(raw: unknown, allowed: readonly number[]): number {
   const n = Number(raw)
+  if (allowed.includes(n)) return n
   if ((HAILUO_VALID_BITRATES as readonly number[]).includes(n)) return n
-  return 256000
+  return allowed.at(-1) ?? 256000
 }
 
 export function AudioStudioStage(props: WorkspaceStageProps) {
@@ -112,35 +143,37 @@ function AudioStudioStageInner(
   const queryClient = useQueryClient()
   const { model } = props
 
+  const caps = useMemo(() => resolveAudioCapabilities(model), [model])
   const chatModels = useMemo(
     () => (props.models ?? []).filter((m) => m.category === 'chat'),
     [props.models]
-  )
-  const availableMusicVersions = useMemo(
-    () => resolveMusicVersions(model),
-    [model]
   )
 
   const [trackedModelName, setTrackedModelName] = useState(model.model_name)
   const [pendingReEditModel, setPendingReEditModel] = useState<string | null>(
     null
   )
-  const [subMode, setSubMode] = useState<'music' | 'tts'>(() =>
-    resolveAudioSubMode(model)
+  const [subMode, setSubMode] = useState<'music' | 'tts'>(
+    () => caps.defaultSubMode
   )
 
   // Music State
   const [musicMode, setMusicMode] = useState<'song' | 'instrumental'>('song')
   const [musicTitle, setMusicTitle] = useState('')
+  const [showTitleInput, setShowTitleInput] = useState(false)
   const [lyrics, setLyrics] = useState('')
   const [style, setStyle] = useState('')
   const [musicVersion, setMusicVersion] = useState(
-    () => availableMusicVersions[0] ?? ''
+    () => caps.musicVersions[0] ?? ''
   )
   const [musicCount, setMusicCount] = useState(1)
   const [vocalGender, setVocalGender] = useState<'' | 'female' | 'male'>('')
-  const [sampleRate, setSampleRate] = useState(44100)
-  const [bitrate, setBitrate] = useState(256000)
+  const [sampleRate, setSampleRate] = useState(() =>
+    caps.sampleRates.includes(44100) ? 44100 : (caps.sampleRates.at(-1) ?? 44100)
+  )
+  const [bitrate, setBitrate] = useState(() =>
+    caps.bitrates.includes(256000) ? 256000 : (caps.bitrates.at(-1) ?? 256000)
+  )
   const [lyricsModalOpen, setLyricsModalOpen] = useState(false)
 
   // TTS State
@@ -149,23 +182,72 @@ function AudioStudioStageInner(
   const [selectedClonedVoiceId, setSelectedClonedVoiceId] = useState('')
   const [speed, setSpeed] = useState(1.0)
   const [pitch, setPitch] = useState('standard')
-  const [emotion, setEmotion] = useState('neutral')
+  const [emotion, setEmotion] = useState('auto')
   const [soundEffect, setSoundEffect] = useState('none')
   const [qualityTier, setQualityTier] = useState<'turbo' | 'hd'>('hd')
   const [outputFormat, setOutputFormat] = useState<'mp3' | 'wav' | 'ogg'>('mp3')
+  const [ttsCount, setTtsCount] = useState(1)
 
   if (model.model_name !== trackedModelName) {
     setTrackedModelName(model.model_name)
     if (pendingReEditModel === model.model_name) {
       setPendingReEditModel(null)
     } else {
-      setSubMode(resolveAudioSubMode(model))
-      setMusicVersion(resolveMusicVersions(model)[0] ?? '')
+      const nextCaps = resolveAudioCapabilities(model)
+      setSubMode(nextCaps.defaultSubMode)
+      setMusicVersion(nextCaps.musicVersions[0] ?? '')
+      setSampleRate(
+        nextCaps.sampleRates.includes(44100)
+          ? 44100
+          : (nextCaps.sampleRates.at(-1) ?? 44100)
+      )
+      setBitrate(
+        nextCaps.bitrates.includes(256000)
+          ? 256000
+          : (nextCaps.bitrates.at(-1) ?? 256000)
+      )
     }
   }
 
   const [voicePickerOpen, setVoicePickerOpen] = useState(false)
   const [cloneDialogOpen, setCloneDialogOpen] = useState(false)
+  const [textPickerOpen, setTextPickerOpen] = useState(false)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+
+  const isMusic = subMode === 'music'
+
+  // Listen for ModelGuideDialog "Try prompt" events (W-19)
+  useEffect(() => {
+    const onFillPrompt = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ prompt?: string; modelName?: string }>
+      ).detail
+      if (!detail?.prompt) return
+      if (detail.modelName && detail.modelName !== model.model_name) return
+      if (isMusic) {
+        setStyle(detail.prompt)
+      } else {
+        setTtsText(detail.prompt)
+      }
+    }
+    window.addEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+    return () =>
+      window.removeEventListener('mowan-workspace:fill-prompt', onFillPrompt)
+  }, [isMusic, model.model_name])
+
+  const voice = useStudioVoiceInput({
+    onTranscribed: (text) => {
+      if (isMusic) {
+        if (musicMode === 'song') {
+          setLyrics((prev) => (prev ? `${prev}\n${text}` : text))
+        } else {
+          setStyle((prev) => (prev ? `${prev} ${text}` : text))
+        }
+      } else {
+        setTtsText((prev) => (prev ? `${prev} ${text}` : text))
+      }
+    },
+  })
 
   const voicesQuery = useQuery({
     queryKey: ['workspace', 'studios', 'voices'],
@@ -239,12 +321,13 @@ function AudioStudioStageInner(
       lyrics: musicMode === 'song' ? lyrics.trim() : undefined,
       style: style.trim(),
       version: musicVersion || undefined,
-      vocal_gender: vocalGender || undefined,
-      sample_rate: sampleRate,
-      bitrate,
+      vocal_gender:
+        caps.supportsVocalGender && vocalGender ? vocalGender : undefined,
+      sample_rate: caps.supportsSampleRate ? sampleRate : undefined,
+      bitrate: caps.supportsBitrate ? bitrate : undefined,
       count: Math.max(
         1,
-        Math.min(AUDIO_MAX_COUNT, Math.trunc(musicCount) || 1)
+        Math.min(caps.musicMaxCount, Math.trunc(musicCount) || 1)
       ),
     })
   }
@@ -263,6 +346,10 @@ function AudioStudioStageInner(
       sound_effect: soundEffect,
       quality_tier: qualityTier,
       output_format: outputFormat,
+      count: Math.max(
+        1,
+        Math.min(caps.ttsMaxCount, Math.trunc(ttsCount) || 1)
+      ),
     })
   }
 
@@ -279,24 +366,35 @@ function AudioStudioStageInner(
       setSelectedClonedVoiceId(String(p.cloned_voice_id || ''))
       setSpeed(Number(p.speed) || 1.0)
       setPitch(normalizeTTSPitch(p.pitch))
-      setEmotion(String(p.emotion || 'neutral'))
+      setEmotion(normalizeTTSEmotion(p.emotion))
       setSoundEffect(normalizeTTSSfx(p.sound_effect))
       setQualityTier(p.quality_tier === 'turbo' ? 'turbo' : 'hd')
       const fmt = String(p.output_format || 'mp3')
       setOutputFormat(fmt === 'wav' || fmt === 'ogg' ? fmt : 'mp3')
+      setTtsCount(
+        Math.max(
+          1,
+          Math.min(AUDIO_TTS_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
+        )
+      )
     } else {
       setSubMode('music')
       setMusicMode(p.mode === 'instrumental' ? 'instrumental' : 'song')
-      setMusicTitle(String(p.title || ''))
+      const restoredTitle = String(p.title || '')
+      setMusicTitle(restoredTitle)
+      setShowTitleInput(Boolean(restoredTitle))
       setLyrics(String(p.lyrics || ''))
       setStyle(String(p.style || task.prompt || ''))
-      setMusicVersion(String(p.version || availableMusicVersions[0] || ''))
+      setMusicVersion(String(p.version || caps.musicVersions[0] || ''))
       setMusicCount(
-        Math.max(1, Math.min(AUDIO_MAX_COUNT, Math.trunc(Number(p.count)) || 1))
+        Math.max(
+          1,
+          Math.min(AUDIO_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
+        )
       )
       setVocalGender(normalizeStudioGender(p.voice_gender ?? p.vocal_gender))
       setSampleRate(Number(p.sample_rate) || 44100)
-      setBitrate(normalizeHailuoBitrate(p.bitrate))
+      setBitrate(normalizeBitrate(p.bitrate, caps.bitrates))
     }
     toast.info(t('workspace.tasks.reEditAppliedToast'))
   }
@@ -321,10 +419,14 @@ function AudioStudioStageInner(
         voice_gender: gender,
         speed: Number(p.speed) || 1.0,
         pitch: normalizeTTSPitch(p.pitch),
-        emotion: String(p.emotion || 'neutral'),
+        emotion: normalizeTTSEmotion(p.emotion),
         sound_effect: normalizeTTSSfx(p.sound_effect),
         quality_tier: p.quality_tier === 'turbo' ? 'turbo' : 'hd',
         output_format: fmt === 'wav' || fmt === 'ogg' ? fmt : 'mp3',
+        count: Math.max(
+          1,
+          Math.min(AUDIO_TTS_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
+        ),
       })
     } else {
       const mMode = p.mode === 'instrumental' ? 'instrumental' : 'song'
@@ -341,7 +443,7 @@ function AudioStudioStageInner(
         version: p.version ? String(p.version) : undefined,
         vocal_gender: gender || undefined,
         sample_rate: Number(p.sample_rate) || 44100,
-        bitrate: normalizeHailuoBitrate(p.bitrate),
+        bitrate: normalizeBitrate(p.bitrate, caps.bitrates),
         count: Math.max(
           1,
           Math.min(AUDIO_MAX_COUNT, Math.trunc(Number(p.count)) || 1)
@@ -350,78 +452,159 @@ function AudioStudioStageInner(
     }
   }
 
-  const isMusic = subMode === 'music'
   const musicCanSubmit =
     (Boolean(lyrics.trim()) || Boolean(style.trim())) &&
     !musicMutation.isPending
   const ttsCanSubmit = Boolean(ttsText.trim()) && !ttsMutation.isPending
+
+  // W-37: Real-time Audio quote pill with "预计" prefix
+  const formattedQuote = formatCatalogQuote(model.quote, {
+    multiplier: isMusic ? musicCount : ttsCount,
+    billableChars: isMusic ? undefined : billableChars,
+    locale,
+  })
+  const costBadgeLabel = formattedQuote
+    ? `⚡ ${t('workspace.studios.estimatedCostPill', {
+        cost: formattedQuote,
+        defaultValue: 'Est. {{cost}}',
+      })}`
+    : `⚡ ${t('workspace.audioStudio.billingRuleBtn')}`
+
+  const emotionOptions = useMemo(
+    () =>
+      TTS_EMOTION_OPTIONS.map((em) => ({
+        value: em,
+        label: t(`workspace.audioStudio.emotions.${em}`, {
+          defaultValue: em,
+        }),
+      })),
+    [t]
+  )
+
+  const pitchOptions = useMemo(
+    () =>
+      TTS_PITCH_OPTIONS.map((p) => ({
+        value: p,
+        label: t(`workspace.audioStudio.pitches.${p}`),
+      })),
+    [t]
+  )
+
+  const sfxOptions = useMemo(
+    () =>
+      TTS_SFX_OPTIONS.map((fx) => ({
+        value: fx,
+        label: t(`workspace.audioStudio.effects.${fx}`),
+      })),
+    [t]
+  )
+
+  const sampleRateOptions = useMemo(
+    () =>
+      caps.sampleRates.map((sr) => ({
+        value: String(sr),
+        label: `${sr % 1000 === 0 ? sr / 1000 : (sr / 1000).toFixed(1)} kHz`,
+      })),
+    [caps.sampleRates]
+  )
+
+  const bitrateOptions = useMemo(
+    () =>
+      caps.bitrates.map((br) => ({
+        value: String(br),
+        label: `${Math.round(br / 1000)} kbps`,
+      })),
+    [caps.bitrates]
+  )
 
   return (
     <div data-testid='audio-studio-stage' className='media-layout'>
       <MediaTaskFeed
         category='audio'
         model={model}
+        models={props.models}
         onReEdit={handleReEdit}
         onRegenerate={handleRegenerate}
       />
 
       <div className='composer-wrap'>
-        <div className='composer' data-audio={isMusic}>
-          {/* Sub-mode switcher: Music vs TTS + mode pills */}
-          <div className='ws-studio-subbar'>
+        {/* W-10 (P0): Dedicated .composer-rail for Audio/Video processing & Text Assets */}
+        <div className='composer-rail'>
+          <button
+            type='button'
+            className='rail-button'
+            data-tool='assets'
+            aria-label={t('workspace.assets.textPickerTitle')}
+            title={t('workspace.assets.textPickerTitle')}
+            onClick={() => setTextPickerOpen(true)}
+          >
+            <Layers size={15} aria-hidden='true' />
+          </button>
+          {!isMusic ? (
             <button
               type='button'
-              data-testid='audio-submode-music'
-              data-active={isMusic}
-              className='ws-flow-pill'
-              onClick={() => setSubMode('music')}
+              className='rail-button'
+              data-tool='clone-voice'
+              aria-label={t('workspace.voiceClone.createNewBtn')}
+              title={t('workspace.voiceClone.createNewBtn')}
+              onClick={() => setCloneDialogOpen(true)}
             >
-              <Music size={12} aria-hidden='true' />
-              <span>{t('workspace.audioStudio.tabMusic')}</span>
+              <Mic size={15} aria-hidden='true' />
             </button>
-            <button
-              type='button'
-              data-testid='audio-submode-tts'
-              data-active={!isMusic}
-              className='ws-flow-pill'
-              onClick={() => setSubMode('tts')}
-            >
-              <AudioLines size={12} aria-hidden='true' />
-              <span>{t('workspace.audioStudio.tabTTS')}</span>
-            </button>
+          ) : null}
+          <button
+            type='button'
+            className='rail-button audio-media-tools-btn'
+            data-tool='media-tools'
+            data-testid='audio-rail-media-tools-btn'
+            aria-label={t('workspace.mediaTools.toolbarBtn')}
+            title={t('workspace.mediaTools.toolbarBtn')}
+            onClick={() =>
+              openMediaProcessor({
+                sourceOrigin: 'upload',
+                mediaType: 'audio',
+              })
+            }
+          >
+            <Wand2 size={15} aria-hidden='true' />
+          </button>
+        </div>
 
-            {isMusic ? (
-              <>
-                {(['song', 'instrumental'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type='button'
-                    data-active={musicMode === m}
-                    className='ws-flow-pill'
-                    onClick={() => setMusicMode(m)}
-                  >
-                    {m === 'song'
-                      ? t('workspace.audioStudio.modeSong')
-                      : t('workspace.audioStudio.modeInstrumental')}
-                  </button>
-                ))}
-              </>
-            ) : (
-              <span
-                data-testid='tts-billable-char-counter'
-                className='mowan-workspace-muted ml-auto text-[11px]'
+        <div className='composer' data-audio={isMusic}>
+          {/* Only show dual sub-mode switcher when the model actually supports both modes (W-37 / W-42) */}
+          {caps.supportsSubModeSwitch ? (
+            <div className='ws-studio-subbar'>
+              <button
+                type='button'
+                data-testid='audio-submode-music'
+                data-active={isMusic}
+                className='ws-flow-pill'
+                onClick={() => setSubMode('music')}
               >
-                {t('workspace.audioStudio.ttsCharCounter', {
-                  chars: formatNumber(billableChars, locale),
-                })}
-              </span>
-            )}
-          </div>
+                <Music size={12} aria-hidden='true' />
+                <span>{t('workspace.audioStudio.tabMusic')}</span>
+              </button>
+              <button
+                type='button'
+                data-testid='audio-submode-tts'
+                data-active={!isMusic}
+                className='ws-flow-pill'
+                onClick={() => setSubMode('tts')}
+              >
+                <AudioLines size={12} aria-hidden='true' />
+                <span>{t('workspace.audioStudio.tabTTS')}</span>
+              </button>
+            </div>
+          ) : null}
 
           {isMusic ? (
             /* ================= MUSIC CREATION (Prototype `.audio-top-shell`) ================= */
             <>
-              <div className='audio-top-shell'>
+              <div
+                className='audio-top-shell composer-input-shell'
+                data-recording={voice.recording ? 'true' : undefined}
+                {...voice.shellProps}
+              >
                 {musicMode === 'song' ? (
                   <button
                     type='button'
@@ -435,12 +618,32 @@ function AudioStudioStageInner(
                   </button>
                 ) : null}
 
-                <input
-                  value={musicTitle}
-                  onChange={(e) => setMusicTitle(e.target.value)}
-                  placeholder={t('workspace.audioStudio.songTitlePlaceholder')}
-                  className='ws-music-title-input'
-                />
+                {showTitleInput || musicTitle ? (
+                  <div className='flex items-center gap-1.5 px-2 pt-1'>
+                    <input
+                      value={musicTitle}
+                      onChange={(e) => setMusicTitle(e.target.value)}
+                      placeholder={t(
+                        'workspace.audioStudio.songTitlePlaceholder'
+                      )}
+                      aria-label={t(
+                        'workspace.audioStudio.songTitlePlaceholder'
+                      )}
+                      className='ws-music-title-input flex-1'
+                    />
+                    <button
+                      type='button'
+                      className='text-muted-foreground hover:text-foreground p-1'
+                      aria-label={t('workspace.common.clear')}
+                      onClick={() => {
+                        setMusicTitle('')
+                        setShowTitleInput(false)
+                      }}
+                    >
+                      <X size={12} aria-hidden='true' />
+                    </button>
+                  </div>
+                ) : null}
 
                 <div className='composer-top audio-top'>
                   <textarea
@@ -466,126 +669,226 @@ function AudioStudioStageInner(
                     aria-label={t('workspace.audioStudio.styleColumnTitle')}
                     rows={2}
                   />
+                  <button
+                    type='button'
+                    className='composer-asset-button shurukuang-asset-btn'
+                    aria-label={t('workspace.assets.textPickerTitle')}
+                    title={t('workspace.assets.textPickerTitle')}
+                    onClick={() => setTextPickerOpen(true)}
+                  >
+                    <Layers size={13} strokeWidth={3.2} aria-hidden='true' />
+                  </button>
                 </div>
               </div>
+
+              {voice.recording || voice.transcribing ? (
+                <div
+                  className='composer-hint flex items-center gap-2'
+                  role='status'
+                >
+                  {voice.transcribing ? (
+                    <>
+                      <Loader2
+                        size={12}
+                        className='animate-spin'
+                        aria-hidden='true'
+                      />
+                      <span>
+                        {t('workspace.studios.voiceTranscribing', {
+                          defaultValue: 'Transcribing speech…',
+                        })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic
+                        size={12}
+                        className='text-orange-500'
+                        aria-hidden='true'
+                      />
+                      <span>
+                        {t('workspace.studios.voiceRecordingHint', {
+                          seconds: formatNumber(voice.recordSeconds, locale),
+                          defaultValue:
+                            'Recording {{seconds}}s — release to transcribe, Esc or drag out to cancel',
+                        })}
+                      </span>
+                    </>
+                  )}
+                </div>
+              ) : null}
 
               <div className='composer-bottom'>
                 <div className='param-row'>
                   <SmartRoutingPicker model={model} />
 
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.versionLabel')}
-                    </span>
-                    <select
-                      data-testid='audio-music-version-select'
-                      value={musicVersion}
-                      onChange={(e) => setMusicVersion(e.target.value)}
-                      className='ws-param-select'
-                    >
-                      {availableMusicVersions.map((ver) => (
-                        <option key={ver} value={ver}>
-                          {ver}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* Song vs Instrumental compact pill */}
+                  <StudioSelectPill
+                    paramKey='music_mode'
+                    label={t('workspace.audioStudio.tabMusic')}
+                    value={musicMode}
+                    options={[
+                      {
+                        value: 'song',
+                        label: t('workspace.audioStudio.modeSong'),
+                      },
+                      {
+                        value: 'instrumental',
+                        label: t('workspace.audioStudio.modeInstrumental'),
+                      },
+                    ]}
+                    icon={<Music size={12} />}
+                    onChange={(v) =>
+                      setMusicMode(v === 'instrumental' ? 'instrumental' : 'song')
+                    }
+                  />
 
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.countLabel')}
-                    </span>
-                    <input
-                      type='number'
-                      data-testid='audio-music-count-input'
-                      min={1}
-                      max={AUDIO_MAX_COUNT}
-                      value={musicCount}
-                      onChange={(e) => {
-                        const n = Number(e.target.value)
-                        setMusicCount(
-                          Number.isFinite(n)
-                            ? Math.max(
-                                1,
-                                Math.min(AUDIO_MAX_COUNT, Math.trunc(n))
-                              )
-                            : 1
-                        )
-                      }}
-                      className='ws-param-number'
-                    />
-                  </div>
+                  <StudioSelectPill
+                    paramKey='version'
+                    label={t('workspace.audioStudio.versionLabel')}
+                    value={musicVersion}
+                    options={caps.musicVersions.map((ver) => ({
+                      value: ver,
+                      label: ver,
+                    }))}
+                    icon={<Tag size={12} />}
+                    selectTestId='audio-music-version-select'
+                    onChange={setMusicVersion}
+                  />
 
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.vocalGenderLabel')}
-                    </span>
-                    <select
-                      data-testid='audio-music-gender-select'
+                  <StudioCountPill
+                    label={t('workspace.audioStudio.countLabel')}
+                    value={musicCount}
+                    max={caps.musicMaxCount}
+                    presets={[1, 2, 4]}
+                    icon={<Hash size={12} />}
+                    inputTestId='audio-music-count-input'
+                    onChange={setMusicCount}
+                  />
+
+                  {caps.supportsVocalGender ? (
+                    <StudioSelectPill
+                      paramKey='vocal_gender'
+                      label={t('workspace.audioStudio.vocalGenderLabel')}
                       value={vocalGender}
-                      onChange={(e) =>
-                        setVocalGender(normalizeStudioGender(e.target.value))
+                      options={[
+                        { value: '', label: t('workspace.audioStudio.gender.all') },
+                        {
+                          value: 'female',
+                          label: t('workspace.audioStudio.gender.female'),
+                        },
+                        {
+                          value: 'male',
+                          label: t('workspace.audioStudio.gender.male'),
+                        },
+                      ]}
+                      icon={<Users size={12} />}
+                      selectTestId='audio-music-gender-select'
+                      onChange={(v) => setVocalGender(normalizeStudioGender(v))}
+                    />
+                  ) : null}
+
+                  {caps.supportsSampleRate ? (
+                    <StudioSelectPill
+                      paramKey='sample_rate'
+                      label={t('workspace.audioStudio.sampleRateLabel')}
+                      value={String(sampleRate)}
+                      options={sampleRateOptions}
+                      icon={<Activity size={12} />}
+                      selectTestId='audio-music-samplerate-select'
+                      onChange={(v) => setSampleRate(Number(v) || 44100)}
+                    />
+                  ) : null}
+
+                  {caps.supportsBitrate ? (
+                    <StudioSelectPill
+                      paramKey='bitrate'
+                      label={t('workspace.audioStudio.bitrateLabel')}
+                      value={String(bitrate)}
+                      options={bitrateOptions}
+                      icon={<Disc3 size={12} />}
+                      selectTestId='audio-music-bitrate-select'
+                      onChange={(v) =>
+                        setBitrate(normalizeBitrate(v, caps.bitrates))
                       }
-                      className='ws-param-select'
-                    >
-                      <option value=''>
-                        {t('workspace.audioStudio.gender.all')}
-                      </option>
-                      <option value='female'>
-                        {t('workspace.audioStudio.gender.female')}
-                      </option>
-                      <option value='male'>
-                        {t('workspace.audioStudio.gender.male')}
-                      </option>
-                    </select>
-                  </div>
+                    />
+                  ) : null}
 
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.sampleRateLabel')}
+                  <button
+                    type='button'
+                    className='param-pill'
+                    data-active={showTitleInput || Boolean(musicTitle)}
+                    aria-pressed={showTitleInput || Boolean(musicTitle)}
+                    onClick={() => setShowTitleInput((v) => !v)}
+                  >
+                    <Type size={12} aria-hidden='true' />
+                    <span>
+                      {t('workspace.audioStudio.songTitleShort', {
+                        defaultValue: 'Title',
+                      })}
                     </span>
-                    <select
-                      data-testid='audio-music-samplerate-select'
-                      value={sampleRate}
-                      onChange={(e) => setSampleRate(Number(e.target.value))}
-                      className='ws-param-select'
-                    >
-                      <option value={32000}>32 kHz</option>
-                      <option value={44100}>44.1 kHz</option>
-                      <option value={48000}>48 kHz</option>
-                    </select>
-                  </div>
-
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.bitrateLabel')}
-                    </span>
-                    <select
-                      data-testid='audio-music-bitrate-select'
-                      value={bitrate}
-                      onChange={(e) => setBitrate(Number(e.target.value))}
-                      className='ws-param-select'
-                    >
-                      {HAILUO_VALID_BITRATES.map((br) => (
-                        <option key={br} value={br}>
-                          {Math.round(br / 1000)} kbps
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  </button>
                 </div>
 
                 <div className='composer-toolbar'>
                   <button
                     type='button'
-                    className='tool-pill'
-                    onClick={() => openMediaProcessor()}
+                    className='tool-pill ws-media-tool-pill'
+                    data-tool='assets'
+                    onClick={() => setTextPickerOpen(true)}
+                  >
+                    <Layers size={13} aria-hidden='true' />{' '}
+                    {t('workspace.assets.textPickerTitle')}
+                  </button>
+                  <button
+                    type='button'
+                    className='tool-pill audio-media-tools-btn ws-media-tool-pill'
+                    data-tool='media-tools'
+                    onClick={() =>
+                      openMediaProcessor({
+                        sourceOrigin: 'upload',
+                        mediaType: 'audio',
+                      })
+                    }
                   >
                     <Wand2 size={13} aria-hidden='true' />{' '}
                     {t('workspace.mediaTools.toolbarBtn')}
                   </button>
 
                   <div className='media-composer-actions'>
+                    <button
+                      type='button'
+                      data-testid='audio-music-voice-input-btn'
+                      className='rail-button composer-round-action media-prompt-action'
+                      data-active={voice.recording}
+                      aria-pressed={voice.recording}
+                      aria-label={t('workspace.studios.voiceHoldBtn', {
+                        defaultValue: 'Hold to speak',
+                      })}
+                      title={t('workspace.studios.voiceHoldBtn', {
+                        defaultValue: 'Hold to speak',
+                      })}
+                      {...voice.micButtonProps}
+                    >
+                      {voice.transcribing ? (
+                        <Loader2
+                          size={13}
+                          className='animate-spin'
+                          aria-hidden='true'
+                        />
+                      ) : (
+                        <Mic size={13} aria-hidden='true' />
+                      )}
+                    </button>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action'
+                      aria-label={t('workspace.imageStudio.fullscreenBtn')}
+                      title={t('workspace.imageStudio.fullscreenBtn')}
+                      onClick={() => setFullscreenOpen(true)}
+                    >
+                      <Maximize2 size={13} aria-hidden='true' />
+                    </button>
                     <button
                       type='button'
                       className='rail-button composer-round-action media-prompt-action'
@@ -634,7 +937,7 @@ function AudioStudioStageInner(
 
               <BillingRuleModal
                 triggerClassName='estimated-cost'
-                triggerLabel={`⚡ ${t('workspace.audioStudio.billingRuleBtn')}`}
+                triggerLabel={costBadgeLabel}
                 title={t('workspace.audioStudio.billingModalTitle')}
                 description={t('workspace.audioStudio.billingModalDesc')}
               />
@@ -642,7 +945,11 @@ function AudioStudioStageInner(
           ) : (
             /* ================= SPEECH SYNTHESIS (TTS) ================= */
             <>
-              <div className='composer-top'>
+              <div
+                className='composer-top composer-input-shell'
+                data-recording={voice.recording ? 'true' : undefined}
+                {...voice.shellProps}
+              >
                 <textarea
                   data-testid='audio-tts-textarea'
                   className='composer-input'
@@ -665,12 +972,59 @@ function AudioStudioStageInner(
                     }
                   }}
                 />
+                <button
+                  type='button'
+                  className='composer-asset-button shurukuang-asset-btn'
+                  aria-label={t('workspace.assets.textPickerTitle')}
+                  title={t('workspace.assets.textPickerTitle')}
+                  onClick={() => setTextPickerOpen(true)}
+                >
+                  <Layers size={13} strokeWidth={3.2} aria-hidden='true' />
+                </button>
               </div>
+
+              {voice.recording || voice.transcribing ? (
+                <div
+                  className='composer-hint flex items-center gap-2'
+                  role='status'
+                >
+                  {voice.transcribing ? (
+                    <>
+                      <Loader2
+                        size={12}
+                        className='animate-spin'
+                        aria-hidden='true'
+                      />
+                      <span>
+                        {t('workspace.studios.voiceTranscribing', {
+                          defaultValue: 'Transcribing speech…',
+                        })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic
+                        size={12}
+                        className='text-orange-500'
+                        aria-hidden='true'
+                      />
+                      <span>
+                        {t('workspace.studios.voiceRecordingHint', {
+                          seconds: formatNumber(voice.recordSeconds, locale),
+                          defaultValue:
+                            'Recording {{seconds}}s — release to transcribe, Esc or drag out to cancel',
+                        })}
+                      </span>
+                    </>
+                  )}
+                </div>
+              ) : null}
 
               <div className='composer-bottom'>
                 <div className='param-row'>
                   <SmartRoutingPicker model={model} />
 
+                  {/* Voice Picker + W-10 Direct Clone Voice button placed right in the voice area */}
                   <button
                     type='button'
                     data-testid='audio-open-voice-picker-btn'
@@ -683,8 +1037,32 @@ function AudioStudioStageInner(
                     </span>
                   </button>
 
+                  <button
+                    type='button'
+                    data-testid='audio-open-clone-voice-btn'
+                    data-tool='clone-voice'
+                    className='param-pill'
+                    onClick={() => setCloneDialogOpen(true)}
+                  >
+                    <Plus size={12} aria-hidden='true' />
+                    <Mic size={12} aria-hidden='true' />
+                    <span>{t('workspace.voiceClone.createNewBtn')}</span>
+                  </button>
+
+                  {/* W-42: TTS Count (1-50, golden .param-pill-count) */}
+                  <StudioCountPill
+                    label={t('workspace.audioStudio.countLabel')}
+                    value={ttsCount}
+                    max={caps.ttsMaxCount}
+                    presets={[1, 2, 4, 8]}
+                    icon={<Hash size={12} />}
+                    inputTestId='audio-tts-count-input'
+                    onChange={setTtsCount}
+                  />
+
                   {/* Speed */}
-                  <div className='param-pill ws-param-capsule'>
+                  <div className='param-pill inline-flex items-center gap-1'>
+                    <Gauge size={12} aria-hidden='true' />
                     <span className='ws-param-label'>
                       {t('workspace.audioStudio.speedLabel')}
                     </span>
@@ -694,8 +1072,9 @@ function AudioStudioStageInner(
                       max={2.0}
                       step={0.1}
                       value={speed}
+                      aria-label={t('workspace.audioStudio.speedLabel')}
                       onChange={(e) => setSpeed(Number(e.target.value))}
-                      className='w-16'
+                      className='w-14'
                     />
                     <span className='font-mono text-[10px]'>
                       {speed.toFixed(1)}x
@@ -709,130 +1088,130 @@ function AudioStudioStageInner(
                   </div>
 
                   {/* Pitch */}
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.pitchLabel')}
-                    </span>
-                    <select
-                      data-testid='audio-tts-pitch-select'
-                      value={pitch}
-                      onChange={(e) => setPitch(e.target.value)}
-                      className='ws-param-select'
-                    >
-                      {TTS_PITCH_OPTIONS.map((p) => (
-                        <option key={p} value={p}>
-                          {t(`workspace.audioStudio.pitches.${p}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='pitch'
+                    label={t('workspace.audioStudio.pitchLabel')}
+                    value={pitch}
+                    options={pitchOptions}
+                    icon={<SlidersHorizontal size={12} />}
+                    selectTestId='audio-tts-pitch-select'
+                    onChange={setPitch}
+                  />
 
-                  {/* Emotion */}
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.emotionLabel')}
-                    </span>
-                    <select
-                      value={emotion}
-                      onChange={(e) => setEmotion(e.target.value)}
-                      className='ws-param-select'
-                    >
-                      {(
-                        [
-                          'neutral',
-                          'happy',
-                          'gentle',
-                          'serious',
-                          'excited',
-                          'sad',
-                        ] as const
-                      ).map((em) => (
-                        <option key={em} value={em}>
-                          {t(`workspace.audioStudio.emotions.${em}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* W-42: 7 TTS Emotions (auto/happy/sad/angry/fear/surprised/calm) */}
+                  <StudioSelectPill
+                    paramKey='emotion'
+                    label={t('workspace.audioStudio.emotionLabel')}
+                    value={emotion}
+                    options={emotionOptions}
+                    icon={<Smile size={12} />}
+                    selectTestId='audio-tts-emotion-select'
+                    onChange={setEmotion}
+                  />
 
                   {/* Sound Effect */}
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.soundEffectLabel')}
-                    </span>
-                    <select
-                      data-testid='audio-tts-sfx-select'
-                      value={soundEffect}
-                      onChange={(e) => setSoundEffect(e.target.value)}
-                      className='ws-param-select'
-                    >
-                      {TTS_SFX_OPTIONS.map((fx) => (
-                        <option key={fx} value={fx}>
-                          {t(`workspace.audioStudio.effects.${fx}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='sound_effect'
+                    label={t('workspace.audioStudio.soundEffectLabel')}
+                    value={soundEffect}
+                    options={sfxOptions}
+                    icon={<AudioLines size={12} />}
+                    selectTestId='audio-tts-sfx-select'
+                    onChange={setSoundEffect}
+                  />
 
                   {/* Quality Tier */}
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.audioStudio.qualityTierLabel')}
-                    </span>
-                    <select
-                      value={qualityTier}
-                      onChange={(e) =>
-                        setQualityTier(
-                          e.target.value === 'turbo' ? 'turbo' : 'hd'
-                        )
-                      }
-                      className='ws-param-select'
-                    >
-                      <option value='hd'>HD</option>
-                      <option value='turbo'>Turbo</option>
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='quality_tier'
+                    label={t('workspace.audioStudio.qualityTierLabel')}
+                    value={qualityTier}
+                    options={[
+                      { value: 'hd', label: 'HD' },
+                      { value: 'turbo', label: 'Turbo' },
+                    ]}
+                    icon={<Sparkles size={12} />}
+                    onChange={(v) =>
+                      setQualityTier(v === 'turbo' ? 'turbo' : 'hd')
+                    }
+                  />
 
                   {/* Output Format */}
-                  <div className='param-pill ws-param-capsule'>
-                    <span className='ws-param-label'>
-                      {t('workspace.imageStudio.formatLabel')}
-                    </span>
-                    <select
-                      value={outputFormat}
-                      onChange={(e) => {
-                        const v = e.target.value
-                        setOutputFormat(v === 'wav' || v === 'ogg' ? v : 'mp3')
-                      }}
-                      className='ws-param-select'
-                    >
-                      <option value='mp3'>MP3</option>
-                      <option value='wav'>WAV</option>
-                      <option value='ogg'>OGG</option>
-                    </select>
-                  </div>
+                  <StudioSelectPill
+                    paramKey='output_format'
+                    label={t('workspace.imageStudio.formatLabel')}
+                    value={outputFormat}
+                    options={[
+                      { value: 'mp3', label: 'MP3' },
+                      { value: 'wav', label: 'WAV' },
+                      { value: 'ogg', label: 'OGG' },
+                    ]}
+                    icon={<FileAudio size={12} />}
+                    onChange={(v) =>
+                      setOutputFormat(v === 'wav' || v === 'ogg' ? v : 'mp3')
+                    }
+                  />
+
+                  {/* Billable character counter */}
+                  <span
+                    data-testid='tts-billable-char-counter'
+                    className='mowan-workspace-muted ml-auto text-[11px]'
+                  >
+                    {t('workspace.audioStudio.ttsCharCounter', {
+                      chars: formatNumber(billableChars, locale),
+                    })}
+                  </span>
                 </div>
 
                 <div className='composer-toolbar'>
                   <button
                     type='button'
-                    data-testid='audio-open-clone-voice-btn'
-                    className='tool-pill'
-                    onClick={() => setCloneDialogOpen(true)}
+                    className='tool-pill ws-media-tool-pill'
+                    data-tool='assets'
+                    onClick={() => setTextPickerOpen(true)}
                   >
-                    <Plus size={13} aria-hidden='true' />{' '}
-                    <Mic size={13} aria-hidden='true' />{' '}
-                    {t('workspace.voiceClone.createNewBtn')}
+                    <Layers size={13} aria-hidden='true' />{' '}
+                    {t('workspace.assets.textPickerTitle')}
                   </button>
                   <button
                     type='button'
-                    className='tool-pill'
-                    onClick={() => openMediaProcessor()}
+                    className='tool-pill audio-media-tools-btn ws-media-tool-pill'
+                    data-tool='media-tools'
+                    onClick={() =>
+                      openMediaProcessor({
+                        sourceOrigin: 'upload',
+                        mediaType: 'audio',
+                      })
+                    }
                   >
                     <Wand2 size={13} aria-hidden='true' />{' '}
                     {t('workspace.mediaTools.toolbarBtn')}
                   </button>
 
                   <div className='media-composer-actions'>
+                    <button
+                      type='button'
+                      data-testid='audio-tts-voice-input-btn'
+                      className='rail-button composer-round-action media-prompt-action'
+                      data-active={voice.recording}
+                      aria-pressed={voice.recording}
+                      aria-label={t('workspace.studios.voiceHoldBtn', {
+                        defaultValue: 'Hold to speak',
+                      })}
+                      title={t('workspace.studios.voiceHoldBtn', {
+                        defaultValue: 'Hold to speak',
+                      })}
+                      {...voice.micButtonProps}
+                    >
+                      {voice.transcribing ? (
+                        <Loader2
+                          size={13}
+                          className='animate-spin'
+                          aria-hidden='true'
+                        />
+                      ) : (
+                        <Mic size={13} aria-hidden='true' />
+                      )}
+                    </button>
                     <button
                       type='button'
                       className='rail-button composer-round-action media-prompt-action'
@@ -845,6 +1224,15 @@ function AudioStudioStageInner(
                       }
                     >
                       <CornerDownLeft size={13} aria-hidden='true' />
+                    </button>
+                    <button
+                      type='button'
+                      className='rail-button composer-round-action media-prompt-action'
+                      aria-label={t('workspace.imageStudio.fullscreenBtn')}
+                      title={t('workspace.imageStudio.fullscreenBtn')}
+                      onClick={() => setFullscreenOpen(true)}
+                    >
+                      <Maximize2 size={13} aria-hidden='true' />
                     </button>
                     <button
                       type='button'
@@ -890,7 +1278,7 @@ function AudioStudioStageInner(
 
               <BillingRuleModal
                 triggerClassName='estimated-cost'
-                triggerLabel={`⚡ ${t('workspace.audioStudio.billingRuleBtn')}`}
+                triggerLabel={costBadgeLabel}
                 title={t('workspace.audioStudio.billingModalTitle')}
                 description={t('workspace.audioStudio.billingModalDesc')}
               >
@@ -903,6 +1291,45 @@ function AudioStudioStageInner(
         </div>
       </div>
 
+      <TextAssetPickerDialog
+        open={textPickerOpen}
+        onOpenChange={setTextPickerOpen}
+        onInsertText={(text) => {
+          if (isMusic) {
+            if (musicMode === 'song') {
+              setLyrics((prev) => (prev ? `${prev}\n${text}` : text))
+            } else {
+              setStyle((prev) => (prev ? `${prev}\n${text}` : text))
+            }
+          } else {
+            setTtsText((prev) => (prev ? `${prev}\n${text}` : text))
+          }
+        }}
+      />
+
+      <FullscreenPromptDialog
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        value={(() => {
+          if (!isMusic) return ttsText
+          return musicMode === 'song' ? lyrics : style
+        })()}
+        placeholder={(() => {
+          if (!isMusic) return t('workspace.audioStudio.ttsPlaceholder')
+          return musicMode === 'song'
+            ? t('workspace.audioStudio.lyricsPlaceholder')
+            : t('workspace.audioStudio.stylePlaceholder')
+        })()}
+        onApply={(next) => {
+          if (isMusic) {
+            if (musicMode === 'song') setLyrics(next)
+            else setStyle(next)
+          } else {
+            setTtsText(next)
+          }
+        }}
+      />
+
       <LyricsGeneratorDialog
         open={lyricsModalOpen}
         onOpenChange={setLyricsModalOpen}
@@ -912,7 +1339,10 @@ function AudioStudioStageInner(
         initialStyle={style}
         routingStrategy={props.prefs.routing_strategy}
         onApply={(res) => {
-          if (res.title) setMusicTitle(res.title)
+          if (res.title) {
+            setMusicTitle(res.title)
+            setShowTitleInput(true)
+          }
           if (res.lyrics) setLyrics(res.lyrics)
           if (res.style && !style.trim()) setStyle(res.style)
         }}
@@ -925,8 +1355,8 @@ function AudioStudioStageInner(
         clonedVoices={clonedVoices}
         selectedVoiceId={selectedVoiceId}
         selectedClonedVoiceId={selectedClonedVoiceId}
-        onSelectPreset={(voice) => {
-          setSelectedVoiceId(voice.id)
+        onSelectPreset={(voiceItem) => {
+          setSelectedVoiceId(voiceItem.id)
           setSelectedClonedVoiceId('')
         }}
         onSelectCloned={(cv) => {

@@ -183,15 +183,40 @@ html[data-theme='light'] .channel-name[data-v-2edf0b07] {
   color: #1e2332;
 }
 html[data-theme='light'] .stat-item[data-v-2edf0b07] {
-  color: #646e82;
+  color: #475569;
+}
+html[data-theme='light'] .success-rate.rate-high[data-v-2edf0b07] {
+  color: #15803d;
+}
+html[data-theme='light'] .success-rate.rate-medium[data-v-2edf0b07] {
+  color: #a16207;
+}
+html[data-theme='light'] .success-rate.rate-low[data-v-2edf0b07] {
+  color: #475569;
+}
+html[data-theme='light'] .success-rate.rate-none[data-v-2edf0b07] {
+  color: #475569;
+  opacity: 0.82;
+}
+html[data-theme='light'] .response-time[data-v-2edf0b07] {
+  color: #1d4ed8;
+}
+html[data-theme='light'] .channel-price[data-v-2edf0b07] {
+  color: #b45309;
+}
+html[data-theme='light'] .price-accent[data-v-2edf0b07] {
+  color: #9a3412;
+}
+html[data-theme='light'] .tier-title[data-v-2edf0b07] {
+  color: #475569;
 }
 html[data-theme='light'] .shiduan-zhekou-badge[data-v-2edf0b07] {
-  color: #2e7d32;
+  color: #15803d;
   background: #4caf501a;
   border-color: #4caf5066;
 }
 html[data-theme='light'] .buzhichi-line[data-v-2edf0b07] {
-  color: #8c94a5;
+  color: #475569;
 }
 .paichu-overlay[data-v-627f87a1] {
   position: fixed;
@@ -514,10 +539,16 @@ html[data-theme='light'] .buzhichi-line[data-v-2edf0b07] {
   opacity: 0;
 }
 html[data-theme='light'] .paichu-overlay[data-v-627f87a1] {
-  background: #0f141952;
+  background: rgba(15, 23, 42, 0.36);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
-html[data-theme='light'] .paichu-panel[data-v-627f87a1],
+html[data-theme='light'] .paichu-panel[data-v-627f87a1] {
+  background: var(--bg-elevated, #ffffff);
+  border-color: var(--w-10);
+}
 html[data-theme='light'] .channel-card[data-v-627f87a1] {
+  background: var(--bg-card-2, #f8fafc);
   border-color: var(--w-10);
 }
 html[data-theme='light'] .channel-card[data-v-627f87a1]:hover {
@@ -860,7 +891,7 @@ html[data-theme='light'] .btn-text[data-v-4bb8674a] {
   color: currentColor;
 }
 html[data-theme='light'] .channel-popup[data-v-4bb8674a] {
-  background: #fff;
+  background: var(--bg-elevated, #ffffff);
   border-color: #0000001a;
   box-shadow:
     0 10px 40px #0000001f,
@@ -924,4 +955,18 @@ html[data-theme='light']
 }
 .channel-popup[data-v-4bb8674a] .popup-title {
   margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paichu-spinner[data-v-627f87a1] {
+    animation: none !important;
+  }
+
+  .jiage-denglu-tishi[data-v-0ea2c951],
+  .channel-card[data-v-627f87a1],
+  .channel-selector-btn[data-v-4bb8674a],
+  .smart-cell[data-v-4bb8674a],
+  .channel-item[data-v-4bb8674a] {
+    transition-duration: 0.01ms !important;
+  }
 }

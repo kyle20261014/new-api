@@ -31,7 +31,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -84,6 +91,14 @@ const EXPORT_FORMAT_LABELS: Record<ConversationExportFormat, string> = {
   html: 'HTML',
 }
 
+function formatExactDateTime(rawTs: number): string {
+  const ts = rawTs > 1e12 ? rawTs : rawTs * 1000
+  if (!ts || !Number.isFinite(ts)) return ''
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 /**
  * Prototype-exact Left Edge Vertical Pull Handle (`.celan-rail`) + Frosted Slide-Out
  * History Panel (`.celan-panel.celan-panel--overlay`) wired to real cloud conversation APIs (A8).
@@ -94,9 +109,14 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
+  const [scope, setScope] = useState<'all' | 'current'>('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [deleteOneTarget, setDeleteOneTarget] =
+    useState<WorkspaceConversationItem | null>(null)
+  const [sheetDragOffsetY, setSheetDragOffsetY] = useState(0)
+  const sheetDragStartYRef = useRef<number | null>(null)
 
   const [transferTarget, setTransferTarget] =
     useState<WorkspaceConversationItem | null>(null)
@@ -185,23 +205,51 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     wasOpenRef.current = props.open
   }, [isSheet, props.open])
 
+  const modelFilter =
+    scope === 'current' && props.activeModelName
+      ? props.activeModelName
+      : undefined
+
   const convsQuery = useQuery({
-    queryKey: ['workspace', 'conversations', search.trim()],
+    queryKey: ['workspace', 'conversations', search.trim(), modelFilter ?? ''],
     queryFn: ({ signal }) =>
-      listWorkspaceConversations({ q: search.trim() || undefined }, signal),
+      listWorkspaceConversations(
+        {
+          q: search.trim() || undefined,
+          model: modelFilter,
+        },
+        signal
+      ),
     enabled: props.open || search.trim() === '',
+    placeholderData: (previousData) => previousData,
   })
 
-  const items = useMemo(() => convsQuery.data ?? [], [convsQuery.data])
+  const items = useMemo(() => {
+    const raw = convsQuery.data ?? []
+    if (!modelFilter) return raw
+    return raw.filter((conv) => conv.model_name === modelFilter)
+  }, [convsQuery.data, modelFilter])
   const modelMap = useMemo(
     () => new Map(props.chatModels.map((m) => [m.model_name, m])),
     [props.chatModels]
   )
 
   useEffect(() => {
+    const validIds = new Set(items.map((item) => item.id))
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [items])
+
+  useEffect(() => {
     if (!props.open) return
     const hasSubDialog = Boolean(
-      transferTarget || mergeModalOpen || exportConv || batchDeleteOpen
+      transferTarget ||
+        mergeModalOpen ||
+        exportConv ||
+        batchDeleteOpen ||
+        deleteOneTarget
     )
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !hasSubDialog) {
@@ -209,7 +257,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
       }
     }
     const onPointerDown = (event: PointerEvent) => {
-      if (isSheet || hasSubDialog) return
+      if (isSheet || isDock || hasSubDialog) return
       const target = event.target as Element | null
       if (!target) return
       if (
@@ -231,7 +279,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     }
   }, [
     batchDeleteOpen,
+    deleteOneTarget,
     exportConv,
+    isDock,
     isSheet,
     mergeModalOpen,
     props,
@@ -259,6 +309,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const deleteOneMutation = useMutation({
     mutationFn: (id: string) => deleteWorkspaceConversation(id),
     onSuccess: (_data, id) => {
+      setDeleteOneTarget(null)
       setSelectedIds((prev) => prev.filter((item) => item !== id))
       props.onConversationDeleted([id])
       invalidateConvs()
@@ -476,6 +527,38 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
     )
   }
 
+  const handleSheetGripPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    sheetDragStartYRef.current = event.clientY
+    setSheetDragOffsetY(0)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // ignore synthetic pointer events in tests
+    }
+  }
+
+  const handleSheetGripPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (sheetDragStartYRef.current === null) return
+    const delta = Math.max(0, event.clientY - sheetDragStartYRef.current)
+    setSheetDragOffsetY(Math.min(delta, 240))
+  }
+
+  const handleSheetGripPointerEnd = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (sheetDragStartYRef.current === null) return
+    const delta = event.clientY - sheetDragStartYRef.current
+    sheetDragStartYRef.current = null
+    setSheetDragOffsetY(0)
+    if (delta >= 64) {
+      props.onOpenChange(false)
+    }
+  }
+
   const panelNode = (
     <div className='celan-layer' {...CELAN_SCOPE}>
       {isSheet ? (
@@ -495,13 +578,32 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         data-testid='history-drawer-panel'
         data-mode={mode}
         className={`chat-side-panel celan-panel ${panelModeClass} ${props.open ? 'is-open' : ''}`}
+        style={
+          isSheet && sheetDragOffsetY > 0
+            ? {
+                transform: `translateY(${sheetDragOffsetY}px)`,
+                transition: 'none',
+              }
+            : undefined
+        }
         {...CELAN_SCOPE}
         aria-label={t('workspace.history.drawerTitle')}
         aria-hidden={!props.open}
         inert={!props.open}
       >
         {isSheet ? (
-          <div className='celan-sheet-grip' {...CELAN_SCOPE}>
+          <div
+            data-testid='history-sheet-grip'
+            className='celan-sheet-grip touch-none'
+            {...CELAN_SCOPE}
+            onPointerDown={handleSheetGripPointerDown}
+            onPointerMove={handleSheetGripPointerMove}
+            onPointerUp={handleSheetGripPointerEnd}
+            onPointerCancel={() => {
+              sheetDragStartYRef.current = null
+              setSheetDragOffsetY(0)
+            }}
+          >
             <span className='celan-sheet-grip__bar' {...CELAN_SCOPE} />
           </div>
         ) : null}
@@ -581,6 +683,43 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           ) : null}
         </label>
 
+        <div
+          role='tablist'
+          data-testid='history-scope-tabs'
+          aria-label={t('workspace.history.scopeAria')}
+          className='border-border/60 bg-muted/30 mx-3 mb-2 grid grid-cols-2 gap-1 rounded-lg border p-0.5 text-[11px]'
+        >
+          <button
+            type='button'
+            role='tab'
+            data-testid='history-scope-all'
+            aria-selected={scope === 'all'}
+            className={`rounded-md px-2 py-1 font-medium transition-colors ${
+              scope === 'all'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => setScope('all')}
+          >
+            {t('workspace.history.scopeAll')}
+          </button>
+          <button
+            type='button'
+            role='tab'
+            data-testid='history-scope-current'
+            aria-selected={scope === 'current'}
+            disabled={!props.activeModelName}
+            className={`rounded-md px-2 py-1 font-medium transition-colors ${
+              scope === 'current'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => setScope('current')}
+          >
+            {t('workspace.history.scopeCurrentModel')}
+          </button>
+        </div>
+
         {/* Batch tools toolbar */}
         {items.length > 0 ? (
           <div className='thread-tools'>
@@ -596,6 +735,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
             <button
               type='button'
               className='text-button'
+              aria-label={t('workspace.history.mergeBtn')}
               disabled={selectedIds.length < 2}
               onClick={() => {
                 setMergeTitle('')
@@ -603,7 +743,12 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               }}
             >
               <GitMerge size={11} aria-hidden='true' />
-              <span>{t('workspace.history.mergeBtn')}</span>
+              <span>
+                {t('workspace.history.mergeBtn')}
+                {selectedIds.length > 0
+                  ? ` (${formatNumber(selectedIds.length, locale)})`
+                  : ''}
+              </span>
             </button>
             <button
               type='button'
@@ -632,17 +777,11 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               const isSelected = selectedIds.includes(conv.id)
               const isRenaming = renamingId === conv.id
               const m = modelMap.get(conv.model_name)
-              const ts =
-                conv.updated_at > 1e12 ? conv.updated_at : conv.updated_at * 1000
-              const timeStr = ts
-                ? new Intl.DateTimeFormat(locale ?? 'zh-CN', {
-                    month: '2-digit',
-                    day: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  }).format(ts)
-                : ''
+              const displayModelName = m?.display_name || conv.model_name
+              const timeStr = formatExactDateTime(conv.updated_at)
+              const isMergedThread = Boolean(
+                conv.meta?.merged_from || conv.meta?.merged_count
+              )
               return (
                 <div
                   key={conv.id}
@@ -728,7 +867,10 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                               })
                             }}
                           >
-                            <Check size={12} className='text-emerald-400' />
+                            <Check
+                              size={12}
+                              className='text-emerald-600 dark:text-emerald-400'
+                            />
                           </button>
                           <button
                             type='button'
@@ -744,12 +886,17 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                           {conv.pinned ? (
                             <Pin
                               size={10}
-                              className='shrink-0 text-amber-400'
+                              className='shrink-0 text-amber-600 dark:text-amber-400'
                               aria-hidden='true'
                             />
                           ) : null}
                           <span className='thread-title'>
-                            {conv.title || conv.model_name}
+                            {conv.title || displayModelName}
+                          </span>
+                          <span className='thread-type-tag'>
+                            {isMergedThread
+                              ? t('workspace.history.threadTypeMerged')
+                              : t('workspace.history.threadTypeChat')}
                           </span>
                         </span>
                       )}
@@ -757,7 +904,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
 
                     <span className='thread-foot'>
                       <span className='thread-meta'>
-                        {conv.model_name}
+                        {displayModelName}
                         {conv.message_count
                           ? ` · ${t('workspace.history.msgCount', {
                               count: formatNumber(conv.message_count, locale),
@@ -861,7 +1008,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                         type='button'
                         className='thread-icon is-delete'
                         aria-label={t('workspace.history.deleteBtn')}
-                        onClick={() => deleteOneMutation.mutate(conv.id)}
+                        onClick={() => setDeleteOneTarget(conv)}
                       >
                         <Trash2 size={12} aria-hidden='true' />
                       </button>
@@ -1258,6 +1405,24 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
             document.body
           )
         : null}
+
+      <ConfirmDialog
+        open={Boolean(deleteOneTarget)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setDeleteOneTarget(null)
+        }}
+        destructive
+        title={t('workspace.history.deleteConfirmTitle')}
+        desc={t('workspace.history.deleteConfirmDesc', {
+          title: deleteOneTarget?.title || deleteOneTarget?.model_name || '',
+        })}
+        isLoading={deleteOneMutation.isPending}
+        handleConfirm={() => {
+          if (deleteOneTarget) {
+            deleteOneMutation.mutate(deleteOneTarget.id)
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={batchDeleteOpen}

@@ -24,14 +24,50 @@ export interface StudioTaskActionDetail {
   action: 'reedit' | 'regenerate'
   category: StudioCategory
   task: StudioTaskItem
+  targetModelName?: string
 }
 
-export function dispatchStudioTaskAction(detail: StudioTaskActionDetail) {
+let pendingStudioTaskAction: StudioTaskActionDetail | null = null
+
+/**
+ * Deterministic cross-model re-edit/regenerate handoff (W-43):
+ * Stores the action in a pending slot BEFORE firing the window event so that:
+ * - If the target studio stage is already mounted, its listener consumes and clears it synchronously.
+ * - If switching models caused the target stage to mount/remount on the next render, the newly
+ *   mounted stage consumes it cleanly on mount with zero `setTimeout` race.
+ */
+export function enqueueStudioTaskAction(detail: StudioTaskActionDetail) {
+  pendingStudioTaskAction = detail
   window.dispatchEvent(
     new CustomEvent<StudioTaskActionDetail>(STUDIO_TASK_ACTION_EVENT, {
       detail,
     })
   )
+}
+
+export function consumePendingStudioTaskAction(
+  category: StudioCategory,
+  modelName?: string
+): StudioTaskActionDetail | null {
+  const pending = pendingStudioTaskAction
+  if (!pending || pending.category !== category) return null
+  if (
+    pending.targetModelName &&
+    modelName &&
+    pending.targetModelName !== modelName
+  ) {
+    return null
+  }
+  pendingStudioTaskAction = null
+  return pending
+}
+
+export function clearPendingStudioTaskAction() {
+  pendingStudioTaskAction = null
+}
+
+export function dispatchStudioTaskAction(detail: StudioTaskActionDetail) {
+  enqueueStudioTaskAction(detail)
 }
 
 export function getTaskDateGroupKey(tsSec: number, locale?: string): string {

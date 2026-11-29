@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export {
+  cancelMediaJob,
   deleteMediaJob,
   executeChatMediaCommand,
   generateWorkspaceDocument,
@@ -37,8 +38,15 @@ export {
   supportsClientCanvasFastPath,
   type ClientCanvasResult,
 } from './clientCanvasOps'
+export {
+  MediaProcessingConfirmDialog,
+  type MediaProcessingConfirmDialogProps,
+} from './MediaProcessingConfirmDialog'
 export { MediaProcessorDialog } from './MediaProcessorDialog'
-export { MediaProcessorHost } from './MediaProcessorHost'
+export {
+  MEDIA_CONFIRM_EVENT,
+  MediaProcessorHost,
+} from './MediaProcessorHost'
 export {
   getDefaultOperationForMedia,
   getDefaultParamsForOperation,
@@ -48,9 +56,13 @@ export {
   resolveBidirectionalChatMediaTargets,
 } from './operations'
 export {
+  closeMediaConfirm,
   closeMediaProcessor,
+  openMediaConfirm,
   openMediaProcessor,
+  requestMediaProcessingConfirm,
   useMediaToolsStore,
+  type LocalCanvasHistoryEntry,
   type MediaToolsState,
 } from './store'
 export * from './types'

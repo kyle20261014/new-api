@@ -21,6 +21,7 @@ import { Check, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -135,7 +136,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
             data-testid={`adv-model-option-${m.model_name}`}
             onClick={() => toggleItem(m.model_name)}
             className={cn(
-              'model-picker-card w-full text-left',
+              'model-picker-card flex w-full items-center gap-2.5 text-left',
               checked && '!border-sky-500/60 !bg-sky-500/10'
             )}
           >
@@ -149,7 +150,12 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
             <div className='min-w-0 flex-1'>
               <div className='flex items-center gap-1.5'>
                 <span className='truncate font-medium'>{m.display_name}</span>
-                <span className='jngc-tag tag-cat'>{m.vendor}</span>
+                <Badge
+                  variant='secondary'
+                  className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-medium'
+                >
+                  {m.vendor}
+                </Badge>
               </div>
               <div className='mowan-workspace-muted truncate text-[11px]'>
                 {m.model_name}
@@ -190,6 +196,7 @@ export function ModelMultiSelectDialog(props: ModelMultiSelectDialogProps) {
     <PrototypeDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
+      nested
       title={t('workspace.advancedSettings.modelPickerTitle', {
         kind: t(`workspace.advancedSettings.kind.${props.category}`),
       })}

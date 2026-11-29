@@ -128,11 +128,11 @@ For commercial licensing, please contact support@quantumnous.com
     cursor: pointer;
   }
 
-  /* Prevent focus zoom on mobile devices */
+  /* Prevent focus zoom on mobile devices (exclude Mowan AI workspace which manages its own rem scale) */
   @media screen and (max-width: 767px) {
-    input,
-    select,
-    textarea {
+    body:not(:has(.demo-shell)) input,
+    body:not(:has(.demo-shell)) select,
+    body:not(:has(.demo-shell)) textarea {
       font-size: 16px !important;
     }
   }

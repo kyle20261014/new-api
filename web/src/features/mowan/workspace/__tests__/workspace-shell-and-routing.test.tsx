@@ -341,7 +341,7 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     })
   })
 
-  it('shows SmartRoutingPicker on multi-channel and single-channel models, hides only when 0 channels exist, and guards >= 1 participating channel', async () => {
+  it('opens OpenApiDialog on Open API click, shows SmartRoutingPicker only on multi-channel models (>1), hides when <= 1 channel exists, and guards >= 1 participating channel', async () => {
     const prefs: UserPrefs = {
       user_id: 10,
       theme_preset: 'dark',
@@ -405,13 +405,25 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       </QueryClientProvider>
     )
 
-    // Clicking the "Open API" quick tile navigates directly to the console (/dashboard)
+    // Clicking the "Open API" quick tile opens OpenApiDialog instead of navigating away immediately (W-03)
     const openApiTile = await screen.findByRole('button', {
       name: /Open API/i,
     })
     fireEvent.click(openApiTile)
-    expect(onNavigateToConsole).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onNavigateToConsole).not.toHaveBeenCalled()
+    const openApiDialog = await screen.findByRole('dialog')
+    expect(openApiDialog).toBeInTheDocument()
+    expect(within(openApiDialog).getByText('Base URL')).toBeInTheDocument()
+    const closeBtn = openApiDialog.querySelector<HTMLButtonElement>(
+      '[data-slot="dialog-close"]'
+    )
+    if (!closeBtn) {
+      throw new Error('Expected OpenApiDialog close button')
+    }
+    fireEvent.click(closeBtn)
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
 
     // Switching category tabs resets the sidebar model-list scrollTop back to 0
     const modelList = screen.getByRole('listbox')
@@ -475,13 +487,15 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     expect(saveRoutingSpy).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    // Switch to single-channel model Flux Pro (selectable_channel_count: 1) -> SmartRoutingPicker remains visible!
+    // Switch to single-channel model Flux Pro (selectable_channel_count: 1) -> SmartRoutingPicker hides (W-25)!
     fireEvent.click(screen.getByText('Flux Pro Studio'))
-    expect(
-      await screen.findByRole('button', { name: 'Balanced Optimal' })
-    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Balanced Optimal' })
+      ).not.toBeInTheDocument()
+    })
 
-    // Switch to zero-channel model (selectable_channel_count: 0) -> SmartRoutingPicker hides!
+    // Switch to zero-channel model (selectable_channel_count: 0) -> SmartRoutingPicker stays hidden!
     fireEvent.click(screen.getByText('Offline Model'))
     await waitFor(() => {
       expect(
@@ -615,19 +629,26 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       </QueryClientProvider>
     )
 
-    // Restores directly into gpt-6.1-sol (shows SmartRoutingPicker for gpt-6.1-sol and NEVER queries models[0] gpt-4o)
+    // Restores directly into single-channel gpt-6.1-sol (SmartRoutingPicker hides on <=1 channel and NEVER falls back to models[0] gpt-4o)
     expect(await screen.findByText('Single channel answer')).toBeInTheDocument()
     expect(
-      await screen.findByRole('button', { name: 'Balanced Optimal' })
-    ).toBeInTheDocument()
-    expect(routingSpy).toHaveBeenCalledWith('gpt-6.1-sol', expect.anything())
+      screen.queryByRole('button', { name: 'Balanced Optimal' })
+    ).not.toBeInTheDocument()
     expect(routingSpy).not.toHaveBeenCalledWith('gpt-4o', expect.anything())
+    expect(routingSpy).not.toHaveBeenCalledWith(
+      'gpt-6.1-sol',
+      expect.anything()
+    )
 
     // Now user switches to multi-channel model Claude Sonnet 5.5 in the sidebar
     fireEvent.click(screen.getByText('Claude Sonnet 5.5'))
     expect(
       await screen.findByRole('button', { name: 'Balanced Optimal' })
     ).toBeInTheDocument()
+    expect(routingSpy).toHaveBeenCalledWith(
+      'claude-sonnet-5-5',
+      expect.anything()
+    )
     expect(
       window.sessionStorage.getItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
     ).toBeNull()
@@ -650,7 +671,9 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     expect(
       await screen.findByRole('button', { name: 'Balanced Optimal' })
     ).toBeInTheDocument()
-    expect(screen.getByTitle('Claude Sonnet 5.5')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-model-chip')).toHaveTextContent(
+      'Claude Sonnet 5.5'
+    )
     expect(screen.queryByText('Single channel answer')).not.toBeInTheDocument()
   })
 

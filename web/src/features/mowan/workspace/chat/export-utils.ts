@@ -32,6 +32,16 @@ export function escapeHtml(raw: string): string {
     .replaceAll("'", '&#39;')
 }
 
+export interface ExportLocalizationLabels {
+  modelLabel?: string
+  exportedLabel?: string
+  turnLabel?: string
+  reasoningLabel?: string
+  roleUser?: string
+  roleAssistant?: string
+  roleSystem?: string
+}
+
 /**
  * Formats conversation messages into Markdown, JSON, Plain Text, or sanitized HTML (A8).
  * Matches backend FormatConversationExport for both full conversations and selected turns.
@@ -39,9 +49,17 @@ export function escapeHtml(raw: string): string {
 export function buildConversationExportContent(
   conv: Pick<WorkspaceConversationItem, 'id' | 'title' | 'model_name'>,
   messages: WorkspaceMessageItem[],
-  format: ConversationExportFormat
+  format: ConversationExportFormat,
+  labels?: ExportLocalizationLabels
 ): { mimeType: string; ext: string; content: string } {
   const title = conv.title?.trim() || conv.model_name || conv.id
+  const modelLabel = labels?.modelLabel ?? 'Model'
+  const exportedLabel = labels?.exportedLabel ?? 'Exported'
+  const turnLabel = labels?.turnLabel ?? 'Turn'
+  const reasoningLabel = labels?.reasoningLabel ?? 'Reasoning'
+  const roleUser = labels?.roleUser ?? 'User'
+  const roleAssistant = labels?.roleAssistant ?? 'Assistant'
+  const roleSystem = labels?.roleSystem ?? 'System'
 
   if (format === 'json') {
     return {
@@ -60,11 +78,11 @@ export function buildConversationExportContent(
   }
 
   if (format === 'txt') {
-    const lines = [title, `Model: ${conv.model_name}`, '='.repeat(48), '']
+    const lines = [title, `${modelLabel}: ${conv.model_name}`, '='.repeat(48), '']
     for (const m of messages) {
-      lines.push(`[Turn ${m.turn_index} - ${m.role.toUpperCase()}]`)
+      lines.push(`[${turnLabel} ${m.turn_index} - ${m.role.toUpperCase()}]`)
       if (m.reasoning_content?.trim()) {
-        lines.push('[Reasoning]', m.reasoning_content, '[/Reasoning]')
+        lines.push(`[${reasoningLabel}]`, m.reasoning_content, `[/${reasoningLabel}]`)
       }
       lines.push(m.content, '')
     }
@@ -79,39 +97,39 @@ export function buildConversationExportContent(
     const blocks = messages
       .map((m) => {
         const reasoningHtml = m.reasoning_content?.trim()
-          ? `<details><summary>Reasoning</summary><pre>${escapeHtml(m.reasoning_content)}</pre></details>`
+          ? `<details><summary>${escapeHtml(reasoningLabel)}</summary><pre>${escapeHtml(m.reasoning_content)}</pre></details>`
           : ''
-        return `<article><header>Turn ${m.turn_index} · ${escapeHtml(m.role)}</header>${reasoningHtml}<pre>${escapeHtml(m.content)}</pre></article>`
+        return `<article><header>${escapeHtml(turnLabel)} ${m.turn_index} · ${escapeHtml(m.role)}</header>${reasoningHtml}<pre>${escapeHtml(m.content)}</pre></article>`
       })
       .join('')
     return {
       mimeType: 'text/html;charset=utf-8',
       ext: '.html',
-      content: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.6}article{border:1px solid #e2e8f0;border-radius:12px;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0}</style></head><body><h1>${escapeHtml(title)}</h1><p>Model: <code>${escapeHtml(conv.model_name)}</code></p>${blocks}</body></html>`,
+      content: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.6}article{border:1px solid #e2e8f0;border-radius:12px;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0}</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(modelLabel)}: <code>${escapeHtml(conv.model_name)}</code></p>${blocks}</body></html>`,
     }
   }
 
   const mdLines = [
     `# ${title}`,
     '',
-    `- Model: \`${conv.model_name}\``,
-    `- Exported: ${new Date().toISOString()}`,
+    `- ${modelLabel}: \`${conv.model_name}\``,
+    `- ${exportedLabel}: ${new Date().toISOString()}`,
     '',
     '---',
     '',
   ]
   for (const m of messages) {
-    let roleLabel = 'Assistant'
+    let roleLabel = roleAssistant
     if (m.role === 'user') {
-      roleLabel = 'User'
+      roleLabel = roleUser
     } else if (m.role === 'system') {
-      roleLabel = 'System'
+      roleLabel = roleSystem
     }
-    mdLines.push(`## Turn ${m.turn_index} · ${roleLabel}`, '')
+    mdLines.push(`## ${turnLabel} ${m.turn_index} · ${roleLabel}`, '')
     if (m.reasoning_content?.trim()) {
       mdLines.push(
         '<details>',
-        '<summary>Reasoning</summary>',
+        `<summary>${reasoningLabel}</summary>`,
         '',
         m.reasoning_content,
         '',

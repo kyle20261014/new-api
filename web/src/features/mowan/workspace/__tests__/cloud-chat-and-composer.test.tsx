@@ -394,11 +394,11 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       </QueryClientProvider>
     )
 
-    // 1. Hover `+ 附件 0/10` -> shows dynamic model capability popover
+    // 1. Hover `+ 附件 0/10` -> shows dynamic localized model capability popover
     const attachBtn = screen.getByTestId('composer-attach-btn')
     fireEvent.mouseEnter(attachBtn)
     const popover = await screen.findByTestId('attachment-capability-popover')
-    expect(popover).toHaveTextContent('image, document, text')
+    expect(popover).toHaveTextContent('Images, Documents, Text')
     fireEvent.mouseLeave(attachBtn)
 
     // 2. Uploading unsupported video file on model supporting only image/document/text is blocked!

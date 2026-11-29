@@ -61,9 +61,16 @@ export interface MediaToolsOpenPayload {
 
 export type OpenMediaToolsHandler = (payload: MediaToolsOpenPayload) => void
 
+export interface ChatMessageArtifactSettings {
+  mindmap?: boolean
+  chart?: boolean
+  webpage?: boolean
+}
+
 export interface ChatMessageArtifactContext {
   message: WorkspaceMessageItem
   isStreaming: boolean
+  artifactSettings?: ChatMessageArtifactSettings
 }
 
 export type ChatMessageArtifactRenderer = (

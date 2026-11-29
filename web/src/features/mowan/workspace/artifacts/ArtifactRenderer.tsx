@@ -50,13 +50,13 @@ interface GeneratedMediaItemView {
 /**
  * Renders all Wave-3 rich artifacts (Markmap, 12-type VChart, stoppable HTML sandbox,
  * downloadable office documents, inline processed media, and in-chat generated media cards)
- * plus compact tool execution badges for assistant messages (A16, A19).
+ * plus compact tool execution badges for assistant messages (A16, A19, W-29).
  */
 export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
   const { t } = useTranslation()
   const artifacts = useMemo(
-    () => extractMessageArtifacts(props.message),
-    [props.message]
+    () => extractMessageArtifacts(props.message, props.artifactSettings),
+    [props.artifactSettings, props.message]
   )
 
   const budgetWrapUp = Boolean(props.message.meta?.budget_wrapup)
@@ -71,7 +71,7 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
       {budgetWrapUp ? (
         <div
           data-testid='message-budget-wrapup-badge'
-          className='rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300'
+          className='rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300'
         >
           {t('workspace.artifacts.budgetWrapUpNotice')}
         </div>
@@ -138,7 +138,7 @@ export function MessageArtifactRenderer(props: ChatMessageArtifactContext) {
               <div className='flex items-center justify-between gap-2'>
                 <span className='inline-flex items-center gap-1.5 font-semibold'>
                   <Sparkles
-                    className='size-3.5 text-purple-500'
+                    className='size-3.5 text-purple-600 dark:text-purple-400'
                     aria-hidden='true'
                   />
                   <span>{art.title}</span>

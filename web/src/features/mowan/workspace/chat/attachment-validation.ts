@@ -27,7 +27,10 @@ import {
 } from '../assets/types'
 import type { WorkspaceModelItem } from '../types'
 
-export type WorkspaceAttachmentLimits = WorkspaceModelItem['attachment_limits']
+export type WorkspaceAttachmentLimits =
+  WorkspaceModelItem['attachment_limits'] & {
+    max_video_count?: number
+  }
 
 export interface AttachmentCandidate {
   kind: AssetKind
@@ -47,6 +50,28 @@ export function getSupportedAttachmentKinds(
   )
 }
 
+export function getAttachmentKindLabel(kind: AssetKind, t: TFunction): string {
+  switch (kind) {
+    case 'image':
+      return t('workspace.assets.tabImage')
+    case 'video':
+      return t('workspace.assets.tabVideo')
+    case 'audio':
+      return t('workspace.assets.tabAudio')
+    case 'document':
+      return t('workspace.assets.tabDocument')
+    case 'text':
+      return t('workspace.assets.tabText')
+  }
+}
+
+export function formatSupportedAttachmentTypes(
+  kinds: ReadonlyArray<AssetKind>,
+  t: TFunction
+): string {
+  return kinds.map((kind) => getAttachmentKindLabel(kind, t)).join(', ')
+}
+
 /**
  * Validates whether `candidate` can be appended to `existing` attachments
  * under the active model's capability limits. Returns a localized error string
@@ -62,8 +87,8 @@ export function validateAttachmentAddition(
   const supportedTypes = getSupportedAttachmentKinds(limits)
   if (supportedTypes.length > 0 && !supportedTypes.includes(candidate.kind)) {
     return t('workspace.chat.attachmentUnsupportedType', {
-      type: candidate.kind,
-      allowed: supportedTypes.join(', '),
+      type: getAttachmentKindLabel(candidate.kind, t),
+      allowed: formatSupportedAttachmentTypes(supportedTypes, t),
     })
   }
 
@@ -88,6 +113,16 @@ export function validateAttachmentAddition(
     if (currentDocs >= limits.max_doc_count) {
       return t('workspace.chat.attachmentMaxDocError', {
         max: formatNumber(limits.max_doc_count, locale),
+      })
+    }
+  }
+
+  const maxVideoCount = limits.max_video_count ?? 0
+  if (candidate.kind === 'video' && maxVideoCount > 0) {
+    const currentVideos = existing.filter((a) => a.kind === 'video').length
+    if (currentVideos >= maxVideoCount) {
+      return t('workspace.chat.attachmentMaxVideoError', {
+        max: formatNumber(maxVideoCount, locale),
       })
     }
   }

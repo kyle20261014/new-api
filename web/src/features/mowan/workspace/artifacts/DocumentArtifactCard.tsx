@@ -42,7 +42,10 @@ export interface DocumentArtifactCardProps {
 }
 
 function base64ToBlob(b64: string, mimeType: string): Blob {
-  const binary = atob(b64)
+  const normalized = b64
+    .replace(/^data:[^;]+;base64,/i, '')
+    .replaceAll(/\s+/g, '')
+  const binary = atob(normalized)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i)
@@ -124,16 +127,22 @@ export function DocumentArtifactCard(props: DocumentArtifactCardProps) {
       return
     }
     if (props.file.data_base64) {
-      const blob = base64ToBlob(props.file.data_base64, props.file.mime_type)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = props.file.filename
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
+      try {
+        const blob = base64ToBlob(props.file.data_base64, props.file.mime_type)
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = props.file.filename
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      } catch {
+        toast.error(t('workspace.artifacts.docDownloadFailed'))
+      }
+      return
     }
+    toast.error(t('workspace.artifacts.docDownloadUnavailable'))
   }
 
   const handleSaveToAssets = async () => {

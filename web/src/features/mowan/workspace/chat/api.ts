@@ -477,6 +477,11 @@ export async function streamCompareColumn(
     model_name: string
     column_index: number
     prompt: string
+    messages?: Array<{
+      role: 'system' | 'user' | 'assistant'
+      content: string
+    }>
+    use_advanced_settings?: boolean
     system_prompt?: string
     attachment_ids?: string[]
     speed_tier?: string

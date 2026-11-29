@@ -24,6 +24,7 @@ import {
   Download,
   Pencil,
   RotateCcw,
+  Shuffle,
   Trash2,
   Wand2,
 } from 'lucide-react'
@@ -46,6 +47,8 @@ import {
   saveTaskOutputToAssets,
 } from './api'
 import {
+  clearPendingStudioTaskAction,
+  consumePendingStudioTaskAction,
   formatTaskTimestamp,
   getTaskDateGroupKey,
   STUDIO_TASK_ACTION_EVENT,
@@ -126,6 +129,7 @@ function extractTaskParamChips(
 
 export interface StudioTaskCardProps {
   task: StudioTaskItem
+  modelDisplayName?: string
   selected: boolean
   locale?: string
   isCancelling: boolean
@@ -135,6 +139,7 @@ export interface StudioTaskCardProps {
   onCancel: () => void
   onReEdit: () => void
   onRegenerate: () => void
+  onRemix?: () => void
   onSaveAsset: (outputIndex: number, name?: string) => void
   onDelete: () => void
   onPreviewImage?: (url: string, title: string) => void
@@ -144,6 +149,7 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
   const { t } = useTranslation()
   const { task, locale } = props
   const isActive = task.status === 'queued' || task.status === 'running'
+  const friendlyModelName = props.modelDisplayName || task.model_name
   const firstRefImage = task.reference_assets.find(
     (r) => r.url && (r.kind === 'image' || task.category === 'image')
   )
@@ -166,12 +172,12 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
           aria-label={t('workspace.tasks.selectTaskAria')}
         />
         <ModelAvatar
-          displayName={task.model_name}
+          displayName={friendlyModelName}
           modelName={task.model_name}
           size='small'
         />
         <div className='grow'>
-          <div className='media-task-name'>{task.model_name}</div>
+          <div className='media-task-name'>{friendlyModelName}</div>
           <div className='media-task-time'>
             {formatTaskTimestamp(task.created_at, locale)}
           </div>
@@ -209,19 +215,24 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
           ))}
           {task.reference_assets.length > 0 ? (
             <span className='setting-chip'>
-              {t('workspace.imageStudio.referenceLabel', {
-                current: formatNumber(task.reference_assets.length, locale),
-                max: formatNumber(task.reference_assets.length, locale),
+              {t('workspace.tasks.refCountBadge', {
+                count: formatNumber(task.reference_assets.length, locale),
+                defaultValue: 'Refs {{count}}',
               })}
             </span>
           ) : null}
         </div>
       ) : null}
 
+      {/* W-13 (P0): Use block <div className='progress-fill'> instead of 0px <span> */}
       {isActive ? (
         <div className='task-progress'>
           <div className='progress-track'>
-            <span style={{ width: `${Math.max(6, task.progress)}%` }} />
+            <div
+              className='progress-fill'
+              data-queued={task.status === 'queued' ? 'true' : undefined}
+              style={{ width: `${Math.max(6, task.progress)}%` }}
+            />
           </div>
           <div className='progress-meta'>
             <span>{formatNumber(task.progress, locale)}%</span>
@@ -273,7 +284,7 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
             >
               {renderTaskOutputElement(
                 out,
-                task.model_name,
+                friendlyModelName,
                 props.onPreviewImage
               )}
             </span>
@@ -359,6 +370,21 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
             </span>
           ))}
 
+          {/* W-40(①): Video Remix entry on succeeded video result cards */}
+          {task.category === 'video' &&
+          task.status === 'succeeded' &&
+          props.onRemix ? (
+            <button
+              type='button'
+              className='mini-button'
+              data-testid={`task-remix-${task.id}`}
+              onClick={props.onRemix}
+            >
+              <Shuffle size={11} aria-hidden='true' />{' '}
+              {t('workspace.videoStudio.remixBtn', { defaultValue: 'Remix' })}
+            </button>
+          ) : null}
+
           <button
             type='button'
             className='mini-button'
@@ -398,8 +424,10 @@ export function StudioTaskCard(props: StudioTaskCardProps) {
 export interface MediaTaskFeedProps {
   category: StudioCategory
   model: WorkspaceModelItem
+  models?: WorkspaceModelItem[]
   onReEdit: (task: StudioTaskItem) => void
   onRegenerate: (task: StudioTaskItem) => void
+  onRemix?: (task: StudioTaskItem) => void
 }
 
 /**
@@ -425,7 +453,16 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
   } | null>(null)
   const activePreviewImg = previewImg ?? lastPreviewImg
 
-  // Listen for actions dispatched from the floating Topbar TaskPanel modal
+  const modelNameMap = useMemo(() => {
+    const map = new Map<string, string>()
+    map.set(props.model.model_name, props.model.display_name)
+    for (const m of props.models ?? []) {
+      map.set(m.model_name, m.display_name)
+    }
+    return map
+  }, [props.model.display_name, props.model.model_name, props.models])
+
+  // Deterministic cross-model re-edit/regenerate handoff without setTimeout race (W-43)
   const callbacksRef = useRef({
     onReEdit: props.onReEdit,
     onRegenerate: props.onRegenerate,
@@ -436,9 +473,7 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
   }
 
   useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<StudioTaskActionDetail>).detail
-      if (!detail || detail.category !== props.category) return
+    const applyDetail = (detail: StudioTaskActionDetail) => {
       if (detail.action === 'reedit') {
         callbacksRef.current.onReEdit(detail.task)
       } else if (detail.action === 'regenerate') {
@@ -446,9 +481,31 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
       }
       scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     }
+
+    // Consume any queued action waiting for this model stage to mount
+    const pending = consumePendingStudioTaskAction(
+      props.category,
+      props.model.model_name
+    )
+    if (pending) {
+      applyDetail(pending)
+    }
+
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<StudioTaskActionDetail>).detail
+      if (!detail || detail.category !== props.category) return
+      if (
+        detail.targetModelName &&
+        detail.targetModelName !== props.model.model_name
+      ) {
+        return
+      }
+      clearPendingStudioTaskAction()
+      applyDetail(detail)
+    }
     window.addEventListener(STUDIO_TASK_ACTION_EVENT, handler)
     return () => window.removeEventListener(STUDIO_TASK_ACTION_EVENT, handler)
-  }, [props.category])
+  }, [props.category, props.model.model_name])
 
   const tasksQuery = useQuery({
     queryKey: [
@@ -621,6 +678,9 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
               <StudioTaskCard
                 key={task.id}
                 task={task}
+                modelDisplayName={
+                  modelNameMap.get(task.model_name) || task.model_name
+                }
                 selected={selectedIds.includes(task.id)}
                 locale={locale}
                 isCancelling={cancelMutation.isPending}
@@ -636,6 +696,9 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
                 onCancel={() => cancelMutation.mutate(task.id)}
                 onReEdit={() => props.onReEdit(task)}
                 onRegenerate={() => props.onRegenerate(task)}
+                onRemix={
+                  props.onRemix ? () => props.onRemix?.(task) : undefined
+                }
                 onSaveAsset={(idx, name) =>
                   saveAssetMutation.mutate({
                     taskId: task.id,
@@ -747,6 +810,7 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
         ) : null}
       </PrototypeDialog>
 
+      {/* W-43: Dedicated batch delete confirmation copy (replaces clearAllDesc) */}
       <ConfirmDialog
         open={confirmBatchDelete}
         onOpenChange={setConfirmBatchDelete}
@@ -755,7 +819,11 @@ export function MediaTaskFeed(props: MediaTaskFeedProps) {
         title={t('workspace.tasks.batchDelete', {
           count: formatNumber(selectedIds.length, locale),
         })}
-        desc={t('workspace.tasks.clearAllDesc')}
+        desc={t('workspace.tasks.batchDeleteDesc', {
+          count: formatNumber(selectedIds.length, locale),
+          defaultValue:
+            'Permanently delete the {{count}} selected task(s)? Assets already saved to your library will not be affected.',
+        })}
         handleConfirm={() => {
           if (selectedIds.length > 0) {
             batchDeleteMutation.mutate(selectedIds)

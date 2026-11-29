@@ -18,10 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { PrototypeDialog as Dialog } from '../components/shared'
@@ -33,7 +34,7 @@ import {
 } from './api'
 import {
   AssetCardVisual,
-  AssetRetentionBanner,
+  AssetGridLoadingState,
   AssetTextSubModal,
 } from './asset-picker-ui'
 import type { WorkspaceAssetItem } from './types'
@@ -54,6 +55,19 @@ export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<WorkspaceAssetItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceAssetItem | null>(
+    null
+  )
+
+  useEffect(() => {
+    if (!props.open) {
+      setTab('text')
+      setSearch('')
+      setCreating(false)
+      setEditing(null)
+      setDeleteTarget(null)
+    }
+  }, [props.open])
 
   const query = useQuery({
     queryKey: ['workspace', 'assets', 'text', tab, search.trim()],
@@ -102,6 +116,7 @@ export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteWorkspaceAsset(id),
     onSuccess: () => {
+      setDeleteTarget(null)
       void queryClient.invalidateQueries({ queryKey: ['workspace', 'assets'] })
       toast.success(t('workspace.assets.deletedToast'))
     },
@@ -111,179 +126,202 @@ export function TextAssetPickerDialog(props: TextAssetPickerDialogProps) {
   const items = query.data?.items ?? []
   const hasSubModal = creating || editing !== null
 
-  return (
-    <Dialog
-      open={props.open}
-      onOpenChange={(next) => {
-        if (!next && hasSubModal) {
-          setCreating(false)
-          setEditing(null)
-          return
-        }
-        props.onOpenChange(next)
-      }}
-      initialFocus={false}
-      title={t('workspace.assets.textPickerTitle')}
-      contentClassName='zcxzq-modal'
-      headerClassName='zcxzq-header'
-      titleClassName='zcxzq-title'
-      closeClassName='zcxzq-close'
-      bodyClassName='zcxzq-dialog-inner'
-    >
-      <div className='zcxzq-shell'>
-        <div className='zcxzq-toolbar'>
-          <div className='zcxzq-toolbar-row'>
-            <input
-              type='text'
-              className='zcxzq-search'
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('workspace.assets.searchPlaceholder')}
-              aria-label={t('workspace.assets.searchPlaceholder')}
-            />
-            <button
-              type='button'
-              className='zcxzq-create-btn'
-              onClick={() => setCreating(true)}
+  let bodyContent = (
+    <div className='zcxzq-grid'>
+      {items.map((item) => (
+        <div
+          key={item.id}
+          role='button'
+          tabIndex={0}
+          className='zcxzq-card'
+          onClick={() => {
+            props.onInsertText(item.text_content ?? '', item)
+            props.onOpenChange(false)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              props.onInsertText(item.text_content ?? '', item)
+              props.onOpenChange(false)
+            }
+          }}
+        >
+          <div className='zcxzq-card-media'>
+            <AssetCardVisual asset={item} />
+            <div
+              className='zcxzq-card-actions'
+              onClick={(event) => event.stopPropagation()}
             >
-              {t('workspace.assets.newTextAction')}
-            </button>
+              <button
+                type='button'
+                className='ws-zcxzq-action-use'
+                onClick={() => {
+                  props.onInsertText(item.text_content ?? '', item)
+                  props.onOpenChange(false)
+                }}
+              >
+                {t('workspace.assets.insertBtn')}
+              </button>
+              <button
+                type='button'
+                className='zcxzq-edit-btn'
+                aria-label={t('workspace.assets.editBtn')}
+                title={t('workspace.assets.editBtn')}
+                onClick={() => setEditing(item)}
+              >
+                <Pencil size={10} aria-hidden='true' />
+              </button>
+              <button
+                type='button'
+                className='zcxzq-delete-btn'
+                data-testid={`text-asset-delete-btn-${item.id}`}
+                aria-label={t('workspace.assets.deleteBtn')}
+                title={t('workspace.assets.deleteBtn')}
+                disabled={deleteMutation.isPending}
+                onClick={() => setDeleteTarget(item)}
+              >
+                <Trash2 size={10} aria-hidden='true' />
+              </button>
+            </div>
           </div>
-
-          <div className='zcxzq-type-tabs'>
-            <button
-              type='button'
-              className={
-                tab === 'all' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
-              }
-              onClick={() => setTab('all')}
-            >
-              {t('workspace.assets.tabAll')}
-            </button>
-            <button
-              type='button'
-              className={
-                tab === 'text' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
-              }
-              onClick={() => setTab('text')}
-            >
-              {t('workspace.assets.tabText')}
-            </button>
+          <div className='zcxzq-meta'>
+            <div className='zcxzq-name' title={item.name}>
+              {item.name}
+            </div>
+            <div className='zcxzq-voice'>
+              <span className='ws-zcxzq-ret-perm'>
+                {t('workspace.assets.permanentBadge')}
+              </span>
+            </div>
           </div>
-
-          {tab === 'all' ? <AssetRetentionBanner /> : null}
         </div>
-
-        <div className='zcxzq-body'>
-          {items.length === 0 ? (
-            <div className='zcxzq-empty'>
-              <div className='zcxzq-empty-icon' aria-hidden='true'>
-                📦
-              </div>
-              <div className='zcxzq-empty-title'>
-                {t('workspace.assets.emptyTextTitle')}
-              </div>
-            </div>
-          ) : (
-            <div className='zcxzq-grid'>
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  role='button'
-                  tabIndex={0}
-                  className='zcxzq-card'
-                  onClick={() => {
-                    props.onInsertText(item.text_content ?? '', item)
-                    props.onOpenChange(false)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      props.onInsertText(item.text_content ?? '', item)
-                      props.onOpenChange(false)
-                    }
-                  }}
-                >
-                  <div className='zcxzq-card-media'>
-                    <AssetCardVisual asset={item} />
-                    <div
-                      className='zcxzq-card-actions'
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <button
-                        type='button'
-                        className='ws-zcxzq-action-use'
-                        onClick={() => {
-                          props.onInsertText(item.text_content ?? '', item)
-                          props.onOpenChange(false)
-                        }}
-                      >
-                        {t('workspace.assets.insertBtn')}
-                      </button>
-                      <button
-                        type='button'
-                        className='zcxzq-edit-btn'
-                        aria-label={t('workspace.assets.editBtn')}
-                        title={t('workspace.assets.editBtn')}
-                        onClick={() => setEditing(item)}
-                      >
-                        <Pencil size={10} aria-hidden='true' />
-                      </button>
-                      <button
-                        type='button'
-                        className='zcxzq-delete-btn'
-                        aria-label={t('workspace.assets.deleteBtn')}
-                        title={t('workspace.assets.deleteBtn')}
-                        disabled={deleteMutation.isPending}
-                        onClick={() => deleteMutation.mutate(item.id)}
-                      >
-                        <Trash2 size={10} aria-hidden='true' />
-                      </button>
-                    </div>
-                  </div>
-                  <div className='zcxzq-meta'>
-                    <div className='zcxzq-name' title={item.name}>
-                      {item.name}
-                    </div>
-                    <div className='zcxzq-voice'>
-                      <span className='ws-zcxzq-ret-perm'>
-                        {t('workspace.assets.permanentBadge')}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+      ))}
+    </div>
+  )
+  if (query.isPending && items.length === 0) {
+    bodyContent = <AssetGridLoadingState />
+  } else if (items.length === 0) {
+    bodyContent = (
+      <div className='zcxzq-empty'>
+        <div className='zcxzq-empty-icon' aria-hidden='true'>
+          📦
+        </div>
+        <div className='zcxzq-empty-title'>
+          {t('workspace.assets.emptyTextTitle')}
         </div>
       </div>
+    )
+  }
 
-      <AssetTextSubModal
-        open={creating}
-        title={t('workspace.assets.createTextTitle')}
-        submitLabel={t('workspace.assets.createAndInsertBtn')}
-        submitting={createMutation.isPending}
-        onClose={() => setCreating(false)}
-        onSubmit={(payload) => createMutation.mutate(payload)}
-      />
+  return (
+    <>
+      <Dialog
+        open={props.open}
+        onOpenChange={(next) => {
+          if (!next && hasSubModal) {
+            setCreating(false)
+            setEditing(null)
+            return
+          }
+          props.onOpenChange(next)
+        }}
+        initialFocus={false}
+        title={t('workspace.assets.textPickerTitle')}
+        contentClassName='zcxzq-modal'
+        headerClassName='zcxzq-header'
+        titleClassName='zcxzq-title'
+        closeClassName='zcxzq-close'
+        bodyClassName='zcxzq-dialog-inner'
+      >
+        <div className='zcxzq-shell'>
+          <div className='zcxzq-toolbar'>
+            <div className='zcxzq-toolbar-row'>
+              <input
+                type='text'
+                className='zcxzq-search'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('workspace.assets.searchPlaceholder')}
+                aria-label={t('workspace.assets.searchPlaceholder')}
+              />
+              <button
+                type='button'
+                className='zcxzq-create-btn'
+                onClick={() => setCreating(true)}
+              >
+                {t('workspace.assets.newTextAction')}
+              </button>
+            </div>
 
-      <AssetTextSubModal
-        open={editing !== null}
-        title={t('workspace.assets.editTitle')}
-        initialName={editing?.name}
-        initialContent={editing?.text_content}
-        submitLabel={t('workspace.common.save')}
-        submitting={updateMutation.isPending}
-        onClose={() => setEditing(null)}
-        onSubmit={(payload) => {
-          if (!editing) return
-          updateMutation.mutate({
-            id: editing.id,
-            name: payload.name,
-            text_content: payload.text_content,
-          })
+            <div className='zcxzq-type-tabs'>
+              <button
+                type='button'
+                className={
+                  tab === 'all' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
+                }
+                onClick={() => setTab('all')}
+              >
+                {t('workspace.assets.tabAll')}
+              </button>
+              <button
+                type='button'
+                className={
+                  tab === 'text' ? 'zcxzq-type-tab active' : 'zcxzq-type-tab'
+                }
+                onClick={() => setTab('text')}
+              >
+                {t('workspace.assets.tabText')}
+              </button>
+            </div>
+          </div>
+
+          <div className='zcxzq-body'>{bodyContent}</div>
+        </div>
+
+        <AssetTextSubModal
+          open={creating}
+          title={t('workspace.assets.createTextTitle')}
+          submitLabel={t('workspace.assets.createAndInsertBtn')}
+          submitting={createMutation.isPending}
+          onClose={() => setCreating(false)}
+          onSubmit={(payload) => createMutation.mutate(payload)}
+        />
+
+        <AssetTextSubModal
+          open={editing !== null}
+          title={t('workspace.assets.editTitle')}
+          initialName={editing?.name}
+          initialContent={editing?.text_content}
+          submitLabel={t('workspace.common.save')}
+          submitting={updateMutation.isPending}
+          onClose={() => setEditing(null)}
+          onSubmit={(payload) => {
+            if (!editing) return
+            updateMutation.mutate({
+              id: editing.id,
+              name: payload.name,
+              text_content: payload.text_content,
+            })
+          }}
+        />
+      </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null)
+        }}
+        className='ws-nested-dialog'
+        destructive
+        title={t('workspace.assets.deleteConfirmTitle')}
+        desc={t('workspace.assets.deleteConfirmDesc', {
+          name: deleteTarget?.name ?? '',
+        })}
+        isLoading={deleteMutation.isPending}
+        handleConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id)
         }}
       />
-    </Dialog>
+    </>
   )
 }
