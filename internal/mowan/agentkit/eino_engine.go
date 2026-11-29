@@ -1,10 +1,12 @@
 package agentkit
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"net/url"
 	"slices"
@@ -22,6 +24,7 @@ import (
 	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+	"golang.org/x/image/webp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -429,6 +432,67 @@ func (st *reactGraphState) addArtifact(art StructuredArtifact) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.artifacts = append(st.artifacts, art)
+}
+
+func (st *reactGraphState) resolveGeneratedImageAssetID(rawRef string) string {
+	ref := strings.TrimSpace(rawRef)
+	if st == nil || ref == "" {
+		return ""
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := len(st.artifacts) - 1; i >= 0; i-- {
+		art := st.artifacts[i]
+		if art.Kind != "generated_media" || art.Media == nil {
+			continue
+		}
+		if mKind, _ := art.Media["kind"].(string); mKind != "" && mKind != "image" {
+			continue
+		}
+		parentTaskID, _ := art.Media["task_id"].(string)
+		parentStudioID, _ := art.Media["studio_task_id"].(string)
+		parentMatch := (parentTaskID != "" && ref == strings.TrimSpace(parentTaskID)) ||
+			(parentStudioID != "" && ref == strings.TrimSpace(parentStudioID))
+
+		switch items := art.Media["items"].(type) {
+		case []MediaGenerationItem:
+			for _, it := range items {
+				aid := strings.TrimSpace(it.AssetID)
+				if aid == "" {
+					continue
+				}
+				if parentMatch ||
+					ref == aid ||
+					(it.TaskID != "" && ref == strings.TrimSpace(it.TaskID)) ||
+					(it.StudioTaskID != "" && ref == strings.TrimSpace(it.StudioTaskID)) ||
+					(it.URL != "" && ref == strings.TrimSpace(it.URL)) {
+					return aid
+				}
+			}
+		case []any:
+			for _, rawIt := range items {
+				im, ok := rawIt.(map[string]any)
+				if !ok {
+					continue
+				}
+				aid := strings.TrimSpace(fmt.Sprint(im["asset_id"]))
+				if aid == "" || aid == "<nil>" {
+					continue
+				}
+				itemTaskID, _ := im["task_id"].(string)
+				itemStudioID, _ := im["studio_task_id"].(string)
+				itemURL, _ := im["url"].(string)
+				if parentMatch ||
+					ref == aid ||
+					(itemTaskID != "" && ref == strings.TrimSpace(itemTaskID)) ||
+					(itemStudioID != "" && ref == strings.TrimSpace(itemStudioID)) ||
+					(itemURL != "" && ref == strings.TrimSpace(itemURL)) {
+					return aid
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (st *reactGraphState) addToolEvent(ev ToolCallRecord) {
@@ -1300,17 +1364,32 @@ func buildAgentTools(
 					Event: "artifact",
 					Data:  map[string]any{"message_id": in.AssistantMsgID, "artifact": art},
 				})
-				raw, _ := common.Marshal(map[string]any{
+				toolResult := map[string]any{
 					"result":          res,
 					"granted_count":   granted,
 					"remaining_quota": remaining,
-				})
+				}
+				if kind == "image" {
+					assetIDs := make([]string, 0, len(res.Items))
+					for _, it := range res.Items {
+						if aid := strings.TrimSpace(it.AssetID); aid != "" {
+							assetIDs = append(assetIDs, aid)
+						}
+					}
+					if len(assetIDs) > 0 {
+						toolResult["asset_ids"] = assetIDs
+					}
+					if len(res.Items) > 0 && len(assetIDs) < len(res.Items) {
+						toolResult["warning"] = "One or more generated images could not be persisted as workspace assets (missing asset_id) and cannot be embedded into PPTX slides via image_asset_id; share the image URLs separately or use non-image slide layouts."
+					}
+				}
+				raw, _ := common.Marshal(toolResult)
 				return string(raw), nil
 			},
 		})
 	}
 	if eff.ImageGen && len(eff.ImageGenModels) > 0 {
-		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models.", eff.ImageGenModels)
+		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image-text slides via image_asset_id.", eff.ImageGenModels)
 	}
 	if eff.VideoGen && len(eff.VideoGenModels) > 0 {
 		registerMediaGenTool("video", "generate_video", "Generate videos using user-authorized models.", eff.VideoGenModels)
@@ -1503,18 +1582,32 @@ func buildAgentTools(
 					return string(raw), nil
 				}
 
-				// Resolve any slide image_asset_id references owned by this user into base64 payloads for PptxGenJS.
-				if format == "pptx" && in.DB != nil {
+				// Resolve any slide image_asset_id references owned by this user into base64 payloads for PptxGenJS,
+				// tracking embedded image counts and explicit warnings so failures are never silently hidden.
+				embeddedImages := 0
+				var imageWarnings []string
+				if format == "pptx" {
 					for i := range req.Slides {
+						slideNum := i + 1
 						aid := strings.TrimSpace(req.Slides[i].ImageAssetID)
-						if aid != "" && strings.TrimSpace(req.Slides[i].ImageBase64) == "" {
-							if assetRec, imgBytes, rErr := workspace.ReadAssetBytes(ctx, in.DB, workspace.DefaultBlobStore(), in.UserID, aid, 10*1024*1024); rErr == nil && len(imgBytes) > 0 {
-								mime := "image/png"
-								if assetRec != nil && strings.HasPrefix(strings.ToLower(assetRec.MimeType), "image/") {
-									mime = assetRec.MimeType
-								}
-								req.Slides[i].ImageBase64 = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(imgBytes)
+						hasInlineBase64 := strings.TrimSpace(req.Slides[i].ImageBase64) != ""
+						if aid != "" && !hasInlineBase64 {
+							dataURI, warnReason := resolvePptxSlideImageDataURI(ctx, in.DB, in.UserID, aid, state)
+							if dataURI != "" {
+								req.Slides[i].ImageBase64 = dataURI
+								embeddedImages++
+							} else {
+								imageWarnings = append(imageWarnings, fmt.Sprintf("slide %d: image_asset_id %q could not be embedded (%s); slide fell back to non-image layout", slideNum, aid, warnReason))
 							}
+							continue
+						}
+						if hasInlineBase64 {
+							embeddedImages++
+							continue
+						}
+						normLayout := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Slides[i].Layout), "_", "-"))
+						if normLayout == "image-text" || normLayout == "image" {
+							imageWarnings = append(imageWarnings, fmt.Sprintf("slide %d: layout %q had no image_asset_id; rendered as bullets layout", slideNum, req.Slides[i].Layout))
 						}
 					}
 				}
@@ -1556,7 +1649,7 @@ func buildAgentTools(
 					Event: "artifact",
 					Data:  map[string]any{"message_id": in.AssistantMsgID, "artifact": art},
 				})
-				raw, _ := common.Marshal(map[string]any{
+				docResp := map[string]any{
 					"generated":   true,
 					"filename":    generated.Filename,
 					"format":      generated.Format,
@@ -1565,7 +1658,14 @@ func buildAgentTools(
 					"engine":      generated.EngineUsed,
 					"asset_id":    assetID,
 					"url":         assetURL,
-				})
+				}
+				if format == "pptx" {
+					docResp["embedded_images"] = embeddedImages
+					if len(imageWarnings) > 0 {
+						docResp["warnings"] = imageWarnings
+					}
+				}
+				raw, _ := common.Marshal(docResp)
 				return string(raw), nil
 			},
 		})
@@ -1987,11 +2087,16 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 		}
 		text := hm.Content
 		// History media rule: NEVER auto-resend historical media binaries; provide reference IDs only.
+		var refs []string
 		if len(hm.Attachments) > 0 {
-			var refs []string
 			for _, a := range hm.Attachments {
 				refs = append(refs, fmt.Sprintf("[Prior %s attachment: %s (asset_id=%s)]", a.Kind, a.Name, a.AssetID))
 			}
+		}
+		if hm.Role == "assistant" && hm.Meta != nil {
+			refs = append(refs, extractPriorGeneratedImageRefs(hm.Meta)...)
+		}
+		if len(refs) > 0 {
 			text = strings.TrimSpace(text + "\n" + strings.Join(refs, " "))
 		}
 		if text != "" {
@@ -2563,6 +2668,122 @@ func sanitizeToolErrorForUI(raw string) string {
 		}
 	}
 	return trimmed
+}
+
+func extractWorkspaceAssetIDFromURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	pathPart := trimmed
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
+		pathPart = parsed.Path
+	}
+	const prefix = "/api/mowan/workspace/assets/"
+	idx := strings.Index(pathPart, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := pathPart[idx+len(prefix):]
+	assetID, _, _ := strings.Cut(rest, "/")
+	assetID = strings.TrimSpace(assetID)
+	if assetID == "" || strings.ContainsAny(assetID, "/\\.") {
+		return ""
+	}
+	return assetID
+}
+
+func resolvePptxSlideImageDataURI(
+	ctx context.Context,
+	db *gorm.DB,
+	userID int,
+	rawRef string,
+	state *reactGraphState,
+) (string, string) {
+	if db == nil {
+		return "", "workspace asset database unavailable"
+	}
+	resolvedID := strings.TrimSpace(rawRef)
+	if extracted := extractWorkspaceAssetIDFromURL(resolvedID); extracted != "" {
+		resolvedID = extracted
+	} else if mapped := state.resolveGeneratedImageAssetID(resolvedID); mapped != "" {
+		resolvedID = mapped
+	}
+	assetRec, imgBytes, rErr := workspace.ReadAssetBytes(ctx, db, workspace.DefaultBlobStore(), userID, resolvedID, workspace.MaxAssetImageBytes)
+	if rErr != nil || assetRec == nil || len(imgBytes) == 0 {
+		if rErr != nil && strings.Contains(strings.ToLower(rErr.Error()), "exceeds maximum readable size") {
+			return "", "image exceeds 20 MB limit"
+		}
+		return "", "asset not found or inaccessible"
+	}
+	mime := strings.ToLower(strings.TrimSpace(assetRec.MimeType))
+	if assetRec.Kind != "image" || !strings.HasPrefix(mime, "image/") {
+		return "", "asset is not an image"
+	}
+	if mime == "image/webp" {
+		img, err := webp.Decode(bytes.NewReader(imgBytes))
+		if err != nil {
+			return "", "failed to decode WebP image for PPTX embedding"
+		}
+		var pngBuf bytes.Buffer
+		if err := png.Encode(&pngBuf, img); err != nil {
+			return "", "failed to transcode WebP image to PNG"
+		}
+		imgBytes = pngBuf.Bytes()
+		mime = "image/png"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(imgBytes), ""
+}
+
+func extractPriorGeneratedImageRefs(meta workspace.JSONAnyMap) []string {
+	if meta == nil {
+		return nil
+	}
+	rawArts, ok := meta["artifacts"].([]any)
+	if !ok || len(rawArts) == 0 {
+		return nil
+	}
+	var refs []string
+	seen := map[string]bool{}
+	for _, ra := range rawArts {
+		am, ok := ra.(map[string]any)
+		if !ok {
+			continue
+		}
+		if kind, _ := am["kind"].(string); kind != "generated_media" {
+			continue
+		}
+		med, ok := am["media"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if mKind, _ := med["kind"].(string); mKind != "" && mKind != "image" {
+			continue
+		}
+		items, ok := med["items"].([]any)
+		if !ok {
+			continue
+		}
+		for _, it := range items {
+			im, ok := it.(map[string]any)
+			if !ok {
+				continue
+			}
+			aid, _ := im["asset_id"].(string)
+			aid = strings.TrimSpace(aid)
+			if aid == "" || seen[aid] {
+				continue
+			}
+			seen[aid] = true
+			name, _ := im["filename"].(string)
+			name = strings.TrimSpace(name)
+			if name == "" {
+				name = "generated-image.png"
+			}
+			refs = append(refs, fmt.Sprintf("[Prior generated image: %s (asset_id=%s)]", name, aid))
+		}
+	}
+	return refs
 }
 
 func buildToolCallRecord(id, name, argsJSON, rawResultStr, toolErrStr string) ToolCallRecord {

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -484,18 +486,18 @@ func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGener
 				Status:    "succeeded",
 				ModelName: req.ModelName,
 			}
-			if d.B64JSON != "" && model.DB != nil {
-				if rawImg, decErr := base64.StdEncoding.DecodeString(d.B64JSON); decErr == nil && len(rawImg) > 0 {
-					if saved, sErr := workspace.SaveAssetRecord(ctx, model.DB, workspace.DefaultBlobStore(), workspace.SaveAssetInput{
-						UserID:              req.UserID,
-						Filename:            item.Filename,
-						DeclaredContentType: "image/png",
-						Name:                item.Filename,
-						Data:                rawImg,
-					}); sErr == nil && saved != nil {
-						item.AssetID = saved.ID
-						item.URL = workspace.SignedAssetContentURL(saved.ID, req.UserID)
+			if model.DB != nil && (strings.TrimSpace(d.B64JSON) != "" || item.URL != "") {
+				if saved, pErr := persistAgentKitGeneratedImage(ctx, req, taskID, i+1, d.B64JSON, item.URL); pErr == nil && saved != nil {
+					item.AssetID = saved.ID
+					if saved.MimeType != "" {
+						item.MimeType = saved.MimeType
 					}
+					if saved.FileExt != "" {
+						item.Filename = fmt.Sprintf("chat-image-%d%s", i+1, saved.FileExt)
+					}
+					item.URL = workspace.SignedAssetContentURL(saved.ID, req.UserID)
+				} else if pErr != nil {
+					common.SysLog(common.LogText("workspace agent image asset persistence skipped: model=%s index=%d err=%v", req.ModelName, i+1, pErr))
 				}
 			}
 			if firstURL == "" && item.URL != "" {
@@ -826,3 +828,180 @@ func syncChatMediaToStudioTask(
 
 // Compile-time check that hostdto remains aligned with channel constraints used in workspace_relay.go.
 var _ = hostdto.FilterAllowedChannelIDs
+
+const agentKitImageDownloadTimeout = 25 * time.Second
+
+func decodeAgentKitDataURI(raw string) ([]byte, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "data:") {
+		return nil, "", errors.New("not a data URI")
+	}
+	comma := strings.IndexByte(trimmed, ',')
+	if comma < 0 {
+		return nil, "", errors.New("malformed data URI")
+	}
+	header := trimmed[5:comma]
+	mimePart, metaPart, _ := strings.Cut(header, ";")
+	mimeType := strings.ToLower(strings.TrimSpace(mimePart))
+	payload := strings.TrimSpace(trimmed[comma+1:])
+	if payload == "" {
+		return nil, "", errors.New("empty data URI payload")
+	}
+	if !strings.Contains(strings.ToLower(metaPart), "base64") {
+		return nil, "", errors.New("unsupported non-base64 data URI")
+	}
+	rawBytes, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		rawBytes, err = base64.RawStdEncoding.DecodeString(payload)
+	}
+	if err != nil || len(rawBytes) == 0 {
+		return nil, "", errors.New("failed to decode base64 data URI")
+	}
+	return rawBytes, mimeType, nil
+}
+
+func downloadAgentKitImageURL(ctx context.Context, remoteURL string) ([]byte, string, error) {
+	remoteURL = strings.TrimSpace(remoteURL)
+	if remoteURL == "" {
+		return nil, "", errors.New("empty image URL")
+	}
+	lower := strings.ToLower(remoteURL)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return nil, "", errors.New("unsupported image URL scheme")
+	}
+
+	var (
+		resp *http.Response
+		err  error
+	)
+	if system_setting.EnableWorker() {
+		resp, err = service.DoDownloadRequest(remoteURL, "workspace-agent-image")
+	} else {
+		if err = service.ValidateSSRFProtectedFetchURL(remoteURL); err != nil {
+			return nil, "", fmt.Errorf("image URL blocked: %w", err)
+		}
+		dlCtx, cancel := context.WithTimeout(ctx, agentKitImageDownloadTimeout)
+		defer cancel()
+		httpReq, reqErr := http.NewRequestWithContext(dlCtx, http.MethodGet, remoteURL, nil)
+		if reqErr != nil {
+			return nil, "", reqErr
+		}
+		client := service.GetSSRFProtectedHTTPClient()
+		if client == nil {
+			client = &http.Client{Timeout: agentKitImageDownloadTimeout}
+		}
+		resp, err = client.Do(httpReq)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("download image from %s: %w", common.MaskSensitiveInfo(remoteURL), err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("download image HTTP %d from %s", resp.StatusCode, common.MaskSensitiveInfo(remoteURL))
+	}
+	if resp.ContentLength > workspace.MaxAssetImageBytes {
+		return nil, "", fmt.Errorf("image size %d exceeds %d byte limit", resp.ContentLength, workspace.MaxAssetImageBytes)
+	}
+	declaredCT := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if baseCT, _, ok := strings.Cut(declaredCT, ";"); ok {
+		declaredCT = strings.TrimSpace(baseCT)
+	}
+	if declaredCT != "" && declaredCT != "application/octet-stream" && !strings.HasPrefix(declaredCT, "image/") {
+		return nil, "", fmt.Errorf("unexpected image content type: %s", declaredCT)
+	}
+
+	rawBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, workspace.MaxAssetImageBytes+1))
+	if readErr != nil {
+		return nil, "", fmt.Errorf("read image body: %w", readErr)
+	}
+	if len(rawBytes) == 0 {
+		return nil, "", errors.New("downloaded image is empty")
+	}
+	if int64(len(rawBytes)) > workspace.MaxAssetImageBytes {
+		return nil, "", fmt.Errorf("downloaded image exceeds %d byte limit", workspace.MaxAssetImageBytes)
+	}
+	return rawBytes, declaredCT, nil
+}
+
+func persistAgentKitGeneratedImage(
+	ctx context.Context,
+	req agentkit.MediaGenerationRequest,
+	taskID string,
+	index int,
+	b64Data string,
+	remoteURL string,
+) (*workspace.WorkspaceAsset, error) {
+	if model.DB == nil {
+		return nil, errors.New("workspace database unavailable")
+	}
+	var (
+		rawImg     []byte
+		declaredCT string
+		err        error
+	)
+	b64Trimmed := strings.TrimSpace(b64Data)
+	urlTrimmed := strings.TrimSpace(remoteURL)
+	switch {
+	case b64Trimmed != "":
+		if strings.HasPrefix(strings.ToLower(b64Trimmed), "data:") {
+			rawImg, declaredCT, err = decodeAgentKitDataURI(b64Trimmed)
+		} else {
+			rawImg, err = base64.StdEncoding.DecodeString(b64Trimmed)
+			if err != nil {
+				rawImg, err = base64.RawStdEncoding.DecodeString(b64Trimmed)
+			}
+		}
+	case strings.HasPrefix(strings.ToLower(urlTrimmed), "data:"):
+		rawImg, declaredCT, err = decodeAgentKitDataURI(urlTrimmed)
+	case strings.HasPrefix(strings.ToLower(urlTrimmed), "http://") || strings.HasPrefix(strings.ToLower(urlTrimmed), "https://"):
+		rawImg, declaredCT, err = downloadAgentKitImageURL(ctx, urlTrimmed)
+	default:
+		return nil, errors.New("no persistable image payload")
+	}
+	if err != nil || len(rawImg) == 0 {
+		if err == nil {
+			err = errors.New("empty decoded image payload")
+		}
+		return nil, err
+	}
+	if declaredCT == "" {
+		declaredCT = "application/octet-stream"
+	}
+	ext := ".png"
+	sniffCT := declaredCT
+	if sniffCT == "application/octet-stream" {
+		sniffCT = strings.ToLower(strings.TrimSpace(http.DetectContentType(rawImg)))
+	}
+	switch {
+	case strings.Contains(sniffCT, "jpeg"), strings.Contains(sniffCT, "jpg"):
+		ext = ".jpg"
+	case strings.Contains(sniffCT, "webp"):
+		ext = ".webp"
+	case strings.Contains(sniffCT, "gif"):
+		ext = ".gif"
+	case strings.Contains(sniffCT, "bmp"):
+		ext = ".bmp"
+	}
+	fallbackName := fmt.Sprintf("chat-image-%d%s", index, ext)
+	saved, saveErr := workspace.SaveAssetRecord(ctx, model.DB, workspace.DefaultBlobStore(), workspace.SaveAssetInput{
+		UserID:              req.UserID,
+		Filename:            fallbackName,
+		DeclaredContentType: declaredCT,
+		Name:                fallbackName,
+		Meta: map[string]any{
+			"source":          "chat_generated_image",
+			"model_name":      req.ModelName,
+			"task_id":         taskID,
+			"conversation_id": strings.TrimSpace(req.ConversationID),
+		},
+		Data: rawImg,
+	})
+	if saveErr != nil {
+		return nil, saveErr
+	}
+	if saved == nil || saved.Kind != "image" {
+		return nil, errors.New("persisted asset is not an image")
+	}
+	return saved, nil
+}

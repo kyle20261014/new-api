@@ -423,7 +423,7 @@ func DocumentFormatManual(format string) string {
 			"   title, table: { headers:[\"列1\",\"列2\"], rows:[[\"值1\",\"值2\"]] }, paragraphs:[\"可选表格结论\"]",
 			"9. chart（PowerPoint 原生可编辑图表 + 右侧核心洞察）：",
 			"   title, chart: { chart_type:\"col\"|\"bar\"|\"line\"|\"pie\"|\"doughnut\", title:\"图表标题\", categories:[\"Q1\",\"Q2\"], series:[{ name:\"营收\", values:[120,180] }], takeaway:\"核心洞察\" }, bullets:[\"补充要点\"]",
-			"10. image-text（左文右图）：title, bullets/paragraphs, image_asset_id（当前会话已有图片资产ID）, image_caption",
+			"10. image-text（左文右图）：title, bullets/paragraphs, image_asset_id（用户上传图片或 generate_image 返回的 asset_id，如 ast_xxx）, image_caption",
 			"11. quote（金句/核心结论页）：quote: { text:\"核心观点\", author:\"署名\", role:\"职务/出处\" }",
 			"12. closing（致谢/下一步尾页，深色高对比白字）：title（如\"谢谢\"）, subtitle（收尾与下一步行动建议）",
 			"",
