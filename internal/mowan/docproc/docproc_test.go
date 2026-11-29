@@ -749,8 +749,8 @@ func TestPptxGenJSAllTwelveLayoutsFiveChartsSixThemesAndZeroZipDirEntries(t *tes
 	assert.Contains(t, parsed.Text, "0告警OOXML")
 	assert.Contains(t, parsed.Text, "感谢审阅")
 
-	// Verify all 6 built-in themes + custom hex override generate cleanly with 0 ZIP dir entries
-	for _, preset := range []string{"navy_teal", "dark_tech", "minimal_light", "editorial_warm", "pitch_bold", "gov_red"} {
+	// Verify all 7 built-in design systems + custom hex override generate cleanly with 0 ZIP dir entries
+	for _, preset := range []string{"minimal_light", "consulting_clean", "navy_teal", "dark_tech", "editorial_warm", "pitch_bold", "gov_red"} {
 		thDoc, thErr := eng.GenerateDocument(ctx, GenerateDocRequest{
 			Format:      "pptx",
 			Title:       "Theme " + preset,
@@ -786,4 +786,220 @@ func TestPptxGenJSAllTwelveLayoutsFiveChartsSixThemesAndZeroZipDirEntries(t *tes
 	assert.Equal(t, "12.5", parsedReq.Slides[2].Table.Rows[0][1])
 	assert.Equal(t, []float64{12, 8.4}, parsedReq.Slides[3].Chart.Series[0].Values)
 	assert.Equal(t, "Simple quote string", parsedReq.Slides[4].Quote.Text)
+}
+
+func TestPptxDesignSystemsDistinctSkeletonsNativeThemeNewLayoutsAndHealthCheck(t *testing.T) {
+	eng := NewHybridEngine(nil, nil)
+	if !eng.PptxGen.Available() {
+		t.Skip("PptxGenJS runtime not available")
+	}
+	ctx := context.Background()
+
+	readZipEntry := func(data []byte, name string) string {
+		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		require.NoError(t, err)
+		for _, f := range zr.File {
+			if f.Name == name {
+				rc, err := f.Open()
+				require.NoError(t, err)
+				raw, _ := io.ReadAll(rc)
+				_ = rc.Close()
+				return string(raw)
+			}
+		}
+		return ""
+	}
+
+	// 1. Verify all 7 design systems write distinct native ppt/theme/theme1.xml palettes & genuinely different slide skeletons
+	expectedThemeNames := map[string]string{
+		"minimal_light":    "Swiss Minimal",
+		"consulting_clean": "Consulting Clean",
+		"navy_teal":        "Executive Sandwich",
+		"dark_tech":        "Dark Tech Bento",
+		"editorial_warm":   "Editorial Warm",
+		"pitch_bold":       "Pitch Bold",
+		"gov_red":          "Government Formal",
+	}
+	slide3ByTheme := map[string]string{}
+	slide1ByTheme := map[string]string{}
+	for preset, themeName := range expectedThemeNames {
+		doc, err := eng.GenerateDocument(ctx, GenerateDocRequest{
+			Format:      "pptx",
+			Title:       "城市咖啡与端侧智能观察",
+			Subtitle:    "多设计体系对比样本",
+			ThemePreset: preset,
+			Slides: []PptxSlideSpec{
+				{Layout: "title", Kicker: "REPORT 2026", Title: "城市咖啡与端侧智能观察", Subtitle: "测试不同视觉骨架", Notes: "封面备注"},
+				{Layout: "section", Kicker: "01", Title: "核心观察", Subtitle: "结构性变化", Notes: "章节备注"},
+				{
+					Layout: "cards-grid",
+					Title:  "三个关键观察",
+					Cards: []PptxCardSpec{
+						{Badge: "01", Tag: "能效", Value: "3.2x", Title: "能效跃升", Description: "单位功耗推理提升"},
+						{Badge: "02", Tag: "架构", Value: "NPU", Title: "原语上芯", Description: "端侧硬件加速"},
+						{Badge: "03", Tag: "场景", Value: "70%", Title: "消费主场", Description: "端云协同落地"},
+					},
+					Notes: "卡片备注",
+				},
+				{Layout: "bullets", Title: "行动建议", Bullets: []string{"坚持差异化设计", "控制每页字数", "补齐演讲备注"}, Notes: "要点备注"},
+			},
+		})
+		require.NoError(t, err, "preset %s failed", preset)
+		require.Equal(t, 4, doc.SlideCount)
+
+		themeXML := readZipEntry(doc.Data, "ppt/theme/theme1.xml")
+		assert.Contains(t, themeXML, `name="`+themeName+`"`, "preset %s must rewrite ppt/theme/theme1.xml name", preset)
+		assert.NotContains(t, themeXML, `<a:clrScheme name="Office">`, "preset %s must replace stock Office theme", preset)
+
+		slide1ByTheme[preset] = readZipEntry(doc.Data, "ppt/slides/slide1.xml")
+		slide3ByTheme[preset] = readZipEntry(doc.Data, "ppt/slides/slide3.xml")
+	}
+
+	// Swiss Minimal cards-grid must use open borderless grid (zero roundRect card boxes, zero dot-matrix ellipses!)
+	assert.NotContains(t, slide3ByTheme["minimal_light"], `prst="roundRect"`, "minimal_light open cards-grid should not draw boxed roundRect cards")
+	assert.NotContains(t, slide3ByTheme["minimal_light"], `prst="ellipse"`, "minimal_light should have zero dot-matrix ellipses")
+	// Editorial Warm must use serif heading font (SimSun) and centered magazine folio (—  03  —)
+	assert.Contains(t, slide3ByTheme["editorial_warm"], `typeface="SimSun"`, "editorial_warm CJK deck must pair SimSun heading font")
+	assert.Contains(t, slide3ByTheme["editorial_warm"], `—  03  —`, "editorial_warm must render magazine folio page numbers")
+	// Government Formal must use SimHei heading and formal Chinese page count
+	assert.Contains(t, slide3ByTheme["gov_red"], `typeface="SimHei"`, "gov_red CJK deck must use SimHei heading font")
+	assert.Contains(t, slide3ByTheme["gov_red"], `第 3 页 / 共 4 页`, "gov_red must render formal Chinese page numbering")
+	// Dark Tech Bento must render dark canvas 0B1120 with elevated dark tiles 131C31 (never bright white cards)
+	assert.Contains(t, slide3ByTheme["dark_tech"], `val="0B1120"`)
+	assert.Contains(t, slide3ByTheme["dark_tech"], `val="131C31"`)
+	// Cover compositions differ cleanly across systems (e.g. gov_red ceremonial vs consulting_clean band vs pitch_bold split)
+	assert.NotEqual(t, slide1ByTheme["minimal_light"], slide1ByTheme["gov_red"])
+	assert.NotEqual(t, slide1ByTheme["navy_teal"], slide1ByTheme["editorial_warm"])
+
+	// 2. Verify custom dark background_color on a light preset auto-adapts ink & card surfaces + rewrites theme1.xml
+	customDarkDoc, err := eng.GenerateDocument(ctx, GenerateDocRequest{
+		Format:          "pptx",
+		Title:           "Custom Dark Adaptive Deck",
+		ThemePreset:     "minimal_light",
+		BackgroundColor: "0A0E14",
+		PrimaryColor:    "3D7BFF",
+		AccentColor:     "00E5FF",
+		FontFace:        "Calibri",
+		HeadingFont:     "Georgia",
+		Slides: []PptxSlideSpec{
+			{Layout: "title", Title: "Edge AI 2026", Subtitle: "Custom Dark Canvas", Notes: "n1"},
+			{Layout: "bullets", Title: "Key Drivers", Bullets: []string{"Efficiency", "Unified Memory"}, Notes: "n2"},
+		},
+	})
+	require.NoError(t, err)
+	customThemeXML := readZipEntry(customDarkDoc.Data, "ppt/theme/theme1.xml")
+	assert.Contains(t, customThemeXML, `<a:dk1><a:srgbClr val="0A0E14"/></a:dk1>`)
+	assert.Contains(t, customThemeXML, `<a:accent1><a:srgbClr val="3D7BFF"/></a:accent1>`)
+	assert.Contains(t, customThemeXML, `<a:accent2><a:srgbClr val="00E5FF"/></a:accent2>`)
+	customSlide2 := readZipEntry(customDarkDoc.Data, "ppt/slides/slide2.xml")
+	assert.Contains(t, customSlide2, `val="F8FAFC"`, "custom dark background must auto-switch ink to crisp light color")
+	assert.Contains(t, customSlide2, `typeface="Georgia"`, "explicit heading_font must be applied")
+
+	// 3. Verify all new layouts & image variants (cover image, agenda, section image, comparison VS, image-left, half-bleed image-right, full-bleed hero-image, split-bleed)
+	pngB64 := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	newLayoutsDoc, err := eng.GenerateDocument(ctx, GenerateDocRequest{
+		Format:      "pptx",
+		Title:       "多版式与视觉封面全测",
+		ThemePreset: "editorial_warm",
+		Slides: []PptxSlideSpec{
+			{Layout: "title", Variant: "split-image", Kicker: "COVER", Title: "半出血视觉封面", Subtitle: "右侧大图", ImageBase64: pngB64, Notes: "n1"},
+			{Layout: "agenda", Title: "目录与汇报脉络", Bullets: []string{"行业背景：端侧拐点", "架构对比：新旧范式", "视觉案例：多图排版", "落地路线：季度节奏"}, Notes: "n2"},
+			{Layout: "section", Kicker: "01", Title: "带图章节页", Subtitle: "视觉呼吸感", ImageBase64: pngB64, Notes: "n3"},
+			{
+				Layout: "comparison",
+				Title:  "新旧范式强对比",
+				Columns: []PptxColumnSpec{
+					{Title: "旧范式", Tag: "BEFORE", Items: []string{"单一模板", "缺视觉层次"}},
+					{Title: "新范式", Tag: "AFTER", Highlight: true, Items: []string{"7套设计体系", "原生主题与多变体"}},
+				},
+				Notes: "n4",
+			},
+			{Layout: "image-left", Title: "左图右文版式", Bullets: []string{"视觉左置", "阅读流畅"}, ImageBase64: pngB64, ImageCaption: "图1 左侧配图", Notes: "n5"},
+			{Layout: "image-right", Variant: "half-bleed", Title: "右侧半出血大图", Paragraphs: []string{"画面直抵画布边缘。"}, ImageBase64: pngB64, ImageCaption: "图2 半出血", Notes: "n6"},
+			{Layout: "hero-image", Variant: "full-bleed", Title: "全幅主视觉展示", Subtitle: "底部深色蒙版图注", ImageBase64: pngB64, Notes: "n7"},
+			{Layout: "split-bleed", Title: "50/50 对半满幅版式", Bullets: []string{"极简文字半区", "沉浸图片半区"}, ImageBase64: pngB64, Notes: "n8"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 8, newLayoutsDoc.SlideCount)
+	zr, err := zip.NewReader(bytes.NewReader(newLayoutsDoc.Data), int64(len(newLayoutsDoc.Data)))
+	require.NoError(t, err)
+	mediaCount := 0
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "ppt/media/") {
+			mediaCount++
+		}
+	}
+	assert.Equal(t, 6, mediaCount, "all 6 image-bearing slides (cover, section, image-left, image-right, hero-image, split-bleed) must embed images")
+	assert.Contains(t, readZipEntry(newLayoutsDoc.Data, "ppt/slides/slide4.xml"), ">VS<", "comparison layout must render centered VS badge")
+
+	// 4. Verify camelCase & nested `theme` JSON alias unmarshaling
+	nestedJSON := `{
+		"format": "pptx",
+		"title": "Nested Theme Test",
+		"theme": {
+			"designSystem": "editorial_warm",
+			"primaryColor": "2F5D50",
+			"accentColor": "C86D3B",
+			"backgroundColor": "FAF6F0",
+			"fontFace": "宋体",
+			"headingFont": "SimSun",
+			"footerText": "街头咖啡观察"
+		},
+		"slides": [
+			{"layout": "image-left", "title": "玉林手冲", "imageAssetId": "ast_cafe_01", "imageCaption": "街巷视角"}
+		]
+	}`
+	nestedReq, err := UnmarshalGenerateDocRequest(nestedJSON)
+	require.NoError(t, err)
+	assert.Equal(t, "editorial_warm", nestedReq.ThemePreset)
+	assert.Equal(t, "2F5D50", nestedReq.PrimaryColor)
+	assert.Equal(t, "C86D3B", nestedReq.AccentColor)
+	assert.Equal(t, "宋体", nestedReq.FontFace)
+	assert.Equal(t, "SimSun", nestedReq.HeadingFont)
+	assert.Equal(t, "街头咖啡观察", nestedReq.FooterText)
+	require.Len(t, nestedReq.Slides, 1)
+	assert.Equal(t, "ast_cafe_01", nestedReq.Slides[0].ImageAssetID)
+	assert.Equal(t, "街巷视角", nestedReq.Slides[0].ImageCaption)
+
+	// 5. Verify zero-cost static health checker (clean deck vs defective deck)
+	cleanHealth := EvaluatePptxHealth(GenerateDocRequest{
+		Format:      "pptx",
+		Title:       "健康检查通过样张",
+		ThemePreset: "consulting_clean",
+		Slides: []PptxSlideSpec{
+			{Layout: "title", Title: "健康检查通过样张", Notes: "开场"},
+			{Layout: "cards-grid", Title: "核心亮点", Cards: []PptxCardSpec{{Title: "亮点一", Description: "简洁有力"}}, Notes: "展开"},
+			{Layout: "closing", Title: "谢谢", Notes: "结尾"},
+		},
+	})
+	assert.Equal(t, "ok", cleanHealth.Status)
+	assert.Equal(t, 0, cleanHealth.IssueCount)
+
+	badHealth := EvaluatePptxHealth(GenerateDocRequest{
+		Format:          "pptx",
+		Title:           "问题检查样张",
+		ThemePreset:     "minimal_light",
+		BackgroundColor: "FFFFFF",
+		PrimaryColor:    "F3F4F6", // low contrast against white
+		Slides: []PptxSlideSpec{
+			{Layout: "title", Title: "问题检查样张"},
+			{Layout: "comparison", Title: "", Columns: []PptxColumnSpec{{Title: "A", Items: []string{"1"}}, {Title: "B", Items: []string{"2"}}}},
+			{Layout: "bullets", Title: "含占位符", Bullets: []string{"此处填写具体内容", "正常条目"}},
+			{Layout: "bullets", Title: "空内容页"},
+			{Layout: "bullets", Title: "重复版式且超量", Bullets: []string{"1", "2", "3", "4", "5", "6", "7", "8"}},
+		},
+	})
+	assert.Equal(t, "needs_review", badHealth.Status)
+	codes := map[string]bool{}
+	for _, it := range badHealth.Issues {
+		codes[it.Code] = true
+	}
+	assert.True(t, codes["low_contrast"], "must flag low custom color contrast")
+	assert.True(t, codes["missing_title"], "must flag missing title on slide 2")
+	assert.True(t, codes["placeholder_text"], "must flag placeholder token")
+	assert.True(t, codes["empty_slide"], "must flag empty content slide")
+	assert.True(t, codes["monotonous_layout"], "must flag 3 consecutive bullets slides")
+	assert.True(t, codes["text_overflow_risk"], "must flag >7 bullets density risk")
+	assert.True(t, codes["missing_notes"], "must flag majority missing speaker notes")
 }

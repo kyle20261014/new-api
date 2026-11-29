@@ -2570,6 +2570,84 @@ func TestGenerateImageToGenerateDocumentPPTXEndToEndAndWarnings(t *testing.T) {
 		}
 		assert.Contains(t, histAssistantContent, webpAsset.ID, "prior-turn generated image asset_id must be surfaced to LLM in history")
 	})
+
+	t.Run("generate_document embeds cover/image-left/hero-image assets and returns structured health_check", func(t *testing.T) {
+		var step atomic.Int32
+		var docToolOutput string
+		SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+			var payload map[string]any
+			if common.Unmarshal(req.PayloadJSON, &payload) == nil {
+				if inputItems, ok := payload["input"].([]any); ok {
+					for _, item := range inputItems {
+						if m, ok := item.(map[string]any); ok && m["type"] == "function_call_output" {
+							if out, ok := m["output"].(string); ok {
+								docToolOutput = out
+							}
+						}
+					}
+				}
+			}
+			if step.Add(1) == 1 {
+				docArgs, _ := common.Marshal(map[string]any{
+					"format":        "pptx",
+					"title":         "新设计体系与健康检查集成测试",
+					"theme_preset":  "editorial_warm",
+					"primary_color": "2F5D50",
+					"accent_color":  "C86D3B",
+					"heading_font":  "SimSun",
+					"slides": []map[string]any{
+						{"layout": "title", "variant": "split-image", "title": "视觉封面", "image_asset_id": webpAsset.ID, "notes": "封面备注"},
+						{"layout": "image-left", "title": "左图右文", "bullets": []string{"自动嵌入"}, "image_asset_id": webpAsset.ID, "notes": "页2备注"},
+						{"layout": "hero-image", "title": "缺失配图页", "bullets": []string{"应触发缺失警告"}},
+						{"layout": "comparison", "title": "", "columns": []map[string]any{
+							{"title": "旧", "items": []string{"单一模板"}},
+							{"title": "新", "items": []string{"多设计体系"}, "highlight": true},
+						}},
+					},
+				})
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": 0,
+					"item": map[string]any{"type": "function_call", "id": "fc_hc", "call_id": "call_hc", "name": "generate_document"},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_hc", "output_index": 0, "arguments": string(docArgs),
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+				require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+				return &InternalToolChatRelayResult{ChannelID: 1}, nil
+			}
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"done"}`)))
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1}, nil
+		})
+
+		s := DefaultUserAdvancedSettings(userA.Id)
+		s.DocGen = true
+		res, runErr := RunAgentReActGraph(context.Background(), AgentRunInput{
+			UserID: userA.Id, ConversationID: "conv_hc_pptx", AssistantMsgID: "msg_hc_pptx",
+			ModelName: "gpt-6.1-sol", Settings: ComputeEffectiveSettings(s, false),
+			InitialMessages: []*schema.Message{schema.UserMessage("生成杂志风PPT")},
+			DB:              db,
+		})
+		require.NoError(t, runErr)
+		require.Len(t, res.Artifacts, 1)
+
+		_, pptxData, rErr := workspace.ReadAssetBytes(context.Background(), db, testBlob, userA.Id, res.Artifacts[0].File.AssetID, workspace.MaxAssetDocumentBytes)
+		require.NoError(t, rErr)
+		assert.Len(t, listZipMedia(pptxData), 2, "cover title slide and image-left slide must both embed images")
+
+		var parsed map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(docToolOutput, &parsed))
+		assert.EqualValues(t, 2, parsed["embedded_images"])
+		warns, ok := parsed["warnings"].([]any)
+		require.True(t, ok, "hero-image without image_asset_id must emit warning")
+		assert.Len(t, warns, 1)
+		hc, ok := parsed["health_check"].(map[string]any)
+		require.True(t, ok, "PPTX tool response must include structured health_check")
+		assert.Equal(t, "needs_review", hc["status"])
+		assert.Contains(t, fmt.Sprint(hc["issues"]), "missing_title")
+	})
 }
 
 func TestSkillInstallCategoriesAndToolsW08W34(t *testing.T) {

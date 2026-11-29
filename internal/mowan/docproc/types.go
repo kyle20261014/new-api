@@ -132,7 +132,9 @@ type PptxQuoteSpec struct {
 }
 
 type PptxSlideSpec struct {
-	Layout       string           `json:"layout,omitempty"` // title | section | cards-grid | kpi-metrics | two-column | bullets | timeline | table | chart | image-text | quote | closing
+	Layout       string           `json:"layout,omitempty"`  // title | agenda | section | cards-grid | kpi-metrics | two-column | comparison | bullets | timeline | table | chart | image-text | image-right | image-left | hero-image | split-bleed | quote | closing
+	Variant      string           `json:"variant,omitempty"` // optional composition variant (e.g. asymmetric | centered | split-image | full-bleed | half-bleed | framed | clean)
+	Surface      string           `json:"surface,omitempty"` // optional per-slide surface override: light | dark
 	Kicker       string           `json:"kicker,omitempty"`
 	Title        string           `json:"title"`
 	Subtitle     string           `json:"subtitle,omitempty"`
@@ -150,6 +152,19 @@ type PptxSlideSpec struct {
 	ImageAssetID string           `json:"image_asset_id,omitempty"`
 	ImageBase64  string           `json:"image_base64,omitempty"`
 	ImageCaption string           `json:"image_caption,omitempty"`
+}
+
+type PptxHealthIssue struct {
+	Slide    int    `json:"slide,omitempty"`
+	Severity string `json:"severity"` // error | warning | info
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
+type PptxHealthReport struct {
+	Status     string            `json:"status"` // ok | needs_review
+	IssueCount int               `json:"issue_count"`
+	Issues     []PptxHealthIssue `json:"issues,omitempty"`
 }
 
 type DocxSectionSpec struct {
@@ -179,6 +194,9 @@ type GenerateDocRequest struct {
 	PrimaryColor    string                 `json:"primary_color,omitempty"`
 	AccentColor     string                 `json:"accent_color,omitempty"`
 	BackgroundColor string                 `json:"background_color,omitempty"`
+	FontFace        string                 `json:"font_face,omitempty"`
+	HeadingFont     string                 `json:"heading_font,omitempty"`
+	CoverVariant    string                 `json:"cover_variant,omitempty"`
 	AutoCover       bool                   `json:"auto_cover,omitempty"`
 	TemplateBase64  string                 `json:"template_base64,omitempty"`
 	TemplateContext map[string]any         `json:"template_context,omitempty"`
