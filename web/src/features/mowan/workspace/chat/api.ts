@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ApiResponse } from '@/features/keys/types'
 import { api } from '@/lib/api'
 import { getFreshAuthHeaders, refreshAuthentication } from '@/lib/auth-session'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import type {
   ConversationDetailResponse,
@@ -338,17 +341,47 @@ export async function streamPostSSE(
   }
 
   if (!response.ok) {
-    let errMessage = `HTTP ${response.status}`
+    const errMessage = `HTTP ${response.status}`
     try {
       const json = (await response.json()) as {
         message?: string
         error?: { message?: string }
+      } | null
+      throw createServerError(
+        json,
+        json?.message || json?.error?.message || errMessage
+      )
+    } catch (err) {
+      if (err instanceof Error && !(err instanceof SyntaxError)) {
+        throw err
       }
-      errMessage = json.message || json.error?.message || errMessage
-    } catch {
-      // ignore parse failure
     }
     throw new Error(errMessage)
+  }
+
+  const contentType = (
+    response.headers?.get?.('content-type') || ''
+  ).toLowerCase()
+  if (contentType.includes('application/json')) {
+    const fallback = 'Unexpected non-stream response'
+    try {
+      const json = (await response.json()) as {
+        message?: string
+        error?: { message?: string }
+      } | null
+      throw createServerError(
+        json,
+        json?.message || json?.error?.message || fallback
+      )
+    } catch (err) {
+      if (err instanceof Error && !(err instanceof SyntaxError)) {
+        throw err
+      }
+    }
+    throw new Error(fallback)
+  }
+  if (contentType && !contentType.includes('text/event-stream')) {
+    throw new Error(`Unexpected response content-type: ${contentType}`)
   }
 
   const reader = response.body?.getReader()
@@ -393,6 +426,28 @@ export async function streamPostSSE(
   if (buffer.trim()) {
     processBlock(buffer)
   }
+}
+
+export async function streamNewConversationMessage(
+  payload: {
+    model_name: string
+    title?: string
+    prompt: string
+    client_message_id: string
+    attachment_ids?: string[]
+    quoted_message_id?: string
+    speed_tier?: string
+    system_prompt?: string
+  },
+  onEvent: (ev: ParsedSSEEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  await streamPostSSE(
+    '/api/mowan/workspace/conversations/stream',
+    payload,
+    onEvent,
+    signal
+  )
 }
 
 export async function streamConversationMessage(

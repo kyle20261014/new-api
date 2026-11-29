@@ -14,6 +14,7 @@ func init() {
 		// A6 / A7 / A8 — Cloud Multi-Conversation Streaming, History, Turns & Export
 		"GET /api/mowan/workspace/conversations":                           accessTokenScopeRule("profile:read"),
 		"POST /api/mowan/workspace/conversations":                          accessTokenScopeRule("profile:write"),
+		"POST /api/mowan/workspace/conversations/stream":                   accessTokenSessionRule,
 		"POST /api/mowan/workspace/conversations/batch-delete":             accessTokenScopeRule("profile:write"),
 		"POST /api/mowan/workspace/conversations/merge":                    accessTokenScopeRule("profile:write"),
 		"GET /api/mowan/workspace/conversations/:id":                       accessTokenScopeRule("profile:read"),

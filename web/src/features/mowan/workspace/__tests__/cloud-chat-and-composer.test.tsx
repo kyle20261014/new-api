@@ -30,10 +30,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
 
+import { EVENT_OPEN_CONVERSATION } from '../agent/api'
 import * as assetsApi from '../assets/api'
 import * as chatApi from '../chat/api'
 import { ChatMessageCard } from '../chat/ChatMessageCard'
 import { CloudChatStage } from '../chat/CloudChatStage'
+import { WORKSPACE_ACTIVE_CONV_STORAGE_KEY } from '../constants'
 import type { UserPrefs, WorkspaceModelItem } from '../types'
 
 const MODEL_A: WorkspaceModelItem = {
@@ -120,30 +122,32 @@ afterEach(() => {
 
 describe('CloudChatStage streaming, reasoning, billing modal, composer & recovery (A6, A7)', () => {
   it('streams reasoning + content, expands usage footer, opens token billing rule modal, and recovers on reload without resending', async () => {
-    vi.spyOn(chatApi, 'createWorkspaceConversation').mockResolvedValue({
-      id: 'conv_stream_1',
-      user_id: 10,
-      model_name: 'deepseek-r1',
-      title: 'Explain Go channels',
-      pinned: false,
-      system_prompt: '',
-      speed_tier: 'turbo',
-      routing_strategy: 'balanced',
-      channel_id: 11,
-      meta: {},
-      last_message_at: 1700001000,
-      created_at: 1700001000,
-      updated_at: 1700001000,
-    })
+    const createConvSpy = vi.spyOn(chatApi, 'createWorkspaceConversation')
 
     const streamSpy = vi
-      .spyOn(chatApi, 'streamConversationMessage')
-      .mockImplementation(async (_convId, payload, onEvent) => {
+      .spyOn(chatApi, 'streamNewConversationMessage')
+      .mockImplementation(async (payload, onEvent) => {
+        expect(payload.model_name).toBe('deepseek-r1')
         expect(payload.speed_tier).toBe('turbo')
         expect(payload.client_message_id).toBeTruthy()
         onEvent({
           event: 'turn_started',
           data: {
+            conversation: {
+              id: 'conv_stream_1',
+              user_id: 10,
+              model_name: 'deepseek-r1',
+              title: 'Explain Go channels',
+              pinned: false,
+              system_prompt: '',
+              speed_tier: 'turbo',
+              routing_strategy: 'balanced',
+              channel_id: 11,
+              meta: {},
+              last_message_at: 1700001000,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
             conversation_id: 'conv_stream_1',
             conversation_title: 'Explain Go channels',
             user_message: {
@@ -288,6 +292,7 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     expect(
       await screen.findByText('Channels communicate safely between goroutines.')
     ).toBeInTheDocument()
+    expect(createConvSpy).not.toHaveBeenCalled()
     expect(streamSpy).toHaveBeenCalledTimes(1)
 
     // Expand reasoning panel
@@ -373,6 +378,7 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
   it('enforces attachment capability popover & unsupported type blocking, per-model draft isolation, IME guard, and fullscreen Esc discard', async () => {
     const uploadSpy = vi.spyOn(assetsApi, 'uploadWorkspaceAsset')
     const createConvSpy = vi.spyOn(chatApi, 'createWorkspaceConversation')
+    const newStreamSpy = vi.spyOn(chatApi, 'streamNewConversationMessage')
     const qc = createQueryClient()
 
     const { rerender } = render(
@@ -412,6 +418,7 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
       keyCode: 229,
     })
     expect(createConvSpy).not.toHaveBeenCalled()
+    expect(newStreamSpy).not.toHaveBeenCalled()
 
     // 4. Fullscreen editor: Esc discards edits, Clear All empties draft, Ctrl+Enter and × save & close!
     fireEvent.click(
@@ -882,32 +889,31 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
   })
 
   it('auto-scrolls to bottom as content overflows, pauses when user scrolls up, and resumes at bottom', async () => {
-    vi.spyOn(chatApi, 'createWorkspaceConversation').mockResolvedValue({
-      id: 'conv_scroll_1',
-      user_id: 10,
-      model_name: MODEL_A.model_name,
-      title: 'Scroll Test',
-      pinned: false,
-      system_prompt: '',
-      speed_tier: '',
-      routing_strategy: 'balanced',
-      channel_id: 11,
-      meta: {},
-      last_message_at: 1700001000,
-      created_at: 1700001000,
-      updated_at: 1700001000,
-    })
-
     const streamCtrl: {
       emit?: (ev: { event: string; data: Record<string, unknown> }) => void
       finish?: () => void
     } = {}
-    vi.spyOn(chatApi, 'streamConversationMessage').mockImplementation(
-      async (_convId, _payload, onEvent) => {
+    vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+      async (_payload, onEvent) => {
         streamCtrl.emit = onEvent
         onEvent({
           event: 'turn_started',
           data: {
+            conversation: {
+              id: 'conv_scroll_1',
+              user_id: 10,
+              model_name: MODEL_A.model_name,
+              title: 'Scroll Test',
+              pinned: false,
+              system_prompt: '',
+              speed_tier: '',
+              routing_strategy: 'balanced',
+              channel_id: 11,
+              meta: {},
+              last_message_at: 1700001000,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
             conversation_id: 'conv_scroll_1',
             user_message: {
               id: 'msg_u_s1',
@@ -1435,5 +1441,1103 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     expect(
       screen.queryByTestId('usage-cache-write-msg_openai_cache')
     ).not.toBeInTheDocument()
+  })
+
+  it('renders optimistic bubbles at 0ms, blocks synchronous double-click, reconciles DOM without remount, and displays stream phases', async () => {
+    let emitStream:
+      | ((ev: { event: string; data: Record<string, unknown> }) => void)
+      | undefined
+    let finishStream: (() => void) | undefined
+    const createConvSpy = vi.spyOn(chatApi, 'createWorkspaceConversation')
+    const newStreamSpy = vi
+      .spyOn(chatApi, 'streamNewConversationMessage')
+      .mockImplementation(async (_payload, onEvent) => {
+        emitStream = onEvent
+        await new Promise<void>((resolve) => {
+          finishStream = resolve
+        })
+      })
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Instant optimistic send' } })
+    const sendBtn = screen.getByRole('button', { name: 'Send' })
+
+    // Rapid synchronous double-click / double-Enter before server responds
+    fireEvent.click(sendBtn)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    // 0ms synchronous UX: input cleared, user bubble + assistant placeholder visible, stop button active, single request
+    expect(textarea).toHaveValue('')
+    expect(screen.getByText('Instant optimistic send')).toBeInTheDocument()
+    expect(screen.getByText('Sending...')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Stop' })
+    ).toBeInTheDocument()
+    expect(createConvSpy).not.toHaveBeenCalled()
+    expect(newStreamSpy).toHaveBeenCalledTimes(1)
+
+    // Capture exact DOM article nodes BEFORE turn_started to verify zero-flicker reconciliation
+    const optUserArticle = screen
+      .getByText('Instant optimistic send')
+      .closest('article')
+    const optAsstArticle = screen.getByText('Sending...').closest('article')
+    expect(optUserArticle).not.toBeNull()
+    expect(optAsstArticle).not.toBeNull()
+
+    // Server flushes turn_started -> real IDs replace optimistic IDs on the SAME DOM nodes!
+    act(() => {
+      emitStream?.({
+        event: 'turn_started',
+        data: {
+          conversation: {
+            id: 'conv_opt_1',
+            user_id: 10,
+            model_name: MODEL_A.model_name,
+            title: 'Instant optimistic send',
+            pinned: false,
+            system_prompt: '',
+            speed_tier: '',
+            routing_strategy: '',
+            channel_id: 0,
+            meta: {},
+            last_message_at: 1700001000,
+            created_at: 1700001000,
+            updated_at: 1700001000,
+          },
+          conversation_id: 'conv_opt_1',
+          user_message: {
+            id: 'msg_real_u1',
+            conversation_id: 'conv_opt_1',
+            user_id: 10,
+            turn_index: 1,
+            role: 'user',
+            status: 'complete',
+            origin_message_id: 'msg_real_u1',
+            content: 'Instant optimistic send',
+            reasoning_content: '',
+            attachments: [],
+            meta: {},
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            reasoning_tokens: 0,
+            total_tokens: 0,
+            quota_cost: 0,
+            channel_id: 0,
+            channel_name: '',
+            model_name: MODEL_A.model_name,
+            latency_ms: 0,
+            created_at: 1700001000,
+            updated_at: 1700001000,
+          },
+          assistant_message: {
+            id: 'msg_real_a1',
+            conversation_id: 'conv_opt_1',
+            user_id: 10,
+            turn_index: 1,
+            role: 'assistant',
+            status: 'streaming',
+            origin_message_id: 'msg_real_a1',
+            content: '',
+            reasoning_content: '',
+            attachments: [],
+            meta: {},
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            reasoning_tokens: 0,
+            total_tokens: 0,
+            quota_cost: 0,
+            channel_id: 0,
+            channel_name: '',
+            model_name: MODEL_A.model_name,
+            latency_ms: 0,
+            created_at: 1700001001,
+            updated_at: 1700001001,
+          },
+        },
+      })
+    })
+
+    const realUserArticle = screen.getByTestId('chat-message-msg_real_u1')
+    const realAsstArticle = screen.getByTestId('chat-message-msg_real_a1')
+    expect(realUserArticle).toBe(optUserArticle)
+    expect(realAsstArticle).toBe(optAsstArticle)
+
+    // Stage status events update live placeholder cleanly before first token
+    act(() => {
+      emitStream?.({
+        event: 'status',
+        data: { message_id: 'msg_real_a1', phase: 'preparing_attachments' },
+      })
+    })
+    expect(screen.getByText('Preparing attachments...')).toBeInTheDocument()
+
+    act(() => {
+      emitStream?.({
+        event: 'status',
+        data: { message_id: 'msg_real_a1', phase: 'routing' },
+      })
+    })
+    expect(screen.getByText('Selecting optimal channel...')).toBeInTheDocument()
+
+    act(() => {
+      emitStream?.({
+        event: 'content_delta',
+        data: { message_id: 'msg_real_a1', delta: 'Fast response!' },
+      })
+      finishStream?.()
+    })
+    expect(await screen.findByText('Fast response!')).toBeInTheDocument()
+  })
+
+  it('supports early Stop before turn_started and idempotent Retry / Restore to input on pre-turn_started failure', async () => {
+    let capturedSignal: AbortSignal | undefined
+    const seenClientIds: string[] = []
+    let mode: 'hang' | 'fail' | 'succeed' = 'hang'
+
+    vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+      async (payload, onEvent, signal) => {
+        seenClientIds.push(payload.client_message_id)
+        capturedSignal = signal
+        if (mode === 'hang') {
+          await new Promise<void>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            })
+          })
+          return
+        }
+        if (mode === 'fail') {
+          throw new Error('Network temporarily offline')
+        }
+        onEvent({
+          event: 'turn_started',
+          data: {
+            conversation: {
+              id: 'conv_retry_1',
+              user_id: 10,
+              model_name: MODEL_A.model_name,
+              title: payload.prompt,
+              pinned: false,
+              system_prompt: '',
+              speed_tier: '',
+              routing_strategy: '',
+              channel_id: 0,
+              meta: {},
+              last_message_at: 1700001000,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
+            conversation_id: 'conv_retry_1',
+            user_message: {
+              id: 'msg_retry_u1',
+              conversation_id: 'conv_retry_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'user',
+              status: 'complete',
+              client_message_id: payload.client_message_id,
+              origin_message_id: 'msg_retry_u1',
+              content: payload.prompt,
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 0,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              model_name: MODEL_A.model_name,
+              latency_ms: 0,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
+            assistant_message: {
+              id: 'msg_retry_a1',
+              conversation_id: 'conv_retry_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'streaming',
+              origin_message_id: 'msg_retry_a1',
+              content: '',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 0,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              model_name: MODEL_A.model_name,
+              latency_ms: 0,
+              created_at: 1700001001,
+              updated_at: 1700001001,
+            },
+          },
+        })
+        onEvent({
+          event: 'content_delta',
+          data: { message_id: 'msg_retry_a1', delta: 'Recovered after retry!' },
+        })
+        onEvent({
+          event: 'done',
+          data: {
+            conversation_id: 'conv_retry_1',
+            message: {
+              id: 'msg_retry_a1',
+              conversation_id: 'conv_retry_1',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'complete',
+              origin_message_id: 'msg_retry_a1',
+              content: 'Recovered after retry!',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 5,
+              completion_tokens: 5,
+              reasoning_tokens: 0,
+              total_tokens: 10,
+              quota_cost: 10,
+              channel_id: 1,
+              channel_name: 'Primary',
+              model_name: MODEL_A.model_name,
+              latency_ms: 100,
+              created_at: 1700001001,
+              updated_at: 1700001002,
+            },
+          },
+        })
+      }
+    )
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // 1. Early Stop before turn_started aborts fetch immediately and marks interrupted
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Cancel me early' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByText('Cancel me early')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(await screen.findAllByText('Interrupted')).not.toHaveLength(0)
+
+    // 2. Network failure before turn_started shows Retry + Restore buttons; Retry reuses exact same client_message_id!
+    mode = 'fail'
+    fireEvent.change(textarea, { target: { value: 'Please retry safely' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(
+      await screen.findByText('Network temporarily offline')
+    ).toBeInTheDocument()
+    const failedClientId = seenClientIds.at(-1)
+    expect(failedClientId).toBeTruthy()
+
+    // Click Restore to input first? Test Restore on a fresh failure, and Retry here!
+    mode = 'succeed'
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(
+      await screen.findByText('Recovered after retry!')
+    ).toBeInTheDocument()
+    expect(seenClientIds.at(-1)).toBe(failedClientId)
+  })
+
+  it('restores failed draft back to composer and isolates pending streams across model switch', async () => {
+    let staleEmit:
+      | ((ev: { event: string; data: Record<string, unknown> }) => void)
+      | undefined
+    let firstAttempt = true
+
+    vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+      async (_payload, onEvent, signal) => {
+        if (firstAttempt) {
+          firstAttempt = false
+          throw new Error('Temporary 503')
+        }
+        staleEmit = onEvent
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+        })
+      }
+    )
+
+    const qc = createQueryClient()
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // 1. Fail -> click "Restore to input" restores exact prompt and removes failed turn
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Restore this prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('Temporary 503')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore to input' }))
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Restore this prompt'
+    )
+    expect(screen.queryByText('Temporary 503')).not.toBeInTheDocument()
+
+    // 2. Send again on MODEL_A, then immediately switch to MODEL_B -> stale events must NOT leak into MODEL_B!
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByText('Restore this prompt')).toBeInTheDocument()
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <CloudChatStage
+          activeModel={MODEL_B}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    act(() => {
+      staleEmit?.({
+        event: 'turn_started',
+        data: {
+          conversation_id: 'conv_stale',
+          user_message: {
+            id: 'msg_stale_u',
+            conversation_id: 'conv_stale',
+            user_id: 10,
+            turn_index: 1,
+            role: 'user',
+            status: 'complete',
+            origin_message_id: 'msg_stale_u',
+            content: 'Leaked stale message',
+            reasoning_content: '',
+            attachments: [],
+            meta: {},
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            reasoning_tokens: 0,
+            total_tokens: 0,
+            quota_cost: 0,
+            channel_id: 0,
+            channel_name: '',
+            model_name: MODEL_A.model_name,
+            latency_ms: 0,
+            created_at: 1700001000,
+            updated_at: 1700001000,
+          },
+        },
+      })
+    })
+    expect(screen.queryByText('Leaked stale message')).not.toBeInTheDocument()
+  })
+
+  it('transitions already_streaming idempotent replay to recovery polling and protects rapid send-after-stop from stale finally', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let streamCall = 0
+      let rejectFirstAbort: (() => void) | undefined
+      let finishSecondStream: (() => void) | undefined
+
+      vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+        async (payload, onEvent, signal) => {
+          streamCall += 1
+          if (streamCall === 1) {
+            // Delay AbortError rejection by a macrotask so message B starts BEFORE message A's finally runs!
+            await new Promise<void>((_resolve, reject) => {
+              signal?.addEventListener('abort', () => {
+                rejectFirstAbort = () =>
+                  reject(new DOMException('Aborted', 'AbortError'))
+              })
+            })
+            return
+          }
+          if (streamCall === 2) {
+            // Hold stream 2 open so we can verify message A's delayed finally does NOT unlock/clear stream 2
+            await new Promise<void>((resolve) => {
+              finishSecondStream = () => {
+                onEvent({
+                  event: 'turn_started',
+                  data: {
+                    conversation: {
+                      id: 'conv_replay_rec',
+                      user_id: 10,
+                      model_name: MODEL_A.model_name,
+                      title: payload.prompt,
+                      pinned: false,
+                      system_prompt: '',
+                      speed_tier: '',
+                      routing_strategy: '',
+                      channel_id: 0,
+                      meta: {},
+                      last_message_at: 1700001000,
+                      created_at: 1700001000,
+                      updated_at: 1700001000,
+                    },
+                    conversation_id: 'conv_replay_rec',
+                    already_streaming: true,
+                    idempotent_replay: true,
+                    user_message: {
+                      id: 'msg_rec_u1',
+                      conversation_id: 'conv_replay_rec',
+                      user_id: 10,
+                      turn_index: 1,
+                      role: 'user',
+                      status: 'complete',
+                      origin_message_id: 'msg_rec_u1',
+                      content: payload.prompt,
+                      reasoning_content: '',
+                      attachments: [],
+                      meta: {},
+                      prompt_tokens: 0,
+                      completion_tokens: 0,
+                      reasoning_tokens: 0,
+                      total_tokens: 0,
+                      quota_cost: 0,
+                      channel_id: 0,
+                      channel_name: '',
+                      model_name: MODEL_A.model_name,
+                      latency_ms: 0,
+                      created_at: 1700001000,
+                      updated_at: 1700001000,
+                    },
+                    assistant_message: {
+                      id: 'msg_rec_a1',
+                      conversation_id: 'conv_replay_rec',
+                      user_id: 10,
+                      turn_index: 1,
+                      role: 'assistant',
+                      status: 'streaming',
+                      origin_message_id: 'msg_rec_a1',
+                      content: 'Partial chunk',
+                      reasoning_content: '',
+                      attachments: [],
+                      meta: {},
+                      prompt_tokens: 0,
+                      completion_tokens: 0,
+                      reasoning_tokens: 0,
+                      total_tokens: 0,
+                      quota_cost: 0,
+                      channel_id: 0,
+                      channel_name: '',
+                      model_name: MODEL_A.model_name,
+                      latency_ms: 0,
+                      created_at: 1700001001,
+                      updated_at: 1700001001,
+                    },
+                  },
+                })
+                onEvent({
+                  event: 'content_delta',
+                  data: {
+                    message_id: 'msg_rec_a1',
+                    delta: 'Partial chunk',
+                  },
+                })
+                resolve()
+              }
+            })
+          }
+        }
+      )
+
+      const getConvSpy = vi
+        .spyOn(chatApi, 'getWorkspaceConversation')
+        .mockResolvedValue({
+          conversation: {
+            id: 'conv_replay_rec',
+            user_id: 10,
+            model_name: MODEL_A.model_name,
+            title: 'Second message',
+            pinned: false,
+            system_prompt: '',
+            speed_tier: '',
+            routing_strategy: '',
+            channel_id: 0,
+            meta: {},
+            last_message_at: 1700001005,
+            created_at: 1700001000,
+            updated_at: 1700001005,
+          },
+          messages: [
+            {
+              id: 'msg_rec_u1',
+              conversation_id: 'conv_replay_rec',
+              user_id: 10,
+              turn_index: 1,
+              role: 'user',
+              status: 'complete',
+              origin_message_id: 'msg_rec_u1',
+              content: 'Second message',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              reasoning_tokens: 0,
+              total_tokens: 0,
+              quota_cost: 0,
+              channel_id: 0,
+              channel_name: '',
+              model_name: MODEL_A.model_name,
+              latency_ms: 0,
+              created_at: 1700001000,
+              updated_at: 1700001000,
+            },
+            {
+              id: 'msg_rec_a1',
+              conversation_id: 'conv_replay_rec',
+              user_id: 10,
+              turn_index: 1,
+              role: 'assistant',
+              status: 'complete',
+              origin_message_id: 'msg_rec_a1',
+              content: 'Recovered full replay response!',
+              reasoning_content: '',
+              attachments: [],
+              meta: {},
+              prompt_tokens: 5,
+              completion_tokens: 8,
+              reasoning_tokens: 0,
+              total_tokens: 13,
+              quota_cost: 12,
+              channel_id: 1,
+              channel_name: 'Primary',
+              model_name: MODEL_A.model_name,
+              latency_ms: 200,
+              created_at: 1700001001,
+              updated_at: 1700001005,
+            },
+          ],
+          active_stream_ids: [],
+        })
+
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <CloudChatStage
+            activeModel={MODEL_A}
+            models={[MODEL_A, MODEL_B]}
+            prefs={DEFAULT_PREFS}
+            sessionEpoch={1}
+            onOpenGuide={vi.fn()}
+            onToggleEnterToSend={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+
+      // 1. Send message A, immediately click Stop -> early-stop card offers Retry + Restore without losing draft, and hides Quote on optimistic bubbles
+      const textarea = screen.getByTestId('chat-composer-textarea')
+      fireEvent.change(textarea, { target: { value: 'First message' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(
+        screen.queryByRole('button', { name: 'Quote in composer' })
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Restore to input' })
+      ).toBeInTheDocument()
+
+      // 2. Immediately send message B BEFORE message A's AbortError rejects
+      fireEvent.change(textarea, { target: { value: 'Second message' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+      // Now reject message A -> its stale finally MUST NOT clear message B's Stop/streaming state!
+      await act(async () => {
+        rejectFirstAbort?.()
+        await Promise.resolve()
+      })
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+      // 3. Stream 2 ends after `turn_started(already_streaming: true)` + `content_delta` -> NO doubled text & seamless recovery polling on SAME DOM node!
+      await act(async () => {
+        finishSecondStream?.()
+        await Promise.resolve()
+      })
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+      const replayArticle = screen.getByTestId('chat-message-msg_rec_a1')
+      expect(replayArticle).toHaveTextContent('Partial chunk')
+      expect(replayArticle.textContent).not.toContain('Partial chunkPartial chunk')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600)
+      })
+      expect(getConvSpy).toHaveBeenCalledWith('conv_replay_rec')
+      expect(
+        await screen.findByText('Recovered full replay response!')
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('chat-message-msg_rec_a1')).toBe(replayArticle)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restores prior history snapshot on failed Edit-Resend and hides Restore-to-input on failed Regenerate', async () => {
+    window.sessionStorage.setItem(
+      WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
+      'conv_hist_rollback'
+    )
+    const initialConv = {
+      id: 'conv_hist_rollback',
+      user_id: 10,
+      model_name: MODEL_A.model_name,
+      title: 'Two-turn history',
+      pinned: false,
+      system_prompt: '',
+      speed_tier: '',
+      routing_strategy: '',
+      channel_id: 0,
+      meta: {},
+      last_message_at: 1700001010,
+      created_at: 1700001000,
+      updated_at: 1700001010,
+    }
+    const initialMessages = [
+      {
+        id: 'msg_h_u1',
+        conversation_id: 'conv_hist_rollback',
+        user_id: 10,
+        turn_index: 1,
+        role: 'user' as const,
+        status: 'complete' as const,
+        origin_message_id: 'msg_h_u1',
+        content: 'Turn 1 original prompt',
+        reasoning_content: '',
+        attachments: [],
+        meta: {},
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        reasoning_tokens: 0,
+        total_tokens: 0,
+        quota_cost: 0,
+        channel_id: 0,
+        channel_name: '',
+        model_name: MODEL_A.model_name,
+        latency_ms: 0,
+        created_at: 1700001000,
+        updated_at: 1700001000,
+      },
+      {
+        id: 'msg_h_a1',
+        conversation_id: 'conv_hist_rollback',
+        user_id: 10,
+        turn_index: 1,
+        role: 'assistant' as const,
+        status: 'complete' as const,
+        origin_message_id: 'msg_h_a1',
+        content: 'Turn 1 original answer',
+        reasoning_content: '',
+        attachments: [],
+        meta: {},
+        prompt_tokens: 5,
+        completion_tokens: 5,
+        reasoning_tokens: 0,
+        total_tokens: 10,
+        quota_cost: 10,
+        channel_id: 1,
+        channel_name: 'Primary',
+        model_name: MODEL_A.model_name,
+        latency_ms: 100,
+        created_at: 1700001001,
+        updated_at: 1700001001,
+      },
+      {
+        id: 'msg_h_u2',
+        conversation_id: 'conv_hist_rollback',
+        user_id: 10,
+        turn_index: 2,
+        role: 'user' as const,
+        status: 'complete' as const,
+        origin_message_id: 'msg_h_u2',
+        content: 'Turn 2 follow-up',
+        reasoning_content: '',
+        attachments: [],
+        meta: {},
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        reasoning_tokens: 0,
+        total_tokens: 0,
+        quota_cost: 0,
+        channel_id: 0,
+        channel_name: '',
+        model_name: MODEL_A.model_name,
+        latency_ms: 0,
+        created_at: 1700001005,
+        updated_at: 1700001005,
+      },
+      {
+        id: 'msg_h_a2',
+        conversation_id: 'conv_hist_rollback',
+        user_id: 10,
+        turn_index: 2,
+        role: 'assistant' as const,
+        status: 'complete' as const,
+        origin_message_id: 'msg_h_a2',
+        content: 'Turn 2 answer',
+        reasoning_content: '',
+        attachments: [],
+        meta: {},
+        prompt_tokens: 8,
+        completion_tokens: 6,
+        reasoning_tokens: 0,
+        total_tokens: 14,
+        quota_cost: 14,
+        channel_id: 1,
+        channel_name: 'Primary',
+        model_name: MODEL_A.model_name,
+        latency_ms: 100,
+        created_at: 1700001006,
+        updated_at: 1700001006,
+      },
+    ]
+
+    vi.spyOn(chatApi, 'getWorkspaceConversation').mockResolvedValue({
+      conversation: initialConv,
+      messages: initialMessages,
+      active_stream_ids: [],
+    })
+    vi.spyOn(chatApi, 'streamConversationMessage').mockRejectedValue(
+      new Error('Upstream timeout before turn_started')
+    )
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('Turn 2 answer')).toBeInTheDocument()
+
+    // 1. Failed Regenerate on Turn 1 -> shows Retry, hides Restore to input, and deleting failed card restores Turn 1 & Turn 2!
+    const regenBtns = screen.getAllByRole('button', {
+      name: 'Retry / Regenerate',
+    })
+    fireEvent.click(regenBtns[0])
+    expect(
+      await screen.findByText('Upstream timeout before turn_started')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Restore to input' })
+    ).not.toBeInTheDocument()
+
+    // Delete the failed optimistic assistant card -> original Turn 1 answer & Turn 2 history are restored intact!
+    const delBtns = screen.getAllByRole('button', { name: 'Delete message' })
+    const lastDelBtn = delBtns.at(-1)
+    if (!lastDelBtn) {
+      throw new Error('Expected delete message button')
+    }
+    fireEvent.click(lastDelBtn)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Turn 1 original answer')).toBeInTheDocument()
+    expect(screen.getByText('Turn 2 answer')).toBeInTheDocument()
+
+    // 2. Failed Edit-Resend on Turn 1 -> Restore to input restores edited text to composer AND restores Turn 1 & Turn 2 history!
+    const editBtns = screen.getAllByRole('button', { name: 'Edit and resend' })
+    fireEvent.click(editBtns[0])
+    const editArea = screen.getByRole('textbox', {
+      name: 'Edit message content',
+    })
+    fireEvent.change(editArea, { target: { value: 'Edited Turn 1 prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Resend' }))
+
+    expect(
+      await screen.findByText('Upstream timeout before turn_started')
+    ).toBeInTheDocument()
+    // Optimistically edited Turn 1 user card must hide Edit button until server confirms so a second edit cannot clobber the snapshot
+    expect(
+      screen.queryByRole('button', { name: 'Edit and resend' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore to input' }))
+
+    expect(screen.getByTestId('chat-composer-textarea')).toHaveValue(
+      'Edited Turn 1 prompt'
+    )
+    expect(screen.getByText('Turn 1 original prompt')).toBeInTheDocument()
+    expect(screen.getByText('Turn 1 original answer')).toBeInTheDocument()
+    expect(screen.getByText('Turn 2 answer')).toBeInTheDocument()
+  })
+
+  it('aborts active stream when switching conversations and surfaces error card on silent SSE EOF', async () => {
+    let firstSignal: AbortSignal | undefined
+    let callIdx = 0
+    vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+      async (_payload, _onEvent, signal) => {
+        callIdx += 1
+        if (callIdx === 1) {
+          // Silent EOF before turn_started (e.g. proxy FIN close without any SSE event)
+          return
+        }
+        firstSignal = signal
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+        })
+      }
+    )
+
+    const getConvSpy = vi
+      .spyOn(chatApi, 'getWorkspaceConversation')
+      .mockRejectedValueOnce(new Error('History load failed'))
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // 1. Silent EOF before turn_started must NOT leave a blank ghost bubble; it shows Retry + Restore!
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Silent EOF prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Restore to input' })
+    ).toBeInTheDocument()
+
+    // 2. Start a fresh stream, then dispatch EVENT_OPEN_CONVERSATION that fails -> old stream aborted & composer NOT stuck in Stop!
+    fireEvent.change(textarea, { target: { value: 'In-flight before switch' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(EVENT_OPEN_CONVERSATION, {
+          detail: { conversationId: 'conv_switch_fail' },
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(getConvSpy).toHaveBeenCalledWith('conv_switch_fail')
+    })
+    expect(firstSignal?.aborted).toBe(true)
+    expect(
+      screen.queryByRole('button', { name: 'Stop' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+  })
+
+  it('invalidates in-flight hydration on immediate send and prevents unmounted loads from polluting sessionStorage or model', async () => {
+    window.sessionStorage.setItem(
+      WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
+      'conv_slow_hydrate'
+    )
+    let resolveSlowHydrate:
+      | ((val: {
+          conversation: {
+            id: string
+            user_id: number
+            model_name: string
+            title: string
+            pinned: boolean
+            system_prompt: string
+            speed_tier: string
+            routing_strategy: string
+            channel_id: number
+            meta: Record<string, unknown>
+            last_message_at: number
+            created_at: number
+            updated_at: number
+          }
+          messages: []
+          active_stream_ids: []
+        }) => void)
+      | undefined
+    let resolveUnmountedLoad:
+      | ((val: {
+          conversation: {
+            id: string
+            user_id: number
+            model_name: string
+            title: string
+            pinned: boolean
+            system_prompt: string
+            speed_tier: string
+            routing_strategy: string
+            channel_id: number
+            meta: Record<string, unknown>
+            last_message_at: number
+            created_at: number
+            updated_at: number
+          }
+          messages: []
+          active_stream_ids: []
+        }) => void)
+      | undefined
+
+    let getCount = 0
+    vi.spyOn(chatApi, 'getWorkspaceConversation').mockImplementation(
+      async () => {
+        getCount += 1
+        if (getCount === 1) {
+          return new Promise((resolve) => {
+            resolveSlowHydrate = resolve
+          })
+        }
+        return new Promise((resolve) => {
+          resolveUnmountedLoad = resolve
+        })
+      }
+    )
+
+    vi.spyOn(chatApi, 'streamNewConversationMessage').mockImplementation(
+      async (_payload, _onEvent, signal) => {
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+        })
+      }
+    )
+
+    const onSelectModel = vi.fn()
+    const { unmount } = render(
+      <QueryClientProvider client={createQueryClient()}>
+        <CloudChatStage
+          activeModel={MODEL_A}
+          models={[MODEL_A, MODEL_B]}
+          prefs={DEFAULT_PREFS}
+          sessionEpoch={1}
+          onSelectModel={onSelectModel}
+          onOpenGuide={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    // 1. Send immediately BEFORE slow hydration returns -> slow hydration MUST NOT overwrite optimistic bubbles or clear Stop!
+    const textarea = screen.getByTestId('chat-composer-textarea')
+    fireEvent.change(textarea, { target: { value: 'Immediate send over hydration' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(
+      screen.getByText('Immediate send over hydration')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+    await act(async () => {
+      resolveSlowHydrate?.({
+        conversation: {
+          id: 'conv_slow_hydrate',
+          user_id: 10,
+          model_name: MODEL_B.model_name,
+          title: 'Stale hydrated conv',
+          pinned: false,
+          system_prompt: '',
+          speed_tier: '',
+          routing_strategy: '',
+          channel_id: 0,
+          meta: {},
+          last_message_at: 1700001000,
+          created_at: 1700001000,
+          updated_at: 1700001000,
+        },
+        messages: [],
+        active_stream_ids: [],
+      })
+      await Promise.resolve()
+    })
+
+    expect(
+      screen.getByText('Immediate send over hydration')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+    expect(onSelectModel).not.toHaveBeenCalled()
+
+    // 2. Dispatch a conversation load and immediately unmount (e.g. user switched to Studio) -> stale load MUST NOT touch sessionStorage or call onSelectModel!
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(EVENT_OPEN_CONVERSATION, {
+          detail: { conversationId: 'conv_after_unmount' },
+        })
+      )
+    })
+    window.sessionStorage.removeItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    unmount()
+
+    await act(async () => {
+      resolveUnmountedLoad?.({
+        conversation: {
+          id: 'conv_after_unmount',
+          user_id: 10,
+          model_name: MODEL_B.model_name,
+          title: 'Should be ignored after unmount',
+          pinned: false,
+          system_prompt: '',
+          speed_tier: '',
+          routing_strategy: '',
+          channel_id: 0,
+          meta: {},
+          last_message_at: 1700001000,
+          created_at: 1700001000,
+          updated_at: 1700001000,
+        },
+        messages: [],
+        active_stream_ids: [],
+      })
+      await Promise.resolve()
+    })
+
+    expect(
+      window.sessionStorage.getItem(WORKSPACE_ACTIVE_CONV_STORAGE_KEY)
+    ).toBeNull()
+    expect(onSelectModel).not.toHaveBeenCalled()
   })
 })

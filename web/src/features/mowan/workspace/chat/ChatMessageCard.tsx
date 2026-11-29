@@ -31,7 +31,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Response } from '@/components/ai-elements/response'
@@ -57,7 +57,7 @@ import {
   hasMediaToolsHandler,
   openMediaTools,
 } from './extensions'
-import type { WorkspaceMessageItem } from './types'
+import type { FailedSendRetryPayload, WorkspaceMessageItem } from './types'
 
 function renderAttachmentKindIcon(kind: AssetKind) {
   switch (kind) {
@@ -101,6 +101,8 @@ export interface ChatMessageCardProps {
   onEditResend: (message: WorkspaceMessageItem, newPrompt: string) => void
   onRegenerate: (message: WorkspaceMessageItem) => void
   onDelete: (message: WorkspaceMessageItem) => void
+  onRetryFailedSend?: (message: WorkspaceMessageItem) => void
+  onRestoreFailedDraft?: (message: WorkspaceMessageItem) => void
 }
 
 /**
@@ -128,6 +130,17 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
   const [editDraft, setEditDraft] = useState(msg.content)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const contentRef = useRef<HTMLDivElement>(null)
+  const prevStreamingRef = useRef(isActivelyStreaming)
+
+  // Reset per-attempt card UI state when an optimistic/failed card re-enters streaming via Retry (same local_key)
+  useEffect(() => {
+    if (!prevStreamingRef.current && isActivelyStreaming) {
+      setUsageOpen(false)
+      setCardExpandOverride(null)
+      setReasoningOpen(true)
+    }
+    prevStreamingRef.current = isActivelyStreaming
+  }, [isActivelyStreaming])
 
   const quotedPreview =
     typeof msg.meta?.quoted_message_preview === 'string'
@@ -137,6 +150,17 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
     typeof msg.meta?.error_message === 'string' ? msg.meta.error_message : ''
   const speedTier =
     typeof msg.meta?.speed_tier === 'string' ? msg.meta.speed_tier : ''
+  const isOptimistic = Boolean(msg.meta?._optimistic)
+  const streamPhase =
+    typeof msg.meta?.stream_phase === 'string' ? msg.meta.stream_phase : ''
+  const retryPayload: FailedSendRetryPayload | null =
+    msg.meta?._retry_payload && typeof msg.meta._retry_payload === 'object'
+      ? (msg.meta._retry_payload as FailedSendRetryPayload)
+      : null
+  const hasRetryPayload = Boolean(retryPayload)
+  const canRestoreDraft = Boolean(
+    retryPayload && !retryPayload.regenerateMessageId
+  )
   const budgetWrapup = Boolean(msg.meta?.budget_wrapup)
   const toolEvents: ToolEventMeta[] = Array.isArray(msg.meta?.tool_events)
     ? (msg.meta.tool_events as ToolEventMeta[])
@@ -318,15 +342,17 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
 
           {!editing ? (
             <div className='wo-bottom-bar'>
-              <button
-                type='button'
-                className='wo-action-btn wo-icon-action'
-                aria-label={t('workspace.chat.actionQuote')}
-                onClick={() => props.onQuote(msg)}
-              >
-                <CornerUpLeft size={13} aria-hidden='true' />
-                <span>{t('workspace.chat.actionQuote')}</span>
-              </button>
+              {!isOptimistic ? (
+                <button
+                  type='button'
+                  className='wo-action-btn wo-icon-action'
+                  aria-label={t('workspace.chat.actionQuote')}
+                  onClick={() => props.onQuote(msg)}
+                >
+                  <CornerUpLeft size={13} aria-hidden='true' />
+                  <span>{t('workspace.chat.actionQuote')}</span>
+                </button>
+              ) : null}
               <CopyButton
                 value={msg.content}
                 size='icon'
@@ -335,34 +361,40 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                 iconClassName='size-3.5'
                 aria-label={t('workspace.chat.actionCopy')}
               />
-              <button
-                type='button'
-                className='wo-action-btn wo-action-secondary'
-                aria-label={t('workspace.chat.actionEdit')}
-                onClick={() => {
-                  setEditDraft(msg.content)
-                  setEditing(true)
-                }}
-              >
-                <Pencil size={12} aria-hidden='true' />
-              </button>
-              {customActions.map((act) => (
-                <span key={act.id}>
-                  {act.render({
-                    message: msg,
-                    model: props.model,
-                    conversationId: msg.conversation_id,
-                  })}
-                </span>
-              ))}
-              <button
-                type='button'
-                className='wo-action-btn wo-action-secondary'
-                aria-label={t('workspace.chat.actionDelete')}
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2 size={12} aria-hidden='true' />
-              </button>
+              {!isOptimistic ? (
+                <button
+                  type='button'
+                  className='wo-action-btn wo-action-secondary'
+                  aria-label={t('workspace.chat.actionEdit')}
+                  onClick={() => {
+                    setEditDraft(msg.content)
+                    setEditing(true)
+                  }}
+                >
+                  <Pencil size={12} aria-hidden='true' />
+                </button>
+              ) : null}
+              {!isOptimistic
+                ? customActions.map((act) => (
+                    <span key={act.id}>
+                      {act.render({
+                        message: msg,
+                        model: props.model,
+                        conversationId: msg.conversation_id,
+                      })}
+                    </span>
+                  ))
+                : null}
+              {!isOptimistic ? (
+                <button
+                  type='button'
+                  className='wo-action-btn wo-action-secondary'
+                  aria-label={t('workspace.chat.actionDelete')}
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 size={12} aria-hidden='true' />
+                </button>
+              ) : null}
               {formattedTime ? (
                 <span className='wo-time'>{formattedTime}</span>
               ) : null}
@@ -389,6 +421,15 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
   const showCollapsed = needsCollapse && !cardExpanded && !isActivelyStreaming
   const showCollapseBar = needsCollapse && !isActivelyStreaming
   const statusTone = resolveStatusTone(msg.status)
+
+  let streamPhaseLabel = t('workspace.chat.generatingPlaceholder')
+  if (streamPhase === 'connecting') {
+    streamPhaseLabel = t('workspace.chat.phaseConnecting')
+  } else if (streamPhase === 'preparing_attachments') {
+    streamPhaseLabel = t('workspace.chat.phasePreparingAttachments')
+  } else if (streamPhase === 'routing') {
+    streamPhaseLabel = t('workspace.chat.phaseRouting')
+  }
 
   let statusLabel = ''
   if (msg.status === 'interrupted') {
@@ -533,8 +574,13 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                   </Response>
                 ) : null}
                 {!msg.content && isActivelyStreaming && !activeTool?.name ? (
-                  <span className='mowan-workspace-muted animate-pulse text-xs'>
-                    {t('workspace.chat.generatingPlaceholder')}
+                  <span
+                    data-testid={`stream-phase-${msg.id}`}
+                    role='status'
+                    aria-live='polite'
+                    className='mowan-workspace-muted animate-pulse text-xs'
+                  >
+                    {streamPhaseLabel}
                   </span>
                 ) : null}
               </div>
@@ -542,19 +588,73 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
             </div>
 
             {msg.status === 'interrupted' ? (
-              <div className='message-status'>
-                {t('workspace.chat.statusInterrupted')}
+              <div className='message-status flex flex-wrap items-center gap-2'>
+                <span>{t('workspace.chat.statusInterrupted')}</span>
+                {!errorMessage && hasRetryPayload && !isActivelyStreaming ? (
+                  <>
+                    {props.onRetryFailedSend ? (
+                      <button
+                        type='button'
+                        data-testid={`retry-failed-send-${msg.id}`}
+                        className='primary-button !inline-flex !items-center !gap-1 !px-2 !py-0.5 !text-xs'
+                        onClick={() => props.onRetryFailedSend?.(msg)}
+                      >
+                        <RotateCcw size={11} aria-hidden='true' />
+                        <span>{t('workspace.chat.retrySendBtn')}</span>
+                      </button>
+                    ) : null}
+                    {canRestoreDraft && props.onRestoreFailedDraft ? (
+                      <button
+                        type='button'
+                        data-testid={`restore-failed-draft-${msg.id}`}
+                        className='secondary-button !inline-flex !items-center !gap-1 !px-2 !py-0.5 !text-xs'
+                        onClick={() => props.onRestoreFailedDraft?.(msg)}
+                      >
+                        <CornerUpLeft size={11} aria-hidden='true' />
+                        <span>{t('workspace.chat.restoreDraftBtn')}</span>
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
               </div>
             ) : null}
 
             {errorMessage ? (
-              <div role='alert' className='error-card flex items-start gap-1.5'>
-                <AlertTriangle
-                  size={14}
-                  className='mt-0.5 shrink-0'
-                  aria-hidden='true'
-                />
-                <span>{errorMessage}</span>
+              <div role='alert' className='error-card flex flex-col gap-2'>
+                <div className='flex items-start gap-1.5'>
+                  <AlertTriangle
+                    size={14}
+                    className='mt-0.5 shrink-0'
+                    aria-hidden='true'
+                  />
+                  <span>{errorMessage}</span>
+                </div>
+                {hasRetryPayload && !isActivelyStreaming ? (
+                  <div className='flex flex-wrap items-center gap-2 pt-0.5'>
+                    {props.onRetryFailedSend ? (
+                      <button
+                        type='button'
+                        data-testid={`retry-failed-send-${msg.id}`}
+                        className='primary-button !inline-flex !items-center !gap-1 !px-2.5 !py-1 !text-xs'
+                        onClick={() => props.onRetryFailedSend?.(msg)}
+                      >
+                        <RotateCcw size={12} aria-hidden='true' />
+                        <span>{t('workspace.chat.retrySendBtn')}</span>
+                      </button>
+                    ) : null}
+                    {canRestoreDraft && props.onRestoreFailedDraft ? (
+                      <button
+                        type='button'
+                        data-testid={`restore-failed-draft-${msg.id}`}
+                        className='secondary-button !inline-flex !items-center !gap-1 !px-2.5 !py-1 !text-xs'
+                        onClick={() => props.onRestoreFailedDraft?.(msg)}
+                      >
+                        <CornerUpLeft size={12} aria-hidden='true' />
+                        <span>{t('workspace.chat.restoreDraftBtn')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -624,33 +724,39 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
                 iconClassName='size-3.5'
                 aria-label={t('workspace.chat.actionCopy')}
               />
-              <button
-                type='button'
-                className='action-btn'
-                aria-label={t('workspace.chat.actionQuote')}
-                onClick={() => props.onQuote(msg)}
-              >
-                <CornerUpLeft size={13} aria-hidden='true' />
-                <span>{t('workspace.chat.actionQuote')}</span>
-              </button>
-              <button
-                type='button'
-                className='action-btn action-btn-secondary'
-                aria-label={t('workspace.chat.actionRegenerate')}
-                onClick={() => props.onRegenerate(msg)}
-              >
-                <RotateCcw size={13} aria-hidden='true' />
-                <span>{t('workspace.chat.actionRegenerate')}</span>
-              </button>
-              {customActions.map((act) => (
-                <span key={act.id}>
-                  {act.render({
-                    message: msg,
-                    model: props.model,
-                    conversationId: msg.conversation_id,
-                  })}
-                </span>
-              ))}
+              {!isOptimistic ? (
+                <button
+                  type='button'
+                  className='action-btn'
+                  aria-label={t('workspace.chat.actionQuote')}
+                  onClick={() => props.onQuote(msg)}
+                >
+                  <CornerUpLeft size={13} aria-hidden='true' />
+                  <span>{t('workspace.chat.actionQuote')}</span>
+                </button>
+              ) : null}
+              {!isOptimistic ? (
+                <button
+                  type='button'
+                  className='action-btn action-btn-secondary'
+                  aria-label={t('workspace.chat.actionRegenerate')}
+                  onClick={() => props.onRegenerate(msg)}
+                >
+                  <RotateCcw size={13} aria-hidden='true' />
+                  <span>{t('workspace.chat.actionRegenerate')}</span>
+                </button>
+              ) : null}
+              {!isOptimistic
+                ? customActions.map((act) => (
+                    <span key={act.id}>
+                      {act.render({
+                        message: msg,
+                        model: props.model,
+                        conversationId: msg.conversation_id,
+                      })}
+                    </span>
+                  ))
+                : null}
               <button
                 type='button'
                 className='action-btn'

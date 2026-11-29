@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/internal/mowan/smartrouting"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"gorm.io/gorm"
 )
@@ -551,17 +552,24 @@ func ListPermittedWorkspaceModels(ctx context.Context, db *gorm.DB, userID int) 
 		if len(chs) == 0 {
 			continue
 		}
+		fm := fullMetaByName[name]
 		channelTypes := make([]int, 0, len(chs))
 		endpoints := make([]constant.EndpointType, 0)
 		for _, ch := range chs {
 			channelTypes = append(channelTypes, ch.Type)
-			endpoints = append(endpoints, common.GetEndpointTypesByChannelType(ch.Type, name)...)
+			for _, ep := range resolveChannelEndpointTypes(ch, name) {
+				if !slices.Contains(endpoints, ep) {
+					endpoints = append(endpoints, ep)
+				}
+			}
+		}
+		if fm != nil {
+			endpoints = appendDeclaredModelEndpoints(endpoints, fm.Endpoints)
 		}
 		if isWorkspaceHiddenToolModel(name, endpoints) {
 			continue
 		}
 
-		fm := fullMetaByName[name]
 		tags := ""
 		iconURL := ""
 		description := ""
@@ -728,6 +736,200 @@ func ListPermittedWorkspaceModels(ctx context.Context, db *gorm.DB, userID int) 
 	})
 
 	return items, vendorsOut, nil
+}
+
+func resolveChannelEndpointTypes(ch *model.Channel, modelName string) []constant.EndpointType {
+	if ch == nil {
+		return nil
+	}
+	if ch.Type == constant.ChannelTypeAdvancedCustom {
+		if preset := common.GetAdvancedCustomPreset(ch.Type); preset != nil {
+			return preset.SupportedEndpointTypesForModel(modelName)
+		}
+		if strings.TrimSpace(ch.OtherSettings) != "" {
+			var other dto.ChannelOtherSettings
+			if common.UnmarshalJsonStr(ch.OtherSettings, &other) == nil && other.AdvancedCustom != nil {
+				return other.AdvancedCustom.SupportedEndpointTypesForModel(modelName)
+			}
+		}
+	}
+	return common.GetEndpointTypesByChannelType(ch.Type, modelName)
+}
+
+func appendDeclaredModelEndpoints(endpoints []constant.EndpointType, endpointsJSON string) []constant.EndpointType {
+	trimmed := strings.TrimSpace(endpointsJSON)
+	if trimmed == "" {
+		return endpoints
+	}
+	var raw map[string]any
+	if err := common.Unmarshal([]byte(trimmed), &raw); err != nil {
+		return endpoints
+	}
+	for k, v := range raw {
+		if k == "" {
+			continue
+		}
+		switch v.(type) {
+		case string, map[string]any:
+			ep := constant.EndpointType(k)
+			if !slices.Contains(endpoints, ep) {
+				endpoints = append(endpoints, ep)
+			}
+		}
+	}
+	return endpoints
+}
+
+// GetPermittedWorkspaceModel resolves permission, category, metadata, and attachment limits
+// for a single target model without scanning the full catalog, pricing quotes, or channel metrics.
+func GetPermittedWorkspaceModel(ctx context.Context, db *gorm.DB, userID int, modelName string) (*WorkspaceModelItem, error) {
+	name := strings.TrimSpace(modelName)
+	if name == "" {
+		return nil, common.NewMessage("Model is unavailable or unauthorized")
+	}
+	access, err := loadPermittedModelAccess(ctx, db, userID, name)
+	if err != nil {
+		return nil, err
+	}
+	chs := access.modelChannels[name]
+	if len(chs) == 0 {
+		return nil, common.NewMessage("Model is unavailable or unauthorized")
+	}
+
+	// Match Model metadata identically to ListPermittedWorkspaceModels / ResolveCatalogMetadata:
+	// exact match first (latest ID wins on duplicates), falling back to rule rows in
+	// prefix -> suffix -> contains priority (earliest ID wins).
+	var fm *model.Model
+	var exactRow model.Model
+	exactErr := db.WithContext(ctx).
+		Where("name_rule = ? AND model_name = ?", model.NameRuleExact, name).
+		Order("id desc").
+		First(&exactRow).Error
+	if exactErr == nil {
+		fm = &exactRow
+	} else if !errors.Is(exactErr, gorm.ErrRecordNotFound) {
+		return nil, exactErr
+	} else {
+		var ruleRows []model.Model
+		if ruleErr := db.WithContext(ctx).
+			Where("name_rule IN ?", []int{model.NameRulePrefix, model.NameRuleSuffix, model.NameRuleContains}).
+			Order("id").
+			Find(&ruleRows).Error; ruleErr != nil {
+			return nil, ruleErr
+		}
+		for _, rule := range []int{model.NameRulePrefix, model.NameRuleSuffix, model.NameRuleContains} {
+			for i := range ruleRows {
+				if ruleRows[i].NameRule == rule && ruleRows[i].MatchesName(name) {
+					fm = &ruleRows[i]
+					break
+				}
+			}
+			if fm != nil {
+				break
+			}
+		}
+	}
+	if fm != nil && fm.Status != 1 {
+		return nil, common.NewMessage("Model is unavailable or unauthorized")
+	}
+
+	var cm ModelWorkspaceMeta
+	cmErr := db.WithContext(ctx).Where("model_name = ?", name).First(&cm).Error
+	if cmErr != nil && !errors.Is(cmErr, gorm.ErrRecordNotFound) {
+		return nil, cmErr
+	}
+	hasCustom := cmErr == nil
+	if hasCustom && !cm.Enabled {
+		return nil, common.NewMessage("Model is unavailable or unauthorized")
+	}
+
+	channelTypes := make([]int, 0, len(chs))
+	endpoints := make([]constant.EndpointType, 0)
+	for _, ch := range chs {
+		channelTypes = append(channelTypes, ch.Type)
+		for _, ep := range resolveChannelEndpointTypes(ch, name) {
+			if !slices.Contains(endpoints, ep) {
+				endpoints = append(endpoints, ep)
+			}
+		}
+	}
+	if fm != nil {
+		endpoints = appendDeclaredModelEndpoints(endpoints, fm.Endpoints)
+	}
+	if isWorkspaceHiddenToolModel(name, endpoints) {
+		return nil, common.NewMessage("Model is unavailable or unauthorized")
+	}
+
+	tags := ""
+	iconURL := ""
+	description := ""
+	vendorName := ""
+	if fm != nil {
+		tags = fm.Tags
+		iconURL = fm.Icon
+		description = strings.TrimSpace(fm.Description)
+		if fm.VendorID > 0 {
+			var v model.Vendor
+			if db.WithContext(ctx).Where("id = ? AND status = ?", fm.VendorID, 1).First(&v).Error == nil && strings.TrimSpace(v.Name) != "" {
+				vendorName = strings.TrimSpace(v.Name)
+				if iconURL == "" {
+					iconURL = v.Icon
+				}
+			}
+		}
+	}
+
+	category := inferWorkspaceCategory(name, tags, endpoints, "")
+	if hasCustom && slices.Contains(AllowedCategories, cm.Category) {
+		category = cm.Category
+	}
+	if vendorName == "" {
+		vendorName = inferVendor(name, channelTypes)
+	}
+	if hasCustom && strings.TrimSpace(cm.Vendor) != "" {
+		vendorName = strings.TrimSpace(cm.Vendor)
+	}
+	displayName := name
+	if hasCustom && strings.TrimSpace(cm.DisplayName) != "" {
+		displayName = strings.TrimSpace(cm.DisplayName)
+	}
+	if hasCustom && strings.TrimSpace(cm.IconURL) != "" {
+		iconURL = strings.TrimSpace(cm.IconURL)
+	}
+	summary := description
+	if hasCustom && strings.TrimSpace(cm.Summary) != "" {
+		summary = strings.TrimSpace(cm.Summary)
+	}
+	if summary == "" {
+		summary = defaultModelSummary(displayName, vendorName, category)
+	}
+	guide := ""
+	if hasCustom {
+		guide = cm.GuideMarkdown
+	}
+	var paramSchema common.RawMessage
+	if hasCustom && strings.TrimSpace(cm.ParamSchemaJSON) != "" {
+		var probe any
+		if common.UnmarshalJsonStr(cm.ParamSchemaJSON, &probe) == nil {
+			paramSchema = common.RawMessage(cm.ParamSchemaJSON)
+		}
+	}
+
+	return &WorkspaceModelItem{
+		ModelName:              name,
+		DisplayName:            displayName,
+		Category:               category,
+		Vendor:                 vendorName,
+		IconURL:                iconURL,
+		Summary:                summary,
+		GuideMarkdown:          guide,
+		IsNew:                  hasCustom && cm.IsNew,
+		SortOrder:              cm.SortOrder,
+		ParamSchema:            paramSchema,
+		SelectableChannelCount: len(chs),
+		Quote:                  service.CatalogQuote{Comparison: "unavailable", Currency: "USD", Prices: []service.CatalogPrice{}},
+		AttachmentLimits:       defaultAttachmentLimits(category, name),
+	}, nil
 }
 
 func safeChannelDisplayName(ch *model.Channel, group string) string {

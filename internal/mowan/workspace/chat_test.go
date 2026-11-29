@@ -1,9 +1,12 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -752,4 +755,433 @@ func TestSignMessageMediaURLsSignsArtifactAndAttachmentURLs(t *testing.T) {
 	docURL := docArt["file"].(map[string]any)["url"].(string)
 	assert.Contains(t, docURL, "wssig=")
 	assert.Contains(t, docURL, "wsuid=42")
+}
+
+func TestGetPermittedWorkspaceModelParityAndRejection(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+
+	// Seed a hidden DeepSeek tool model and a disabled custom-meta model to confirm parity with ListPermittedWorkspaceModels.
+	require.NoError(t, db.Create(&model.Ability{
+		Group:     "default",
+		Model:     constant.DeepSeekSearchModel,
+		ChannelId: 501,
+		Enabled:   true,
+		Priority:  common.GetPointer(int64(1)),
+		Weight:    1,
+	}).Error)
+	require.NoError(t, db.Create(&ModelWorkspaceMeta{
+		ModelName:   "gpt-4o",
+		Category:    "chat",
+		DisplayName: "GPT-4o Custom",
+		Vendor:      "OpenAI",
+		Enabled:     true,
+	}).Error)
+	disabledMeta := ModelWorkspaceMeta{
+		ModelName: "claude-sonnet-4",
+		Category:  "chat",
+		Enabled:   false,
+	}
+	require.NoError(t, db.Create(&disabledMeta).Error)
+	require.NoError(t, db.Model(&disabledMeta).Update("enabled", false).Error)
+
+	// Seed a non-keyword image model declared ONLY via models.endpoints JSON and a disabled gateway model (status=0).
+	require.NoError(t, db.Create(&model.Ability{
+		Group:     "default",
+		Model:     "custom-canvas-v1",
+		ChannelId: 501,
+		Enabled:   true,
+		Priority:  common.GetPointer(int64(1)),
+		Weight:    1,
+	}).Error)
+	require.NoError(t, db.Create(&model.Model{
+		ModelName: "custom-canvas-v1",
+		NameRule:  model.NameRuleExact,
+		Status:    1,
+		Endpoints: `{"image-generation":"/v1/images/generations"}`,
+	}).Error)
+	require.NoError(t, db.Create(&model.Ability{
+		Group:     "default",
+		Model:     "gateway-disabled-model",
+		ChannelId: 501,
+		Enabled:   true,
+		Priority:  common.GetPointer(int64(1)),
+		Weight:    1,
+	}).Error)
+	disabledGatewayModel := model.Model{
+		ModelName: "gateway-disabled-model",
+		NameRule:  model.NameRuleExact,
+		Status:    0,
+	}
+	require.NoError(t, db.Create(&disabledGatewayModel).Error)
+	require.NoError(t, db.Model(&disabledGatewayModel).Update("status", 0).Error)
+
+	listItems, _, err := ListPermittedWorkspaceModels(context.Background(), db, user.Id)
+	require.NoError(t, err)
+	listByName := make(map[string]WorkspaceModelItem, len(listItems))
+	for _, it := range listItems {
+		listByName[it.ModelName] = it
+	}
+
+	for _, name := range []string{"gpt-4o", "deepseek-r1", "flux-pro", "whisper-1", "custom-canvas-v1"} {
+		expected, ok := listByName[name]
+		require.True(t, ok, "expected %s in ListPermittedWorkspaceModels", name)
+
+		single, err := GetPermittedWorkspaceModel(context.Background(), db, user.Id, name)
+		require.NoError(t, err)
+		assert.Equal(t, expected.ModelName, single.ModelName)
+		assert.Equal(t, expected.DisplayName, single.DisplayName)
+		assert.Equal(t, expected.Category, single.Category)
+		assert.Equal(t, expected.Vendor, single.Vendor)
+		assert.Equal(t, expected.AttachmentLimits, single.AttachmentLimits)
+		assert.Equal(t, expected.SelectableChannelCount, single.SelectableChannelCount)
+	}
+	canvasModel, err := GetPermittedWorkspaceModel(context.Background(), db, user.Id, "custom-canvas-v1")
+	require.NoError(t, err)
+	assert.Equal(t, "image", canvasModel.Category)
+
+	// Disabled custom meta, disabled gateway model, hidden tool model, and unknown model must all be rejected.
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "claude-sonnet-4")
+	assert.Error(t, err)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "gateway-disabled-model")
+	assert.Error(t, err)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, constant.DeepSeekSearchModel)
+	assert.Error(t, err)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "non-existent-model")
+	assert.Error(t, err)
+}
+
+func TestCreateAndSendMessageStreamAtomicAndConcurrentDoubleClickIdempotency(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	blobStore, err := NewLocalFSBlobStore(filepath.Join(t.TempDir(), "atomic-stream-blobs"))
+	require.NoError(t, err)
+	prevStore := DefaultBlobStore()
+	SetDefaultBlobStore(blobStore)
+	t.Cleanup(func() { SetDefaultBlobStore(prevStore) })
+
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	// Per-user deterministic conversation ID isolation check
+	assert.NotEqual(t,
+		deriveDeterministicConversationID(user.Id, "same-client-msg"),
+		deriveDeterministicConversationID(user.Id+1, "same-client-msg"),
+	)
+
+	var execCalls atomic.Int32
+	prevExec := getChatRelayExecutor()
+	SetChatRelayExecutor(func(ctx context.Context, req InternalChatRelayRequest) (*InternalChatRelayResult, error) {
+		execCalls.Add(1)
+		time.Sleep(40 * time.Millisecond)
+		_ = req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Atomic reply"}}]}`))
+		return &InternalChatRelayResult{
+			ChannelID:        501,
+			ChannelName:      "Primary Chat Channel",
+			PromptTokens:     12,
+			CompletionTokens: 6,
+			TotalTokens:      18,
+			QuotaCost:        50,
+		}, nil
+	})
+	t.Cleanup(func() { SetChatRelayExecutor(prevExec) })
+
+	// 1. Validation failure (oversized prompt) on atomic endpoint MUST return 400 and create ZERO orphan conversations!
+	badRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            strings.Repeat("word ", 200),
+		"client_message_id": "atomic-too-long-001",
+		"max_submit_tokens": 5,
+	})
+	assert.Equal(t, http.StatusBadRequest, badRec.Code)
+	var orphanCount int64
+	require.NoError(t, db.Model(&WorkspaceConversation{}).Count(&orphanCount).Error)
+	assert.Equal(t, int64(0), orphanCount, "rejected atomic send must not leave orphan conversations")
+
+	// 2. 5 concurrent requests with the EXACT SAME client_message_id -> strictly 1 conversation, 2 messages, 1 upstream call!
+	const raceKey = "atomic-race-key-001"
+	expectedConvID := deriveDeterministicConversationID(user.Id, raceKey)
+	const workers = 5
+	startGate := make(chan struct{})
+	recs := make([]*httptest.ResponseRecorder, workers)
+	var wg sync.WaitGroup
+	racePayloadBytes, err := common.Marshal(map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Hello atomic world",
+		"client_message_id": raceKey,
+		"speed_tier":        "turbo",
+	})
+	require.NoError(t, err)
+	for i := 0; i < workers; i++ {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startGate
+			req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/conversations/stream", bytes.NewReader(racePayloadBytes))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			recs[idx] = rec
+		}()
+	}
+	close(startGate)
+	wg.Wait()
+
+	for i, rec := range recs {
+		require.NotNil(t, rec)
+		assert.Equal(t, http.StatusOK, rec.Code, "worker %d body=%s", i, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "event: turn_started")
+		assert.Contains(t, rec.Body.String(), expectedConvID)
+		assert.NotContains(t, rec.Body.String(), "event: interrupted", "concurrent replay must never falsely reconcile live turn as interrupted")
+	}
+	assert.Equal(t, int32(1), execCalls.Load(), "concurrent double-clicks with same client_message_id must invoke upstream strictly once")
+
+	var convCount int64
+	require.NoError(t, db.Model(&WorkspaceConversation{}).Where("user_id = ?", user.Id).Count(&convCount).Error)
+	assert.Equal(t, int64(1), convCount, "must create strictly 1 conversation")
+
+	msgs, err := ListConversationMessages(context.Background(), db, user.Id, expectedConvID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Hello atomic world", msgs[0].Content)
+	assert.Equal(t, "complete", msgs[1].Status, "persisted assistant message must stay complete after concurrent double-clicks")
+	assert.Equal(t, "Atomic reply", msgs[1].Content)
+
+	// 3. Atomic send with an image attachment flushes turn_started BEFORE preparing_attachments & routing status phases!
+	var pngBuf bytes.Buffer
+	require.NoError(t, png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	imgRec := performMultipartAssetUpload(t, engine, "/api/mowan/workspace/assets/upload", "tiny.png", "image/png", pngBuf.Bytes(), nil)
+	require.Equal(t, http.StatusOK, imgRec.Code, imgRec.Body.String())
+	var imgResp struct {
+		Data AssetDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(imgRec.Body.Bytes(), &imgResp))
+
+	attStreamRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Describe this image",
+		"client_message_id": "atomic-img-002",
+		"attachment_ids":    []string{imgResp.Data.ID},
+	})
+	require.Equal(t, http.StatusOK, attStreamRec.Code, attStreamRec.Body.String())
+	attBody := attStreamRec.Body.String()
+	turnIdx := strings.Index(attBody, "event: turn_started")
+	prepIdx := strings.Index(attBody, `"phase":"preparing_attachments"`)
+	routeIdx := strings.Index(attBody, `"phase":"routing"`)
+	assert.GreaterOrEqual(t, turnIdx, 0)
+	assert.Greater(t, prepIdx, turnIdx, "preparing_attachments status must run after turn_started")
+	assert.Greater(t, routeIdx, prepIdx, "routing status must run after preparing_attachments")
+	assert.Contains(t, attBody, "event: done")
+}
+
+type failingSSEWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (w *failingSSEWriter) Write(p []byte) (int, error) {
+	return 0, errors.New("client socket closed before turn_started")
+}
+
+func TestIdempotentReplayActiveStreamAndPreTurnStartedDisconnect(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	user := seedChatTestUserAndModels(t, db)
+	engine := newTestChatAssetsEngine(user.Id, user.Role)
+
+	// 1. Pre-canceled client context & turn_started write failure must NOT invoke upstream or return 500.
+	var execCalls atomic.Int32
+	prevExec := getChatRelayExecutor()
+	releaseUpstream := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseUpstream) }) }
+	t.Cleanup(release)
+	upstreamEntered := make(chan struct{}, 1)
+	SetChatRelayExecutor(func(ctx context.Context, req InternalChatRelayRequest) (*InternalChatRelayResult, error) {
+		execCalls.Add(1)
+		select {
+		case upstreamEntered <- struct{}{}:
+		default:
+		}
+		<-releaseUpstream
+		_ = req.OnRawSSELine([]byte(`{"choices":[{"delta":{"content":"Finished active reply"}}]}`))
+		return &InternalChatRelayResult{
+			ChannelID:        501,
+			ChannelName:      "Primary Chat Channel",
+			PromptTokens:     10,
+			CompletionTokens: 5,
+			TotalTokens:      15,
+			QuotaCost:        25,
+		}, nil
+	})
+	t.Cleanup(func() { SetChatRelayExecutor(prevExec) })
+
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	earlyReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/mowan/workspace/conversations/stream",
+		strings.NewReader(`{"model_name":"gpt-4o","prompt":"Already canceled","client_message_id":"pre-cancel-001"}`),
+	).WithContext(canceledCtx)
+	earlyReq.Header.Set("Content-Type", "application/json")
+	earlyRec := httptest.NewRecorder()
+	engine.ServeHTTP(earlyRec, earlyReq)
+	assert.NotEqual(t, http.StatusInternalServerError, earlyRec.Code, "pre-canceled request must not emit 500")
+	assert.Equal(t, int32(0), execCalls.Load(), "aborted request before turn_started must not invoke upstream")
+	var preCancelConvs int64
+	require.NoError(t, db.Model(&WorkspaceConversation{}).Count(&preCancelConvs).Error)
+	assert.Equal(t, int64(0), preCancelConvs, "pre-canceled request must leave zero orphan conversations")
+
+	// Simulate client socket failing right when writing turn_started after DB tx commits -> marks interrupted & zero upstream!
+	failWriterReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/mowan/workspace/conversations/stream",
+		strings.NewReader(`{"model_name":"gpt-4o","prompt":"Disconnect on turn_started","client_message_id":"write-fail-001"}`),
+	)
+	failWriterReq.Header.Set("Content-Type", "application/json")
+	failWriter := &failingSSEWriter{ResponseRecorder: httptest.NewRecorder()}
+	engine.ServeHTTP(failWriter, failWriterReq)
+	assert.Equal(t, int32(0), execCalls.Load(), "turn_started write failure must abort before invoking upstream")
+	failConvID := deriveDeterministicConversationID(user.Id, "write-fail-001")
+	failMsgs, err := ListConversationMessages(context.Background(), db, user.Id, failConvID)
+	require.NoError(t, err)
+	require.Len(t, failMsgs, 2)
+	assert.Equal(t, "interrupted", failMsgs[1].Status)
+	assert.Equal(t, 0, failMsgs[1].PromptTokens)
+	assert.Empty(t, listActiveRunIDsForConversation(failConvID, user.Id))
+
+	// 2. Active-stream idempotent replay must emit already_streaming=true WITHOUT a premature `event: done`.
+	const activeKey = "active-replay-001"
+	activePayloadBytes, err := common.Marshal(map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Long running prompt",
+		"client_message_id": activeKey,
+	})
+	require.NoError(t, err)
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/mowan/workspace/conversations/stream", bytes.NewReader(activePayloadBytes))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		firstDone <- rec
+	}()
+
+	select {
+	case <-upstreamEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first request to enter upstream")
+	}
+
+	midReplayRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Long running prompt",
+		"client_message_id": activeKey,
+	})
+	require.Equal(t, http.StatusOK, midReplayRec.Code)
+	midBody := midReplayRec.Body.String()
+	assert.Contains(t, midBody, `"idempotent_replay":true`)
+	assert.Contains(t, midBody, `"already_streaming":true`)
+	assert.NotContains(t, midBody, "event: done", "active-stream idempotent replay must not emit premature done")
+	assert.NotContains(t, midBody, "event: interrupted")
+	assert.Equal(t, int32(1), execCalls.Load())
+
+	release()
+	firstRec := <-firstDone
+	require.Equal(t, http.StatusOK, firstRec.Code)
+	assert.Contains(t, firstRec.Body.String(), "event: done")
+
+	// 3. Replay after completion emits already_streaming=false, empty turn_started content + single content_delta + event: done!
+	afterReplayRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Long running prompt",
+		"client_message_id": activeKey,
+	})
+	require.Equal(t, http.StatusOK, afterReplayRec.Code)
+	afterBody := afterReplayRec.Body.String()
+	assert.Contains(t, afterBody, `"already_streaming":false`)
+	assert.Contains(t, afterBody, `"delta":"Finished active reply"`)
+	assert.Contains(t, afterBody, "event: done")
+	// Verify turn_started assistant_message clears Content so clients never duplicate replay text with content_delta.
+	firstBlock := strings.Split(afterBody, "\n\n")[0]
+	assert.NotContains(t, firstBlock, `"content":"Finished active reply"`)
+	assert.Equal(t, int32(1), execCalls.Load())
+
+	// 4. Deleting the assistant message alone and replaying must emit already_streaming=false + event: done (never hang).
+	activeConvID := deriveDeterministicConversationID(user.Id, activeKey)
+	activeMsgs, err := ListConversationMessages(context.Background(), db, user.Id, activeConvID)
+	require.NoError(t, err)
+	require.Len(t, activeMsgs, 2)
+	require.NoError(t, db.Delete(&WorkspaceMessage{}, "id = ?", activeMsgs[1].ID).Error)
+	deletedAsstReplay := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/"+activeConvID+"/messages/stream", map[string]any{
+		"prompt":            "Long running prompt",
+		"client_message_id": activeKey,
+	})
+	require.Equal(t, http.StatusOK, deletedAsstReplay.Code)
+	assert.Contains(t, deletedAsstReplay.Body.String(), `"already_streaming":false`)
+	assert.Contains(t, deletedAsstReplay.Body.String(), "event: done")
+
+	// 5. Deleting the first user turn and calling POST /conversations/stream with same client_message_id & same model
+	// MUST allocate a fresh conversation instead of appending into the old conversation!
+	require.NoError(t, db.Delete(&WorkspaceMessage{}, "id = ?", activeMsgs[0].ID).Error)
+	freshRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Brand new conversation",
+		"client_message_id": activeKey,
+	})
+	require.Equal(t, http.StatusOK, freshRec.Code)
+	assert.NotContains(t, freshRec.Body.String(), activeConvID, "atomic create must allocate a fresh conversation when original turn was deleted")
+	assert.Equal(t, int32(2), execCalls.Load())
+
+	// 6. Cancel during BeforePromptBuild (even if hook swallows error and returns nil) must abort without invoking executor & clear tokens!
+	chatHooksMu.Lock()
+	prevHooks := append([]ChatExecutionHooks(nil), chatHooks...)
+	chatHooks = nil
+	chatHooksMu.Unlock()
+	t.Cleanup(func() {
+		chatHooksMu.Lock()
+		chatHooks = prevHooks
+		chatHooksMu.Unlock()
+	})
+	RegisterChatExecutionHooks(ChatExecutionHooks{
+		Name: "test-cancel-before-prompt-build",
+		BeforePromptBuild: func(ctx context.Context, hctx *ChatHookContext) error {
+			cancelActiveRun(hctx.AssistantMessage.ID, hctx.UserID)
+			return nil
+		},
+	})
+	callsBeforeHook := execCalls.Load()
+	hookCancelRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Stop during BeforePromptBuild",
+		"client_message_id": "hook-cancel-001",
+	})
+	require.Equal(t, http.StatusOK, hookCancelRec.Code)
+	assert.Contains(t, hookCancelRec.Body.String(), "event: interrupted")
+	assert.Equal(t, callsBeforeHook, execCalls.Load(), "canceled BeforePromptBuild must not enter upstream executor")
+	hookCancelConvID := deriveDeterministicConversationID(user.Id, "hook-cancel-001")
+	hookMsgs, err := ListConversationMessages(context.Background(), db, user.Id, hookCancelConvID)
+	require.NoError(t, err)
+	require.Len(t, hookMsgs, 2)
+	assert.Equal(t, "interrupted", hookMsgs[1].Status)
+	assert.Equal(t, 0, hookMsgs[1].PromptTokens)
+	assert.Equal(t, 0, hookMsgs[1].TotalTokens)
+
+	// 7. Pre-upstream failure (executor nil) clears estimated PromptTokens so prompt_tokens & total_tokens stay 0.
+	chatHooksMu.Lock()
+	chatHooks = nil
+	chatHooksMu.Unlock()
+	SetChatRelayExecutor(nil)
+	errRec := performJSONRequest(t, engine, http.MethodPost, "/api/mowan/workspace/conversations/stream", map[string]any{
+		"model_name":        "gpt-4o",
+		"prompt":            "Trigger missing executor error",
+		"client_message_id": "pre-upstream-err-001",
+	})
+	require.Equal(t, http.StatusOK, errRec.Code)
+	assert.Contains(t, errRec.Body.String(), "event: error")
+	errConvID := deriveDeterministicConversationID(user.Id, "pre-upstream-err-001")
+	errMsgs, err := ListConversationMessages(context.Background(), db, user.Id, errConvID)
+	require.NoError(t, err)
+	require.Len(t, errMsgs, 2)
+	assert.Equal(t, "error", errMsgs[1].Status)
+	assert.Equal(t, 0, errMsgs[1].PromptTokens)
+	assert.Equal(t, 0, errMsgs[1].TotalTokens)
 }

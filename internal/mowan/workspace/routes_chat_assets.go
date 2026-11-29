@@ -20,6 +20,7 @@ func RegisterChatAssetRoutes(ws *gin.RouterGroup) {
 	// A6 / A7 / A8 — Cloud Multi-Conversation Streaming, Message Actions, History & Export
 	ws.GET("/conversations", ListConversations)
 	ws.POST("/conversations", CreateConversation)
+	ws.POST("/conversations/stream", CreateAndSendMessageStream)
 	ws.POST("/conversations/batch-delete", BatchDeleteConversations)
 	ws.POST("/conversations/merge", MergeConversations)
 	ws.GET("/conversations/:id", GetConversation)

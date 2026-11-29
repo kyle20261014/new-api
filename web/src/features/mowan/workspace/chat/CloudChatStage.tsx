@@ -31,6 +31,7 @@ import { toast } from 'sonner'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import '../agent/register'
@@ -43,11 +44,11 @@ import { WORKSPACE_ACTIVE_CONV_STORAGE_KEY } from '../constants'
 import type { WorkspaceModelItem } from '../types'
 import {
   batchDeleteWorkspaceTurns,
-  createWorkspaceConversation,
   deleteWorkspaceMessage,
   getWorkspaceConversation,
   stopWorkspaceMessageStream,
   streamConversationMessage,
+  streamNewConversationMessage,
 } from './api'
 import { validateAttachmentAddition } from './attachment-validation'
 import { ChatComposer } from './ChatComposer'
@@ -55,8 +56,10 @@ import { ChatMessageCard } from './ChatMessageCard'
 import { CompareDialog } from './CompareDialog'
 import { HistoryDrawer } from './HistoryDrawer'
 import { TurnNavigator } from './TurnNavigator'
+import type { MessageAttachmentRef } from '../assets/types'
 import type {
   ChatDraftState,
+  FailedSendRetryPayload,
   WorkspaceConversationItem,
   WorkspaceMessageItem,
 } from './types'
@@ -95,6 +98,56 @@ function generateClientMessageId(): string {
     return `cmsg_${crypto.randomUUID()}`
   }
   return `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+function mergeMessagesPreservingLocalKeys(
+  prev: WorkspaceMessageItem[],
+  incoming: WorkspaceMessageItem[]
+): WorkspaceMessageItem[] {
+  if (prev.length === 0) return incoming
+  const keyById = new Map<string, string>()
+  for (const item of prev) {
+    if (item.local_key) {
+      keyById.set(item.id, item.local_key)
+    }
+  }
+  if (keyById.size === 0) return incoming
+  return incoming.map((item) => {
+    const existingKey = keyById.get(item.id)
+    return existingKey ? { ...item, local_key: existingKey } : item
+  })
+}
+
+function resolveBaselineMessages(
+  list: WorkspaceMessageItem[]
+): WorkspaceMessageItem[] {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const retry = list[i]?.meta?._retry_payload as
+      | FailedSendRetryPayload
+      | undefined
+    if (retry?.preMutationMessages) {
+      return retry.preMutationMessages
+    }
+  }
+  return list.filter((m) => !m.meta?._optimistic && !m.id.startsWith('opt_'))
+}
+
+function canSafelyRestoreSnapshot(
+  current: WorkspaceMessageItem[],
+  snapshot: WorkspaceMessageItem[]
+): boolean {
+  const snapshotServerIds = new Set(
+    snapshot
+      .filter((m) => !m.meta?._optimistic && !m.id.startsWith('opt_'))
+      .map((m) => m.id)
+  )
+  for (const item of current) {
+    if (item.meta?._optimistic || item.id.startsWith('opt_')) continue
+    if (!snapshotServerIds.has(item.id)) {
+      return false
+    }
+  }
+  return true
 }
 
 /**
@@ -242,6 +295,13 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const [composerFocusNonce, setComposerFocusNonce] = useState(0)
 
   const abortRef = useRef<AbortController | null>(null)
+  const sendingLockRef = useRef(false)
+  const activeStreamRunRef = useRef(0)
+  const activeRetryContextRef = useRef<FailedSendRetryPayload | null>(null)
+  const activeServerConvIdRef = useRef<string | null>(null)
+  const activeServerAsstIdRef = useRef<string | null>(null)
+  const messagesRef = useRef<WorkspaceMessageItem[]>(messages)
+  messagesRef.current = messages
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messageListRef = useRef<HTMLDivElement>(null)
@@ -328,6 +388,11 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         // so the stage resets cleanly and a page refresh stays on the newly selected model.
         pendingConversationModelRef.current = null
         convLoadSeqRef.current += 1
+        activeStreamRunRef.current += 1
+        sendingLockRef.current = false
+        activeRetryContextRef.current = null
+        activeServerConvIdRef.current = null
+        activeServerAsstIdRef.current = null
         if (abortRef.current) {
           abortRef.current.abort()
           abortRef.current = null
@@ -602,13 +667,28 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   const loadConversationFromServer = useCallback(
     async (convId: string, notifyError = false) => {
       const seq = ++convLoadSeqRef.current
+      activeStreamRunRef.current += 1
+      sendingLockRef.current = false
+      activeRetryContextRef.current = null
+      activeServerAsstIdRef.current = null
+      if (abortRef.current) {
+        abortRef.current.abort()
+        abortRef.current = null
+      }
+      setRecoveringRun(false)
+      setStreamingMsgId(null)
       try {
         const detail = await getWorkspaceConversation(convId)
         if (seq !== convLoadSeqRef.current) return
         isPinnedToBottomRef.current = true
         resetScrollControls()
+        activeServerConvIdRef.current = detail.conversation.id
+        const activeId = detail.active_stream_ids?.[0] ?? null
+        activeServerAsstIdRef.current = activeId
         setConversation(detail.conversation)
-        setMessages(detail.messages ?? [])
+        setMessages((prev) =>
+          mergeMessagesPreservingLocalKeys(prev, detail.messages ?? [])
+        )
         persistActiveConversationId(detail.conversation.id)
         if (
           detail.conversation.model_name &&
@@ -617,7 +697,6 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           pendingConversationModelRef.current = detail.conversation.model_name
           onSelectModelRef.current?.(detail.conversation.model_name)
         }
-        const activeId = detail.active_stream_ids?.[0] ?? null
         setStreamingMsgId(activeId)
         setRecoveringRun(Boolean(activeId && !abortRef.current))
       } catch (err) {
@@ -650,6 +729,9 @@ export function CloudChatStage(props: WorkspaceStageProps) {
         hydratedConvRef.current = true
         isPinnedToBottomRef.current = true
         resetScrollControls()
+        activeServerConvIdRef.current = detail.conversation.id
+        const activeId = detail.active_stream_ids?.[0] ?? null
+        activeServerAsstIdRef.current = activeId
         setConversation(detail.conversation)
         setMessages(detail.messages ?? [])
         persistActiveConversationId(detail.conversation.id)
@@ -659,7 +741,6 @@ export function CloudChatStage(props: WorkspaceStageProps) {
           }
           onSelectModelRef.current?.(detail.conversation.model_name)
         }
-        const activeId = detail.active_stream_ids?.[0] ?? null
         setStreamingMsgId(activeId)
         setRecoveringRun(Boolean(activeId && !abortRef.current))
       })
@@ -683,9 +764,13 @@ export function CloudChatStage(props: WorkspaceStageProps) {
       void getWorkspaceConversation(convId)
         .then((detail) => {
           if (cancelled || abortRef.current) return
-          setConversation(detail.conversation)
-          setMessages(detail.messages ?? [])
+          activeServerConvIdRef.current = detail.conversation.id
           const activeId = detail.active_stream_ids?.[0] ?? null
+          activeServerAsstIdRef.current = activeId
+          setConversation(detail.conversation)
+          setMessages((prev) =>
+            mergeMessagesPreservingLocalKeys(prev, detail.messages ?? [])
+          )
           setStreamingMsgId(activeId)
           if (!activeId) {
             setRecoveringRun(false)
@@ -709,7 +794,12 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     if (props.sessionEpoch === lastEpochRef.current) return
     lastEpochRef.current = props.sessionEpoch
     convLoadSeqRef.current += 1
+    activeStreamRunRef.current += 1
     pendingConversationModelRef.current = null
+    sendingLockRef.current = false
+    activeRetryContextRef.current = null
+    activeServerConvIdRef.current = null
+    activeServerAsstIdRef.current = null
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
@@ -749,6 +839,8 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   useEffect(() => {
     return () => {
+      convLoadSeqRef.current += 1
+      activeStreamRunRef.current += 1
       if (abortRef.current) {
         abortRef.current.abort()
         abortRef.current = null
@@ -804,312 +896,782 @@ export function CloudChatStage(props: WorkspaceStageProps) {
   }
 
   const startStreamExecution = async (options: {
-    convId: string
+    convId: string | null
+    modelName: string
     prompt: string
-    attachmentIds: string[]
-    quotedMessageId?: string
+    attachments: MessageAttachmentRef[]
+    quotedMessage: WorkspaceMessageItem | null
     speedTier?: string
     editMessageId?: string
     regenerateMessageId?: string
+    reuseClientMessageId?: string
+    reuseUserLocalKey?: string
+    reuseAsstLocalKey?: string
+    preMutationMessages?: WorkspaceMessageItem[]
   }) => {
-    const clientMsgId = generateClientMessageId()
+    if (sendingLockRef.current) return
+    sendingLockRef.current = true
+
+    const runSeq = ++convLoadSeqRef.current
+    const runId = ++activeStreamRunRef.current
+    const clientMsgId = options.reuseClientMessageId || generateClientMessageId()
+    const optimisticUserId = `opt_u_${clientMsgId}`
+    const optimisticAsstId = `opt_a_${clientMsgId}`
+    const userLocalKey = options.reuseUserLocalKey || `lk_u_${clientMsgId}`
+    const asstLocalKey = options.reuseAsstLocalKey || `lk_a_${clientMsgId}`
+    const existingConvId = options.convId
+    const isNewConv = !existingConvId
+    const effectiveQuotedMessage = isNewConv ? null : options.quotedMessage
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    const isRetryAttempt = Boolean(options.reuseClientMessageId)
+    const currentMessagesSnapshot = isRetryAttempt
+      ? messagesRef.current
+      : resolveBaselineMessages(messagesRef.current)
+    const preMutationSnapshot =
+      options.editMessageId || options.regenerateMessageId
+        ? (options.preMutationMessages ?? currentMessagesSnapshot)
+        : undefined
+    const turnLookupSource = preMutationSnapshot ?? currentMessagesSnapshot
+
+    const retryPayload: FailedSendRetryPayload = {
+      convId: existingConvId,
+      modelName: options.modelName,
+      prompt: options.prompt,
+      attachments: options.attachments,
+      quotedMessage: effectiveQuotedMessage,
+      speedTier: options.speedTier || '',
+      clientMessageId: clientMsgId,
+      editMessageId: options.editMessageId,
+      regenerateMessageId: options.regenerateMessageId,
+      userLocalKey,
+      optimisticUserId,
+      preMutationMessages: preMutationSnapshot,
+    }
+    activeRetryContextRef.current = retryPayload
+
+    const quotedPreview = effectiveQuotedMessage?.content
+      ? effectiveQuotedMessage.content.trim().slice(0, 300)
+      : ''
+
+    const nextTurnIndex = (() => {
+      if (options.editMessageId) {
+        const target = turnLookupSource.find(
+          (m) => m.id === options.editMessageId
+        )
+        if (target) return target.turn_index
+      }
+      if (options.regenerateMessageId) {
+        const target = turnLookupSource.find(
+          (m) => m.id === options.regenerateMessageId
+        )
+        if (target) return target.turn_index
+      }
+      return (
+        (isNewConv
+          ? []
+          : currentMessagesSnapshot.filter(
+              (m) => !m.meta?._optimistic && !m.id.startsWith('opt_')
+            )
+        ).reduce((max, m) => Math.max(max, m.turn_index), 0) + 1
+      )
+    })()
+
+    const optimisticUserMsg: WorkspaceMessageItem = {
+      id: optimisticUserId,
+      local_key: userLocalKey,
+      conversation_id: existingConvId ?? '',
+      user_id: 0,
+      turn_index: nextTurnIndex,
+      role: 'user',
+      status: 'complete',
+      client_message_id: clientMsgId,
+      origin_message_id: optimisticUserId,
+      content: options.prompt,
+      reasoning_content: '',
+      attachments: options.attachments,
+      meta: {
+        _optimistic: true,
+        ...(quotedPreview ? { quoted_message_preview: quotedPreview } : {}),
+        ...(options.speedTier ? { speed_tier: options.speedTier } : {}),
+      },
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      reasoning_tokens: 0,
+      total_tokens: 0,
+      quota_cost: 0,
+      channel_id: 0,
+      channel_name: '',
+      model_name: options.modelName,
+      latency_ms: 0,
+      created_at: nowSec,
+      updated_at: nowSec,
+    }
+
+    const optimisticAsstMsg: WorkspaceMessageItem = {
+      id: optimisticAsstId,
+      local_key: asstLocalKey,
+      conversation_id: existingConvId ?? '',
+      user_id: 0,
+      turn_index: nextTurnIndex,
+      role: 'assistant',
+      status: 'pending',
+      origin_message_id: optimisticAsstId,
+      content: '',
+      reasoning_content: '',
+      attachments: [],
+      meta: {
+        _optimistic: true,
+        stream_phase: 'connecting',
+        ...(options.speedTier ? { speed_tier: options.speedTier } : {}),
+      },
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      reasoning_tokens: 0,
+      total_tokens: 0,
+      quota_cost: 0,
+      channel_id: 0,
+      channel_name: '',
+      model_name: options.modelName,
+      latency_ms: 0,
+      created_at: nowSec,
+      updated_at: nowSec,
+    }
+
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    activeServerConvIdRef.current = existingConvId
+    activeServerAsstIdRef.current = null
     isPinnedToBottomRef.current = true
+    setComposerCollapsed(false)
     setRecoveringRun(false)
+    setStreamingMsgId(optimisticAsstId)
 
-    let liveAsstId = ''
-    let transitionedToRecovery = false
-
-    try {
-      await streamConversationMessage(
-        options.convId,
-        {
-          prompt: options.prompt,
-          client_message_id: clientMsgId,
-          attachment_ids:
-            options.attachmentIds.length > 0
-              ? options.attachmentIds
-              : undefined,
-          quoted_message_id: options.quotedMessageId,
-          speed_tier: options.speedTier || undefined,
-          edit_message_id: options.editMessageId,
-          regenerate_message_id: options.regenerateMessageId,
-        },
-        (ev) => {
-          const d = ev.data
-          if (ev.event === 'turn_started') {
-            const userMsg = d.user_message as WorkspaceMessageItem | undefined
-            const asstMsg = d.assistant_message as
-              | WorkspaceMessageItem
-              | undefined
-            const title =
-              typeof d.conversation_title === 'string'
-                ? d.conversation_title
-                : undefined
-            if (title) {
-              setConversation((prev) => (prev ? { ...prev, title } : prev))
-            }
-            if (asstMsg) {
-              liveAsstId = asstMsg.id
-              setStreamingMsgId(asstMsg.id)
-            }
-            setMessages((prev) => {
-              let next = [...prev]
-              if (options.editMessageId && userMsg) {
-                next = next.filter((m) => m.turn_index < userMsg.turn_index)
-              } else if (options.regenerateMessageId && userMsg) {
-                next = next.filter(
-                  (m) =>
-                    m.turn_index < userMsg.turn_index ||
-                    (m.turn_index === userMsg.turn_index && m.role === 'user')
-                )
-              }
-              if (userMsg && !next.some((m) => m.id === userMsg.id)) {
-                next.push(userMsg)
-              }
-              if (asstMsg && !next.some((m) => m.id === asstMsg.id)) {
-                next.push(asstMsg)
-              }
-              return next
-            })
-            return
-          }
-
-          if (ev.event === 'reasoning_delta') {
-            const id = String(d.message_id || liveAsstId)
-            const delta = typeof d.delta === 'string' ? d.delta : ''
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      reasoning_content: (m.reasoning_content || '') + delta,
-                    }
-                  : m
-              )
-            )
-            return
-          }
-
-          if (ev.event === 'content_delta') {
-            const id = String(d.message_id || liveAsstId)
-            const delta = typeof d.delta === 'string' ? d.delta : ''
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== id) return m
-                const nextMeta = m.meta?.active_tool
-                  ? { ...m.meta, active_tool: undefined }
-                  : m.meta
-                return {
-                  ...m,
-                  content: (m.content || '') + delta,
-                  meta: nextMeta,
-                }
-              })
-            )
-            return
-          }
-
-          if (ev.event === 'tool_call_progress') {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      meta: {
-                        ...m.meta,
-                        active_tool: {
-                          id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
-                          name: typeof d.name === 'string' ? d.name : 'tool',
-                          bytes: Number(d.bytes ?? 0),
-                          status: 'generating',
-                        },
-                      },
-                    }
-                  : m
-              )
-            )
-            return
-          }
-
-          if (ev.event === 'tool_call') {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      meta: {
-                        ...m.meta,
-                        active_tool: {
-                          id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
-                          name: typeof d.name === 'string' ? d.name : 'tool',
-                          display_args:
-                            typeof d.display_args === 'string'
-                              ? d.display_args
-                              : undefined,
-                          status: 'running',
-                        },
-                      },
-                    }
-                  : m
-              )
-            )
-            return
-          }
-
-          if (ev.event === 'usage') {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== id) return m
-                const nextMeta = { ...m.meta }
-                if (typeof d.cache_read_tokens === 'number' && d.cache_read_tokens > 0) {
-                  nextMeta.cache_read_tokens = d.cache_read_tokens
-                }
-                if (
-                  typeof d.cache_creation_tokens === 'number' &&
-                  d.cache_creation_tokens > 0
-                ) {
-                  nextMeta.cache_creation_tokens = d.cache_creation_tokens
-                }
-                if (typeof d.relay_protocol === 'string' && d.relay_protocol) {
-                  nextMeta.relay_protocol = d.relay_protocol
-                }
-                return {
-                  ...m,
-                  prompt_tokens: Number(d.prompt_tokens ?? m.prompt_tokens),
-                  completion_tokens: Number(
-                    d.completion_tokens ?? m.completion_tokens
-                  ),
-                  reasoning_tokens: Number(
-                    d.reasoning_tokens ?? m.reasoning_tokens
-                  ),
-                  total_tokens: Number(d.total_tokens ?? m.total_tokens),
-                  quota_cost: Number(d.quota_cost ?? m.quota_cost),
-                  channel_id: Number(d.channel_id ?? m.channel_id),
-                  channel_name:
-                    typeof d.channel_name === 'string'
-                      ? d.channel_name
-                      : m.channel_name,
-                  latency_ms: Number(d.latency_ms ?? m.latency_ms),
-                  meta: nextMeta,
-                }
-              })
-            )
-            return
-          }
-
-          if (ev.event === 'artifact' && d.artifact) {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== id) return m
-                const existing = Array.isArray(m.meta?.artifacts)
-                  ? m.meta.artifacts
-                  : []
-                return {
-                  ...m,
-                  meta: {
-                    ...m.meta,
-                    artifacts: [...existing, d.artifact],
-                  },
-                }
-              })
-            )
-            return
-          }
-
-          if (ev.event === 'tool_result') {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== id) return m
-                const existing = Array.isArray(m.meta?.tool_events)
-                  ? m.meta.tool_events
-                  : []
-                return {
-                  ...m,
-                  meta: {
-                    ...m.meta,
-                    active_tool: undefined,
-                    tool_events: [
-                      ...existing,
-                      {
-                        id: d.tool_id,
-                        name: d.name,
-                        summary: d.summary,
-                        display_args: d.display_args,
-                        item_count: d.item_count,
-                        sources: d.sources,
-                        error: d.error,
-                      },
-                    ],
-                  },
-                }
-              })
-            )
-            return
-          }
-
-          if (ev.event === 'budget_wrapup') {
-            const id = String(d.message_id || liveAsstId)
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? { ...m, meta: { ...m.meta, budget_wrapup: true } }
-                  : m
-              )
-            )
-            return
-          }
-
-          if (
-            ev.event === 'done' ||
-            ev.event === 'interrupted' ||
-            ev.event === 'error'
-          ) {
-            const finalMsg = d.message as WorkspaceMessageItem | undefined
-            if (finalMsg) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === finalMsg.id
-                    ? {
-                        ...finalMsg,
-                        meta: { ...m.meta, ...finalMsg.meta },
-                      }
-                    : m
-                )
-              )
-            }
-            setStreamingMsgId(null)
-            void queryClient.invalidateQueries({
-              queryKey: ['workspace', 'conversations'],
-            })
-          }
-        },
-        ctrl.signal
+    // Synchronously insert optimistic bubbles in the exact click/Enter frame (0ms perceived latency)
+    setMessages((prev) => {
+      let next: WorkspaceMessageItem[]
+      if (isNewConv) {
+        next = []
+      } else if (isRetryAttempt) {
+        next = [...prev]
+      } else {
+        // Strip stale unpersisted failed optimistic turns (and restore any uncleaned preMutation snapshot)
+        // before starting a fresh turn so turn_index never collides with persisted history.
+        next = [...resolveBaselineMessages(prev)]
+      }
+      next = next.filter(
+        (m) =>
+          m.local_key !== userLocalKey &&
+          m.local_key !== asstLocalKey &&
+          m.id !== optimisticUserId &&
+          m.id !== optimisticAsstId
       )
-    } catch (err) {
-      if (ctrl.signal.aborted) {
-        if (liveAsstId) {
+      if (options.editMessageId) {
+        const target =
+          next.find((m) => m.id === options.editMessageId) ??
+          preMutationSnapshot?.find((m) => m.id === options.editMessageId)
+        if (target) {
+          next = next.filter((m) => m.turn_index < target.turn_index)
+          next.push({
+            ...target,
+            content: options.prompt,
+            attachments: options.attachments,
+            meta: {
+              ...target.meta,
+              _optimistic: true,
+            },
+          })
+          next.push(optimisticAsstMsg)
+          return next
+        }
+      } else if (options.regenerateMessageId) {
+        const target = next.find((m) => m.id === options.regenerateMessageId)
+        if (target) {
+          next = next.filter(
+            (m) =>
+              m.turn_index < target.turn_index ||
+              (m.turn_index === target.turn_index && m.role === 'user')
+          )
+          next.push(optimisticAsstMsg)
+          return next
+        }
+        // Retry after a failed regenerate where the original assistant bubble was already truncated
+        const fallbackTurn = preMutationSnapshot?.find(
+          (m) => m.id === options.regenerateMessageId
+        )?.turn_index
+        if (fallbackTurn !== undefined) {
+          next = next.filter(
+            (m) =>
+              m.turn_index < fallbackTurn ||
+              (m.turn_index === fallbackTurn && m.role === 'user')
+          )
+          next.push(optimisticAsstMsg)
+          return next
+        }
+      }
+      next.push(optimisticUserMsg, optimisticAsstMsg)
+      return next
+    })
+
+    let liveConvId = existingConvId ?? ''
+    let liveAsstId = ''
+    let turnStartedReceived = false
+    let terminalEventReceived = false
+    let transitionedToRecovery = false
+    const attachmentIds = options.attachments.map((a) => a.asset_id)
+
+    const onStreamEvent = (ev: {
+      event: string
+      data: Record<string, unknown>
+    }) => {
+      if (
+        runSeq !== convLoadSeqRef.current ||
+        runId !== activeStreamRunRef.current
+      ) {
+        return
+      }
+      const d = ev.data
+
+      if (ev.event === 'turn_started') {
+        turnStartedReceived = true
+        activeRetryContextRef.current = null
+        const alreadyStreaming = Boolean(d.already_streaming)
+        const isIdempotentReplay = Boolean(d.idempotent_replay)
+        const serverConv = d.conversation as
+          | WorkspaceConversationItem
+          | undefined
+        const serverConvId =
+          (typeof d.conversation_id === 'string' && d.conversation_id) ||
+          serverConv?.id ||
+          liveConvId
+        const userMsg = d.user_message as WorkspaceMessageItem | undefined
+        const asstMsg = d.assistant_message as WorkspaceMessageItem | undefined
+        const title =
+          typeof d.conversation_title === 'string'
+            ? d.conversation_title
+            : undefined
+
+        if (serverConvId) {
+          liveConvId = serverConvId
+          activeServerConvIdRef.current = serverConvId
+          persistActiveConversationId(serverConvId)
+        }
+        if (serverConv) {
+          setConversation(serverConv)
+          if (
+            serverConv.model_name &&
+            serverConv.model_name !== activeModelNameRef.current
+          ) {
+            pendingConversationModelRef.current = serverConv.model_name
+            onSelectModelRef.current?.(serverConv.model_name)
+          } else if (isNewConv) {
+            onSelectModelRef.current?.(serverConv.model_name)
+          }
+        } else if (serverConvId && isNewConv) {
+          setConversation({
+            id: serverConvId,
+            user_id: userMsg?.user_id ?? 0,
+            model_name: options.modelName,
+            title: title || options.prompt.slice(0, 40),
+            pinned: false,
+            system_prompt: '',
+            speed_tier: options.speedTier || '',
+            routing_strategy: '',
+            channel_id: 0,
+            meta: {},
+            last_message_at: nowSec,
+            created_at: nowSec,
+            updated_at: nowSec,
+          })
+          onSelectModelRef.current?.(options.modelName)
+        } else if (title) {
+          setConversation((prev) => (prev ? { ...prev, title } : prev))
+        }
+
+        if (asstMsg) {
+          liveAsstId = asstMsg.id
+          activeServerAsstIdRef.current = asstMsg.id
+          if (alreadyStreaming && serverConvId) {
+            transitionedToRecovery = true
+            setStreamingMsgId(asstMsg.id)
+            setRecoveringRun(true)
+          } else {
+            setStreamingMsgId(asstMsg.id)
+          }
+        } else if (alreadyStreaming && serverConvId) {
+          transitionedToRecovery = true
+          setRecoveringRun(true)
+        }
+
+        setMessages((prev) => {
+          let next = [...prev]
+          if (options.editMessageId && userMsg) {
+            next = next.filter(
+              (m) =>
+                m.turn_index < userMsg.turn_index ||
+                m.id === optimisticAsstId ||
+                m.local_key === asstLocalKey
+            )
+            const asstIdx = next.findIndex(
+              (m) => m.id === optimisticAsstId || m.local_key === asstLocalKey
+            )
+            const existingEditUser = prev.find((m) => m.id === userMsg.id)
+            const reconciledUser: WorkspaceMessageItem = {
+              ...userMsg,
+              local_key:
+                existingEditUser?.local_key ?? userMsg.local_key ?? userMsg.id,
+            }
+            if (asstIdx >= 0) {
+              next.splice(asstIdx, 0, reconciledUser)
+            } else {
+              next.push(reconciledUser)
+            }
+          } else if (options.regenerateMessageId && userMsg) {
+            next = next.filter(
+              (m) =>
+                m.turn_index < userMsg.turn_index ||
+                (m.turn_index === userMsg.turn_index && m.role === 'user') ||
+                m.id === optimisticAsstId ||
+                m.local_key === asstLocalKey
+            )
+          } else if (userMsg) {
+            const optUserIdx = next.findIndex(
+              (m) => m.id === optimisticUserId || m.local_key === userLocalKey
+            )
+            const reconciledUser: WorkspaceMessageItem = {
+              ...userMsg,
+              local_key: userLocalKey,
+            }
+            if (optUserIdx >= 0) {
+              next[optUserIdx] = reconciledUser
+            } else if (!next.some((m) => m.id === userMsg.id)) {
+              next.push(reconciledUser)
+            }
+          }
+
+          if (asstMsg) {
+            const optAsstIdx = next.findIndex(
+              (m) => m.id === optimisticAsstId || m.local_key === asstLocalKey
+            )
+            const initialContent = isIdempotentReplay ? '' : asstMsg.content
+            const initialReasoning = isIdempotentReplay
+              ? ''
+              : asstMsg.reasoning_content
+            const reconciledAsst: WorkspaceMessageItem = {
+              ...asstMsg,
+              content: initialContent,
+              reasoning_content: initialReasoning,
+              local_key: asstLocalKey,
+              meta: {
+                ...asstMsg.meta,
+                ...(initialContent
+                  ? { stream_phase: undefined }
+                  : { stream_phase: 'thinking' }),
+              },
+            }
+            if (optAsstIdx >= 0) {
+              next[optAsstIdx] = reconciledAsst
+            } else if (!next.some((m) => m.id === asstMsg.id)) {
+              next.push(reconciledAsst)
+            }
+          }
+          return next
+        })
+        return
+      }
+
+      if (ev.event === 'status') {
+        const id = String(d.message_id || liveAsstId || optimisticAsstId)
+        const phase = typeof d.phase === 'string' ? d.phase : undefined
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? {
+                  ...m,
+                  meta: { ...m.meta, stream_phase: phase },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (ev.event === 'reasoning_delta') {
+        const id = String(d.message_id || liveAsstId)
+        const delta = typeof d.delta === 'string' ? d.delta : ''
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? {
+                  ...m,
+                  reasoning_content: (m.reasoning_content || '') + delta,
+                  meta: m.meta?.stream_phase
+                    ? { ...m.meta, stream_phase: undefined }
+                    : m.meta,
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (ev.event === 'content_delta') {
+        const id = String(d.message_id || liveAsstId)
+        const delta = typeof d.delta === 'string' ? d.delta : ''
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== id) return m
+            const nextMeta =
+              m.meta?.active_tool || m.meta?.stream_phase
+                ? { ...m.meta, active_tool: undefined, stream_phase: undefined }
+                : m.meta
+            return {
+              ...m,
+              content: (m.content || '') + delta,
+              meta: nextMeta,
+            }
+          })
+        )
+        return
+      }
+
+      if (ev.event === 'tool_call_progress') {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? {
+                  ...m,
+                  meta: {
+                    ...m.meta,
+                    stream_phase: undefined,
+                    active_tool: {
+                      id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
+                      name: typeof d.name === 'string' ? d.name : 'tool',
+                      bytes: Number(d.bytes ?? 0),
+                      status: 'generating',
+                    },
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (ev.event === 'tool_call') {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? {
+                  ...m,
+                  meta: {
+                    ...m.meta,
+                    stream_phase: undefined,
+                    active_tool: {
+                      id: typeof d.tool_id === 'string' ? d.tool_id : undefined,
+                      name: typeof d.name === 'string' ? d.name : 'tool',
+                      display_args:
+                        typeof d.display_args === 'string'
+                          ? d.display_args
+                          : undefined,
+                      status: 'running',
+                    },
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (ev.event === 'usage') {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== id) return m
+            const nextMeta = { ...m.meta }
+            if (
+              typeof d.cache_read_tokens === 'number' &&
+              d.cache_read_tokens > 0
+            ) {
+              nextMeta.cache_read_tokens = d.cache_read_tokens
+            }
+            if (
+              typeof d.cache_creation_tokens === 'number' &&
+              d.cache_creation_tokens > 0
+            ) {
+              nextMeta.cache_creation_tokens = d.cache_creation_tokens
+            }
+            if (typeof d.relay_protocol === 'string' && d.relay_protocol) {
+              nextMeta.relay_protocol = d.relay_protocol
+            }
+            return {
+              ...m,
+              prompt_tokens: Number(d.prompt_tokens ?? m.prompt_tokens),
+              completion_tokens: Number(
+                d.completion_tokens ?? m.completion_tokens
+              ),
+              reasoning_tokens: Number(
+                d.reasoning_tokens ?? m.reasoning_tokens
+              ),
+              total_tokens: Number(d.total_tokens ?? m.total_tokens),
+              quota_cost: Number(d.quota_cost ?? m.quota_cost),
+              channel_id: Number(d.channel_id ?? m.channel_id),
+              channel_name:
+                typeof d.channel_name === 'string'
+                  ? d.channel_name
+                  : m.channel_name,
+              latency_ms: Number(d.latency_ms ?? m.latency_ms),
+              meta: nextMeta,
+            }
+          })
+        )
+        return
+      }
+
+      if (ev.event === 'artifact' && d.artifact) {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== id) return m
+            const existing = Array.isArray(m.meta?.artifacts)
+              ? m.meta.artifacts
+              : []
+            return {
+              ...m,
+              meta: {
+                ...m.meta,
+                artifacts: [...existing, d.artifact],
+              },
+            }
+          })
+        )
+        return
+      }
+
+      if (ev.event === 'tool_result') {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== id) return m
+            const existing = Array.isArray(m.meta?.tool_events)
+              ? m.meta.tool_events
+              : []
+            return {
+              ...m,
+              meta: {
+                ...m.meta,
+                active_tool: undefined,
+                tool_events: [
+                  ...existing,
+                  {
+                    id: d.tool_id,
+                    name: d.name,
+                    summary: d.summary,
+                    display_args: d.display_args,
+                    item_count: d.item_count,
+                    sources: d.sources,
+                    error: d.error,
+                  },
+                ],
+              },
+            }
+          })
+        )
+        return
+      }
+
+      if (ev.event === 'budget_wrapup') {
+        const id = String(d.message_id || liveAsstId)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === id
+              ? { ...m, meta: { ...m.meta, budget_wrapup: true } }
+              : m
+          )
+        )
+        return
+      }
+
+      if (
+        ev.event === 'done' ||
+        ev.event === 'interrupted' ||
+        ev.event === 'error'
+      ) {
+        terminalEventReceived = true
+        const finalMsg = d.message as WorkspaceMessageItem | undefined
+        if (finalMsg) {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === liveAsstId && m.status === 'streaming'
-                ? { ...m, status: 'interrupted' }
+              m.id === finalMsg.id
+                ? {
+                    ...finalMsg,
+                    local_key: m.local_key ?? asstLocalKey,
+                    meta: {
+                      ...m.meta,
+                      ...finalMsg.meta,
+                      active_tool: undefined,
+                      stream_phase: undefined,
+                    },
+                  }
+                : m
+            )
+          )
+        } else if (ev.event === 'error') {
+          const errTargetId = String(
+            d.message_id || liveAsstId || optimisticAsstId
+          )
+          const errText =
+            typeof d.error === 'string' && d.error
+              ? d.error
+              : t('workspace.chat.statusError')
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === errTargetId || m.local_key === asstLocalKey
+                ? {
+                    ...m,
+                    status: 'error',
+                    meta: {
+                      ...m.meta,
+                      active_tool: undefined,
+                      stream_phase: undefined,
+                      error_message: errText,
+                    },
+                  }
+                : m
+            )
+          )
+        } else if (ev.event === 'done' && !liveAsstId) {
+          // Edge case: idempotent replay of a turn whose assistant message was deleted -> drop blank placeholder.
+          setMessages((prev) =>
+            prev.filter(
+              (m) => m.id !== optimisticAsstId && m.local_key !== asstLocalKey
+            )
+          )
+        }
+        activeServerAsstIdRef.current = null
+        setStreamingMsgId(null)
+        void queryClient.invalidateQueries({
+          queryKey: ['workspace', 'conversations'],
+        })
+      }
+    }
+
+    try {
+      if (!existingConvId) {
+        await streamNewConversationMessage(
+          {
+            model_name: options.modelName,
+            prompt: options.prompt,
+            client_message_id: clientMsgId,
+            attachment_ids:
+              attachmentIds.length > 0 ? attachmentIds : undefined,
+            speed_tier: options.speedTier || undefined,
+          },
+          onStreamEvent,
+          ctrl.signal
+        )
+      } else {
+        await streamConversationMessage(
+          existingConvId,
+          {
+            prompt: options.prompt,
+            client_message_id: clientMsgId,
+            attachment_ids:
+              attachmentIds.length > 0 ? attachmentIds : undefined,
+            quoted_message_id: effectiveQuotedMessage?.id,
+            speed_tier: options.speedTier || undefined,
+            edit_message_id: options.editMessageId,
+            regenerate_message_id: options.regenerateMessageId,
+          },
+          onStreamEvent,
+          ctrl.signal
+        )
+      }
+      // Guard against silent proxy EOF / truncated 200 stream without any terminal event.
+      if (
+        runSeq === convLoadSeqRef.current &&
+        runId === activeStreamRunRef.current &&
+        !terminalEventReceived &&
+        !transitionedToRecovery &&
+        !ctrl.signal.aborted
+      ) {
+        throw new Error(t('workspace.chat.statusError'))
+      }
+    } catch (err) {
+      if (
+        runSeq !== convLoadSeqRef.current ||
+        runId !== activeStreamRunRef.current
+      ) {
+        return
+      }
+      if (ctrl.signal.aborted) {
+        if (!turnStartedReceived && preMutationSnapshot) {
+          setMessages(preMutationSnapshot)
+        } else {
+          const targetId = liveAsstId || optimisticAsstId
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId &&
+              (m.status === 'streaming' || m.status === 'pending')
+                ? {
+                    ...m,
+                    status: 'interrupted',
+                    meta: {
+                      ...m.meta,
+                      active_tool: undefined,
+                      stream_phase: undefined,
+                      ...(!turnStartedReceived
+                        ? { _retry_payload: retryPayload }
+                        : {}),
+                    },
+                  }
                 : m
             )
           )
         }
-      } else {
-        // Transient network/proxy drop: check if the detached server run is still completing cleanly!
+      } else if (!turnStartedReceived) {
+        const errText = getServerErrorMessage(
+          err,
+          t('workspace.chat.statusError')
+        )
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === optimisticAsstId || m.local_key === asstLocalKey
+              ? {
+                  ...m,
+                  status: 'error',
+                  meta: {
+                    ...m.meta,
+                    active_tool: undefined,
+                    stream_phase: undefined,
+                    error_message: errText,
+                    _retry_payload: retryPayload,
+                  },
+                }
+              : m
+          )
+        )
+        handleServerError(err)
+      } else if (liveConvId) {
+        // Transient network/proxy drop after turn_started: check if the detached server run is still completing cleanly!
         try {
-          const detail = await getWorkspaceConversation(options.convId)
+          const detail = await getWorkspaceConversation(liveConvId)
+          if (
+            runSeq !== convLoadSeqRef.current ||
+            runId !== activeStreamRunRef.current
+          ) {
+            return
+          }
+          activeServerConvIdRef.current = detail.conversation.id
           setConversation(detail.conversation)
-          setMessages(detail.messages ?? [])
+          setMessages((prev) =>
+            mergeMessagesPreservingLocalKeys(prev, detail.messages ?? [])
+          )
           const activeId = detail.active_stream_ids?.[0] ?? null
+          activeServerAsstIdRef.current = activeId
           if (activeId) {
             transitionedToRecovery = true
             setStreamingMsgId(activeId)
@@ -1121,73 +1683,158 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             }
           }
         } catch {
+          if (
+            runSeq !== convLoadSeqRef.current ||
+            runId !== activeStreamRunRef.current
+          ) {
+            return
+          }
+          if (liveAsstId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === liveAsstId &&
+                (m.status === 'streaming' || m.status === 'pending')
+                  ? {
+                      ...m,
+                      status: 'interrupted',
+                      meta: {
+                        ...m.meta,
+                        active_tool: undefined,
+                        stream_phase: undefined,
+                      },
+                    }
+                  : m
+              )
+            )
+          }
           handleServerError(err)
         }
+      } else {
+        handleServerError(err)
       }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null
       }
-      if (!transitionedToRecovery) {
-        setStreamingMsgId(null)
+      if (
+        runSeq === convLoadSeqRef.current &&
+        runId === activeStreamRunRef.current
+      ) {
+        sendingLockRef.current = false
+        activeRetryContextRef.current = null
+        if (!transitionedToRecovery) {
+          activeServerAsstIdRef.current = null
+          setStreamingMsgId(null)
+        }
       }
     }
   }
 
-  const handleSend = async () => {
+  const handleSend = () => {
+    if (sendingLockRef.current || streamingMsgId !== null) return
     const trimmed = currentDraft.text.trim()
     if (!trimmed && currentDraft.attachments.length === 0) return
 
-    let conv = conversation
-    if (!conv || conv.model_name !== model.model_name) {
-      try {
-        conv = await createWorkspaceConversation({
-          model_name: model.model_name,
-          speed_tier: currentDraft.speedTier || undefined,
-        })
-        setConversation(conv)
-        setMessages([])
-        persistActiveConversationId(conv.id)
-        onSelectModelRef.current?.(conv.model_name)
-      } catch (err) {
-        handleServerError(err)
-        return
-      }
-    }
-
-    const attachmentIds = currentDraft.attachments.map((a) => a.asset_id)
-    const quotedId = currentDraft.quotedMessage?.id
+    const existingConv =
+      conversation && conversation.model_name === model.model_name
+        ? conversation
+        : null
+    const attachments = [...currentDraft.attachments]
+    const quotedMessage = currentDraft.quotedMessage
     const speedTier = currentDraft.speedTier
 
-    // Clear composer draft immediately upon submission (keeping speedTier)
+    // Clear composer draft synchronously in the same frame (keeping speedTier)
     updateCurrentDraft((prev) => ({
       ...createEmptyDraft(),
       speedTier: prev.speedTier,
     }))
 
-    await startStreamExecution({
-      convId: conv.id,
+    if (!existingConv && conversation) {
+      setConversation(null)
+      persistActiveConversationId(null)
+    }
+
+    void startStreamExecution({
+      convId: existingConv?.id ?? null,
+      modelName: model.model_name,
       prompt: trimmed,
-      attachmentIds,
-      quotedMessageId: quotedId,
+      attachments,
+      quotedMessage,
       speedTier,
     })
   }
 
   const handleStop = async () => {
-    const activeId = streamingMsgId
-    const convId = conversation?.id
+    const stopRunId = ++activeStreamRunRef.current
+    const activeId = activeServerAsstIdRef.current || streamingMsgId
+    const convId = activeServerConvIdRef.current || conversation?.id
+    const isServerMsg = Boolean(activeId && !activeId.startsWith('opt_a_'))
+    const pendingRetryCtx = activeRetryContextRef.current
+    activeRetryContextRef.current = null
+    activeServerAsstIdRef.current = null
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
     }
+    sendingLockRef.current = false
     setRecoveringRun(false)
     setStreamingMsgId(null)
-    if (convId && activeId) {
+    if (!isServerMsg && activeId) {
+      const earlySnapshot = pendingRetryCtx?.preMutationMessages
+      if (earlySnapshot) {
+        setMessages((prev) =>
+          canSafelyRestoreSnapshot(prev, earlySnapshot)
+            ? earlySnapshot
+            : prev.filter((m) => m.id !== activeId)
+        )
+        return
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === activeId &&
+          (m.status === 'streaming' || m.status === 'pending')
+            ? {
+                ...m,
+                status: 'interrupted',
+                meta: {
+                  ...m.meta,
+                  active_tool: undefined,
+                  stream_phase: undefined,
+                  ...(pendingRetryCtx ? { _retry_payload: pendingRetryCtx } : {}),
+                },
+              }
+            : m
+        )
+      )
+      return
+    }
+    if (convId && activeId && isServerMsg) {
+      // Optimistically mark interrupted immediately so rapid send-after-stop never leaves a stale streaming badge.
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === activeId &&
+          (m.status === 'streaming' || m.status === 'pending')
+            ? {
+                ...m,
+                status: 'interrupted',
+                meta: {
+                  ...m.meta,
+                  active_tool: undefined,
+                  stream_phase: undefined,
+                },
+              }
+            : m
+        )
+      )
       await stopWorkspaceMessageStream(convId, activeId).catch(() => {
         // best effort
       })
-      await loadConversationFromServer(convId)
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'conversations'],
+      })
+      if (stopRunId === activeStreamRunRef.current) {
+        await loadConversationFromServer(convId)
+      }
     }
   }
 
@@ -1195,32 +1842,167 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     msg: WorkspaceMessageItem,
     newPrompt: string
   ) => {
-    if (!conversation) return
+    if (!conversation || sendingLockRef.current || streamingMsgId !== null) return
     await startStreamExecution({
       convId: conversation.id,
+      modelName: conversation.model_name || model.model_name,
       prompt: newPrompt,
-      attachmentIds: (msg.attachments ?? []).map((a) => a.asset_id),
+      attachments: msg.attachments ?? [],
+      quotedMessage: null,
       speedTier: currentDraft.speedTier,
       editMessageId: msg.id,
     })
   }
 
   const handleRegenerate = async (msg: WorkspaceMessageItem) => {
-    if (!conversation) return
+    if (!conversation || sendingLockRef.current || streamingMsgId !== null) return
     await startStreamExecution({
       convId: conversation.id,
+      modelName: conversation.model_name || model.model_name,
       prompt: '',
-      attachmentIds: [],
+      attachments: [],
+      quotedMessage: null,
       speedTier: currentDraft.speedTier,
       regenerateMessageId: msg.id,
     })
   }
 
+  const handleRetryFailedSend = (msg: WorkspaceMessageItem) => {
+    if (sendingLockRef.current || streamingMsgId !== null) return
+    const retry = msg.meta?._retry_payload as FailedSendRetryPayload | undefined
+    if (!retry) return
+    const pairedUser = messages.find(
+      (m) =>
+        (retry.optimisticUserId && m.id === retry.optimisticUserId) ||
+        (retry.userLocalKey && m.local_key === retry.userLocalKey) ||
+        (m.role === 'user' &&
+          m.turn_index === msg.turn_index &&
+          Boolean(m.meta?._optimistic))
+    )
+    void startStreamExecution({
+      convId: retry.convId,
+      modelName: retry.modelName,
+      prompt: retry.prompt,
+      attachments: retry.attachments,
+      quotedMessage: retry.quotedMessage,
+      speedTier: retry.speedTier,
+      editMessageId: retry.editMessageId,
+      regenerateMessageId: retry.regenerateMessageId,
+      reuseClientMessageId: retry.clientMessageId,
+      reuseUserLocalKey: retry.userLocalKey ?? pairedUser?.local_key,
+      reuseAsstLocalKey: msg.local_key,
+      preMutationMessages: retry.preMutationMessages,
+    })
+  }
+
+  const handleRestoreFailedDraft = (msg: WorkspaceMessageItem) => {
+    if (sendingLockRef.current || streamingMsgId !== null) return
+    const retry = msg.meta?._retry_payload as FailedSendRetryPayload | undefined
+    if (!retry) return
+    if (retry.regenerateMessageId) {
+      const snapshot = retry.preMutationMessages
+      setMessages((prev) =>
+        snapshot && canSafelyRestoreSnapshot(prev, snapshot)
+          ? snapshot
+          : prev.filter((m) => m.id !== msg.id)
+      )
+      return
+    }
+    const targetModel = retry.modelName || activeModelName
+    if (targetModel) {
+      setDraftsByModel((prev) => ({
+        ...prev,
+        [targetModel]: {
+          text: retry.prompt,
+          attachments: retry.attachments,
+          speedTier: retry.speedTier || prev[targetModel]?.speedTier || '',
+          quotedMessage: retry.quotedMessage,
+        },
+      }))
+    }
+    const snapshot = retry.preMutationMessages
+    setMessages((prev) => {
+      if (snapshot && canSafelyRestoreSnapshot(prev, snapshot)) {
+        return snapshot
+      }
+      return prev.filter((m) => {
+        if (m.id === msg.id) return false
+        if (
+          !retry.editMessageId &&
+          !retry.regenerateMessageId &&
+          ((retry.optimisticUserId && m.id === retry.optimisticUserId) ||
+            (retry.userLocalKey && m.local_key === retry.userLocalKey) ||
+            (m.role === 'user' &&
+              m.turn_index === msg.turn_index &&
+              Boolean(m.meta?._optimistic)))
+        ) {
+          return false
+        }
+        return true
+      })
+    })
+    handleExpandComposer()
+  }
+
   const handleDeleteMessage = async (msg: WorkspaceMessageItem) => {
+    if (msg.meta?._optimistic || msg.id.startsWith('opt_')) {
+      const retry = msg.meta?._retry_payload as
+        | FailedSendRetryPayload
+        | undefined
+      const snapshot = retry?.preMutationMessages
+      setMessages((prev) => {
+        if (
+          snapshot &&
+          !sendingLockRef.current &&
+          streamingMsgId === null &&
+          canSafelyRestoreSnapshot(prev, snapshot)
+        ) {
+          return snapshot
+        }
+        return prev.filter((item) => {
+          if (item.id === msg.id) return false
+          if (
+            msg.role === 'assistant' &&
+            !retry?.editMessageId &&
+            !retry?.regenerateMessageId &&
+            ((retry?.optimisticUserId && item.id === retry.optimisticUserId) ||
+              (retry?.userLocalKey && item.local_key === retry.userLocalKey) ||
+              (item.role === 'user' &&
+                item.turn_index === msg.turn_index &&
+                Boolean(item.meta?._optimistic)))
+          ) {
+            return false
+          }
+          return true
+        })
+      })
+      return
+    }
     if (!conversation) return
     try {
       await deleteWorkspaceMessage(conversation.id, msg.id)
-      setMessages((prev) => prev.filter((item) => item.id !== msg.id))
+      setMessages((prev) =>
+        prev
+          .filter((item) => item.id !== msg.id)
+          .map((item) => {
+            const retry = item.meta?._retry_payload as
+              | FailedSendRetryPayload
+              | undefined
+            if (!retry?.preMutationMessages) return item
+            return {
+              ...item,
+              meta: {
+                ...item.meta,
+                _retry_payload: {
+                  ...retry,
+                  preMutationMessages: retry.preMutationMessages.filter(
+                    (s) => s.id !== msg.id
+                  ),
+                },
+              },
+            }
+          })
+      )
       toast.success(t('workspace.chat.messageDeletedToast'))
     } catch (err) {
       handleServerError(err)
@@ -1232,7 +2014,26 @@ export function CloudChatStage(props: WorkspaceStageProps) {
     try {
       await batchDeleteWorkspaceTurns(conversation.id, turnIndices)
       setMessages((prev) =>
-        prev.filter((m) => !turnIndices.includes(m.turn_index))
+        prev
+          .filter((m) => !turnIndices.includes(m.turn_index))
+          .map((item) => {
+            const retry = item.meta?._retry_payload as
+              | FailedSendRetryPayload
+              | undefined
+            if (!retry?.preMutationMessages) return item
+            return {
+              ...item,
+              meta: {
+                ...item.meta,
+                _retry_payload: {
+                  ...retry,
+                  preMutationMessages: retry.preMutationMessages.filter(
+                    (s) => !turnIndices.includes(s.turn_index)
+                  ),
+                },
+              },
+            }
+          })
       )
       toast.success(t('workspace.history.turnsDeletedToast'))
     } catch (err) {
@@ -1262,7 +2063,12 @@ export function CloudChatStage(props: WorkspaceStageProps) {
 
   const handleNewConversation = () => {
     convLoadSeqRef.current += 1
+    activeStreamRunRef.current += 1
     pendingConversationModelRef.current = null
+    sendingLockRef.current = false
+    activeRetryContextRef.current = null
+    activeServerConvIdRef.current = null
+    activeServerAsstIdRef.current = null
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
@@ -1354,7 +2160,7 @@ export function CloudChatStage(props: WorkspaceStageProps) {
             <div ref={messageListRef} className='message-list'>
               {messages.map((msg) => (
                 <ChatMessageCard
-                  key={msg.id}
+                  key={msg.local_key ?? msg.id}
                   message={msg}
                   model={activeModelObj}
                   privacyMode={props.prefs.privacy_mode}
@@ -1372,6 +2178,8 @@ export function CloudChatStage(props: WorkspaceStageProps) {
                   }
                   onRegenerate={(target) => void handleRegenerate(target)}
                   onDelete={(target) => void handleDeleteMessage(target)}
+                  onRetryFailedSend={handleRetryFailedSend}
+                  onRestoreFailedDraft={handleRestoreFailedDraft}
                 />
               ))}
               <div ref={messagesEndRef} />

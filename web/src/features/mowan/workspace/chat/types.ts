@@ -47,8 +47,26 @@ export interface WorkspaceConversationItem {
   snippet?: string
 }
 
+export interface FailedSendRetryPayload {
+  convId: string | null
+  modelName: string
+  prompt: string
+  attachments: MessageAttachmentRef[]
+  quotedMessage: WorkspaceMessageItem | null
+  speedTier: string
+  clientMessageId: string
+  editMessageId?: string
+  regenerateMessageId?: string
+  userLocalKey?: string
+  optimisticUserId?: string
+  /** Snapshot of messages prior to optimistic edit/regenerate truncation so cancel/restore never loses history */
+  preMutationMessages?: WorkspaceMessageItem[]
+}
+
 export interface WorkspaceMessageItem {
   id: string
+  /** Client-only stable React reconciliation key preserved across optimistic -> server ID handoff */
+  local_key?: string
   conversation_id: string
   user_id: number
   turn_index: number
