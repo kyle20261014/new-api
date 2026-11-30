@@ -1045,31 +1045,6 @@ export function ChatComposer(props: ChatComposerProps) {
             ) : null}
           </div>
 
-          {/* Prototype Floating Glowing Guide FAB (`.yhsc-fab`) */}
-          {props.onOpenGuide ? (
-            <button
-              type='button'
-              className='yhsc-fab'
-              aria-label={t('workspace.guide.title')}
-              onClick={props.onOpenGuide}
-            >
-              <span className='yhsc-fab-halo' aria-hidden='true' />
-              <span className='yhsc-fab-core'>
-                <span className='yhsc-fab-shine' aria-hidden='true' />
-                <span className='yhsc-fab-label'>
-                  {t('workspace.guide.title')}
-                </span>
-                <span className='yhsc-fab-icon-wrap'>
-                  <HelpCircle
-                    className='yhsc-fab-icon'
-                    size={20}
-                    aria-hidden='true'
-                  />
-                </span>
-              </span>
-            </button>
-          ) : null}
-
           {/* Prototype Circular Send / Stop Button (`.composer-send`) */}
           <button
             type='button'

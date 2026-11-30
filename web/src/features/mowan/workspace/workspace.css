@@ -4269,6 +4269,14 @@ html[data-theme='light'] .ws-doc-card-btn:disabled {
   color: #059669;
 }
 
+/* Ultra-wide >=1880px: viewport bottom-right `.yhsc-fab` replaces rail `?` help button so never duplicated */
+@media (min-width: 1880px) {
+  .composer-actions .composer-help-action,
+  .media-composer-actions .composer-help-action {
+    display: none;
+  }
+}
+
 html[data-theme='light'] .ws-doc-card-btn--download:hover:not(:disabled) {
   color: #0284c7;
   background: rgba(2, 132, 199, 0.08);

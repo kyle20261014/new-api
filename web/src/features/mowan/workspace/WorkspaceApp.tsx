@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpToLine,
   ChevronRight,
+  HelpCircle,
   History,
   LayoutGrid,
   Lightbulb,
@@ -1238,6 +1239,30 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           ) : null}
         </div>
       </main>
+
+      {/* Ultra-wide >=1880px Viewport Bottom-Right Guide FAB (`.yhsc-fab`), kept at shell root so composer `transform`/`backdrop-filter` cannot trap `position: fixed` */}
+      {mainView === 'llm' && activeModel ? (
+        <button
+          type='button'
+          data-testid='workspace-guide-fab'
+          className='yhsc-fab'
+          aria-label={t('workspace.guide.title')}
+          onClick={() => setGuideOpen(true)}
+        >
+          <span className='yhsc-fab-halo' aria-hidden='true' />
+          <span className='yhsc-fab-core'>
+            <span className='yhsc-fab-shine' aria-hidden='true' />
+            <span className='yhsc-fab-label'>{t('workspace.guide.title')}</span>
+            <span className='yhsc-fab-icon-wrap'>
+              <HelpCircle
+                className='yhsc-fab-icon'
+                size={20}
+                aria-hidden='true'
+              />
+            </span>
+          </span>
+        </button>
+      ) : null}
 
       {/* Narrow-Screen Floating Quick Menu (`mobile-quick-fab`, A1 / W-15) */}
       <button

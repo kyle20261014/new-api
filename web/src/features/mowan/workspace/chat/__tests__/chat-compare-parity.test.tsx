@@ -189,8 +189,9 @@ describe('W-04, W-22, W-23, W-51 ChatComposer & attachment validation', () => {
     expect(fileInput.multiple).toBe(true)
     expect(container.querySelector('.composer-hint[data-warn="true"]')).not.toBeNull()
 
-    // W-23: both voice and help (?) actions exist in .composer-actions
+    // W-23: both voice and help (?) actions exist in .composer-actions, and `.yhsc-fab` is NOT trapped inside `.composer`
     expect(screen.getByTestId('voice-stt-btn')).toBeInTheDocument()
+    expect(container.querySelector('.composer .yhsc-fab')).toBeNull()
     const helpBtn = screen.getByTestId('composer-help-btn')
     fireEvent.click(helpBtn)
     expect(onOpenGuide).toHaveBeenCalledTimes(1)
