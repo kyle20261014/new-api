@@ -581,7 +581,12 @@ func (m *GatewayChatModel) Stream(ctx context.Context, input []*schema.Message, 
 			usage.ChannelID = res.ChannelID
 			usage.ChannelName = res.ChannelName
 		}
-		if usage.TotalTokens == 0 {
+		if protocol == ChatProtocolClaudeMessages {
+			claudeMinTotal := usage.PromptTokens + usage.CompletionTokens + usage.CacheReadTokens + usage.CacheCreationTokens
+			if claudeMinTotal > usage.TotalTokens {
+				usage.TotalTokens = claudeMinTotal
+			}
+		} else if usage.TotalTokens == 0 {
 			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		}
 		if m.cfg.OnUsageEvent != nil {

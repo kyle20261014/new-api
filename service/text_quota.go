@@ -470,14 +470,25 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		ctx.Set("mowan_settled_quota", summary.Quota)
 		ctx.Set("mowan_settled_prompt_tokens", summary.PromptTokens)
 		ctx.Set("mowan_settled_completion_tokens", summary.CompletionTokens)
-		ctx.Set("mowan_settled_total_tokens", summary.TotalTokens)
+		cacheWrite := cacheWriteTokensTotal(summary)
+		settledTotalTokens := summary.TotalTokens
+		if summary.IsClaudeUsageSemantic || isLegacyClaudeDerivedOpenAIUsage(relayInfo, billingUsage) {
+			// Anthropic usage reports prompt_tokens as uncached input only, excluding
+			// cache_read and cache_creation tokens. Surface the true processed total in
+			// workspace read-only telemetry without altering billing or consume-log math.
+			claudeTotal := max(summary.PromptTokens, 0) + max(summary.CompletionTokens, 0) + max(summary.CacheTokens, 0) + max(cacheWrite, 0)
+			if claudeTotal > settledTotalTokens {
+				settledTotalTokens = claudeTotal
+			}
+		}
+		ctx.Set("mowan_settled_total_tokens", settledTotalTokens)
 		if billingUsage != nil && billingUsage.CompletionTokenDetails.ReasoningTokens > 0 {
 			ctx.Set("mowan_settled_reasoning_tokens", billingUsage.CompletionTokenDetails.ReasoningTokens)
 		}
 		if summary.CacheTokens > 0 {
 			ctx.Set("mowan_settled_cache_read_tokens", summary.CacheTokens)
 		}
-		if cacheWrite := cacheWriteTokensTotal(summary); cacheWrite > 0 {
+		if cacheWrite > 0 {
 			ctx.Set("mowan_settled_cache_creation_tokens", cacheWrite)
 		}
 	}

@@ -411,7 +411,11 @@ func (st *reactGraphState) recordUsage(u GatewayCallUsage) {
 	if u.TotalTokens > 0 {
 		st.totalTokens += u.TotalTokens
 	} else {
-		st.totalTokens += u.PromptTokens + u.CompletionTokens
+		add := u.PromptTokens + u.CompletionTokens
+		if u.RelayProtocol == ChatProtocolClaudeMessages {
+			add += u.CacheReadTokens + u.CacheCreationTokens
+		}
+		st.totalTokens += add
 	}
 	st.quotaCost += u.QuotaCost
 	if u.ChannelID > 0 {
@@ -524,6 +528,62 @@ func (st *reactGraphState) snapshotResult() *AgentRunResult {
 	}
 }
 
+const maxParallelToolCalls = 3
+
+// crossLoopParagraphSeparator returns the minimal newline separator needed to place a
+// clean blank-line paragraph break between text emitted in an earlier ReAct loop and
+// the first text chunk of a new ReAct loop.
+func crossLoopParagraphSeparator(existing, next string) string {
+	if existing == "" || next == "" {
+		return ""
+	}
+	trailing := 0
+	for i := len(existing) - 1; i >= 0 && existing[i] == '\n'; i-- {
+		trailing++
+	}
+	leading := 0
+	for i := 0; i < len(next) && next[i] == '\n'; i++ {
+		leading++
+	}
+	if trailing+leading >= 2 {
+		return ""
+	}
+	if trailing+leading == 1 {
+		return "\n"
+	}
+	return "\n\n"
+}
+
+// isParallelSafeToolCall reports whether a tool invocation is independent and safe to
+// execute concurrently alongside other parallel-safe tool calls in the same ReAct turn.
+// Mutating or stateful tools (e.g. generate_document generation, save_long_term_memory,
+// process_media) act as sequential barriers.
+func isParallelSafeToolCall(canonicalName, argsJSON string) bool {
+	switch canonicalName {
+	case "web_search", "web_fetch",
+		"fetch_memory_chunk", "search_conversation_history",
+		"search_cross_conversation_history", "search_long_term_memory",
+		"load_skill",
+		"generate_image", "generate_video", "generate_audio":
+		return true
+	case "generate_document":
+		// Stage-1 progressive-disclosure format manual lookup is pure read-only and
+		// frequently emitted alongside generate_image / web_search in the same turn.
+		req, err := docproc.UnmarshalGenerateDocRequest(argsJSON)
+		if err != nil {
+			return false
+		}
+		hasContent := len(req.Slides) > 0 ||
+			len(req.Sections) > 0 ||
+			len(req.Sheets) > 0 ||
+			strings.TrimSpace(req.PlainText) != "" ||
+			strings.TrimSpace(req.TemplateBase64) != ""
+		return strings.EqualFold(strings.TrimSpace(req.Action), "get_spec") || !hasContent
+	default:
+		return false
+	}
+}
+
 // RunAgentReActGraph compiles and executes a strongly-typed cloudwego/eino compose Graph
 // driving the controllable ReAct tool loop, 3-layer token budget enforcement, shared
 // generation quotas, 4-target smart chunking, and graceful task_token_budget wrap-up (A16-A19).
@@ -539,9 +599,12 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 		messages: append([]*schema.Message(nil), in.InitialMessages...),
 	}
 	quotas := NewSharedMessageQuotas(in.Settings)
+	var emitMu sync.Mutex
 	emit := func(ev workspace.ChatSSEEvent) {
 		if in.EmitSSE != nil {
+			emitMu.Lock()
 			_ = in.EmitSSE(ev)
+			emitMu.Unlock()
 		}
 	}
 
@@ -695,8 +758,26 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				}
 			}
 			if chunk.ReasoningContent != "" {
-				turnReasoning.WriteString(chunk.ReasoningContent)
+				var sep string
+				st.mu.Lock()
+				if turnReasoning.Len() == 0 && st.reasoningBuf.Len() > 0 {
+					sep = crossLoopParagraphSeparator(st.reasoningBuf.String(), chunk.ReasoningContent)
+					if sep != "" {
+						st.reasoningBuf.WriteString(sep)
+					}
+				}
 				st.reasoningBuf.WriteString(chunk.ReasoningContent)
+				st.mu.Unlock()
+				turnReasoning.WriteString(chunk.ReasoningContent)
+				if sep != "" {
+					emit(workspace.ChatSSEEvent{
+						Event: "reasoning_delta",
+						Data: map[string]any{
+							"message_id": in.AssistantMsgID,
+							"delta":      sep,
+						},
+					})
+				}
 				emit(workspace.ChatSSEEvent{
 					Event: "reasoning_delta",
 					Data: map[string]any{
@@ -706,8 +787,26 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 				})
 			}
 			if chunk.Content != "" {
-				turnContent.WriteString(chunk.Content)
+				var sep string
+				st.mu.Lock()
+				if turnContent.Len() == 0 && st.contentBuf.Len() > 0 {
+					sep = crossLoopParagraphSeparator(st.contentBuf.String(), chunk.Content)
+					if sep != "" {
+						st.contentBuf.WriteString(sep)
+					}
+				}
 				st.contentBuf.WriteString(chunk.Content)
+				st.mu.Unlock()
+				turnContent.WriteString(chunk.Content)
+				if sep != "" {
+					emit(workspace.ChatSSEEvent{
+						Event: "content_delta",
+						Data: map[string]any{
+							"message_id": in.AssistantMsgID,
+							"delta":      sep,
+						},
+					})
+				}
 				emit(workspace.ChatSSEEvent{
 					Event: "content_delta",
 					Data: map[string]any{
@@ -817,35 +916,71 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 		if st.lastAssistant == nil || len(st.lastAssistant.ToolCalls) == 0 {
 			return st, nil
 		}
+
+		type preparedToolCall struct {
+			tc           schema.ToolCall
+			name         string
+			impl         einotool.InvokableTool
+			exists       bool
+			argsJSON     string
+			displayArgs  string
+			parallelSafe bool
+		}
+		type toolExecOutcome struct {
+			prep         preparedToolCall
+			rawResultStr string
+			toolErrStr   string
+			rec          ToolCallRecord
+		}
+
+		// Partition tool calls into contiguous parallel-safe waves separated by any
+		// stateful/mutating barrier tool so read/search/media batches execute concurrently
+		// while preserving deterministic result ordering and barrier semantics.
+		var waves [][]preparedToolCall
 		for _, tc := range st.lastAssistant.ToolCalls {
-			if ctx.Err() != nil {
-				return st, ctx.Err()
-			}
 			name, impl, exists := resolveAgentTool(tc.Function.Name, toolMap, normalizedToolNames)
 			argsJSON := strings.TrimSpace(tc.Function.Arguments)
 			if argsJSON == "" {
 				argsJSON = "{}"
 			}
-			displayArgs := extractToolDisplayArgs(name, argsJSON)
+			prep := preparedToolCall{
+				tc:           tc,
+				name:         name,
+				impl:         impl,
+				exists:       exists,
+				argsJSON:     argsJSON,
+				displayArgs:  extractToolDisplayArgs(name, argsJSON),
+				parallelSafe: exists && isParallelSafeToolCall(name, argsJSON),
+			}
+			if prep.parallelSafe && len(waves) > 0 && len(waves[len(waves)-1]) > 0 && waves[len(waves)-1][0].parallelSafe {
+				waves[len(waves)-1] = append(waves[len(waves)-1], prep)
+			} else {
+				waves = append(waves, []preparedToolCall{prep})
+			}
+		}
+
+		emitToolCall := func(p preparedToolCall) {
 			emit(workspace.ChatSSEEvent{
 				Event: "tool_call",
 				Data: map[string]any{
 					"message_id":   in.AssistantMsgID,
-					"tool_id":      tc.ID,
-					"name":         name,
-					"arguments":    argsJSON,
-					"display_args": displayArgs,
+					"tool_id":      p.tc.ID,
+					"name":         p.name,
+					"arguments":    p.argsJSON,
+					"display_args": p.displayArgs,
 					"loop":         st.toolLoopsUsed,
 				},
 			})
+		}
 
+		execOne := func(p preparedToolCall) toolExecOutcome {
 			var resultStr string
 			var toolErrStr string
-			if !exists {
-				toolErrStr = fmt.Sprintf("Tool %q is disabled in Advanced Settings or unavailable", name)
+			if !p.exists {
+				toolErrStr = fmt.Sprintf("Tool %q is disabled in Advanced Settings or unavailable", p.name)
 				resultStr = fmt.Sprintf(`{"error":%q}`, toolErrStr)
 			} else {
-				out, execErr := impl.InvokableRun(ctx, argsJSON)
+				out, execErr := p.impl.InvokableRun(ctx, p.argsJSON)
 				if execErr != nil {
 					toolErrStr = execErr.Error()
 					resultStr = fmt.Sprintf(`{"error":%q}`, toolErrStr)
@@ -853,39 +988,13 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					resultStr = out
 				}
 			}
-			rawResultStr := resultStr
-
-			// Target #4 Smart Context Optimization: chunk oversized tool payloads automatically (A17)!
-			if in.Settings.SmartContextOpt && in.DB != nil {
-				toolSourceID := fmt.Sprintf("tool_%s_%s", name, tc.ID)
-				if indexed, idxErr := IndexOversizedContent(ctx, in.DB, IndexContentInput{
-					UserID:         in.UserID,
-					ConversationID: in.ConversationID,
-					ModelName:      in.ModelName,
-					SourceType:     ChunkSourceToolResult,
-					SourceID:       toolSourceID,
-					SourceTitle:    "Tool result: " + name,
-					FullText:       resultStr,
-					ChunkThreshold: in.Settings.EffectiveToolChunkThreshold,
-				}); idxErr == nil && indexed != nil && indexed.Chunked {
-					resultStr = fmt.Sprintf(
-						"[Oversized tool result from `%s` externalized into %d chunks (~%d tokens > effective threshold %d). "+
-							"Call `fetch_memory_chunk` with source_id=%q and chunk_index to read full parts.]\nHead excerpt:\n%s\n\nChunks:\n%s",
-						name, indexed.ChunkCount, indexed.TotalTokens, in.Settings.EffectiveToolChunkThreshold,
-						toolSourceID, indexed.HeadPreview, strings.Join(indexed.DirectoryLines, "\n"),
-					)
-				}
-			}
-
-			rec := buildToolCallRecord(tc.ID, name, argsJSON, rawResultStr, toolErrStr)
-			st.addToolEvent(rec)
-
+			rec := buildToolCallRecord(p.tc.ID, p.name, p.argsJSON, resultStr, toolErrStr)
 			emit(workspace.ChatSSEEvent{
 				Event: "tool_result",
 				Data: map[string]any{
 					"message_id":   in.AssistantMsgID,
-					"tool_id":      tc.ID,
-					"name":         name,
+					"tool_id":      p.tc.ID,
+					"name":         p.name,
 					"summary":      rec.Summary,
 					"display_args": rec.DisplayArgs,
 					"item_count":   rec.ItemCount,
@@ -893,13 +1002,90 @@ func RunAgentReActGraph(ctx context.Context, in AgentRunInput) (*AgentRunResult,
 					"error":        rec.Error,
 				},
 			})
+			return toolExecOutcome{
+				prep:         p,
+				rawResultStr: resultStr,
+				toolErrStr:   toolErrStr,
+				rec:          rec,
+			}
+		}
 
+		commitOutcome := func(out toolExecOutcome) {
+			resultStr := out.rawResultStr
+			// Target #4 Smart Context Optimization: chunk oversized tool payloads automatically (A17)!
+			// Executed sequentially after wave completion to avoid concurrent SQLite write contention.
+			if in.Settings.SmartContextOpt && in.DB != nil {
+				toolSourceID := fmt.Sprintf("tool_%s_%s", out.prep.name, out.prep.tc.ID)
+				if indexed, idxErr := IndexOversizedContent(ctx, in.DB, IndexContentInput{
+					UserID:         in.UserID,
+					ConversationID: in.ConversationID,
+					ModelName:      in.ModelName,
+					SourceType:     ChunkSourceToolResult,
+					SourceID:       toolSourceID,
+					SourceTitle:    "Tool result: " + out.prep.name,
+					FullText:       resultStr,
+					ChunkThreshold: in.Settings.EffectiveToolChunkThreshold,
+				}); idxErr == nil && indexed != nil && indexed.Chunked {
+					resultStr = fmt.Sprintf(
+						"[Oversized tool result from `%s` externalized into %d chunks (~%d tokens > effective threshold %d). "+
+							"Call `fetch_memory_chunk` with source_id=%q and chunk_index to read full parts.]\nHead excerpt:\n%s\n\nChunks:\n%s",
+						out.prep.name, indexed.ChunkCount, indexed.TotalTokens, in.Settings.EffectiveToolChunkThreshold,
+						toolSourceID, indexed.HeadPreview, strings.Join(indexed.DirectoryLines, "\n"),
+					)
+				}
+			}
+
+			st.addToolEvent(out.rec)
 			st.messages = append(st.messages, &schema.Message{
 				Role:       schema.Tool,
-				ToolCallID: tc.ID,
-				ToolName:   name,
+				ToolCallID: out.prep.tc.ID,
+				ToolName:   out.prep.name,
 				Content:    resultStr,
 			})
+		}
+
+		for _, wave := range waves {
+			if ctx.Err() != nil {
+				return st, ctx.Err()
+			}
+			if len(wave) == 1 {
+				emitToolCall(wave[0])
+				commitOutcome(execOne(wave[0]))
+				continue
+			}
+
+			// Emit all tool_call events for this parallel wave upfront so the UI shows all
+			// concurrent tasks running simultaneously.
+			for _, p := range wave {
+				emitToolCall(p)
+			}
+
+			outcomes := make([]toolExecOutcome, len(wave))
+			sem := make(chan struct{}, min(maxParallelToolCalls, len(wave)))
+			var wg sync.WaitGroup
+			for idx, p := range wave {
+				wg.Add(1)
+				go func(slot int, item preparedToolCall) {
+					defer wg.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						return
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					outcomes[slot] = execOne(item)
+				}(idx, p)
+			}
+			wg.Wait()
+			if ctx.Err() != nil {
+				return st, ctx.Err()
+			}
+			for _, out := range outcomes {
+				commitOutcome(out)
+			}
 		}
 		return st, nil
 	})
