@@ -2745,3 +2745,273 @@ func TestSkillInstallCategoriesAndToolsW08W34(t *testing.T) {
 	require.NoError(t, db.First(&updatedSource, "id = ?", publicSkill.ID).Error)
 	assert.Equal(t, int64(1), updatedSource.UseCount)
 }
+
+func TestReActCrossLoopParagraphSeparationAndClaudeCacheTotal(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 511, "react_sep_user", common.RoleCommonUser)
+
+	prevRelay := getToolChatRelayExecutor()
+	prevSearch := getWebSearchExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetWebSearchExecutor(prevSearch)
+	})
+
+	SetWebSearchExecutor(func(_ context.Context, req WebSearchRequest) (*WebSearchResult, error) {
+		return &WebSearchResult{RawJSON: fmt.Sprintf(`{"results":[{"title":"Result for %s","url":"https://example.com"}]}`, req.Query)}, nil
+	})
+
+	var turn atomic.Int32
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		n := turn.Add(1)
+		switch n {
+		case 1:
+			// Intra-turn chunks ("好，" + "我先查。") must NOT get separated; cross-loop MUST get "\n\n".
+			lines := []string{
+				`{"type":"message_start","message":{"id":"m1","role":"assistant","model":"claude-opus-5","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":5000,"cache_creation_input_tokens":1000,"output_tokens":5}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"第一轮思考"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"好，"}}`,
+				`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"我先查。"}}`,
+				`{"type":"content_block_stop","index":1}`,
+				`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tu_s1","name":"web_search","input":{}}}`,
+				`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"青霆科技\"}"}}`,
+				`{"type":"content_block_stop","index":2}`,
+				`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}`,
+				`{"type":"message_stop"}`,
+			}
+			for _, l := range lines {
+				require.NoError(t, req.OnRawSSELine([]byte(l)))
+			}
+			// Simulate a relay result whose TotalTokens omitted cache tokens; GatewayChatModel must still include cache for Claude!
+			return &InternalToolChatRelayResult{
+				ChannelID:           1,
+				PromptTokens:        10,
+				CompletionTokens:    20,
+				CacheReadTokens:     5000,
+				CacheCreationTokens: 1000,
+				TotalTokens:         30,
+			}, nil
+		case 2:
+			lines := []string{
+				`{"type":"message_start","message":{"id":"m2","role":"assistant","model":"claude-opus-5","content":[],"usage":{"input_tokens":12,"cache_read_input_tokens":6000,"cache_creation_input_tokens":0,"output_tokens":5}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"第二轮思考"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"信息挺丰富。"}}`,
+				`{"type":"content_block_stop","index":1}`,
+				`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tu_s2","name":"web_search","input":{}}}`,
+				`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"补充细节\"}"}}`,
+				`{"type":"content_block_stop","index":2}`,
+				`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":25}}`,
+				`{"type":"message_stop"}`,
+			}
+			for _, l := range lines {
+				require.NoError(t, req.OnRawSSELine([]byte(l)))
+			}
+			return &InternalToolChatRelayResult{
+				ChannelID:        1,
+				PromptTokens:     12,
+				CompletionTokens: 25,
+				CacheReadTokens:  6000,
+				TotalTokens:      6037,
+			}, nil
+		default:
+			// Leading single newline must collapse cleanly with separator to exact "\n\n", not "\n\n\n".
+			lines := []string{
+				`{"type":"message_start","message":{"id":"m3","role":"assistant","model":"claude-opus-5","content":[],"usage":{"input_tokens":8,"cache_read_input_tokens":6200,"cache_creation_input_tokens":0,"output_tokens":5}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\n最终结论如下。"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}`,
+				`{"type":"message_stop"}`,
+			}
+			for _, l := range lines {
+				require.NoError(t, req.OnRawSSELine([]byte(l)))
+			}
+			return &InternalToolChatRelayResult{
+				ChannelID:        1,
+				PromptTokens:     8,
+				CompletionTokens: 30,
+				CacheReadTokens:  6200,
+				TotalTokens:      6238,
+			}, nil
+		}
+	})
+
+	s := DefaultUserAdvancedSettings(user.Id)
+	s.WebSearch = true
+	var sseContent strings.Builder
+	var sseReasoning strings.Builder
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:          user.Id,
+		ConversationID:  "conv_sep_claude",
+		AssistantMsgID:  "msg_sep_claude",
+		ModelName:       "claude-opus-5",
+		Settings:        ComputeEffectiveSettings(s, false),
+		InitialMessages: []*schema.Message{schema.UserMessage("调研并总结")},
+		DB:              db,
+		EmitSSE: func(ev workspace.ChatSSEEvent) error {
+			switch ev.Event {
+			case "content_delta":
+				if ev.Data != nil {
+					sseContent.WriteString(fmt.Sprint(ev.Data["delta"]))
+				}
+			case "reasoning_delta":
+				if ev.Data != nil {
+					sseReasoning.WriteString(fmt.Sprint(ev.Data["delta"]))
+				}
+			}
+			return nil
+		},
+	})
+	require.NoError(t, err)
+
+	expectedContent := "好，我先查。\n\n信息挺丰富。\n\n最终结论如下。"
+	expectedReasoning := "第一轮思考\n\n第二轮思考"
+	assert.Equal(t, expectedContent, res.Content)
+	assert.Equal(t, expectedContent, sseContent.String(), "streamed SSE content_delta must match persisted paragraph breaks")
+	assert.Equal(t, expectedReasoning, res.ReasoningContent)
+	assert.Equal(t, expectedReasoning, sseReasoning.String())
+
+	// TotalTokens across 3 Claude loops must include all cache read + cache creation tokens:
+	// Loop1: 10+20+5000+1000 = 6030, Loop2: 12+25+6000 = 6037, Loop3: 8+30+6200 = 6238 -> 18305
+	assert.Equal(t, 30, res.PromptTokens)
+	assert.Equal(t, 75, res.CompletionTokens)
+	assert.Equal(t, 17200, res.CacheReadTokens)
+	assert.Equal(t, 1000, res.CacheCreationTokens)
+	assert.Equal(t, 18305, res.TotalTokens)
+}
+
+func TestReActBoundedParallelToolExecutionAndBarrier(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 512, "react_par_user", common.RoleCommonUser)
+
+	prevRelay := getToolChatRelayExecutor()
+	prevSearch := getWebSearchExecutor()
+	t.Cleanup(func() {
+		SetToolChatRelayExecutor(prevRelay)
+		SetWebSearchExecutor(prevSearch)
+	})
+
+	// Verify parallel-safe classification: get_spec is parallel-safe, content generate is a serial barrier.
+	assert.True(t, isParallelSafeToolCall("web_search", `{"query":"a"}`))
+	assert.True(t, isParallelSafeToolCall("generate_image", `{"prompt":"cat"}`))
+	assert.True(t, isParallelSafeToolCall("generate_document", `{"format":"pptx"}`))
+	assert.True(t, isParallelSafeToolCall("generate_document", `{"format":"pptx","action":"get_spec"}`))
+	assert.False(t, isParallelSafeToolCall("generate_document", `{"format":"pptx","title":"Deck","slides":[{"layout":"title","title":"Hi"}]}`))
+	assert.False(t, isParallelSafeToolCall("save_long_term_memory", `{"content":"fact"}`))
+
+	var activeSearches atomic.Int32
+	var maxConcurrent atomic.Int32
+	var completedSearches atomic.Int32
+	var searchesCompletedBeforeDoc atomic.Int32
+	searchesCompletedBeforeDoc.Store(-1)
+
+	SetWebSearchExecutor(func(_ context.Context, req WebSearchRequest) (*WebSearchResult, error) {
+		cur := activeSearches.Add(1)
+		for {
+			prev := maxConcurrent.Load()
+			if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(70 * time.Millisecond)
+		activeSearches.Add(-1)
+		completedSearches.Add(1)
+		return &WebSearchResult{RawJSON: fmt.Sprintf(`{"results":[{"title":"ok:%s","url":"https://example.com/%s"}]}`, req.Query, req.Query)}, nil
+	})
+
+	var step atomic.Int32
+	var secondTurnToolOrder []string
+	SetToolChatRelayExecutor(func(_ context.Context, req InternalToolChatRelayRequest) (*InternalToolChatRelayResult, error) {
+		if step.Add(1) == 1 {
+			// Emit 4 parallel-safe web_search calls followed by 1 stateful save_long_term_memory barrier in the same turn.
+			calls := []struct {
+				id   string
+				name string
+				args string
+			}{
+				{"call_p1", "web_search", `{"query":"q1"}`},
+				{"call_p2", "web_search", `{"query":"q2"}`},
+				{"call_p3", "web_search", `{"query":"q3"}`},
+				{"call_p4", "web_search", `{"query":"q4"}`},
+				{"call_barrier", "save_long_term_memory", `{"content":"barrier after 4 searches","category":"fact"}`},
+			}
+			for idx, c := range calls {
+				rawAdded, _ := common.Marshal(map[string]any{
+					"type": "response.output_item.added", "output_index": idx,
+					"item": map[string]any{"type": "function_call", "id": "fc_" + c.id, "call_id": c.id, "name": c.name},
+				})
+				rawArgs, _ := common.Marshal(map[string]any{
+					"type": "response.function_call_arguments.done", "item_id": "fc_" + c.id, "output_index": idx, "arguments": c.args,
+				})
+				require.NoError(t, req.OnRawSSELine(rawAdded))
+				require.NoError(t, req.OnRawSSELine(rawArgs))
+			}
+			require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+			return &InternalToolChatRelayResult{ChannelID: 1}, nil
+		}
+
+		// Record exact tool result order sent back to the LLM on turn 2
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(req.PayloadJSON, &payload))
+		if items, ok := payload["input"].([]any); ok {
+			for _, it := range items {
+				if m, ok := it.(map[string]any); ok && m["type"] == "function_call_output" {
+					secondTurnToolOrder = append(secondTurnToolOrder, fmt.Sprint(m["call_id"]))
+				}
+			}
+		}
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.output_text.delta","delta":"parallel done"}`)))
+		require.NoError(t, req.OnRawSSELine([]byte(`{"type":"response.completed","response":{"status":"completed"}}`)))
+		return &InternalToolChatRelayResult{ChannelID: 1}, nil
+	})
+
+	s := DefaultUserAdvancedSettings(user.Id)
+	s.WebSearch = true
+	s.LongTermMemory = true
+	var sseToolCallOrder []string
+	res, err := RunAgentReActGraph(context.Background(), AgentRunInput{
+		UserID:          user.Id,
+		ConversationID:  "conv_parallel_tools",
+		AssistantMsgID:  "msg_parallel_tools",
+		ModelName:       "gpt-6.1-sol",
+		Settings:        ComputeEffectiveSettings(s, false),
+		InitialMessages: []*schema.Message{schema.UserMessage("并发查询并记住结论")},
+		DB:              db,
+		EmitSSE: func(ev workspace.ChatSSEEvent) error {
+			if ev.Event == "tool_call" && ev.Data != nil {
+				tid := fmt.Sprint(ev.Data["tool_id"])
+				sseToolCallOrder = append(sseToolCallOrder, tid)
+				if tid == "call_barrier" {
+					searchesCompletedBeforeDoc.Store(completedSearches.Load())
+				}
+			}
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "parallel done", res.Content)
+
+	// 1. Concurrency must actually run in parallel (>=2) AND stay bounded by maxParallelToolCalls (<=3)
+	assert.GreaterOrEqual(t, maxConcurrent.Load(), int32(2), "parallel wave must execute tools concurrently")
+	assert.LessOrEqual(t, maxConcurrent.Load(), int32(maxParallelToolCalls), "concurrency must respect maxParallelToolCalls bound")
+
+	// 2. Serial barrier tool must NOT start until all 4 preceding parallel searches have finished
+	assert.Equal(t, int32(4), searchesCompletedBeforeDoc.Load(), "barrier tool must wait for entire preceding parallel wave")
+
+	// 3. Deterministic ordering preserved in SSE tool_call emission, ToolEvents, and LLM tool_result history
+	expectedOrder := []string{"call_p1", "call_p2", "call_p3", "call_p4", "call_barrier"}
+	assert.Equal(t, expectedOrder, sseToolCallOrder)
+	assert.Equal(t, expectedOrder, secondTurnToolOrder)
+	require.Len(t, res.ToolEvents, 5)
+	gotEventIDs := make([]string, 0, len(res.ToolEvents))
+	for _, ev := range res.ToolEvents {
+		gotEventIDs = append(gotEventIDs, ev.ID)
+	}
+	assert.Equal(t, expectedOrder, gotEventIDs)
+}

@@ -348,6 +348,7 @@ func TestExecuteWorkspaceChatRelay_FailoverStickyAffinityManualPinAndCacheTokens
 	assert.Equal(t, chHealthy.Id, res1.ChannelID, "must fail over to healthy channel")
 	assert.Equal(t, "healthy-deepseek", res1.ChannelName)
 	assert.Equal(t, 800, res1.CacheReadTokens, "must expose settled cache_read_tokens read-only")
+	assert.Equal(t, 1020, res1.TotalTokens, "OpenAI prompt_tokens already includes cached_tokens; total_tokens must not double-count")
 	assert.GreaterOrEqual(t, sseCount1, 2)
 	brokenAfterRound1 := brokenHits.Load()
 	assert.GreaterOrEqual(t, brokenAfterRound1, int32(1))
@@ -386,4 +387,109 @@ func TestExecuteWorkspaceChatRelay_FailoverStickyAffinityManualPinAndCacheTokens
 	require.Error(t, err3)
 	require.NotNil(t, res3)
 	assert.Equal(t, int32(2), healthyHits.Load(), "manual channel pin must NEVER fail over to another channel")
+}
+
+// TestExecuteWorkspaceChatRelay_ClaudeSettledTotalTokensIncludesCache verifies that for
+// Anthropic/Claude native relay semantics (where input_tokens excludes cache_read and
+// cache_creation tokens), mowan_settled_total_tokens surfaces the full processed token
+// count (input + output + cache_read + cache_creation) without altering billing settlement.
+func TestExecuteWorkspaceChatRelay_ClaudeSettledTotalTokensIncludesCache(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(
+		&model.Option{},
+		&model.Token{},
+		&model.TokenRouting{},
+		&model.Log{},
+		&model.QuotaData{},
+		&model.UserSubscription{},
+		&model.SubscriptionPlan{},
+		&model.SubscriptionPreConsumeRecord{},
+	))
+	require.NoError(t, model.MigrateRoutingMetrics(db))
+
+	prevLogDB := model.LOG_DB
+	prevMemCache := common.MemoryCacheEnabled
+	prevStreamingTimeout := constant.StreamingTimeout
+	model.LOG_DB = db
+	common.MemoryCacheEnabled = true
+	constant.StreamingTimeout = 30
+	previousGroups := setting.UserUsableGroups2JSONString()
+	previousModelRatios := ratio_setting.ModelRatio2JSONString()
+	previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+	fetchSettings := system_setting.GetFetchSetting()
+	previousFetchSettings := *fetchSettings
+	fetchSettings.AllowPrivateIp = true
+	fetchSettings.AllowedPorts = []string{"1-65535"}
+	t.Cleanup(func() {
+		model.LOG_DB = prevLogDB
+		common.MemoryCacheEnabled = prevMemCache
+		constant.StreamingTimeout = prevStreamingTimeout
+		*fetchSettings = previousFetchSettings
+		_ = setting.UpdateUserUsableGroupsByJSONString(previousGroups)
+		_ = ratio_setting.UpdateModelRatioByJSONString(previousModelRatios)
+		_ = ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios)
+		service.InitHttpClient()
+	})
+	service.InitHttpClient()
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-opus-5":7.5}`))
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/messages", r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_claude_cache\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5\",\"content\":[],\"usage\":{\"input_tokens\":18,\"cache_creation_input_tokens\":12000,\"cache_read_input_tokens\":95000,\"output_tokens\":10}}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"cached reply\"}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+		_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2705}}\n\n")
+		_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer upstream.Close()
+
+	user := model.User{
+		Id:       773,
+		Username: "ws_claude_cache_user",
+		AffCode:  "WSC773",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+		Quota:    5000000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	baseURL := upstream.URL
+	ch := model.Channel{
+		Id:       913,
+		Name:     "local-claude-upstream",
+		Type:     constant.ChannelTypeAnthropic,
+		Key:      "sk-ant-test",
+		BaseURL:  &baseURL,
+		Status:   common.ChannelStatusEnabled,
+		Models:   "claude-opus-5",
+		Group:    "default",
+		Priority: common.GetPointer(int64(10)),
+		Weight:   common.GetPointer(uint(1)),
+	}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(db))
+	model.InitChannelCache()
+
+	payload := []byte(`{"model":"claude-opus-5","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	res, err := executeWorkspaceChatRelay(context.Background(), workspace.InternalChatRelayRequest{
+		UserID:      user.Id,
+		ModelName:   "claude-opus-5",
+		Protocol:    workspace.ChatProtocolClaudeMessages,
+		PayloadJSON: payload,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, 18, res.PromptTokens)
+	assert.Equal(t, 2705, res.CompletionTokens)
+	assert.Equal(t, 95000, res.CacheReadTokens)
+	assert.Equal(t, 12000, res.CacheCreationTokens)
+	assert.Equal(t, 18+2705+95000+12000, res.TotalTokens, "Claude workspace total_tokens must include cache_read and cache_creation tokens")
+	assert.Greater(t, res.QuotaCost, int64(0), "billing settlement must remain intact")
 }
