@@ -111,4 +111,23 @@ describe('Response streaming fade', () => {
     rerender(<Response final>Streaming text</Response>)
     expect(document.querySelectorAll('[data-stream-fade]')).toHaveLength(0)
   })
+
+  test('keeps list item DOM nodes stable across streaming chunks within the first 24 chars', () => {
+    const { rerender } = render(<Response final={false}>- **Word</Response>)
+    const firstLi = document.querySelector('li')
+    expect(firstLi).not.toBeNull()
+
+    rerender(<Response final={false}>- **Word 文档**：方案撰写</Response>)
+    expect(document.querySelector('li')).toBe(firstLi)
+  })
+
+  test('omits fade wrappers while streaming when animate is false', () => {
+    render(
+      <Response final={false} animate={false}>
+        {'- **PPT 演示文稿**：支持多种精美版式和设计风格\n- **Word 文档**：方案撰写'}
+      </Response>
+    )
+    expect(document.querySelectorAll('[data-stream-fade]')).toHaveLength(0)
+    expect(document.querySelectorAll('li')).toHaveLength(2)
+  })
 })

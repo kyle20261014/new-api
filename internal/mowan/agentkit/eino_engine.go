@@ -2265,8 +2265,16 @@ func beforePromptBuildHook(ctx context.Context, hctx *workspace.ChatHookContext)
 	// Keep static system prompt separated from per-turn dynamic recalled memory in ExtraParams
 	// so native protocol builders can keep the static prefix cache-stable across turns.
 	rebuilt := make([]map[string]any, 0, len(selectedHistory)+3)
+	userSysPrompt := strings.TrimSpace(hctx.SystemPrompt)
+	if relayDefaults.ShouldInjectModelIdentity() {
+		idModel := hctx.ModelItem
+		if strings.TrimSpace(idModel.ModelName) == "" {
+			idModel.ModelName = hctx.Conversation.ModelName
+		}
+		userSysPrompt = workspace.PrependRuntimeIdentity(userSysPrompt, workspace.BuildRuntimeIdentityPrompt(idModel, time.Now()))
+	}
 	staticSys := strings.TrimSpace(strings.Join([]string{
-		strings.TrimSpace(hctx.SystemPrompt),
+		userSysPrompt,
 		buildCapabilityDirectives(eff, resident, onDemand, ""),
 	}, "\n\n"))
 	dynamicMem := strings.TrimSpace(recalledText)

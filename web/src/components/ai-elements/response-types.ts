@@ -25,6 +25,8 @@ export type ResponseProps = {
   children?: ReactNode
   className?: string
   final?: boolean
+  /** Whether to apply word-level fade-in wrappers while streaming (default: true). */
+  animate?: boolean
   /** Distinct stream-markdown-parser cache id when multiple Responses stream concurrently */
   parserId?: string
 }

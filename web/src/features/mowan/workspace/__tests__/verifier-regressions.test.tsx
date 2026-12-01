@@ -435,6 +435,63 @@ describe('verifier iteration-2 regression suite (Fixes 1–3)', () => {
       )
     })
   })
+
+  it('exposes inject_model_identity switch (default ON) in WorkspaceAdminPage chat runtime settings and persists updates', async () => {
+    vi.spyOn(workspaceApi, 'adminGetWorkspaceModels').mockResolvedValue([])
+    const getDefaultsSpy = vi
+      .spyOn(workspaceApi, 'adminGetRelayDefaults')
+      .mockResolvedValue({
+        default_failover_retries: 2,
+        inject_model_identity: true,
+      })
+    const updateDefaultsSpy = vi
+      .spyOn(workspaceApi, 'adminUpdateRelayDefaults')
+      .mockResolvedValue({
+        default_failover_retries: 2,
+        inject_model_identity: false,
+      })
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const router = createRouter({
+      routeTree: createRootRoute({ component: WorkspaceAdminPage }),
+      history: createMemoryHistory({
+        initialEntries: ['/console/mowan/workspace/admin'],
+      }),
+    })
+    await router.load()
+
+    render(
+      <QueryClientProvider client={client}>
+        <SidebarProvider>
+          <RouterProvider router={router} />
+        </SidebarProvider>
+      </QueryClientProvider>
+    )
+
+    fireEvent.click(
+      await screen.findByRole('tab', { name: 'Chat Runtime' })
+    )
+    const toggle = await screen.findByTestId('admin-inject-model-identity')
+    await waitFor(() => {
+      expect(getDefaultsSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(
+      screen.getByText('Inject model identity & current date prompt')
+    )
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(screen.getByTestId('admin-save-relay-defaults'))
+    await waitFor(() => {
+      expect(updateDefaultsSpy).toHaveBeenCalledWith({
+        default_failover_retries: 2,
+        inject_model_identity: false,
+      })
+    })
+  })
 })
 
 describe('verifier iteration-3 regression suite (A2 light-mode bridge & data-theme lifecycle)', () => {

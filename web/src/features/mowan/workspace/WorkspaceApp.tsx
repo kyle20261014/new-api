@@ -54,7 +54,6 @@ import {
 import { getWorkspaceBootstrap, updateWorkspacePrefs } from './api'
 import { ModelGuideDialog } from './components/ModelGuideDialog'
 import { ModelPickerDialog } from './components/ModelPickerDialog'
-import { OpenApiDialog } from './components/OpenApiDialog'
 import { ProfileCenterView } from './components/ProfileCenterView'
 import {
   TopMenuDialogs,
@@ -268,7 +267,6 @@ export interface WorkspaceSearchSync {
 
 export interface WorkspaceAppProps {
   onNavigateToConsole?: () => void
-  onNavigateToPath?: (to: '/dashboard' | '/keys' | '/usage-logs') => void
   onSyncSearch?: (search: WorkspaceSearchSync) => void
   initialView?: WorkspaceMainView
   initialTab?: WorkspaceCategoryTab
@@ -373,7 +371,6 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
 
   const [guideOpen, setGuideOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [openApiOpen, setOpenApiOpen] = useState(false)
   const [taskPanelOpen, setTaskPanelOpen] = useState(false)
   const [activeDialog, setActiveDialog] = useState<ActiveTopDialog>(null)
   const [chatScrollTopVisible, setChatScrollTopVisible] = useState(false)
@@ -833,19 +830,15 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     setSessionEpoch((e) => e + 1)
   }
 
-  const handleNavigateToPath = (to: '/dashboard' | '/keys' | '/usage-logs') => {
+  const handleOpenConsole = () => {
     setMobileDrawerOpen(false)
     setMobileFabOpen(false)
-    if (props?.onNavigateToPath) {
-      props.onNavigateToPath(to)
-      return
-    }
-    if (to === '/dashboard' && props?.onNavigateToConsole) {
+    if (props?.onNavigateToConsole) {
       props.onNavigateToConsole()
       return
     }
     if (typeof window !== 'undefined') {
-      window.location.assign(to)
+      window.location.assign('/dashboard')
     }
   }
 
@@ -1042,10 +1035,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           setMobileDrawerOpen(false)
         }}
         onSelectMainView={handleSelectMainView}
-        onOpenOpenApi={() => {
-          setMobileDrawerOpen(false)
-          setOpenApiOpen(true)
-        }}
+        onOpenOpenApi={handleOpenConsole}
         onOpenProfile={() => {
           if (mainView !== 'profile') {
             setPreviousView(mainView)
@@ -1370,10 +1360,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           <button
             type='button'
             role='menuitem'
-            onClick={() => {
-              setMobileFabOpen(false)
-              setOpenApiOpen(true)
-            }}
+            onClick={handleOpenConsole}
           >
             {t('workspace.tiles.openApi')}
           </button>
@@ -1407,14 +1394,6 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
           }}
         />
       ) : null}
-
-      <OpenApiDialog
-        open={openApiOpen}
-        onOpenChange={setOpenApiOpen}
-        activeModelName={activeModelName}
-        activeCategory={activeCategory}
-        onNavigateToPath={handleNavigateToPath}
-      />
 
       <ModelGuideDialog
         open={guideOpen}

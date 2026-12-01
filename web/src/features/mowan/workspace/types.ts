@@ -240,6 +240,7 @@ export interface HelpArticleItem {
 
 export interface WorkspaceChatRelayDefaults {
   default_failover_retries: number
+  inject_model_identity: boolean
 }
 
 export interface AdminModelMetaRecord {

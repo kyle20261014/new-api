@@ -1434,14 +1434,20 @@ func handleMessageStream(c *gin.Context, createNew bool) {
 			})
 		}
 
+		relayDefaults, _ := LoadChatRelayDefaults(model.DB.WithContext(runCtx))
+		effectiveSysPrompt := sysPrompt
+		if relayDefaults.ShouldInjectModelIdentity() {
+			effectiveSysPrompt = PrependRuntimeIdentity(sysPrompt, BuildRuntimeIdentityPrompt(*modelItem, time.Now()))
+		}
+
 		openAIMsgs := make([]map[string]any, 0, len(historyForPrompt)+2)
 		var tokenCheckBuf strings.Builder
-		if sysPrompt != "" {
+		if effectiveSysPrompt != "" {
 			openAIMsgs = append(openAIMsgs, map[string]any{
 				"role":    "system",
-				"content": sysPrompt,
+				"content": effectiveSysPrompt,
 			})
-			tokenCheckBuf.WriteString(sysPrompt)
+			tokenCheckBuf.WriteString(effectiveSysPrompt)
 			tokenCheckBuf.WriteByte('\n')
 		}
 		for _, hm := range historyForPrompt {
@@ -1744,7 +1750,6 @@ func handleMessageStream(c *gin.Context, createNew bool) {
 			})
 		}
 
-		relayDefaults, _ := LoadChatRelayDefaults(model.DB.WithContext(runCtx))
 		failoverRetries := relayDefaults.DefaultFailoverRetries
 		relayResult, relayErr := executor(runCtx, InternalChatRelayRequest{
 			UserID:           userID,

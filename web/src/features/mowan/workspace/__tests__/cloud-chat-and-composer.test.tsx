@@ -1482,7 +1482,7 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     // 0ms synchronous UX: input cleared, user bubble + assistant placeholder visible, stop button active, single request
     expect(textarea).toHaveValue('')
     expect(screen.getByText('Instant optimistic send')).toBeInTheDocument()
-    expect(screen.getByText('Sending...')).toBeInTheDocument()
+    expect(screen.getByText('Thinking')).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Stop' })
     ).toBeInTheDocument()
@@ -1493,7 +1493,7 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     const optUserArticle = screen
       .getByText('Instant optimistic send')
       .closest('article')
-    const optAsstArticle = screen.getByText('Sending...').closest('article')
+    const optAsstArticle = screen.getByText('Thinking').closest('article')
     expect(optUserArticle).not.toBeNull()
     expect(optAsstArticle).not.toBeNull()
 
@@ -1575,14 +1575,18 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
     expect(realUserArticle).toBe(optUserArticle)
     expect(realAsstArticle).toBe(optAsstArticle)
 
-    // Stage status events update live placeholder cleanly before first token
+    // Stage status events update phase attribute while keeping the unified "Thinking..." indicator
     act(() => {
       emitStream?.({
         event: 'status',
         data: { message_id: 'msg_real_a1', phase: 'preparing_attachments' },
       })
     })
-    expect(screen.getByText('Preparing attachments...')).toBeInTheDocument()
+    expect(screen.getByTestId('stream-phase-msg_real_a1')).toHaveAttribute(
+      'data-phase',
+      'preparing_attachments'
+    )
+    expect(screen.getByText('Thinking')).toBeInTheDocument()
 
     act(() => {
       emitStream?.({
@@ -1590,7 +1594,14 @@ describe('CloudChatStage streaming, reasoning, billing modal, composer & recover
         data: { message_id: 'msg_real_a1', phase: 'routing' },
       })
     })
-    expect(screen.getByText('Selecting optimal channel...')).toBeInTheDocument()
+    expect(screen.getByTestId('stream-phase-msg_real_a1')).toHaveAttribute(
+      'data-phase',
+      'routing'
+    )
+    expect(screen.getByText('Thinking')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Selecting optimal channel...')
+    ).not.toBeInTheDocument()
 
     act(() => {
       emitStream?.({

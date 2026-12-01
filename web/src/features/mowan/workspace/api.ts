@@ -43,6 +43,7 @@ import type {
   WorkKindFilter,
   WorkRangeFilter,
   WorkspaceBootstrapData,
+  WorkspaceChatRelayDefaults,
   WorkspaceModelItem,
   WorkspaceRoutingStrategy,
   WorkspaceTicketItem,
@@ -532,8 +533,8 @@ export async function adminUpdateSupportConfig(
 
 export async function adminGetRelayDefaults(
   signal?: AbortSignal
-): Promise<{ default_failover_retries: number }> {
-  const res = await api.get<ApiResponse<{ default_failover_retries: number }>>(
+): Promise<WorkspaceChatRelayDefaults> {
+  const res = await api.get<ApiResponse<WorkspaceChatRelayDefaults>>(
     '/api/mowan/admin/workspace/relay-defaults',
     { signal, disableDuplicate: true }
   )
@@ -542,10 +543,10 @@ export async function adminGetRelayDefaults(
   return body.data
 }
 
-export async function adminUpdateRelayDefaults(payload: {
-  default_failover_retries: number
-}): Promise<{ default_failover_retries: number }> {
-  const res = await api.put<ApiResponse<{ default_failover_retries: number }>>(
+export async function adminUpdateRelayDefaults(
+  payload: WorkspaceChatRelayDefaults
+): Promise<WorkspaceChatRelayDefaults> {
+  const res = await api.put<ApiResponse<WorkspaceChatRelayDefaults>>(
     '/api/mowan/admin/workspace/relay-defaults',
     payload
   )

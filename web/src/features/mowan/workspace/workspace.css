@@ -566,12 +566,21 @@ html[data-theme='light'] .channel-popup[data-v-4bb8674a] {
 }
 
 .chat-side-panel.celan-panel .thread-head {
+  width: 100%;
+  justify-content: space-between;
   min-height: 17px;
 }
 
 .chat-side-panel.celan-panel .thread-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12.5px;
   line-height: 1.35;
+}
+
+.chat-side-panel.celan-panel .thread-type-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .chat-side-panel.celan-panel .thread-foot {
@@ -4267,6 +4276,108 @@ html[data-theme='light'] .ws-doc-card-btn:hover:not(:disabled) {
 html[data-theme='light'] .ws-doc-card-btn.is-saved,
 html[data-theme='light'] .ws-doc-card-btn:disabled {
   color: #059669;
+}
+
+/* Reference-aligned "思考中..." waiting state with golden wave dots (1:1 with 雪狼AI) */
+.ws-thinking-waiting {
+  display: inline-flex;
+  align-items: center;
+  color: var(--w-75, rgba(255, 255, 255, 0.78));
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+html[data-theme='light'] .ws-thinking-waiting {
+  color: #475569;
+}
+
+.ws-wave-dots {
+  display: inline-flex;
+  margin-left: 2px;
+}
+
+.ws-wave-dots .dot {
+  display: inline-block;
+  color: #ffc800e6;
+  font-size: 1.2em;
+  line-height: 1;
+  animation: wsThinkingWave 1.4s ease-in-out infinite;
+}
+
+html[data-theme='light'] .ws-wave-dots .dot {
+  color: #b48200;
+}
+
+.ws-wave-dots .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.ws-wave-dots .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes wsThinkingWave {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-wave-dots .dot {
+    animation: none;
+  }
+}
+
+/* Desktop chat composer: anchor dual-line placeholder to .composer-input-shell so caret aligns flush with Line 1 */
+@media (min-width: 761px) {
+  .composer[data-chat='true'] .composer-input-shell {
+    position: relative;
+  }
+
+  .composer[data-chat='true'] .composer-top .composer-input {
+    padding: 0 40px 0 7.8px;
+  }
+
+  .composer[data-chat='true'] .composer-placeholder {
+    left: 7.8px;
+    top: 14.625px;
+    right: 40px;
+    gap: 0;
+  }
+
+  .composer[data-chat='true'] .composer-voice-hint,
+  .composer[data-chat='true'] .composer-placeholder-main {
+    color: rgba(140, 153, 160, 0.72);
+    font-size: 13.65px;
+    line-height: 20.475px;
+  }
+
+  .composer[data-chat='true']
+    .composer-input-shell[data-recording='true']
+    .composer-voice-hint {
+    color: #67e8f9;
+  }
+
+  html[data-theme='light']
+    .composer[data-chat='true']
+    .composer-voice-hint,
+  html[data-theme='light']
+    .composer[data-chat='true']
+    .composer-placeholder-main {
+    color: #64748b;
+  }
+
+  html[data-theme='light']
+    .composer[data-chat='true']
+    .composer-input-shell[data-recording='true']
+    .composer-voice-hint {
+    color: #0284c7;
+  }
 }
 
 /* Ultra-wide >=1880px: viewport bottom-right `.yhsc-fab` replaces rail `?` help button so never duplicated */

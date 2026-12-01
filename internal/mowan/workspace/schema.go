@@ -228,12 +228,75 @@ const (
 )
 
 type ChatRelayDefaults struct {
-	DefaultFailoverRetries int `json:"default_failover_retries"`
+	DefaultFailoverRetries int   `json:"default_failover_retries"`
+	InjectModelIdentity    *bool `json:"inject_model_identity"`
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+// ShouldInjectModelIdentity returns whether workspace chat/compare prompts should prepend
+// the lightweight runtime identity & date directive. Defaults to true when unset.
+func (c ChatRelayDefaults) ShouldInjectModelIdentity() bool {
+	if c.InjectModelIdentity == nil {
+		return true
+	}
+	return *c.InjectModelIdentity
+}
+
+const RuntimeIdentityPrefix = "[Runtime Identity]:"
+
+// BuildRuntimeIdentityPrompt builds a concise, cache-stable runtime identity and day-level date
+// directive for workspace chat models. Never exposes internal channel names or upstream mappings.
+func BuildRuntimeIdentityPrompt(item WorkspaceModelItem, now time.Time) string {
+	modelID := strings.TrimSpace(item.ModelName)
+	displayName := strings.TrimSpace(item.DisplayName)
+	if displayName == "" {
+		displayName = modelID
+	}
+	if displayName == "" && modelID == "" {
+		return ""
+	}
+	vendor := strings.TrimSpace(item.Vendor)
+	var details []string
+	if modelID != "" && modelID != displayName {
+		details = append(details, fmt.Sprintf("model_id: %q", modelID))
+	}
+	if vendor != "" {
+		details = append(details, fmt.Sprintf("provider: %q", vendor))
+	}
+	identity := fmt.Sprintf("%q", displayName)
+	if len(details) > 0 {
+		identity = fmt.Sprintf("%s (%s)", identity, strings.Join(details, ", "))
+	}
+	datePart := ""
+	if !now.IsZero() {
+		datePart = fmt.Sprintf(" Current date: %s.", now.Format("2006-01-02"))
+	}
+	return fmt.Sprintf(
+		"%s Active model is %s.%s Only state your model identity if asked, and always defer to the user's custom system instructions or roleplay persona if provided.",
+		RuntimeIdentityPrefix,
+		identity,
+		datePart,
+	)
+}
+
+// PrependRuntimeIdentity prepends the runtime identity directive to a system prompt idempotently.
+func PrependRuntimeIdentity(systemPrompt string, identityPrompt string) string {
+	idText := strings.TrimSpace(identityPrompt)
+	base := strings.TrimSpace(systemPrompt)
+	if idText == "" || strings.Contains(base, RuntimeIdentityPrefix) {
+		return base
+	}
+	if base == "" {
+		return idText
+	}
+	return idText + "\n\n" + base
 }
 
 func DefaultChatRelayDefaults() ChatRelayDefaults {
 	return ChatRelayDefaults{
 		DefaultFailoverRetries: DefaultWorkspaceFailoverRetries,
+		InjectModelIdentity:    boolPtr(true),
 	}
 }
 
@@ -249,7 +312,7 @@ func LoadChatRelayDefaults(db *gorm.DB) (ChatRelayDefaults, error) {
 	if err != nil {
 		return DefaultChatRelayDefaults(), err
 	}
-	var cfg ChatRelayDefaults
+	cfg := DefaultChatRelayDefaults()
 	if err := common.UnmarshalJsonStr(row.ValueJSON, &cfg); err != nil {
 		return DefaultChatRelayDefaults(), nil
 	}
@@ -258,6 +321,9 @@ func LoadChatRelayDefaults(db *gorm.DB) (ChatRelayDefaults, error) {
 	}
 	if cfg.DefaultFailoverRetries > MaxWorkspaceFailoverRetries {
 		cfg.DefaultFailoverRetries = MaxWorkspaceFailoverRetries
+	}
+	if cfg.InjectModelIdentity == nil {
+		cfg.InjectModelIdentity = boolPtr(true)
 	}
 	return cfg, nil
 }
@@ -268,6 +334,9 @@ func SaveChatRelayDefaults(db *gorm.DB, cfg ChatRelayDefaults) error {
 	}
 	if cfg.DefaultFailoverRetries < MinWorkspaceFailoverRetries || cfg.DefaultFailoverRetries > MaxWorkspaceFailoverRetries {
 		return common.NewMessage("default_failover_retries must be between 0 and 5")
+	}
+	if cfg.InjectModelIdentity == nil {
+		cfg.InjectModelIdentity = boolPtr(true)
 	}
 	encoded, err := common.Marshal(cfg)
 	if err != nil {

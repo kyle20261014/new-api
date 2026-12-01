@@ -67,6 +67,7 @@ import type { WorkspaceModelItem } from '../types'
 import { transcribeWorkspaceAudio } from './api'
 import {
   formatSupportedAttachmentTypes,
+  getAttachmentKindLabel,
   getSupportedAttachmentKinds,
   type WorkspaceAttachmentLimits,
   validateAttachmentAddition,
@@ -78,6 +79,12 @@ import type { ChatDraftState } from './types'
 
 const DEFAULT_MAX_SUBMIT_TOKENS = 500_000
 const VOICE_HOLD_DRAG_THRESHOLD_PX = 8
+const PLACEHOLDER_ATTACHMENT_ORDER: ReadonlyArray<AssetKind> = [
+  'image',
+  'video',
+  'audio',
+  'document',
+]
 
 function extractModelCustomPlaceholder(model: WorkspaceModelItem): string {
   const direct = (model as WorkspaceModelItem & { placeholder?: unknown })
@@ -535,11 +542,22 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   const customPlaceholder = extractModelCustomPlaceholder(props.model)
-  const placeholderText =
-    customPlaceholder ||
-    t('workspace.stage.inputPlaceholder', {
+  const uploadablePlaceholderKinds = PLACEHOLDER_ATTACHMENT_ORDER.filter(
+    (kind) => supportedTypes.includes(kind)
+  )
+  let fallbackPlaceholder = t('workspace.chat.inputPlaceholderTextOnly', {
+    model: props.model.display_name,
+  })
+  if (uploadablePlaceholderKinds.length > 0) {
+    const typesLabel = uploadablePlaceholderKinds
+      .map((kind) => getAttachmentKindLabel(kind, t))
+      .join(t('workspace.chat.attachmentListSeparator'))
+    fallbackPlaceholder = t('workspace.chat.inputPlaceholderWithAttachments', {
+      types: typesLabel,
       model: props.model.display_name,
     })
+  }
+  const placeholderText = customPlaceholder || fallbackPlaceholder
 
   let voiceLabel = t('workspace.chat.voiceHoldBtn')
   if (transcribing) {
@@ -804,7 +822,7 @@ export function ChatComposer(props: ChatComposerProps) {
                       <span className='composer-voice-hint'>
                         {transcribing
                           ? t('workspace.chat.voiceTranscribing')
-                          : t('workspace.chat.voiceHoldBtn')}
+                          : t('workspace.chat.voiceHoldHint')}
                       </span>
                       <span className='composer-placeholder-main'>
                         {placeholderText}

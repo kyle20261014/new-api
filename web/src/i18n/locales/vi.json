@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "Quản trị Không gian AI",
     "workspace.admin.relayDefaultFailoverHint": "Chỉ áp dụng cho định tuyến thông minh (0–5, mặc định 2). Khóa thủ công một kênh luôn là 0 lần chuyển. Người dùng có thể theo mặc định này hoặc tùy chỉnh trong Cài đặt nâng cao.",
     "workspace.admin.relayDefaultFailoverLabel": "Số lần thử chuyển kênh mặc định",
-    "workspace.admin.relayDefaultsDesc": "Cấu hình số lần tự động chuyển kênh mặc định khi gặp lỗi cho trò chuyện không gian làm việc. Yêu cầu API /v1/* bên ngoài vẫn tuân theo RetryTimes toàn cục.",
-    "workspace.admin.relayDefaultsTitle": "Mặc định chuyển kênh khi lỗi cho trò chuyện",
+    "workspace.admin.relayDefaultsDesc": "Cấu hình số lần thử chuyển kênh mặc định và việc bổ sung danh tính mô hình cho trò chuyện không gian làm việc. Yêu cầu API /v1/* bên ngoài không bị ảnh hưởng.",
+    "workspace.admin.relayDefaultsTitle": "Cấu hình mặc định cho trò chuyện không gian làm việc",
     "workspace.admin.repliedToast": "Đã gửi phản hồi và thông báo nội bộ",
     "workspace.admin.replyBtn": "Phản hồi",
     "workspace.admin.reportAdminNotePlaceholder": "Ghi chú kiểm duyệt...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "Sổ tay hướng dẫn",
     "workspace.admin.tabMessages": "Tin nhắn nội bộ",
     "workspace.admin.tabModels": "Danh mục mô hình",
-    "workspace.admin.tabRelayDefaults": "Chuyển kênh khi lỗi",
+    "workspace.admin.tabRelayDefaults": "Cấu hình hội thoại",
     "workspace.admin.tabSkills": "Kỹ năng & kiểm duyệt",
     "workspace.admin.tabSupport": "Cấu hình hỗ trợ",
     "workspace.admin.tabTickets": "Khiếu nại & Góp ý",
@@ -10026,6 +10026,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.attachmentListSeparator": ", ",
+    "workspace.chat.inputPlaceholderTextOnly": "Mô tả nhu cầu hoặc đặt câu hỏi — {{model}} hỗ trợ hỏi đáp, phân tích, viết lách và lập trình.",
+    "workspace.chat.inputPlaceholderWithAttachments": "Mô tả nhu cầu hoặc tải lên tệp ({{types}}) — {{model}} hỗ trợ hỏi đáp, phân tích, viết lách và lập trình.",
+    "workspace.chat.voiceHoldHint": "Giữ chuột để nhập giọng nói",
+    "workspace.admin.relayInjectModelIdentityLabel": "Bổ sung tên mô hình và ngày hiện tại vào lời nhắc hệ thống",
+    "workspace.admin.relayInjectModelIdentityHint": "Mặc định bật. Thêm tên mô hình công khai đang dùng và ngày hiện tại (YYYY-MM-DD) vào tiền tố hệ thống tĩnh (giữ nguyên cache) cho hội thoại đơn và so sánh đa mô hình, không lộ thông tin kênh và tôn trọng vai trò người dùng đặt."
   }
 }

@@ -341,7 +341,7 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     })
   })
 
-  it('opens OpenApiDialog on Open API click, shows SmartRoutingPicker only on multi-channel models (>1), hides when <= 1 channel exists, and guards >= 1 participating channel', async () => {
+  it('navigates to console overview on Open API click, shows SmartRoutingPicker only on multi-channel models (>1), hides when <= 1 channel exists, and guards >= 1 participating channel', async () => {
     const prefs: UserPrefs = {
       user_id: 10,
       theme_preset: 'dark',
@@ -405,25 +405,13 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
       </QueryClientProvider>
     )
 
-    // Clicking the "Open API" quick tile opens OpenApiDialog instead of navigating away immediately (W-03)
+    // Clicking the "Open API" quick tile navigates directly to the console overview (/dashboard) without opening a dialog
     const openApiTile = await screen.findByRole('button', {
       name: /Open API/i,
     })
     fireEvent.click(openApiTile)
-    expect(onNavigateToConsole).not.toHaveBeenCalled()
-    const openApiDialog = await screen.findByRole('dialog')
-    expect(openApiDialog).toBeInTheDocument()
-    expect(within(openApiDialog).getByText('Base URL')).toBeInTheDocument()
-    const closeBtn = openApiDialog.querySelector<HTMLButtonElement>(
-      '[data-slot="dialog-close"]'
-    )
-    if (!closeBtn) {
-      throw new Error('Expected OpenApiDialog close button')
-    }
-    fireEvent.click(closeBtn)
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    })
+    expect(onNavigateToConsole).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     // Switching category tabs resets the sidebar model-list scrollTop back to 0
     const modelList = screen.getByRole('listbox')

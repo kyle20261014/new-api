@@ -58,9 +58,6 @@ function WorkspaceRoutePage() {
       onNavigateToConsole={() => {
         void navigate({ to: '/dashboard' })
       }}
-      onNavigateToPath={(to) => {
-        void navigate({ to })
-      }}
     />
   )
 }

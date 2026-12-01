@@ -3015,3 +3015,60 @@ func TestReActBoundedParallelToolExecutionAndBarrier(t *testing.T) {
 	}
 	assert.Equal(t, expectedOrder, gotEventIDs)
 }
+
+func TestBeforePromptBuildRuntimeIdentityToggle(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	user := seedAgentTestUser(t, db, 998, "runtime_identity_user", common.RoleCommonUser)
+
+	makeCtx := func() *workspace.ChatHookContext {
+		return &workspace.ChatHookContext{
+			UserID: user.Id,
+			Conversation: &workspace.WorkspaceConversation{
+				ID:           "conv_runtime_id",
+				ModelName:    "DeepSeek-V4.1-Flash",
+				SystemPrompt: "Always answer in concise bullet points.",
+			},
+			ModelItem: workspace.WorkspaceModelItem{
+				ModelName:   "DeepSeek-V4.1-Flash",
+				DisplayName: "DeepSeek-V4.1-Flash",
+				Vendor:      "DeepSeek",
+			},
+			SystemPrompt: "Always answer in concise bullet points.",
+			UserMessage: &workspace.WorkspaceMessage{
+				ID:        "msg_id_u1",
+				Role:      "user",
+				TurnIndex: 1,
+				Content:   "你是哪个模型？",
+			},
+			OpenAIMessages: []map[string]any{
+				{"role": "user", "content": "你是哪个模型？"},
+			},
+		}
+	}
+
+	// Default is ON: static system prompt includes runtime identity + day-level date ahead of user SystemPrompt.
+	ctxOn := makeCtx()
+	require.NoError(t, beforePromptBuildHook(context.Background(), ctxOn))
+	staticOn, _ := ctxOn.ExtraParams["_agentkit_static_system"].(string)
+	assert.Contains(t, staticOn, workspace.RuntimeIdentityPrefix)
+	assert.Contains(t, staticOn, `"DeepSeek-V4.1-Flash"`)
+	assert.Contains(t, staticOn, `provider: "DeepSeek"`)
+	assert.Contains(t, staticOn, "Current date: "+time.Now().Format("2006-01-02"))
+	assert.Contains(t, staticOn, "Always answer in concise bullet points.")
+	assert.Less(t, strings.Index(staticOn, workspace.RuntimeIdentityPrefix), strings.Index(staticOn, "Always answer in concise bullet points."))
+	require.NotEmpty(t, ctxOn.OpenAIMessages)
+	assert.Equal(t, "system", ctxOn.OpenAIMessages[0]["role"])
+	assert.Contains(t, fmt.Sprint(ctxOn.OpenAIMessages[0]["content"]), workspace.RuntimeIdentityPrefix)
+
+	// Admin disables toggle: runtime identity must be omitted while user SystemPrompt remains intact.
+	disabled := false
+	require.NoError(t, workspace.SaveChatRelayDefaults(db, workspace.ChatRelayDefaults{
+		DefaultFailoverRetries: workspace.DefaultWorkspaceFailoverRetries,
+		InjectModelIdentity:    &disabled,
+	}))
+	ctxOff := makeCtx()
+	require.NoError(t, beforePromptBuildHook(context.Background(), ctxOff))
+	staticOff, _ := ctxOff.ExtraParams["_agentkit_static_system"].(string)
+	assert.NotContains(t, staticOff, workspace.RuntimeIdentityPrefix)
+	assert.Contains(t, staticOff, "Always answer in concise bullet points.")
+}

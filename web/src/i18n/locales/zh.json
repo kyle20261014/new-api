@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "AI 工作台运营管理",
     "workspace.admin.relayDefaultFailoverHint": "仅对工作台智能调度生效（0–5，默认 2）；手动锁定单渠道始终为 0 次切换。用户可在高级设置中跟随此默认值或自行调整。",
     "workspace.admin.relayDefaultFailoverLabel": "默认故障自动切换重试次数",
-    "workspace.admin.relayDefaultsDesc": "配置工作台对话在智能调度下的默认故障自动切换重试次数。外部 /v1/* API 请求仍严格遵循系统全局 RetryTimes 设置。",
-    "workspace.admin.relayDefaultsTitle": "工作台对话故障切换默认配置",
+    "workspace.admin.relayDefaultsDesc": "配置工作台对话在智能调度下的默认故障切换重试次数及模型身份提示注入策略。外部 /v1/* 开放 API 请求不受影响。",
+    "workspace.admin.relayDefaultsTitle": "工作台对话运行默认配置",
     "workspace.admin.repliedToast": "已保存回复并向用户推送站内消息",
     "workspace.admin.replyBtn": "回复处理",
     "workspace.admin.reportAdminNotePlaceholder": "输入审核备注...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "使用手册",
     "workspace.admin.tabMessages": "站内消息",
     "workspace.admin.tabModels": "模型展示配置",
-    "workspace.admin.tabRelayDefaults": "故障切换配置",
+    "workspace.admin.tabRelayDefaults": "对话运行配置",
     "workspace.admin.tabSkills": "技能与审核",
     "workspace.admin.tabSupport": "客服配置",
     "workspace.admin.tabTickets": "投诉与反馈",
@@ -10026,6 +10026,12 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "workspace.chat.attachmentListSeparator": "、",
+    "workspace.chat.inputPlaceholderTextOnly": "描述你的需求或提问，{{model}} 为你提供智能问答、写作与代码协助。",
+    "workspace.chat.inputPlaceholderWithAttachments": "描述你的需求或上传{{types}}，{{model}} 为你提供智能问答、阅读分析、写作与代码协助。",
+    "workspace.chat.voiceHoldHint": "按住鼠标 语音输入文字",
+    "workspace.admin.relayInjectModelIdentityLabel": "注入模型身份与日期提示",
+    "workspace.admin.relayInjectModelIdentityHint": "默认开启。在工作台单聊与多模型对比的系统提示词静态前缀中告知模型当前对外型号名称及当天日期（YYYY-MM-DD），不泄露底层渠道映射、不影响提示词缓存，且服从用户自定义系统提示词与人设；仅对工作台生效。"
   }
 }

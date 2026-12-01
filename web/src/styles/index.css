@@ -576,8 +576,9 @@ For commercial licensing, please contact support@quantumnous.com
     }
   }
 
-  button:not(:disabled):active,
-  [role='button']:not(:disabled):active {
+  /* Exclude Mowan AI workspace: its buttons manage their own active states and use transform for layout positioning (e.g. .celan-rail translateY(-50%)). */
+  body:not(:has(.demo-shell)) button:not(:disabled):active,
+  body:not(:has(.demo-shell)) [role='button']:not(:disabled):active {
     transform: scale(0.98);
   }
 

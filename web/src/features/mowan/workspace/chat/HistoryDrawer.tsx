@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -147,6 +148,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const panelRef = useRef<HTMLElement | null>(null)
   const railRef = useRef<HTMLButtonElement | null>(null)
   const wasOpenRef = useRef(props.open)
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -189,6 +191,60 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   const isDock = mode === 'dock'
   const isDockOpen = isDock && props.open
   const panelModeClass = `celan-panel--${mode}`
+
+  const hoverGuardRef = useRef({
+    open: props.open,
+    isSheet,
+    hasSubDialog: false,
+    onOpenChange: props.onOpenChange,
+  })
+  hoverGuardRef.current = {
+    open: props.open,
+    isSheet,
+    hasSubDialog: Boolean(
+      transferTarget ||
+        mergeModalOpen ||
+        exportConv ||
+        batchDeleteOpen ||
+        deleteOneTarget ||
+        renamingId
+    ),
+    onOpenChange: props.onOpenChange,
+  }
+
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = null
+    }
+  }, [])
+
+  const scheduleHoverClose = useCallback(() => {
+    cancelHoverClose()
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = null
+      const {
+        open,
+        isSheet: sheet,
+        hasSubDialog,
+        onOpenChange,
+      } = hoverGuardRef.current
+      if (!open || sheet || hasSubDialog) return
+      const focusedTextInput = panelRef.current?.querySelector(
+        'input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus, [contenteditable="true"]:focus'
+      )
+      if (focusedTextInput) return
+      onOpenChange(false)
+    }, 340)
+  }, [cancelHoverClose])
+
+  useEffect(() => {
+    if (!props.open) {
+      cancelHoverClose()
+    }
+  }, [props.open, cancelHoverClose])
+
+  useEffect(() => cancelHoverClose, [cancelHoverClose])
 
   useLayoutEffect(() => {
     if (
@@ -590,6 +646,12 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         aria-label={t('workspace.history.drawerTitle')}
         aria-hidden={!props.open}
         inert={!props.open}
+        onMouseEnter={cancelHoverClose}
+        onMouseLeave={() => {
+          if (!isSheet && props.open) {
+            scheduleHoverClose()
+          }
+        }}
       >
         {isSheet ? (
           <div
@@ -796,9 +858,6 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                   onClick={() => {
                     if (isRenaming) return
                     props.onSelectConversation(conv)
-                    if (!isDock) {
-                      props.onOpenChange(false)
-                    }
                   }}
                   onKeyDown={(event) => {
                     if (isRenaming || event.target !== event.currentTarget) {
@@ -807,9 +866,6 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
                       props.onSelectConversation(conv)
-                      if (!isDock) {
-                        props.onOpenChange(false)
-                      }
                     }
                   }}
                 >
@@ -882,7 +938,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                           </button>
                         </span>
                       ) : (
-                        <span className='inline-flex min-w-0 items-center gap-1'>
+                        <>
                           {conv.pinned ? (
                             <Pin
                               size={10}
@@ -898,7 +954,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                               ? t('workspace.history.threadTypeMerged')
                               : t('workspace.history.threadTypeChat')}
                           </span>
-                        </span>
+                        </>
                       )}
                     </span>
 
@@ -1046,6 +1102,12 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         style={{
           opacity: props.open || isSheet ? 0 : 1,
           pointerEvents: props.open || isSheet ? 'none' : 'auto',
+        }}
+        onMouseEnter={cancelHoverClose}
+        onMouseLeave={() => {
+          if (!isSheet && props.open) {
+            scheduleHoverClose()
+          }
         }}
         onClick={() => props.onOpenChange(true)}
       >
@@ -1349,6 +1411,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                 top: `${exportPopoverPos.top}px`,
                 left: `${exportPopoverPos.left}px`,
               }}
+              onMouseEnter={cancelHoverClose}
               onClick={(e) => e.stopPropagation()}
             >
               <div className='ws-export-popover-title'>

@@ -1214,17 +1214,22 @@ func runSingleCompareColumn(
 	compareConvID := "compare_" + runID
 	combinedSystem, historyMsgs, openAIHistory := normalizeCompareHistoryMessages(opts.Messages, opts.Prompt, opts.SystemPrompt, userID, compareConvID)
 
+	relayDefaults, _ := LoadChatRelayDefaults(model.DB)
+	failoverRetries := relayDefaults.DefaultFailoverRetries
+	maxSubmitTokens := DefaultMaxChatSubmitTokens
+
+	effectiveSystem := combinedSystem
+	if relayDefaults.ShouldInjectModelIdentity() {
+		effectiveSystem = PrependRuntimeIdentity(combinedSystem, BuildRuntimeIdentityPrompt(modelItem, time.Now()))
+	}
+
 	msgs := make([]map[string]any, 0, len(openAIHistory)+2)
-	if combinedSystem != "" {
-		msgs = append(msgs, map[string]any{"role": "system", "content": combinedSystem})
+	if effectiveSystem != "" {
+		msgs = append(msgs, map[string]any{"role": "system", "content": effectiveSystem})
 	}
 	msgs = append(msgs, openAIHistory...)
 	userContent, _ := buildOpenAIUserContent(runCtx, model.DB, userID, opts.Prompt, "", assets)
 	msgs = append(msgs, map[string]any{"role": "user", "content": userContent})
-
-	relayDefaults, _ := LoadChatRelayDefaults(model.DB)
-	failoverRetries := relayDefaults.DefaultFailoverRetries
-	maxSubmitTokens := DefaultMaxChatSubmitTokens
 
 	var (
 		hooks   []ChatExecutionHooks

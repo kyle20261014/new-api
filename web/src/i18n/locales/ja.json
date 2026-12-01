@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "AI ワークスペース運営管理",
     "workspace.admin.relayDefaultFailoverHint": "スマートルーティング時のみ有効です（0–5、既定 2）。単一チャネル手動固定時は常に 0 回です。ユーザーは詳細設定で既定値に従うか個別指定できます。",
     "workspace.admin.relayDefaultFailoverLabel": "既定のフェイルオーバー再試行回数",
-    "workspace.admin.relayDefaultsDesc": "ワークスペースチャットのスマートルーティングにおける既定の自動フェイルオーバー再試行回数を設定します。外部 /v1/* API リクエストは引き続きグローバル RetryTimes に従います。",
-    "workspace.admin.relayDefaultsTitle": "ワークスペースチャット既定フェイルオーバー設定",
+    "workspace.admin.relayDefaultsDesc": "ワークスペースチャットの既定フェイルオーバー再試行回数とモデル識別プロンプト注入を設定します。外部の /v1/* API リクエストには影響しません。",
+    "workspace.admin.relayDefaultsTitle": "ワークスペースチャット既定実行設定",
     "workspace.admin.repliedToast": "返信を保存しサイト内通知を送信しました",
     "workspace.admin.replyBtn": "返信・対応",
     "workspace.admin.reportAdminNotePlaceholder": "審査メモを入力...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "利用マニュアル",
     "workspace.admin.tabMessages": "サイト内通知",
     "workspace.admin.tabModels": "モデル表示設定",
-    "workspace.admin.tabRelayDefaults": "フェイルオーバー",
+    "workspace.admin.tabRelayDefaults": "チャット実行設定",
     "workspace.admin.tabSkills": "スキルと審査",
     "workspace.admin.tabSupport": "サポート設定",
     "workspace.admin.tabTickets": "苦情・フィードバック",
@@ -10026,6 +10026,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "workspace.chat.attachmentListSeparator": "・",
+    "workspace.chat.inputPlaceholderTextOnly": "ご要望や質問を入力してください。{{model}} が質問応答・読解分析・文章作成・コーディングを支援します。",
+    "workspace.chat.inputPlaceholderWithAttachments": "ご要望を入力するか{{types}}をアップロードしてください。{{model}} が質問応答・読解分析・文章作成・コーディングを支援します。",
+    "workspace.chat.voiceHoldHint": "マウスを押したまま音声入力",
+    "workspace.admin.relayInjectModelIdentityLabel": "モデル名と現在日付のプロンプトを注入",
+    "workspace.admin.relayInjectModelIdentityHint": "既定で有効です。単一チャットおよび複数モデル比較のキャッシュ安定な静的システムプロンプト先頭に、公開モデル名と当日日付（YYYY-MM-DD）を付与します。チャネル情報は漏洩せず、ユーザー設定のロールを優先します。"
   }
 }

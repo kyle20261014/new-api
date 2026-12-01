@@ -203,6 +203,78 @@ describe('W-04, W-22, W-23, W-51 ChatComposer & attachment validation', () => {
     )
   })
 
+  it('renders voiceHoldHint and capability-aware fallback placeholder when model has no custom placeholder', () => {
+    const emptyDraft: ChatDraftState = {
+      text: '',
+      attachments: [],
+      speedTier: 'standard',
+      quotedMessage: null,
+    }
+
+    const { container, rerender } = render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ChatComposer
+          model={MODEL_B}
+          conversationId={null}
+          draft={emptyDraft}
+          enterToSend
+          isStreaming={false}
+          canCompare
+          onDraftChange={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+          onSend={vi.fn()}
+          onStop={vi.fn()}
+          onOpenAssetsHub={vi.fn()}
+          onOpenCompare={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(container.querySelector('.composer-voice-hint')?.textContent).toBe(
+      i18n.t('workspace.chat.voiceHoldHint')
+    )
+    const mainPlaceholder = container.querySelector(
+      '.composer-placeholder-main'
+    )?.textContent
+    expect(mainPlaceholder).toContain('GPT-4o')
+    expect(mainPlaceholder).toContain('Images')
+    expect(mainPlaceholder).toContain('Videos')
+    expect(mainPlaceholder).toContain('Documents')
+
+    rerender(
+      <QueryClientProvider client={createQueryClient()}>
+        <ChatComposer
+          model={{
+            ...MODEL_B,
+            attachment_limits: {
+              ...MODEL_B.attachment_limits,
+              supported_types: ['text'],
+            },
+          }}
+          conversationId={null}
+          draft={emptyDraft}
+          enterToSend
+          isStreaming={false}
+          canCompare
+          onDraftChange={vi.fn()}
+          onToggleEnterToSend={vi.fn()}
+          onSend={vi.fn()}
+          onStop={vi.fn()}
+          onOpenAssetsHub={vi.fn()}
+          onOpenCompare={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      container.querySelector('.composer-placeholder-main')?.textContent
+    ).toBe(
+      i18n.t('workspace.chat.inputPlaceholderTextOnly', {
+        model: 'GPT-4o',
+      })
+    )
+  })
+
   it('enforces max_video_count and returns localized attachment kind labels', () => {
     const err = validateAttachmentAddition(
       { kind: 'video', size_bytes: 1024 },
@@ -350,14 +422,33 @@ describe('W-24 & W-50 HistoryDrawer & TurnNavigator parity', () => {
 
       const rowA = await screen.findByTestId('history-item-conv_a')
       expect(rowA.textContent).toContain('DeepSeek R1')
-      expect(rowA.querySelector('.thread-type-tag')).not.toBeNull()
+      const typeTag = rowA.querySelector('.thread-type-tag')
+      expect(typeTag).not.toBeNull()
+      expect(typeTag?.parentElement).toHaveClass('thread-head')
       expect(rowA.querySelector('.thread-time')?.textContent).toMatch(
         /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
       )
 
-      // Dock mode must NOT close when clicking outside the panel
+      // Dock mode must NOT close when clicking outside the panel or selecting a conversation
       fireEvent.pointerDown(document.body)
       expect(onOpenChange).not.toHaveBeenCalled()
+      fireEvent.click(rowA)
+      expect(onOpenChange).not.toHaveBeenCalled()
+
+      // Moving mouse out of history panel auto-collapses after grace delay, and re-entering cancels it
+      const panel = screen.getByTestId('history-drawer-panel')
+      fireEvent.mouseLeave(panel)
+      fireEvent.mouseEnter(panel)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(onOpenChange).not.toHaveBeenCalled()
+      fireEvent.mouseLeave(panel)
+      await waitFor(
+        () => {
+          expect(onOpenChange).toHaveBeenCalledWith(false)
+        },
+        { timeout: 1000 }
+      )
+      onOpenChange.mockClear()
 
       // Switch to Current Model scope -> filters out conv_b
       fireEvent.click(screen.getByTestId('history-scope-current'))

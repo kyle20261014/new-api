@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "AI Workspace Operations",
     "workspace.admin.relayDefaultFailoverHint": "Applies only to smart routing (0–5, default 2). Manual single-channel lock always uses 0 retries. Users can customize or follow this default in Advanced Settings.",
     "workspace.admin.relayDefaultFailoverLabel": "Default Failover Auto-Retries",
-    "workspace.admin.relayDefaultsDesc": "Configure default channel failover retry behavior for workspace smart-routed chats. External /v1/* API requests continue following global RetryTimes.",
-    "workspace.admin.relayDefaultsTitle": "Workspace Chat Failover Defaults",
+    "workspace.admin.relayDefaultsDesc": "Configure default failover retries and runtime identity prompt injection for Workspace chats. External /v1/* API requests are unaffected.",
+    "workspace.admin.relayDefaultsTitle": "Workspace Chat Runtime Defaults",
     "workspace.admin.repliedToast": "Reply sent and notified via site message",
     "workspace.admin.replyBtn": "Reply",
     "workspace.admin.reportAdminNotePlaceholder": "Moderation note...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "Help Manual",
     "workspace.admin.tabMessages": "Site Messages",
     "workspace.admin.tabModels": "Model Catalog",
-    "workspace.admin.tabRelayDefaults": "Chat Failover",
+    "workspace.admin.tabRelayDefaults": "Chat Runtime",
     "workspace.admin.tabSkills": "Skills & Moderation",
     "workspace.admin.tabSupport": "Support Config",
     "workspace.admin.tabTickets": "Complaints & Feedback",
@@ -10026,6 +10026,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.attachmentListSeparator": ", ",
+    "workspace.chat.inputPlaceholderTextOnly": "Describe your request — {{model}} helps with Q&A, analysis, writing, and coding.",
+    "workspace.chat.inputPlaceholderWithAttachments": "Describe your request or upload files ({{types}}) — {{model}} helps with Q&A, analysis, writing, and coding.",
+    "workspace.chat.voiceHoldHint": "Hold mouse for voice input",
+    "workspace.admin.relayInjectModelIdentityLabel": "Inject model identity & current date prompt",
+    "workspace.admin.relayInjectModelIdentityHint": "Enabled by default. Prepends the active Workspace model name and current date (YYYY-MM-DD) to the cache-stable static system prompt for single-chat and multi-model compare without leaking channel routing details or overriding user personas."
   }
 }

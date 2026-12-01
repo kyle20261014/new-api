@@ -1266,10 +1266,13 @@ func TestCompareColumnMultiTurnAdvancedSettingsAndTelemetryW27(t *testing.T) {
 		},
 	})
 	require.Equal(t, http.StatusOK, mtRec.Code, mtRec.Body.String())
-	require.Len(t, capturedMsgs, 3, "trailing duplicate user prompt must be deduplicated cleanly")
-	assert.Equal(t, "First question", capturedMsgs[0]["content"])
-	assert.Equal(t, "First answer", capturedMsgs[1]["content"])
-	assert.Equal(t, "Follow-up question", capturedMsgs[2]["content"])
+	require.Len(t, capturedMsgs, 4, "runtime identity system prompt + deduplicated multi-turn messages")
+	assert.Equal(t, "system", capturedMsgs[0]["role"])
+	assert.Contains(t, capturedMsgs[0]["content"], RuntimeIdentityPrefix)
+	assert.Contains(t, capturedMsgs[0]["content"], `"gpt-4o"`)
+	assert.Equal(t, "First question", capturedMsgs[1]["content"])
+	assert.Equal(t, "First answer", capturedMsgs[2]["content"])
+	assert.Equal(t, "Follow-up question", capturedMsgs[3]["content"])
 
 	body := mtRec.Body.String()
 	assert.Contains(t, body, "event: usage")

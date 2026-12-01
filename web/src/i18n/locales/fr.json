@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "Opérations de l’espace IA",
     "workspace.admin.relayDefaultFailoverHint": "S’applique uniquement au routage intelligent (0–5, défaut 2). Le verrouillage manuel sur un canal reste à 0 basculement. Les utilisateurs peuvent suivre ce défaut ou le personnaliser dans les Paramètres avancés.",
     "workspace.admin.relayDefaultFailoverLabel": "Tentatives de basculement par défaut",
-    "workspace.admin.relayDefaultsDesc": "Configure le nombre par défaut de tentatives de basculement automatique pour les discussions de l’espace de travail. Les requêtes API externes /v1/* suivent toujours le paramètre global RetryTimes.",
-    "workspace.admin.relayDefaultsTitle": "Basculement automatique par défaut du chat",
+    "workspace.admin.relayDefaultsDesc": "Configurez les tentatives de basculement automatique et l'injection d'identité du modèle pour le chat de l'espace de travail. Les requêtes API /v1/* externes ne sont pas affectées.",
+    "workspace.admin.relayDefaultsTitle": "Paramètres par défaut du chat",
     "workspace.admin.repliedToast": "Réponse envoyée et notification créée",
     "workspace.admin.replyBtn": "Répondre",
     "workspace.admin.reportAdminNotePlaceholder": "Note de modération...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "Manuel",
     "workspace.admin.tabMessages": "Messages",
     "workspace.admin.tabModels": "Catalogue modèles",
-    "workspace.admin.tabRelayDefaults": "Basculement chat",
+    "workspace.admin.tabRelayDefaults": "Exécution chat",
     "workspace.admin.tabSkills": "Compétences et modération",
     "workspace.admin.tabSupport": "Support client",
     "workspace.admin.tabTickets": "Réclamations et avis",
@@ -10026,6 +10026,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.attachmentListSeparator": ", ",
+    "workspace.chat.inputPlaceholderTextOnly": "Décrivez votre besoin — {{model}} vous aide pour les questions, l'analyse, la rédaction et le code.",
+    "workspace.chat.inputPlaceholderWithAttachments": "Décrivez votre besoin ou importez des fichiers ({{types}}) — {{model}} vous aide pour les questions, l'analyse, la rédaction et le code.",
+    "workspace.chat.voiceHoldHint": "Maintenez la souris pour dicter",
+    "workspace.admin.relayInjectModelIdentityLabel": "Injecter l'identité du modèle et la date du jour",
+    "workspace.admin.relayInjectModelIdentityHint": "Activé par défaut. Ajoute le nom public du modèle actif et la date du jour (AAAA-MM-JJ) au préfixe système statique mis en cache pour le chat simple et la comparaison multi-modèles, sans exposer les canaux ni écraser le persona utilisateur."
   }
 }

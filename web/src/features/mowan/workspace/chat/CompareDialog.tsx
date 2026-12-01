@@ -2334,7 +2334,10 @@ export function CompareDialog(props: CompareDialogProps) {
                                     className='answer-content prose prose-sm dark:prose-invert max-w-none'
                                     {...CARD_SCOPE}
                                   >
-                                    <Response final={col.status !== 'streaming'}>
+                                    <Response
+                                      final={col.status !== 'streaming'}
+                                      animate={false}
+                                    >
                                       {colDisplayContent}
                                     </Response>
                                   </div>
@@ -2795,6 +2798,7 @@ export function CompareDialog(props: CompareDialogProps) {
                                         >
                                           <Response
                                             final={sum.status !== 'streaming'}
+                                            animate={false}
                                           >
                                             {sumDisplayContent}
                                           </Response>

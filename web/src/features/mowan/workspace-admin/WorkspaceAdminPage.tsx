@@ -974,10 +974,14 @@ function AdminRelayDefaultsSection() {
   })
 
   const [retries, setRetries] = useState(2)
+  const [injectModelIdentity, setInjectModelIdentity] = useState(true)
 
   useEffect(() => {
     if (typeof defaultsQuery.data?.default_failover_retries === 'number') {
       setRetries(defaultsQuery.data.default_failover_retries)
+    }
+    if (typeof defaultsQuery.data?.inject_model_identity === 'boolean') {
+      setInjectModelIdentity(defaultsQuery.data.inject_model_identity)
     }
   }, [defaultsQuery.data])
 
@@ -985,9 +989,13 @@ function AdminRelayDefaultsSection() {
     mutationFn: () =>
       adminUpdateRelayDefaults({
         default_failover_retries: Math.min(5, Math.max(0, Math.round(retries))),
+        inject_model_identity: injectModelIdentity,
       }),
     onSuccess: (saved) => {
       setRetries(saved.default_failover_retries)
+      if (typeof saved.inject_model_identity === 'boolean') {
+        setInjectModelIdentity(saved.inject_model_identity)
+      }
       void queryClient.invalidateQueries({
         queryKey: ['workspace-admin', 'relay-defaults'],
       })
@@ -1031,6 +1039,25 @@ function AdminRelayDefaultsSection() {
           {t('workspace.admin.relayDefaultFailoverHint')}
         </p>
       </label>
+      <div className='border-border/70 bg-muted/20 flex items-start justify-between gap-4 rounded-lg border p-3'>
+        <div className='space-y-1'>
+          <label
+            htmlFor='admin-inject-model-identity-switch'
+            className='cursor-pointer font-medium'
+          >
+            {t('workspace.admin.relayInjectModelIdentityLabel')}
+          </label>
+          <p className='text-muted-foreground leading-relaxed'>
+            {t('workspace.admin.relayInjectModelIdentityHint')}
+          </p>
+        </div>
+        <Switch
+          id='admin-inject-model-identity-switch'
+          data-testid='admin-inject-model-identity'
+          checked={injectModelIdentity}
+          onCheckedChange={(v) => setInjectModelIdentity(Boolean(v))}
+        />
+      </div>
       <div className='flex justify-end'>
         <Button
           type='button'

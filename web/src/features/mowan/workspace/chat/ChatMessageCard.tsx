@@ -485,15 +485,6 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
   const showCollapseBar = needsCollapse && !isActivelyStreaming
   const statusTone = resolveStatusTone(msg.status)
 
-  let streamPhaseLabel = t('workspace.chat.generatingPlaceholder')
-  if (streamPhase === 'connecting') {
-    streamPhaseLabel = t('workspace.chat.phaseConnecting')
-  } else if (streamPhase === 'preparing_attachments') {
-    streamPhaseLabel = t('workspace.chat.phasePreparingAttachments')
-  } else if (streamPhase === 'routing') {
-    streamPhaseLabel = t('workspace.chat.phaseRouting')
-  }
-
   let statusLabel = ''
   if (msg.status === 'complete') {
     statusLabel = t('workspace.chat.statusComplete')
@@ -641,23 +632,29 @@ export function ChatMessageCard(props: ChatMessageCardProps) {
               className='message-content'
               data-streaming={isActivelyStreaming ? 'true' : 'false'}
             >
-              <div className='prose prose-sm dark:prose-invert max-w-none break-words [&>*:last-child]:inline'>
+              <div className='prose prose-sm dark:prose-invert max-w-none break-words'>
                 {displayMarkdownContent ? (
-                  <Response final={!isActivelyStreaming}>
+                  <Response final={!isActivelyStreaming} animate={false}>
                     {displayMarkdownContent}
                   </Response>
                 ) : null}
                 {!msg.content && isActivelyStreaming && !activeTool?.name ? (
-                  <span
+                  <div
                     data-testid={`stream-phase-${msg.id}`}
+                    data-phase={streamPhase || 'thinking'}
                     role='status'
                     aria-live='polite'
-                    className='mowan-workspace-muted animate-pulse text-xs'
+                    className='ws-thinking-waiting'
                   >
-                    {streamPhaseLabel}
-                  </span>
+                    <span>{t('workspace.compare.thinkingLabel')}</span>
+                    <span className='ws-wave-dots' aria-hidden='true'>
+                      <span className='dot'>.</span>
+                      <span className='dot'>.</span>
+                      <span className='dot'>.</span>
+                    </span>
+                  </div>
                 ) : null}
-                {isActivelyStreaming ? (
+                {isActivelyStreaming && displayMarkdownContent ? (
                   <span
                     className='stream-caret inline-block align-baseline'
                     data-active='true'

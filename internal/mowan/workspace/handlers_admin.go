@@ -516,6 +516,9 @@ func AdminUpdateRelayDefaults(c *gin.Context) {
 		writeWorkspaceBadRequest(c, common.NewMessage("Invalid workspace relay defaults payload"))
 		return
 	}
+	if cfg.InjectModelIdentity == nil {
+		cfg.InjectModelIdentity = boolPtr(true)
+	}
 	if err := SaveChatRelayDefaults(model.DB.WithContext(c.Request.Context()), cfg); err != nil {
 		writeWorkspaceBadRequest(c, err)
 		return

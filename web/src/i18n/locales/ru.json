@@ -8207,8 +8207,8 @@
     "workspace.admin.pageTitle": "Управление ИИ-пространством",
     "workspace.admin.relayDefaultFailoverHint": "Действует только для умной маршрутизации (0–5, по умолчанию 2). При ручной фиксации канала переключений нет (0). Пользователи могут следовать этому значению или задать своё в расширенных настройках.",
     "workspace.admin.relayDefaultFailoverLabel": "Повторы переключения по умолчанию",
-    "workspace.admin.relayDefaultsDesc": "Настройка числа автоматических переключений канала при сбое для чатов рабочей области. Внешние запросы /v1/* по-прежнему используют глобальный параметр RetryTimes.",
-    "workspace.admin.relayDefaultsTitle": "Автопереключение чата при сбое по умолчанию",
+    "workspace.admin.relayDefaultsDesc": "Настройте число повторов автопереключения и добавление сведений о модели для чата рабочего пространства. Внешние запросы /v1/* API не затрагиваются.",
+    "workspace.admin.relayDefaultsTitle": "Параметры чата рабочего пространства по умолчанию",
     "workspace.admin.repliedToast": "Ответ сохранён, уведомление отправлено",
     "workspace.admin.replyBtn": "Ответить",
     "workspace.admin.reportAdminNotePlaceholder": "Примечание модератора...",
@@ -8236,7 +8236,7 @@
     "workspace.admin.tabHelp": "Руководство",
     "workspace.admin.tabMessages": "Сообщения",
     "workspace.admin.tabModels": "Каталог моделей",
-    "workspace.admin.tabRelayDefaults": "Автопереключение",
+    "workspace.admin.tabRelayDefaults": "Параметры чата",
     "workspace.admin.tabSkills": "Навыки и модерация",
     "workspace.admin.tabSupport": "Поддержка",
     "workspace.admin.tabTickets": "Жалобы и отзывы",
@@ -10026,6 +10026,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "workspace.chat.attachmentListSeparator": ", ",
+    "workspace.chat.inputPlaceholderTextOnly": "Опишите задачу или вопрос — {{model}} поможет с ответами, анализом, текстами и кодом.",
+    "workspace.chat.inputPlaceholderWithAttachments": "Опишите задачу или загрузите файлы ({{types}}) — {{model}} поможет с ответами, анализом, текстами и кодом.",
+    "workspace.chat.voiceHoldHint": "Удерживайте мышь для голосового ввода",
+    "workspace.admin.relayInjectModelIdentityLabel": "Передавать имя модели и текущую дату в системный промпт",
+    "workspace.admin.relayInjectModelIdentityHint": "Включено по умолчанию. Добавляет публичное имя активной модели и текущую дату (ГГГГ-ММ-ДД) в статический кэшируемый системный префикс для чата и сравнения моделей, не раскрывая каналы и сохраняя приоритет пользовательского промпта."
   }
 }

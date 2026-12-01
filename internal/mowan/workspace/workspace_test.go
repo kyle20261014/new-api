@@ -1131,10 +1131,11 @@ func TestListPermittedWorkspaceModelsHidesDeepSeekToolRoutingModels(t *testing.T
 func TestAdminRelayDefaultsCRUDAndValidation(t *testing.T) {
 	db := setupWorkspaceTestEnv(t)
 
-	// Default value is 2 when unset.
+	// Default value is 2 retries and InjectModelIdentity=true when unset.
 	def, err := LoadChatRelayDefaults(db)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultWorkspaceFailoverRetries, def.DefaultFailoverRetries)
+	assert.True(t, def.ShouldInjectModelIdentity())
 
 	// Out-of-range values rejected.
 	require.Error(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: -1}))
@@ -1145,11 +1146,41 @@ func TestAdminRelayDefaultsCRUDAndValidation(t *testing.T) {
 	loaded0, err := LoadChatRelayDefaults(db)
 	require.NoError(t, err)
 	assert.Equal(t, 0, loaded0.DefaultFailoverRetries)
+	assert.True(t, loaded0.ShouldInjectModelIdentity())
 
-	require.NoError(t, SaveChatRelayDefaults(db, ChatRelayDefaults{DefaultFailoverRetries: 4}))
+	require.NoError(t, SaveChatRelayDefaults(db, ChatRelayDefaults{
+		DefaultFailoverRetries: 4,
+		InjectModelIdentity:    boolPtr(false),
+	}))
 	loaded4, err := LoadChatRelayDefaults(db)
 	require.NoError(t, err)
 	assert.Equal(t, 4, loaded4.DefaultFailoverRetries)
+	assert.False(t, loaded4.ShouldInjectModelIdentity())
+
+	// Legacy JSON row without inject_model_identity field must still default to enabled (true).
+	require.NoError(t, db.Model(&WorkspaceSetting{}).
+		Where("setting_key = ?", SettingKeyChatRelayDefaults).
+		Update("value_json", `{"default_failover_retries":3}`).Error)
+	loadedLegacy, err := LoadChatRelayDefaults(db)
+	require.NoError(t, err)
+	assert.Equal(t, 3, loadedLegacy.DefaultFailoverRetries)
+	assert.True(t, loadedLegacy.ShouldInjectModelIdentity())
+
+	// Runtime identity prompt formatting and idempotent prepend.
+	idPrompt := BuildRuntimeIdentityPrompt(WorkspaceModelItem{
+		ModelName:   "deepseek-r1",
+		DisplayName: "DeepSeek R1",
+		Vendor:      "DeepSeek",
+	}, time.Date(2026, 12, 1, 16, 30, 0, 0, time.UTC))
+	assert.Contains(t, idPrompt, RuntimeIdentityPrefix)
+	assert.Contains(t, idPrompt, `"DeepSeek R1"`)
+	assert.Contains(t, idPrompt, `model_id: "deepseek-r1"`)
+	assert.Contains(t, idPrompt, `provider: "DeepSeek"`)
+	assert.Contains(t, idPrompt, "Current date: 2026-12-01.")
+	combined := PrependRuntimeIdentity("You are a lawyer.", idPrompt)
+	assert.True(t, strings.HasPrefix(combined, RuntimeIdentityPrefix))
+	assert.True(t, strings.HasSuffix(combined, "You are a lawyer."))
+	assert.Equal(t, combined, PrependRuntimeIdentity(combined, idPrompt))
 
 	// Usage SSE payload includes cache read/write tokens and relay protocol when present.
 	msg := &WorkspaceMessage{
