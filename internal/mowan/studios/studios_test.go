@@ -55,16 +55,60 @@ func makeTestWAV(durationSec float64) []byte {
 func TestStudiosMigrationIdempotentAndOfficialExpertsSeeded(t *testing.T) {
 	ctx := context.Background()
 	db := newStudiosTestDB(t)
-	// Running workspace.Migrate a second time MUST succeed idempotently without duplicating seed rows.
+
+	// Simulate an existing DB containing a legacy placeholder seed plus a user custom expert.
+	require.NoError(t, db.Create(&PromptExpert{
+		ID:           "exp_img_commercial_photo",
+		Kind:         "image",
+		Scope:        "official",
+		Name:         "Legacy Placeholder",
+		SystemPrompt: "Legacy prompt",
+		Enabled:      true,
+	}).Error)
+	require.NoError(t, db.Create(&PromptExpert{
+		ID:           "exp_user_keep_me",
+		Kind:         "image",
+		Scope:        "user",
+		UserID:       99,
+		Name:         "User Custom Expert",
+		SystemPrompt: "Keep me",
+		Enabled:      true,
+	}).Error)
+
+	// Running workspace.Migrate a second time MUST succeed idempotently, clean legacy seeds, and keep custom rows.
 	require.NoError(t, workspace.Migrate(db))
 
 	imgExperts, err := ListPromptExperts(ctx, db, 1, "image", "official")
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(imgExperts), 5)
+	assert.Len(t, imgExperts, 34)
 
 	vidExperts, err := ListPromptExperts(ctx, db, 1, "video", "official")
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(vidExperts), 5)
+	assert.Len(t, vidExperts, 31)
+
+	for _, exp := range append(imgExperts, vidExperts...) {
+		in := PromptExpertInput{
+			Kind:              exp.Kind,
+			Name:              exp.Name,
+			Description:       exp.Description,
+			Category:          exp.Category,
+			SystemPrompt:      exp.SystemPrompt,
+			RequiresRef:       exp.RequiresRef,
+			MinRefImages:      exp.MinRefImages,
+			RequiredSlots:     []string(exp.RequiredSlots),
+			SupportsCameraRec: exp.SupportsCameraRec,
+			SortOrder:         exp.SortOrder,
+		}
+		require.NoError(t, validateExpertInput(&in), "seeded expert %s must pass validation", exp.ID)
+	}
+
+	var legacyCnt int64
+	require.NoError(t, db.Model(&PromptExpert{}).Where("id IN ?", legacyDefaultPromptExpertIDs).Count(&legacyCnt).Error)
+	assert.Equal(t, int64(0), legacyCnt, "legacy default expert placeholders should be replaced")
+
+	var customCnt int64
+	require.NoError(t, db.Model(&PromptExpert{}).Where("id = ?", "exp_user_keep_me").Count(&customCnt).Error)
+	assert.Equal(t, int64(1), customCnt, "user custom experts must be preserved")
 }
 
 func TestA12TaskCenterFiltersSyncCancelOwnerIsolationAndWorksLinkage(t *testing.T) {

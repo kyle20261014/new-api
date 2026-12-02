@@ -140,13 +140,52 @@ func performAgentJSON(t *testing.T, engine *gin.Engine, method, path string, bod
 func TestAgentKitMigrationsIdempotentAndOfficialSeeds(t *testing.T) {
 	db := setupAgentKitTestDB(t)
 
-	// Re-running Migrate must be idempotent without duplicating official seeds.
+	// Simulate an existing DB with a legacy official seed + binding and a custom user skill.
+	require.NoError(t, db.Create(&WorkspaceSkill{
+		ID:       "skill_official_research_analyst",
+		Source:   "official",
+		Category: "education",
+		Name:     "Legacy Official Skill",
+		Status:   "active",
+	}).Error)
+	require.NoError(t, db.Create(&UserSkillBinding{
+		UserID:  77,
+		SkillID: "skill_official_research_analyst",
+		Mode:    SkillModeOnDemand,
+	}).Error)
+	require.NoError(t, db.Create(&WorkspaceSkill{
+		ID:           "skill_user_keep_me",
+		AuthorUserID: 77,
+		Source:       "user",
+		Category:     "writing",
+		Name:         "My Custom Skill",
+		Status:       "active",
+	}).Error)
+
+	// Re-running Migrate must be idempotent, cleanly replace legacy seeds, and preserve user skills.
 	require.NoError(t, workspace.Migrate(db))
 	require.NoError(t, Migrate(db))
 
-	var officialCount int64
-	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("source = ?", "official").Count(&officialCount).Error)
-	assert.GreaterOrEqual(t, officialCount, int64(6), "official curated skills should be seeded once")
+	var officialSkills []WorkspaceSkill
+	require.NoError(t, db.Where("source = ?", "official").Find(&officialSkills).Error)
+	assert.Len(t, officialSkills, 51, "51 official curated skills should be seeded once")
+
+	for _, sk := range officialSkills {
+		_, validCat := normalizeSkillCategory(sk.Category)
+		assert.True(t, validCat, "official skill %s has invalid category %q", sk.ID, sk.Category)
+		assert.NotEmpty(t, strings.TrimSpace(sk.Content), "official skill %s must have non-empty content", sk.ID)
+		for _, tool := range sk.RequiredTools {
+			assert.True(t, FreeSkillTools[tool] || PaidSkillTools[tool], "official skill %s has unknown tool %q", sk.ID, tool)
+		}
+	}
+
+	var legacyCnt int64
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id IN ?", legacyOfficialSkillIDs).Count(&legacyCnt).Error)
+	assert.Equal(t, int64(0), legacyCnt, "legacy official skill placeholders should be replaced")
+
+	var customCnt int64
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", "skill_user_keep_me").Count(&customCnt).Error)
+	assert.Equal(t, int64(1), customCnt, "user skills must be preserved")
 }
 
 func TestAdvancedSettingsRulesAndThreeLayerBudget(t *testing.T) {

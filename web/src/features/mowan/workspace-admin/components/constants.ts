@@ -192,8 +192,8 @@ export const EXPERT_CATEGORY_PRESETS: Record<
   PromptExpertKind,
   ReadonlyArray<string>
 > = {
-  image: ['摄影写实', '插画动漫', '设计海报', '参考编辑', '电商商品'],
-  video: ['电影叙事', '商业广告', '图生视频', '首尾帧转场', '全能参考'],
+  image: ['通用', '行业', '任务型'],
+  video: ['通用', '行业', '任务型'],
 }
 
 export const EXPERT_MIN_REF_PRESETS = [0, 1, 2, 3, 4, 6, 8] as const
