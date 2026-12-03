@@ -728,6 +728,12 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 // RechargeYunding atomically completes a YundingPay top-up order with row locking,
 // provider guard, amount verification, idempotency, quota ceiling enforcement, and cache sync.
 func RechargeYunding(tradeNo string, actualAmountRaw string, callerIp string) (alreadyDone bool, err error) {
+	return RechargeYundingWithPayload(tradeNo, actualAmountRaw, callerIp, "")
+}
+
+// RechargeYundingWithPayload atomically completes a YundingPay top-up order and persists
+// the verified raw callback payload in mowan_yunding_topups within the same transaction.
+func RechargeYundingWithPayload(tradeNo string, actualAmountRaw string, callerIp string, rawPayload string) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("payment order number not provided")
 	}
@@ -770,9 +776,13 @@ func RechargeYunding(tradeNo string, actualAmountRaw string, callerIp string) (a
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}
-		topUp.CompleteTime = common.GetTimestamp()
+		now := common.GetTimestamp()
+		topUp.CompleteTime = now
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(topUp).Error; err != nil {
+			return err
+		}
+		if err := saveYundingTopUpCallbackPayloadTx(tx, topUp, rawPayload, now); err != nil {
 			return err
 		}
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
