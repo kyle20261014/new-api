@@ -1342,10 +1342,19 @@ export const STATIC_I18N_KEYS = [
   'workspace.mediaTools.op.volume.helpTitle',
   'workspace.mediaTools.op.volume.helpDesc',
   // Prompt expert category filter dynamic keys
+  'workspace.promptExpert.capBadgeAudio',
+  'workspace.promptExpert.capBadgeImage',
+  'workspace.promptExpert.capBadgeVideo',
   'workspace.promptExpert.categoryAll',
   'workspace.promptExpert.categoryGeneral',
   'workspace.promptExpert.categoryIndustry',
   'workspace.promptExpert.categoryTask',
+  'workspace.promptExpert.groupPinned',
+  'workspace.promptExpert.refModeFirstFrame',
+  'workspace.promptExpert.refModeFirstLast',
+  'workspace.promptExpert.refModeImage',
+  'workspace.promptExpert.refModeNone',
+  'workspace.promptExpert.refModeOmni',
 
   // Overview API info protocols & model availability categories
   'OpenAI Compatible',

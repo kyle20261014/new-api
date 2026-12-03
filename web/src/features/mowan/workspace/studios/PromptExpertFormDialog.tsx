@@ -23,9 +23,9 @@ import {
   ImagePlus,
   Loader2,
   Plus,
+  Smile,
+  Sparkles,
   Undo2,
-  Upload,
-  Wand2,
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -36,6 +36,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
@@ -123,16 +128,6 @@ function countRunes(text: string): number {
   return [...text].length
 }
 
-function buildFallbackCoverGradient(seed: string): string {
-  let hash = 0
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) % 360
-  }
-  const h1 = Math.abs(hash) % 360
-  const h2 = (h1 + 42) % 360
-  return `linear-gradient(135deg, hsl(${h1}, 52%, 24%), hsl(${h2}, 58%, 16%))`
-}
-
 export interface PromptExpertFormDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -155,6 +150,7 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
   const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('')
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const [tags, setTags] = useState<string[]>([])
   const [tagDraft, setTagDraft] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('')
@@ -170,6 +166,12 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
 
   const [uploadingCover, setUploadingCover] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [failedCoverPreviewUrl, setFailedCoverPreviewUrl] = useState<
+    string | null
+  >(null)
+  const [failedAvatarPreviewUrl, setFailedAvatarPreviewUrl] = useState<
+    string | null
+  >(null)
 
   const [optimizeModel, setOptimizeModel] = useState(
     props.defaultModelName || props.chatModels[0]?.model_name || ''
@@ -344,23 +346,36 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
 
   const activeCoverDisplay = coverPreviewUrl || coverUrl
   const activeAvatarDisplay = avatarPreviewUrl || avatarUrl
+  const showAvatarPreviewImg =
+    isImageUrl(activeAvatarDisplay) &&
+    failedAvatarPreviewUrl !== activeAvatarDisplay
+  const showCoverPreviewImg =
+    isImageUrl(activeCoverDisplay) &&
+    failedCoverPreviewUrl !== activeCoverDisplay
   const isEditing = Boolean(props.editingExpert)
 
-  let avatarPreviewContent = (
-    <span>{activeAvatarDisplay.trim() || name.trim().slice(0, 1) || '✨'}</span>
+  let avatarInner = (
+    <Plus className='text-muted-foreground size-5' aria-hidden='true' />
   )
   if (uploadingAvatar) {
-    avatarPreviewContent = (
-      <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+    avatarInner = (
+      <Loader2
+        className='text-muted-foreground size-4 animate-spin'
+        aria-hidden='true'
+      />
     )
-  } else if (isImageUrl(activeAvatarDisplay)) {
-    avatarPreviewContent = (
+  } else if (showAvatarPreviewImg) {
+    avatarInner = (
       <img
         src={activeAvatarDisplay}
         alt=''
+        decoding='async'
+        onError={() => setFailedAvatarPreviewUrl(activeAvatarDisplay)}
         className='size-full object-cover'
       />
     )
+  } else if (activeAvatarDisplay.trim() && !isImageUrl(activeAvatarDisplay)) {
+    avatarInner = <span className='text-2xl'>{activeAvatarDisplay.trim()}</span>
   }
 
   return (
@@ -374,8 +389,8 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
           ? t('workspace.promptExpert.editDialogTitle')
           : t('workspace.promptExpert.createDialogTitle')
       }
-      description={t('workspace.promptExpert.formDialogDesc')}
-      contentClassName='sm:max-w-2xl max-h-[90vh]'
+      contentClassName='zjbj-dialog max-h-[92vh] sm:p-5'
+      footerClassName='sm:-mx-5 sm:-mb-5 sm:px-5 sm:py-3.5'
       footer={
         <>
           <Button
@@ -398,6 +413,7 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
               saveMutation.isPending
             }
             onClick={() => saveMutation.mutate()}
+            className='bxgzt-accent-btn'
           >
             {saveMutation.isPending ? (
               <Loader2
@@ -414,30 +430,99 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
     >
       <div
         data-testid='expert-custom-editor-form'
-        className='space-y-4 text-xs'
+        className='space-y-2.5 text-xs'
       >
-        {/* Live 16:9 Cover + Floating Circular Avatar Preview & Upload Controls */}
-        <div className='border-border bg-muted/20 overflow-hidden rounded-xl border'>
-          <div
-            className='relative aspect-video w-full overflow-hidden'
-            style={
-              isImageUrl(activeCoverDisplay)
-                ? undefined
-                : {
-                    background: buildFallbackCoverGradient(name || props.kind),
+        {/* Compact Avatar + Cover Upload Row */}
+        <div className='zjbj-media-row'>
+          <div className='space-y-1.5'>
+            <div className='flex items-center justify-between'>
+              <span className='text-foreground text-xs font-medium'>
+                {t('workspace.promptExpert.avatarShortLabel')}
+              </span>
+              <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
+                <PopoverTrigger
+                  render={
+                    <button
+                      type='button'
+                      aria-label={t(
+                        'workspace.promptExpert.avatarQuickPickLabel'
+                      )}
+                      title={t('workspace.promptExpert.avatarQuickPickLabel')}
+                      className='text-muted-foreground hover:text-foreground rounded p-0.5 transition-colors'
+                    />
                   }
-            }
-          >
-            {isImageUrl(activeCoverDisplay) ? (
-              <img
-                src={activeCoverDisplay}
-                alt={name || t('workspace.promptExpert.coverUploadLabel')}
-                className='size-full object-cover'
+                >
+                  <Smile className='size-3.5' aria-hidden='true' />
+                </PopoverTrigger>
+                <PopoverContent align='start' className='w-auto p-2'>
+                  <div className='grid grid-cols-5 gap-1'>
+                    {EXPERT_EMOJI_PRESETS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type='button'
+                        onClick={() => {
+                          setAvatarUrl(emoji)
+                          setAvatarPreviewUrl(emoji)
+                          setEmojiPickerOpen(false)
+                        }}
+                        className={cn(
+                          'flex size-7 items-center justify-center rounded-md border text-sm transition-colors',
+                          avatarUrl === emoji
+                            ? 'border-orange-500 bg-orange-500/15'
+                            : 'border-border/60 bg-background hover:border-border'
+                        )}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
+            <div className='relative w-fit'>
+              <input
+                ref={avatarInputRef}
+                data-testid='expert-form-avatar-input'
+                type='file'
+                accept='image/png,image/jpeg,image/webp,image/gif'
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) void handleUploadImage(file, 'avatar')
+                  e.target.value = ''
+                }}
               />
-            ) : null}
-            <div className='absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent' />
+              <button
+                type='button'
+                data-testid='expert-form-avatar-upload'
+                disabled={uploadingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+                aria-label={t('workspace.promptExpert.uploadAvatarBtn')}
+                className='zjbj-avatar-drop'
+              >
+                {avatarInner}
+              </button>
+              {avatarUrl ? (
+                <button
+                  type='button'
+                  aria-label={t('workspace.common.clear')}
+                  onClick={() => {
+                    setAvatarUrl('')
+                    setAvatarPreviewUrl('')
+                  }}
+                  className='absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-black/75 text-white hover:bg-black/90'
+                >
+                  <X className='size-3' aria-hidden='true' />
+                </button>
+              ) : null}
+            </div>
+          </div>
 
-            <div className='absolute top-2.5 right-2.5 flex items-center gap-1.5'>
+          <div className='space-y-1.5'>
+            <span className='text-foreground block text-xs font-medium'>
+              {t('workspace.promptExpert.coverOptionalLabel')}
+            </span>
+            <div className='relative'>
               <input
                 ref={coverInputRef}
                 data-testid='expert-form-cover-input'
@@ -450,122 +535,64 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                   e.target.value = ''
                 }}
               />
-              <Button
+              <button
                 type='button'
-                size='sm'
-                variant='secondary'
                 data-testid='expert-form-cover-upload'
                 disabled={uploadingCover}
                 onClick={() => coverInputRef.current?.click()}
-                className='h-7 gap-1 bg-black/60 px-2.5 text-[11px] text-white backdrop-blur-xs hover:bg-black/75'
+                className='zjbj-cover-drop'
               >
-                {uploadingCover ? (
-                  <Loader2 className='size-3 animate-spin' aria-hidden='true' />
+                {showCoverPreviewImg ? (
+                  <>
+                    <img
+                      src={activeCoverDisplay}
+                      alt={name || t('workspace.promptExpert.coverUploadLabel')}
+                      decoding='async'
+                      onError={() =>
+                        setFailedCoverPreviewUrl(activeCoverDisplay)
+                      }
+                      className='size-full object-cover'
+                    />
+                    <span className='absolute inset-0 flex items-center justify-center bg-black/35 text-xs font-medium text-white opacity-0 transition-opacity hover:opacity-100'>
+                      {t('workspace.promptExpert.uploadCoverBtn')}
+                    </span>
+                  </>
                 ) : (
-                  <Upload className='size-3' aria-hidden='true' />
+                  <span className='text-muted-foreground flex items-center gap-1.5 text-xs'>
+                    {uploadingCover ? (
+                      <Loader2
+                        className='size-3.5 animate-spin'
+                        aria-hidden='true'
+                      />
+                    ) : (
+                      <ImagePlus className='size-4' aria-hidden='true' />
+                    )}
+                    <span>{t('workspace.promptExpert.uploadImageLabel')}</span>
+                  </span>
                 )}
-                <span>{t('workspace.promptExpert.uploadCoverBtn')}</span>
-              </Button>
+              </button>
               {coverUrl ? (
-                <Button
+                <button
                   type='button'
-                  size='sm'
-                  variant='secondary'
+                  aria-label={t('workspace.promptExpert.clearCoverAria')}
                   onClick={() => {
                     setCoverUrl('')
                     setCoverPreviewUrl('')
                   }}
-                  aria-label={t('workspace.promptExpert.clearCoverAria')}
-                  className='h-7 bg-black/60 px-2 text-white backdrop-blur-xs hover:bg-black/75'
+                  className='absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-full bg-black/75 text-white hover:bg-black/90'
                 >
                   <X className='size-3' aria-hidden='true' />
-                </Button>
+                </button>
               ) : null}
             </div>
-
-            <div className='absolute right-3 bottom-2.5 left-3 flex items-end gap-3'>
-              <div className='relative shrink-0'>
-                <input
-                  ref={avatarInputRef}
-                  data-testid='expert-form-avatar-input'
-                  type='file'
-                  accept='image/png,image/jpeg,image/webp,image/gif'
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    if (file) void handleUploadImage(file, 'avatar')
-                    e.target.value = ''
-                  }}
-                />
-                <button
-                  type='button'
-                  data-testid='expert-form-avatar-upload'
-                  disabled={uploadingAvatar}
-                  onClick={() => avatarInputRef.current?.click()}
-                  aria-label={t('workspace.promptExpert.uploadAvatarBtn')}
-                  className='bg-card/95 ring-background/90 relative flex size-12 items-center justify-center overflow-hidden rounded-full text-lg shadow-md ring-2 transition-transform hover:scale-105'
-                >
-                  {avatarPreviewContent}
-                </button>
-              </div>
-              <div className='min-w-0 flex-1 pb-0.5 text-white'>
-                <div className='truncate text-sm font-semibold'>
-                  {name.trim() ||
-                    t('workspace.promptExpert.customNamePlaceholder')}
-                </div>
-                <div className='truncate text-[11px] text-white/80'>
-                  {description.trim() ||
-                    t('workspace.promptExpert.customDescPlaceholder')}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Avatar Emoji Presets */}
-          <div className='flex flex-wrap items-center justify-between gap-2 px-3 py-2'>
-            <div className='flex flex-wrap items-center gap-1'>
-              <span className='text-muted-foreground mr-1 text-[11px]'>
-                {t('workspace.promptExpert.avatarQuickPickLabel')}
-              </span>
-              {EXPERT_EMOJI_PRESETS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type='button'
-                  onClick={() => {
-                    setAvatarUrl(emoji)
-                    setAvatarPreviewUrl(emoji)
-                  }}
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded-md border text-xs transition-colors',
-                    avatarUrl === emoji
-                      ? 'border-sky-500 bg-sky-500/15'
-                      : 'border-border/60 bg-background hover:border-border'
-                  )}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-            {avatarUrl ? (
-              <button
-                type='button'
-                onClick={() => {
-                  setAvatarUrl('')
-                  setAvatarPreviewUrl('')
-                }}
-                className='text-muted-foreground hover:text-foreground text-[11px]'
-              >
-                {t('workspace.common.clear')}
-              </button>
-            ) : null}
           </div>
         </div>
 
-        {/* Name & Category */}
-        <div className='grid gap-3 sm:grid-cols-2'>
-          <div className='space-y-1.5'>
+        {/* Name & Compact Category Selector */}
+        <div className='grid gap-3 sm:grid-cols-12'>
+          <div className='space-y-1 sm:col-span-7'>
             <Label htmlFor='expert-form-name' className='text-xs'>
-              {t('workspace.admin.fieldName')}
+              {t('workspace.promptExpert.expertNameLabel')}
               <span className='text-destructive ml-0.5'>*</span>
             </Label>
             <Input
@@ -579,11 +606,11 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
             />
           </div>
 
-          <div className='space-y-1.5'>
-            <Label htmlFor='expert-form-category' className='text-xs'>
-              {t('workspace.admin.fieldCategory')}
-            </Label>
-            <div className='flex flex-wrap items-center gap-1.5'>
+          <div className='space-y-1 sm:col-span-5'>
+            <span className='text-foreground block text-xs font-medium'>
+              {t('workspace.promptExpert.expertCategoryLabel')}
+            </span>
+            <div className='flex flex-wrap items-center gap-1.5 pt-0.5'>
               {EXPERT_CATEGORIES.map((cat) => (
                 <button
                   key={cat.value}
@@ -591,30 +618,23 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                   aria-pressed={category === cat.value}
                   onClick={() => setCategory(cat.value)}
                   className={cn(
-                    'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    'rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors',
                     category === cat.value
-                      ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                      ? 'border-orange-500/70 bg-orange-500/15 text-orange-600 dark:text-orange-300'
                       : 'border-border text-muted-foreground hover:text-foreground'
                   )}
                 >
                   {t(cat.labelKey)}
                 </button>
               ))}
-              <Input
-                id='expert-form-category'
-                maxLength={30}
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className='h-7 w-24 text-xs'
-              />
             </div>
           </div>
         </div>
 
-        {/* Description */}
-        <div className='space-y-1.5'>
+        {/* One-Line Summary */}
+        <div className='space-y-1'>
           <Label htmlFor='expert-form-desc' className='text-xs'>
-            {t('workspace.admin.fieldDescription')}
+            {t('workspace.promptExpert.oneLineIntroLabel')}
           </Label>
           <Input
             id='expert-form-desc'
@@ -628,7 +648,7 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
         </div>
 
         {/* Tags Editor (<= 8) */}
-        <div className='space-y-1.5'>
+        <div className='space-y-1'>
           <div className='flex items-center justify-between'>
             <Label htmlFor='expert-form-tag-input' className='text-xs'>
               {t('workspace.promptExpert.tagsLabel')}
@@ -691,27 +711,13 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
           ) : null}
         </div>
 
-        {/* System Prompt + 20,000 Char Counter + AI Optimize with Model Switcher & Undo */}
+        {/* System Prompt + Model Switcher + AI Optimize & Undo + Bottom-Right Counter */}
         <div className='space-y-1.5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <div className='flex items-center gap-1.5'>
-              <Label htmlFor='expert-form-prompt' className='text-xs'>
-                {t('workspace.admin.fieldSystemPrompt')}
-                <span className='text-destructive ml-0.5'>*</span>
-              </Label>
-              <span
-                data-testid='expert-editor-char-count'
-                className={cn(
-                  'text-[11px] tabular-nums',
-                  promptOverLimit
-                    ? 'font-medium text-red-600 dark:text-red-400'
-                    : 'text-muted-foreground'
-                )}
-              >
-                ({formatNumber(promptRunes, locale)} /{' '}
-                {formatNumber(MAX_EXPERT_PROMPT_RUNES, locale)})
-              </span>
-            </div>
+            <Label htmlFor='expert-form-prompt' className='text-xs'>
+              {t('workspace.admin.fieldSystemPrompt')}
+              <span className='text-destructive ml-0.5'>*</span>
+            </Label>
 
             <div className='flex flex-wrap items-center gap-1.5'>
               {props.chatModels.length > 0 ? (
@@ -751,7 +757,7 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
               <Button
                 type='button'
                 size='sm'
-                variant='secondary'
+                variant='outline'
                 data-testid='expert-optimize-btn'
                 disabled={
                   !systemPrompt.trim() ||
@@ -760,12 +766,12 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                   optimizeMutation.isPending
                 }
                 onClick={() => optimizeMutation.mutate()}
-                className='h-7 gap-1 px-2.5 text-[11px]'
+                className='h-7 gap-1 border-orange-500/40 bg-orange-500/12 px-2.5 text-[11px] text-orange-600 hover:bg-orange-500/20 dark:text-orange-300'
               >
                 {optimizeMutation.isPending ? (
                   <Loader2 className='size-3 animate-spin' aria-hidden='true' />
                 ) : (
-                  <Wand2 className='size-3' aria-hidden='true' />
+                  <Sparkles className='size-3' aria-hidden='true' />
                 )}
                 <span>
                   {optimizeMutation.isPending
@@ -776,6 +782,10 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
             </div>
           </div>
 
+          <p className='text-muted-foreground text-[11px] leading-relaxed'>
+            {t('workspace.promptExpert.systemPromptHelper')}
+          </p>
+
           <Textarea
             id='expert-form-prompt'
             data-testid='expert-editor-prompt-input'
@@ -785,17 +795,34 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
               'workspace.promptExpert.customSystemPromptPlaceholder'
             )}
             className={cn(
-              'min-h-[150px] font-mono text-xs leading-relaxed',
+              'min-h-[116px] text-xs leading-relaxed',
               promptOverLimit && 'border-destructive'
             )}
           />
-          {promptOverLimit ? (
-            <p className='text-destructive text-[11px]'>
-              {t('workspace.promptExpert.promptOverLimitHint', {
-                max: formatNumber(MAX_EXPERT_PROMPT_RUNES, locale),
-              })}
-            </p>
-          ) : null}
+
+          <div className='flex items-center justify-between gap-2'>
+            <div>
+              {promptOverLimit ? (
+                <p className='text-destructive text-[11px]'>
+                  {t('workspace.promptExpert.promptOverLimitHint', {
+                    max: formatNumber(MAX_EXPERT_PROMPT_RUNES, locale),
+                  })}
+                </p>
+              ) : null}
+            </div>
+            <span
+              data-testid='expert-editor-char-count'
+              className={cn(
+                'text-[11px] tabular-nums',
+                promptOverLimit
+                  ? 'font-medium text-red-600 dark:text-red-400'
+                  : 'text-muted-foreground'
+              )}
+            >
+              {formatNumber(promptRunes, locale)} /{' '}
+              {formatNumber(MAX_EXPERT_PROMPT_RUNES, locale)}
+            </span>
+          </div>
         </div>
 
         {/* Collapsible Reference Material Requirements */}
@@ -805,18 +832,22 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
             data-testid='expert-form-ref-settings-toggle'
             aria-expanded={refSettingsOpen}
             onClick={() => setRefSettingsOpen((prev) => !prev)}
-            className='flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left font-medium'
+            className='flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left'
           >
-            <span className='flex items-center gap-1.5'>
-              {refSettingsOpen ? (
-                <ChevronDown className='size-3.5' aria-hidden='true' />
-              ) : (
-                <ChevronRight className='size-3.5' aria-hidden='true' />
-              )}
-              <ImagePlus className='size-3.5 text-sky-500' aria-hidden='true' />
-              <span>{t('workspace.promptExpert.refSettingsTitle')}</span>
+            <span className='flex flex-col gap-0.5'>
+              <span className='flex items-center gap-1.5 font-medium'>
+                {refSettingsOpen ? (
+                  <ChevronDown className='size-3.5' aria-hidden='true' />
+                ) : (
+                  <ChevronRight className='size-3.5' aria-hidden='true' />
+                )}
+                <span>{t('workspace.promptExpert.refSettingsTitle')}</span>
+              </span>
+              <span className='text-muted-foreground pl-5 text-[11px] font-normal'>
+                {t('workspace.promptExpert.refSettingsSubtitle')}
+              </span>
             </span>
-            <span className='text-muted-foreground text-[11px] font-normal'>
+            <span className='text-muted-foreground shrink-0 text-[11px] font-normal'>
               {requiresRef || minRefImages > 0 || requiredSlots.length > 0
                 ? t('workspace.promptExpert.refSettingsConfigured')
                 : t('workspace.promptExpert.refSettingsOptional')}
@@ -824,25 +855,13 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
           </button>
 
           {refSettingsOpen ? (
-            <div className='border-border/60 space-y-3 border-t p-3'>
-              <div className='flex items-center justify-between gap-3'>
-                <div>
-                  <div className='font-medium'>
-                    {t('workspace.admin.fieldRequiresRef')}
-                  </div>
-                  <p className='text-muted-foreground text-[11px]'>
-                    {t('workspace.promptExpert.requiresRefHint')}
-                  </p>
-                </div>
-                <Switch
-                  checked={requiresRef}
-                  onCheckedChange={(v) => setRequiresRef(Boolean(v))}
-                />
-              </div>
-
+            <div className='border-border/60 space-y-3 border-t p-3.5'>
               <div className='grid gap-3 sm:grid-cols-2'>
-                <div className='space-y-1'>
-                  <Label htmlFor='expert-form-min-ref' className='text-[11px]'>
+                <div className='flex items-center justify-between gap-2'>
+                  <Label
+                    htmlFor='expert-form-min-ref'
+                    className='text-[11px] font-normal'
+                  >
                     {t('workspace.promptExpert.minRefsInputLabel')}
                   </Label>
                   <Input
@@ -859,11 +878,14 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                       setMinRefImages(val)
                       if (val > 0) setRequiresRef(true)
                     }}
-                    className='h-8 text-xs'
+                    className='h-8 w-20 text-xs tabular-nums'
                   />
                 </div>
-                <div className='space-y-1'>
-                  <Label htmlFor='expert-form-max-ref' className='text-[11px]'>
+                <div className='flex items-center justify-between gap-2'>
+                  <Label
+                    htmlFor='expert-form-max-ref'
+                    className='text-[11px] font-normal'
+                  >
                     {t('workspace.promptExpert.maxRefsInputLabel')}
                   </Label>
                   <Input
@@ -878,17 +900,17 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                       )
                     }
                     className={cn(
-                      'h-8 text-xs',
+                      'h-8 w-20 text-xs tabular-nums',
                       maxLessThanMin && 'border-destructive'
                     )}
                   />
-                  {maxLessThanMin ? (
-                    <p className='text-destructive text-[11px]'>
-                      {t('workspace.promptExpert.maxLessThanMinError')}
-                    </p>
-                  ) : null}
                 </div>
               </div>
+              {maxLessThanMin ? (
+                <p className='text-destructive text-[11px]'>
+                  {t('workspace.promptExpert.maxLessThanMinError')}
+                </p>
+              ) : null}
 
               <div className='space-y-1.5'>
                 <Label className='text-[11px]'>
@@ -914,7 +936,7 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                         className={cn(
                           'rounded-full border px-2.5 py-1 text-[11px] transition-colors',
                           active
-                            ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                            ? 'border-orange-500/75 bg-orange-500/15 text-orange-600 dark:text-orange-300'
                             : 'border-border bg-background text-muted-foreground hover:text-foreground'
                         )}
                       >
@@ -936,6 +958,21 @@ export function PromptExpertFormDialog(props: PromptExpertFormDialogProps) {
                   onChange={(e) => setRefNote(e.target.value)}
                   placeholder={t('workspace.promptExpert.refNotePlaceholder')}
                   className='h-8 text-xs'
+                />
+              </div>
+
+              <div className='flex items-center justify-between gap-3 pt-1'>
+                <div>
+                  <div className='font-medium'>
+                    {t('workspace.admin.fieldRequiresRef')}
+                  </div>
+                  <p className='text-muted-foreground text-[11px]'>
+                    {t('workspace.promptExpert.requiresRefHint')}
+                  </p>
+                </div>
+                <Switch
+                  checked={requiresRef}
+                  onCheckedChange={(v) => setRequiresRef(Boolean(v))}
                 />
               </div>
 

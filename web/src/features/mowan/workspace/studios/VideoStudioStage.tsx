@@ -74,7 +74,7 @@ import {
   useStudioOptimisticTasksStore,
 } from './optimistic-tasks'
 import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
-import { dispatchStudioTaskAction } from './task-feed-utils'
+import { formatCatalogQuote } from './studio-quote'
 import {
   resolveSmartDurationMaxSec,
   resolveVideoCapabilities,
@@ -84,8 +84,8 @@ import {
   VIDEO_MAX_SLOT_DURATION_SEC,
   type VideoSlotSpec,
 } from './studio-schemas'
-import { formatCatalogQuote } from './studio-quote'
 import { StudioCountPill, StudioSelectPill } from './StudioParamControls'
+import { dispatchStudioTaskAction } from './task-feed-utils'
 import type {
   StudioRefAsset,
   StudioTaskItem,
@@ -265,9 +265,7 @@ function VideoStudioStageInner(
           const errMsg =
             getServerErrorMessage(err) ||
             (err instanceof Error ? err.message : String(err))
-          useStudioOptimisticTasksStore
-            .getState()
-            .markFailed(localKey, errMsg)
+          useStudioOptimisticTasksStore.getState().markFailed(localKey, errMsg)
           handleServerError(err)
         })
     }
@@ -534,7 +532,8 @@ function VideoStudioStageInner(
     const restoredFlow = String(p.flow || p.mode || 'text') as VideoFlow
     setFlow(VIDEO_FLOW_MAP.has(restoredFlow) ? restoredFlow : 'text')
     setPrompt(task.prompt ?? '')
-    let restoredDur = Number(p.duration ?? p.duration_sec) || caps.durations[0] || 5
+    let restoredDur =
+      Number(p.duration ?? p.duration_sec) || caps.durations[0] || 5
     if (task.smart_duration) {
       restoredDur = caps.supportsSmartDuration ? -1 : (caps.durations[0] ?? 5)
     }
@@ -913,7 +912,10 @@ function VideoStudioStageInner(
           </div>
 
           {voice.recording || voice.transcribing ? (
-            <div className='composer-hint flex items-center gap-2' role='status'>
+            <div
+              className='composer-hint flex items-center gap-2'
+              role='status'
+            >
               {voice.transcribing ? (
                 <>
                   <Loader2
@@ -1056,11 +1058,7 @@ function VideoStudioStageInner(
                     const preset = CAMERA_PRESET_MAP.get(key)
                     const label = preset ? t(preset.labelKey) : key
                     return (
-                      <span
-                        key={key}
-                        className='param-pill'
-                        data-accent='true'
-                      >
+                      <span key={key} className='param-pill' data-accent='true'>
                         <span>{label}</span>
                         <button
                           type='button'
@@ -1275,7 +1273,15 @@ function VideoStudioStageInner(
         chatModels={chatModels}
         initialIdea={prompt}
         initialRefs={flattenedRefs}
-        initialDurationSec={duration > 0 ? duration : 8}
+        initialDurationSec={duration > 0 ? duration : (caps.durations[0] ?? 5)}
+        availableDurations={caps.durations}
+        maxRefImages={Math.max(
+          4,
+          Math.min(
+            16,
+            activeSlots.reduce((sum, s) => sum + s.maxItems, 0) || 16
+          )
+        )}
         routingStrategy={props.prefs.routing_strategy}
         onApplyPrompt={(nextPrompt, recommended, syncedRefs) => {
           setPrompt(nextPrompt)

@@ -1241,6 +1241,56 @@ func TestPromptExpertsUpgradeSeedMigrationRefOnlyOptimizeAndBatch(t *testing.T) 
 	})
 	require.Error(t, err)
 
+	// 4b. Follow-up refinement against an existing draft prompt + validation bounds.
+	var seenFollowUpUserPrompt string
+	prevFollowExecs := ReplaceExecutors(ExecutorSet{
+		TextCompletion: func(_ context.Context, req TextCompletionRequest) (*TextCompletionResult, error) {
+			seenFollowUpUserPrompt = req.UserPrompt
+			seenOptModel = req.ModelName
+			return &TextCompletionResult{
+				Text:      "Revised sunset scene with a ginger cat sitting by the window.",
+				ModelName: req.ModelName,
+				QuotaCost: 135,
+			}, nil
+		},
+	})
+
+	followRes, err := GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:                "image",
+		ExpertID:            target.ID,
+		Idea:                "a girl by the sea",
+		PreviousPrompt:      "A sunlit beach portrait with soft waves.",
+		FollowUpInstruction: "把时间改成黄昏、加一只橘猫",
+		ModelName:           "gpt-4o",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, seenFollowUpUserPrompt, "Current draft prompt:")
+	assert.Contains(t, seenFollowUpUserPrompt, "A sunlit beach portrait with soft waves.")
+	assert.Contains(t, seenFollowUpUserPrompt, "把时间改成黄昏、加一只橘猫")
+	assert.Contains(t, followRes.Prompt, "Revised sunset scene")
+	assert.Equal(t, int64(135), followRes.QuotaCost)
+	assert.Contains(t, followRes.HistoryItem.Idea, "把时间改成黄昏、加一只橘猫")
+
+	// Follow-up without previous prompt rejected.
+	_, err = GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:                "image",
+		ExpertID:            target.ID,
+		FollowUpInstruction: "make it darker",
+		ModelName:           "gpt-4o",
+	})
+	require.Error(t, err)
+
+	// Over-limit follow-up instruction rejected.
+	_, err = GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:                "image",
+		ExpertID:            target.ID,
+		PreviousPrompt:      "Draft prompt",
+		FollowUpInstruction: strings.Repeat("x", MaxExpertFollowUpRunes+1),
+		ModelName:           "gpt-4o",
+	})
+	require.Error(t, err)
+	ReplaceExecutors(prevFollowExecs)
+
 	// 5. AI Optimize Expert System Prompt (custom model, real gateway billing, input bound).
 	optRes, err := OptimizeExpertPrompt(ctx, db, user.Id, OptimizeExpertPromptRequest{
 		Kind:         "image",

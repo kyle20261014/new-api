@@ -73,7 +73,7 @@ import {
   useStudioOptimisticTasksStore,
 } from './optimistic-tasks'
 import { PromptExpertStudioDialog } from './PromptExpertStudioDialog'
-import { dispatchStudioTaskAction } from './task-feed-utils'
+import { formatCatalogQuote } from './studio-quote'
 import {
   applyImageParamChange,
   DEFAULT_IMAGE_PARAMS,
@@ -87,12 +87,12 @@ import {
   validateImageCount,
   type ImageParamsState,
 } from './studio-schemas'
-import { formatCatalogQuote } from './studio-quote'
 import {
   StudioCountPill,
   StudioSelectPill,
   StudioTogglePill,
 } from './StudioParamControls'
+import { dispatchStudioTaskAction } from './task-feed-utils'
 import type {
   ImageGeneratePayload,
   StudioRefAsset,
@@ -286,9 +286,7 @@ function ImageStudioStageInner(
           const errMsg =
             getServerErrorMessage(err) ||
             (err instanceof Error ? err.message : String(err))
-          useStudioOptimisticTasksStore
-            .getState()
-            .markFailed(localKey, errMsg)
+          useStudioOptimisticTasksStore.getState().markFailed(localKey, errMsg)
           handleServerError(err)
         })
     }
@@ -489,8 +487,7 @@ function ImageStudioStageInner(
           mjQuality: String(p.mj_quality || prev.mjQuality),
           mjStylize:
             p.mj_stylize !== undefined ? Number(p.mj_stylize) : prev.mjStylize,
-          mjChaos:
-            p.mj_chaos !== undefined ? Number(p.mj_chaos) : prev.mjChaos,
+          mjChaos: p.mj_chaos !== undefined ? Number(p.mj_chaos) : prev.mjChaos,
         },
         caps.defaultResolution
       )
@@ -752,10 +749,17 @@ function ImageStudioStageInner(
           </div>
 
           {voice.recording || voice.transcribing ? (
-            <div className='composer-hint flex items-center gap-2' role='status'>
+            <div
+              className='composer-hint flex items-center gap-2'
+              role='status'
+            >
               {voice.transcribing ? (
                 <>
-                  <Loader2 size={12} className='animate-spin' aria-hidden='true' />
+                  <Loader2
+                    size={12}
+                    className='animate-spin'
+                    aria-hidden='true'
+                  />
                   <span>
                     {t('workspace.studios.voiceTranscribing', {
                       defaultValue: 'Transcribing speech…',
@@ -764,7 +768,11 @@ function ImageStudioStageInner(
                 </>
               ) : (
                 <>
-                  <Mic size={12} className='text-orange-500' aria-hidden='true' />
+                  <Mic
+                    size={12}
+                    className='text-orange-500'
+                    aria-hidden='true'
+                  />
                   <span>
                     {t('workspace.studios.voiceRecordingHint', {
                       seconds: formatNumber(voice.recordSeconds, locale),
@@ -1385,6 +1393,7 @@ function ImageStudioStageInner(
         chatModels={chatModels}
         initialIdea={prompt}
         initialRefs={refs}
+        maxRefImages={caps.referenceMax > 0 ? caps.referenceMax : 16}
         routingStrategy={props.prefs.routing_strategy}
         onApplyPrompt={(nextPrompt, _cameras, syncedRefs) => {
           setPrompt(nextPrompt)
