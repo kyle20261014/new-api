@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -911,6 +912,10 @@ func TestYundingCNYDisplayDirectRechargeAndManualComplete(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", user.Id).First(&reloadedUser).Error)
 	assert.Equal(t, 100+7462687, reloadedUser.Quota)
 
+	require.NoError(t, db.Where("trade_no = ?", payResp.Data.OrderID).First(&meta).Error)
+	assert.Equal(t, string(notifyBytes), meta.CallbackPayload)
+	assert.Greater(t, meta.CallbackTime, int64(0))
+
 	// 4. User billing history returns exact credited_quota for CNY display
 	recList := httptest.NewRecorder()
 	ctxList, _ := gin.CreateTestContext(recList)
@@ -955,4 +960,141 @@ func TestYundingCNYDisplayDirectRechargeAndManualComplete(t *testing.T) {
 
 	require.NoError(t, db.Where("id = ?", user.Id).First(&reloadedUser).Error)
 	assert.Equal(t, 100+7462687+14925373, reloadedUser.Quota)
+}
+
+func TestYundingNotifyRawPayloadPersistenceAndTruncation(t *testing.T) {
+	// 1. UTF-8 safe truncation preserves valid runes and marks truncation
+	chinese := "支付回调数据测试"
+	truncated := truncateYundingText(chinese, 7)
+	assert.True(t, utf8.ValidString(truncated))
+	assert.True(t, strings.HasSuffix(truncated, "...(truncated)"))
+	assert.True(t, strings.HasPrefix(truncated, "支付"))
+	assert.Equal(t, chinese, truncateYundingText(chinese, len(chinese)))
+
+	// 2. Stored payload handles body-only, query-only, and combined query+body
+	assert.Equal(t, `{"a":"1"}`, buildYundingStoredCallbackPayload(http.MethodPost, "", "application/json", []byte(`{"a":"1"}`)))
+	assert.Equal(t, "merchantOrderNo=YD1&orderType=3", buildYundingStoredCallbackPayload(http.MethodGet, "merchantOrderNo=YD1&orderType=3", "", nil))
+	combined := buildYundingStoredCallbackPayload(http.MethodPost, "source=prod", "application/x-www-form-urlencoded", []byte("orderType=3"))
+	var envelope map[string]string
+	require.NoError(t, common.Unmarshal([]byte(combined), &envelope))
+	assert.Equal(t, http.MethodPost, envelope["method"])
+	assert.Equal(t, "source=prod", envelope["query"])
+	assert.Equal(t, "orderType=3", envelope["body"])
+
+	// 3. End-to-end callback payload persistence rules
+	db, user := setupYundingControllerTestEnv(t)
+	apiKey := setting.GetYundingConfig().ApiKey
+
+	// 3a. Pending order with extension row: invalid signature must NOT write callback_payload
+	timeoutOrder := &model.TopUp{
+		UserId:          user.Id,
+		Amount:          10,
+		Money:           73,
+		TradeNo:         "YD42NOTIMEOUT001",
+		PaymentMethod:   model.PaymentMethodYunding,
+		PaymentProvider: model.PaymentProviderYunding,
+		CreateTime:      1796300001,
+		Status:          common.TopUpStatusPending,
+	}
+	timeoutMeta := &model.YundingTopUpOrder{
+		TradeNo:         timeoutOrder.TradeNo,
+		UserID:          user.Id,
+		DisplayCurrency: operation_setting.QuotaDisplayTypeUSD,
+		DisplayAmount:   10,
+		CreditedQuota:   5000000,
+		CreateTime:      timeoutOrder.CreateTime,
+	}
+	require.NoError(t, model.InsertYundingTopUpAttempt(timeoutOrder, timeoutMeta))
+
+	badSigBody := []byte(`{"merchantOrderNo":"YD42NOTIMEOUT001","orderNo":"YDREM_BAD","orderType":"4","origAmount":"73.00","sign":"invalid"}`)
+	recBadSig := httptest.NewRecorder()
+	ctxBadSig, _ := gin.CreateTestContext(recBadSig)
+	ctxBadSig.Request = httptest.NewRequest(http.MethodPost, "/api/yunding/notify", bytes.NewReader(badSigBody))
+	ctxBadSig.Request.Header.Set("Content-Type", "application/json")
+	ctxBadSig.Request.RemoteAddr = "8.217.165.200:54321"
+	YundingNotify(ctxBadSig)
+	assert.Equal(t, "fail", recBadSig.Body.String())
+
+	var storedTimeout model.YundingTopUpOrder
+	require.NoError(t, db.Where("trade_no = ?", timeoutOrder.TradeNo).First(&storedTimeout).Error)
+	assert.Empty(t, storedTimeout.CallbackPayload)
+	assert.Equal(t, int64(0), storedTimeout.CallbackTime)
+
+	// 3b. Valid timeout callback via GET query persists raw query payload and marks expired
+	timeoutParams := map[string]string{
+		"merchantOrderNo": timeoutOrder.TradeNo,
+		"orderNo":         "YDREM_TIMEOUT",
+		"orderType":       yunding.OrderStatusTimeout,
+		"origAmount":      "73.00",
+	}
+	timeoutParams["sign"] = yunding.Sign(timeoutParams, apiKey)
+	q := url.Values{}
+	for k, v := range timeoutParams {
+		q.Set(k, v)
+	}
+	recTimeout := httptest.NewRecorder()
+	ctxTimeout, _ := gin.CreateTestContext(recTimeout)
+	ctxTimeout.Request = httptest.NewRequest(http.MethodGet, "/api/yunding/notify?"+q.Encode(), nil)
+	ctxTimeout.Request.RemoteAddr = "8.217.165.200:54322"
+	YundingNotify(ctxTimeout)
+	assert.Equal(t, "success", recTimeout.Body.String())
+
+	require.NoError(t, db.Where("trade_no = ?", timeoutOrder.TradeNo).First(&storedTimeout).Error)
+	assert.Equal(t, q.Encode(), storedTimeout.CallbackPayload)
+	assert.Greater(t, storedTimeout.CallbackTime, int64(0))
+	reloadedTimeoutTopUp := model.GetTopUpByTradeNo(timeoutOrder.TradeNo)
+	require.NotNil(t, reloadedTimeoutTopUp)
+	assert.Equal(t, common.TopUpStatusExpired, reloadedTimeoutTopUp.Status)
+
+	// 3c. Legacy top_ups order without pre-existing mowan_yunding_topups row still persists payload on success
+	legacyOrder := &model.TopUp{
+		UserId:          user.Id,
+		Amount:          2,
+		Money:           14.6,
+		TradeNo:         "YD42NOLEGACY001",
+		PaymentMethod:   model.PaymentMethodYunding,
+		PaymentProvider: model.PaymentProviderYunding,
+		CreateTime:      1796300002,
+		Status:          common.TopUpStatusPending,
+	}
+	require.NoError(t, db.Create(legacyOrder).Error)
+
+	legacyParams := map[string]string{
+		"merchantOrderNo": legacyOrder.TradeNo,
+		"orderNo":         "YDREM_LEGACY",
+		"orderType":       yunding.OrderStatusSuccess,
+		"origAmount":      "14.60",
+	}
+	legacyParams["sign"] = yunding.Sign(legacyParams, apiKey)
+	legacyBytes, err := common.Marshal(legacyParams)
+	require.NoError(t, err)
+
+	recLegacy := httptest.NewRecorder()
+	ctxLegacy, _ := gin.CreateTestContext(recLegacy)
+	ctxLegacy.Request = httptest.NewRequest(http.MethodPost, "/api/yunding/notify", bytes.NewReader(legacyBytes))
+	ctxLegacy.Request.Header.Set("Content-Type", "application/json")
+	ctxLegacy.Request.RemoteAddr = "8.217.165.200:54323"
+	YundingNotify(ctxLegacy)
+	assert.Equal(t, "success", recLegacy.Body.String())
+
+	var storedLegacy model.YundingTopUpOrder
+	require.NoError(t, db.Where("trade_no = ?", legacyOrder.TradeNo).First(&storedLegacy).Error)
+	assert.Equal(t, string(legacyBytes), storedLegacy.CallbackPayload)
+	assert.Greater(t, storedLegacy.CallbackTime, int64(0))
+
+	// Duplicate callback does not overwrite original stored payload
+	dupForm := url.Values{}
+	for k, v := range legacyParams {
+		dupForm.Set(k, v)
+	}
+	recDup := httptest.NewRecorder()
+	ctxDup, _ := gin.CreateTestContext(recDup)
+	ctxDup.Request = httptest.NewRequest(http.MethodPost, "/api/yunding/notify", strings.NewReader(dupForm.Encode()))
+	ctxDup.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ctxDup.Request.RemoteAddr = "8.217.165.200:54324"
+	YundingNotify(ctxDup)
+	assert.Equal(t, "success", recDup.Body.String())
+
+	require.NoError(t, db.Where("trade_no = ?", legacyOrder.TradeNo).First(&storedLegacy).Error)
+	assert.Equal(t, string(legacyBytes), storedLegacy.CallbackPayload)
 }

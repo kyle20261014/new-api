@@ -16,6 +16,8 @@ type YundingTopUpOrder struct {
 	DisplayCurrency string `gorm:"type:varchar(16)" json:"-"`
 	DisplayAmount   int64  `json:"-"`
 	CreditedQuota   int    `gorm:"type:bigint" json:"-"`
+	CallbackPayload string `gorm:"type:text" json:"-"`
+	CallbackTime    int64  `json:"-"`
 	CreateTime      int64  `json:"-"`
 }
 
@@ -103,4 +105,73 @@ func PopulateYundingTopUpQuotas(topups []*TopUp) error {
 		}
 	}
 	return nil
+}
+
+func saveYundingTopUpCallbackPayloadTx(tx *gorm.DB, topUp *TopUp, rawPayload string, callbackTime int64) error {
+	if topUp == nil || rawPayload == "" || !tx.Migrator().HasTable(&YundingTopUpOrder{}) {
+		return nil
+	}
+	res := tx.Model(&YundingTopUpOrder{}).
+		Where("trade_no = ?", topUp.TradeNo).
+		Updates(map[string]any{
+			"callback_payload": rawPayload,
+			"callback_time":    callbackTime,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	return tx.Create(&YundingTopUpOrder{
+		TradeNo:         topUp.TradeNo,
+		UserID:          topUp.UserId,
+		CallbackPayload: rawPayload,
+		CallbackTime:    callbackTime,
+		CreateTime:      topUp.CreateTime,
+	}).Error
+}
+
+// SaveYundingTopUpCallbackPayload records verified non-success terminal callback payloads
+// on the isolated mowan_yunding_topups row without overwriting an already-recorded payload.
+func SaveYundingTopUpCallbackPayload(tradeNo string, rawPayload string) error {
+	if tradeNo == "" || rawPayload == "" || !DB.Migrator().HasTable(&YundingTopUpOrder{}) {
+		return nil
+	}
+	now := common.GetTimestamp()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&YundingTopUpOrder{}).
+			Where("trade_no = ? AND (callback_payload IS NULL OR callback_payload = '')", tradeNo).
+			Updates(map[string]any{
+				"callback_payload": rawPayload,
+				"callback_time":    now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			return nil
+		}
+		var count int64
+		if err := tx.Model(&YundingTopUpOrder{}).Where("trade_no = ?", tradeNo).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+		var topUp TopUp
+		if err := tx.Where("trade_no = ? AND payment_provider = ?", tradeNo, PaymentProviderYunding).First(&topUp).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		return tx.Create(&YundingTopUpOrder{
+			TradeNo:         topUp.TradeNo,
+			UserID:          topUp.UserId,
+			CallbackPayload: rawPayload,
+			CallbackTime:    now,
+			CreateTime:      topUp.CreateTime,
+		}).Error
+	})
 }

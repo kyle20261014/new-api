@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -25,7 +26,10 @@ import (
 const (
 	yundingTopUpTradePrefix        = "YD"
 	yundingSubscriptionTradePrefix = "SUBYD"
-	maxYundingNotifyBodyBytes      = 1 << 20 // 1 MiB
+	maxYundingNotifyBodyBytes      = 1 << 20  // 1 MiB
+	maxYundingLogBodyBytes         = 4 << 10  // 4 KiB per log entry
+	maxYundingLogQueryBytes        = 2 << 10  // 2 KiB per log entry
+	maxYundingStoredPayloadBytes   = 64 << 10 // 64 KiB persisted in DB
 )
 
 // yundingHTTPClient is nil in production (uses default timeout client) and can be swapped in unit tests.
@@ -472,34 +476,105 @@ func RequestYundingPay(c *gin.Context) {
 	})
 }
 
+func truncateYundingText(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.ValidString(s[:cut]) {
+		cut--
+	}
+	return s[:cut] + "...(truncated)"
+}
+
+func readYundingRequestBody(body io.ReadCloser, maxBytes int64) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(body, maxBytes+1))
+}
+
+func buildYundingStoredCallbackPayload(method, rawQuery, contentType string, bodyBytes []byte) string {
+	bodyStr := string(bodyBytes)
+	switch {
+	case len(bodyBytes) > 0 && rawQuery == "":
+		return truncateYundingText(bodyStr, maxYundingStoredPayloadBytes)
+	case len(bodyBytes) == 0 && rawQuery != "":
+		return truncateYundingText(rawQuery, maxYundingStoredPayloadBytes)
+	case len(bodyBytes) == 0 && rawQuery == "":
+		return ""
+	default:
+		envelope, err := common.Marshal(map[string]string{
+			"method":       method,
+			"content_type": contentType,
+			"query":        rawQuery,
+			"body":         bodyStr,
+		})
+		if err != nil {
+			return truncateYundingText(bodyStr, maxYundingStoredPayloadBytes)
+		}
+		return truncateYundingText(string(envelope), maxYundingStoredPayloadBytes)
+	}
+}
+
 func YundingNotify(c *gin.Context) {
 	cfg := setting.GetYundingConfig()
-	if !isPaymentComplianceConfirmed() || !cfg.Enabled || !cfg.WebhookConfigured() {
-		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
-		c.String(http.StatusOK, "fail")
-		return
-	}
-
+	method := c.Request.Method
+	path := c.Request.URL.Path
+	rawQuery := c.Request.URL.RawQuery
+	contentType := c.ContentType()
 	clientIP := c.ClientIP()
-	if !yunding.IsAllowedCallbackIP(clientIP, cfg.CallbackIPs) {
-		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook rejected reason=ip_not_allowed path=%q client_ip=%s", c.Request.RequestURI, clientIP))
+	remoteAddr := c.Request.RemoteAddr
+	xff := c.GetHeader("X-Forwarded-For")
+	logQuery := truncateYundingText(rawQuery, maxYundingLogQueryBytes)
+	logContentType := truncateYundingText(contentType, 128)
+	logXFF := truncateYundingText(xff, 256)
+
+	if !isPaymentComplianceConfirmed() || !cfg.Enabled || !cfg.WebhookConfigured() {
+		logger.LogWarn(c.Request.Context(), common.LogText(
+			"YundingPay webhook rejected reason=webhook_disabled method=%s path=%q raw_query=%q client_ip=%s remote_addr=%s xff=%q",
+			method, path, logQuery, clientIP, remoteAddr, logXFF,
+		))
 		c.String(http.StatusOK, "fail")
 		return
 	}
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, maxYundingNotifyBodyBytes+1))
+	if !yunding.IsAllowedCallbackIP(clientIP, cfg.CallbackIPs) {
+		// Read only a small preview (<=4 KiB) from disallowed IPs so real gateway IP changes
+		// remain fully debuggable without allowing unauthenticated 1 MiB body floods.
+		previewBytes, _ := readYundingRequestBody(c.Request.Body, maxYundingLogBodyBytes)
+		logger.LogWarn(c.Request.Context(), common.LogText(
+			"YundingPay webhook rejected reason=ip_not_allowed method=%s path=%q raw_query=%q content_type=%q client_ip=%s remote_addr=%s xff=%q body_len=%d raw_body=%q",
+			method, path, logQuery, logContentType, clientIP, remoteAddr, logXFF, len(previewBytes), truncateYundingText(string(previewBytes), maxYundingLogBodyBytes),
+		))
+		c.String(http.StatusOK, "fail")
+		return
+	}
+
+	bodyBytes, err := readYundingRequestBody(c.Request.Body, maxYundingNotifyBodyBytes)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("YundingPay webhook failed to read body path=%q client_ip=%s error=%q", c.Request.RequestURI, clientIP, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText(
+			"YundingPay webhook failed to read body method=%s path=%q raw_query=%q content_type=%q client_ip=%s remote_addr=%s xff=%q error=%q",
+			method, path, logQuery, logContentType, clientIP, remoteAddr, logXFF, err.Error(),
+		))
 		c.String(http.StatusOK, "fail")
 		return
 	}
 	if len(bodyBytes) > maxYundingNotifyBodyBytes {
-		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook rejected oversized body path=%q client_ip=%s", c.Request.RequestURI, clientIP))
+		logger.LogWarn(c.Request.Context(), common.LogText(
+			"YundingPay webhook rejected oversized body method=%s path=%q raw_query=%q content_type=%q client_ip=%s remote_addr=%s xff=%q body_len=%d raw_body=%q",
+			method, path, logQuery, logContentType, clientIP, remoteAddr, logXFF, len(bodyBytes), truncateYundingText(string(bodyBytes), maxYundingLogBodyBytes),
+		))
 		c.String(http.StatusOK, "fail")
 		return
 	}
 
-	payload, err := yunding.ParseNotifyPayload(c.Request.Method, bodyBytes, c.ContentType(), c.Request.URL.Query())
+	logger.LogInfo(c.Request.Context(), common.LogText(
+		"YundingPay webhook raw request method=%s path=%q raw_query=%q content_type=%q client_ip=%s remote_addr=%s xff=%q body_len=%d raw_body=%q",
+		method, path, logQuery, logContentType, clientIP, remoteAddr, logXFF, len(bodyBytes), truncateYundingText(string(bodyBytes), maxYundingLogBodyBytes),
+	))
+
+	payload, err := yunding.ParseNotifyPayload(method, bodyBytes, contentType, c.Request.URL.Query())
 	if err != nil {
 		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook failed to parse payload path=%q client_ip=%s error=%q", c.Request.RequestURI, clientIP, err.Error()))
 		c.String(http.StatusOK, "fail")
@@ -513,14 +588,15 @@ func YundingNotify(c *gin.Context) {
 		return
 	}
 
+	rawPayload := buildYundingStoredCallbackPayload(method, rawQuery, contentType, bodyBytes)
 	if strings.HasPrefix(payload.MerchantOrderNo, yundingSubscriptionTradePrefix) {
-		handleYundingSubscriptionNotify(c, payload, string(bodyBytes), clientIP)
+		handleYundingSubscriptionNotify(c, payload, rawPayload, clientIP)
 		return
 	}
-	handleYundingTopUpNotify(c, payload, clientIP)
+	handleYundingTopUpNotify(c, payload, rawPayload, clientIP)
 }
 
-func handleYundingTopUpNotify(c *gin.Context, payload *yunding.NotifyPayload, clientIP string) {
+func handleYundingTopUpNotify(c *gin.Context, payload *yunding.NotifyPayload, rawPayload string, clientIP string) {
 	tradeNo := payload.MerchantOrderNo
 
 	switch payload.OrderType {
@@ -528,7 +604,7 @@ func handleYundingTopUpNotify(c *gin.Context, payload *yunding.NotifyPayload, cl
 		LockOrder(tradeNo)
 		defer UnlockOrder(tradeNo)
 
-		alreadyDone, err := model.RechargeYunding(tradeNo, payload.OrigAmount, clientIP)
+		alreadyDone, err := model.RechargeYundingWithPayload(tradeNo, payload.OrigAmount, clientIP, rawPayload)
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpNotFound):
@@ -553,22 +629,34 @@ func handleYundingTopUpNotify(c *gin.Context, payload *yunding.NotifyPayload, cl
 		c.String(http.StatusOK, "success")
 
 	case yunding.OrderStatusError, yunding.OrderStatusCancelled:
-		if err := model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderYunding, common.TopUpStatusFailed); err != nil &&
+		err := model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderYunding, common.TopUpStatusFailed)
+		if err != nil &&
 			!errors.Is(err, model.ErrTopUpNotFound) &&
 			!errors.Is(err, model.ErrTopUpStatusInvalid) {
 			logger.LogError(c.Request.Context(), common.LogText("YundingPay failed to mark order as failed trade_no=%s order_type=%s error=%q", tradeNo, payload.OrderType, err.Error()))
 			c.String(http.StatusOK, "fail")
 			return
 		}
+		if err == nil {
+			if saveErr := model.SaveYundingTopUpCallbackPayload(tradeNo, rawPayload); saveErr != nil {
+				logger.LogWarn(c.Request.Context(), common.LogText("YundingPay failed to persist callback payload trade_no=%s error=%q", tradeNo, saveErr.Error()))
+			}
+		}
 		c.String(http.StatusOK, "success")
 
 	case yunding.OrderStatusTimeout:
-		if err := model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderYunding, common.TopUpStatusExpired); err != nil &&
+		err := model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderYunding, common.TopUpStatusExpired)
+		if err != nil &&
 			!errors.Is(err, model.ErrTopUpNotFound) &&
 			!errors.Is(err, model.ErrTopUpStatusInvalid) {
 			logger.LogError(c.Request.Context(), common.LogText("YundingPay failed to mark order as expired trade_no=%s order_type=%s error=%q", tradeNo, payload.OrderType, err.Error()))
 			c.String(http.StatusOK, "fail")
 			return
+		}
+		if err == nil {
+			if saveErr := model.SaveYundingTopUpCallbackPayload(tradeNo, rawPayload); saveErr != nil {
+				logger.LogWarn(c.Request.Context(), common.LogText("YundingPay failed to persist callback payload trade_no=%s error=%q", tradeNo, saveErr.Error()))
+			}
 		}
 		c.String(http.StatusOK, "success")
 
