@@ -110,6 +110,15 @@ describe('security sidebar visibility', () => {
         .flatMap((group) => group.items)
         .some((item) => item.title === 'API Keys')
     ).toBe(true)
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Playground')
+    ).toBe(false)
+    expect(
+      parseSidebarModulesAdmin('{"chat":{"enabled":true,"playground":true}}')
+        .chat
+    ).not.toHaveProperty('playground')
   })
   it.each([
     [{ personal: { enabled: true, security: false } }, undefined],
