@@ -22,6 +22,7 @@ const (
 	MaxExpertDescriptionRunes = 300
 	MaxExpertPromptRunes      = 20000
 	MaxExpertIdeaRunes        = 4000
+	MaxExpertFollowUpRunes    = 2000
 	MaxExpertRefImages        = 16
 	MaxExpertAssetURLRunes    = 512
 	MaxExpertTags             = 8
@@ -132,14 +133,16 @@ func signExpertMediaURLs(e *PromptExpert, viewerUserID int) {
 }
 
 type GenerateExpertPromptRequest struct {
-	Kind              string           `json:"kind"` // image | video
-	ExpertID          string           `json:"expert_id"`
-	Idea              string           `json:"idea"`
-	ModelName         string           `json:"model_name"`
-	RoutingStrategy   string           `json:"routing_strategy"`
-	ReferenceAssets   []StudioRefAsset `json:"reference_assets"`
-	TargetDurationSec int              `json:"target_duration_sec"`
-	RecommendCamera   bool             `json:"recommend_camera"`
+	Kind                string           `json:"kind"` // image | video
+	ExpertID            string           `json:"expert_id"`
+	Idea                string           `json:"idea"`
+	PreviousPrompt      string           `json:"previous_prompt"`
+	FollowUpInstruction string           `json:"follow_up_instruction"`
+	ModelName           string           `json:"model_name"`
+	RoutingStrategy     string           `json:"routing_strategy"`
+	ReferenceAssets     []StudioRefAsset `json:"reference_assets"`
+	TargetDurationSec   int              `json:"target_duration_sec"`
+	RecommendCamera     bool             `json:"recommend_camera"`
 }
 
 type GenerateExpertPromptResponse struct {
@@ -393,7 +396,19 @@ func GenerateExpertPrompt(ctx context.Context, db *gorm.DB, userID int, req Gene
 	if utf8.RuneCountInString(req.Idea) > MaxExpertIdeaRunes {
 		return nil, common.NewMessage("Creative idea must be within 4000 characters")
 	}
-	if req.Idea == "" && len(req.ReferenceAssets) == 0 {
+	req.PreviousPrompt = strings.TrimSpace(req.PreviousPrompt)
+	if utf8.RuneCountInString(req.PreviousPrompt) > MaxExpertPromptRunes {
+		return nil, common.NewMessage("Previous prompt must be within 20000 characters")
+	}
+	req.FollowUpInstruction = strings.TrimSpace(req.FollowUpInstruction)
+	if utf8.RuneCountInString(req.FollowUpInstruction) > MaxExpertFollowUpRunes {
+		return nil, common.NewMessage("Follow-up instruction must be within 2000 characters")
+	}
+	isFollowUp := req.FollowUpInstruction != ""
+	if isFollowUp && req.PreviousPrompt == "" {
+		return nil, common.NewMessage("Previous prompt is required for follow-up refinement")
+	}
+	if !isFollowUp && req.Idea == "" && len(req.ReferenceAssets) == 0 {
 		return nil, common.NewMessage("Please enter a creative idea or attach at least one reference asset")
 	}
 	req.ModelName = strings.TrimSpace(req.ModelName)
@@ -435,7 +450,18 @@ func GenerateExpertPrompt(ctx context.Context, db *gorm.DB, userID int, req Gene
 	}
 
 	var userPrompt strings.Builder
-	if req.Idea != "" {
+	if isFollowUp {
+		if req.Idea != "" {
+			userPrompt.WriteString("Original creative idea:\n")
+			userPrompt.WriteString(req.Idea)
+			userPrompt.WriteString("\n\n")
+		}
+		userPrompt.WriteString("Current draft prompt:\n")
+		userPrompt.WriteString(req.PreviousPrompt)
+		userPrompt.WriteString("\n\nUser revision request:\n")
+		userPrompt.WriteString(req.FollowUpInstruction)
+		userPrompt.WriteString("\n\nRevise the current draft prompt faithfully according to the user's revision request while preserving your expert craft, language, and unedited details. Output ONLY the complete revised prompt text.")
+	} else if req.Idea != "" {
 		userPrompt.WriteString("Creative idea:\n")
 		userPrompt.WriteString(req.Idea)
 	} else {
@@ -479,6 +505,15 @@ func GenerateExpertPrompt(ctx context.Context, db *gorm.DB, userID int, req Gene
 		recCameras = []string{}
 	}
 
+	historyIdea := req.Idea
+	if isFollowUp {
+		if historyIdea != "" {
+			historyIdea = historyIdea + "\n→ " + req.FollowUpInstruction
+		} else {
+			historyIdea = req.FollowUpInstruction
+		}
+	}
+
 	hist := PromptExpertHistory{
 		ID:                 "exph_" + strings.ReplaceAll(common.GetUUID(), "-", "")[:16],
 		UserID:             userID,
@@ -487,7 +522,7 @@ func GenerateExpertPrompt(ctx context.Context, db *gorm.DB, userID int, req Gene
 		ExpertName:         expert.Name,
 		ModelName:          req.ModelName,
 		RoutingStrategy:    routing.Strategy,
-		Idea:               req.Idea,
+		Idea:               historyIdea,
 		GeneratedPrompt:    cleanPrompt,
 		RecommendedCameras: workspace.JSONStringSlice(recCameras),
 		RefCount:           len(req.ReferenceAssets),

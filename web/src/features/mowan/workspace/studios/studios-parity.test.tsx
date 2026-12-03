@@ -584,8 +584,9 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
 
     const slotExpertCard = await screen.findByTestId('expert-card-exp_slot_1')
     expect(slotExpertCard).toHaveAttribute('data-blocked', 'true')
-    expect(slotExpertCard.querySelector('button')).toBeDisabled()
+    expect(slotExpertCard.querySelector('.zjkp-select-btn')).toBeDisabled()
 
+    fireEvent.click(screen.getByTestId('expert-routing-trigger'))
     expect(screen.getByTestId('expert-routing-balanced')).toBeInTheDocument()
 
     const durSelect = screen.getByTestId('expert-video-duration-select')
@@ -671,7 +672,8 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
     expect(compactRow).toHaveTextContent('Veo 3')
   })
 
-  it('A2/A3: PromptExpertStudioDialog supports search/category filtering, localized slot guards, pure-ref generation, slot cycling, history sheet, and nested form AI optimize + undo', async () => {
+  it('A2/A3: PromptExpertStudioDialog supports grouped categories, pinning, example preview, localized slot guards, pure-ref generation, multi-version follow-up refinement, embedded history drawer, and nested form AI optimize + undo', async () => {
+    window.localStorage.removeItem('mowan.workspace.pinnedPromptExperts.video')
     vi.spyOn(studioApi, 'listPromptExpertHistory').mockResolvedValue([
       {
         id: 'hist_1',
@@ -715,6 +717,29 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
         updated_at: 1700000000,
       },
       {
+        id: 'exp_gen_2',
+        kind: 'video',
+        scope: 'official',
+        user_id: 0,
+        name: 'Wild Director',
+        description: 'Surreal storytelling',
+        category: '通用',
+        cover_url: '/images/mowan/workspace/experts/demo-cover-2.jpg',
+        avatar_url: '/images/mowan/workspace/experts/demo-avatar-2.jpg',
+        tags: ['脑洞', '反转'],
+        ref_note: '',
+        system_prompt: 'Write wild prompts',
+        requires_ref: false,
+        min_ref_images: 0,
+        max_ref_images: 6,
+        required_slots: [],
+        supports_camera_rec: true,
+        sort_order: 2,
+        enabled: true,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+      {
         id: 'exp_task',
         kind: 'video',
         scope: 'official',
@@ -740,10 +765,10 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
     ])
     const generateSpy = vi
       .spyOn(studioApi, 'generateExpertPrompt')
-      .mockResolvedValue({
+      .mockResolvedValueOnce({
         id: 'gen_1',
         prompt: 'Pure-ref cinematic prompt output',
-        recommended_cameras: [],
+        recommended_cameras: ['push_in'],
         quota_cost: 40,
         model_name: 'gpt-4o',
         history_item: {
@@ -758,9 +783,32 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
           target_duration_sec: 8,
           recommend_camera: true,
           generated_prompt: 'Pure-ref cinematic prompt output',
-          recommended_cameras: [],
+          recommended_cameras: ['push_in'],
           quota_cost: 40,
           created_at: 1700000200,
+        },
+      })
+      .mockResolvedValueOnce({
+        id: 'gen_2',
+        prompt: 'Golden dusk cinematic prompt with a ginger cat',
+        recommended_cameras: ['push_in'],
+        quota_cost: 45,
+        model_name: 'gpt-4o',
+        history_item: {
+          id: 'gen_2',
+          user_id: 1,
+          kind: 'video',
+          expert_id: 'exp_gen',
+          expert_name: 'Cinematic Director',
+          model_name: 'gpt-4o',
+          idea: '→ change lighting to golden dusk',
+          ref_count: 1,
+          target_duration_sec: 8,
+          recommend_camera: true,
+          generated_prompt: 'Golden dusk cinematic prompt with a ginger cat',
+          recommended_cameras: ['push_in'],
+          quota_cost: 45,
+          created_at: 1700000300,
         },
       })
     const optimizeSpy = vi
@@ -803,13 +851,16 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
               slot: 'referenceImage',
             },
           ]}
+          availableDurations={[4, 6, 8, 12]}
           onApplyPrompt={() => {}}
         />
       </Wrapper>
     )
 
-    // 1. Visual card with cover/tags/ref_note & localized missing slot guard (never raw 'firstFrame'!)
+    // 1. Grouped visual cards with localized missing slot guard (never raw 'firstFrame'!)
     await screen.findByTestId('expert-card-exp_gen')
+    expect(screen.getByTestId('expert-group-通用')).toBeInTheDocument()
+    expect(screen.getByTestId('expert-group-任务型')).toBeInTheDocument()
     const missingGuard = screen.getByTestId('expert-missing-ref-guard-exp_task')
     expect(missingGuard.textContent).not.toContain('firstFrame')
     expect(missingGuard.textContent).not.toContain('lastFrame')
@@ -817,19 +868,75 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
       screen.getByTestId('expert-model-multimodal-badge')
     ).toBeInTheDocument()
 
-    // 2. Category pill filter & search
-    fireEvent.click(screen.getByTestId('expert-cat-任务型'))
+    // 2. Pinning floats expert to the front of its own category group (no separate pinned section)
+    //    and renders the clean circular pinned badge while preserving DOM stability & avatar/cover fallbacks
+    const generalGroup = screen.getByTestId('expert-group-通用')
+    const initialCards = generalGroup.querySelectorAll(
+      '[data-testid^="expert-card-"]'
+    )
+    expect(initialCards[0].getAttribute('data-testid')).toBe(
+      'expert-card-exp_gen'
+    )
+    expect(initialCards[1].getAttribute('data-testid')).toBe(
+      'expert-card-exp_gen_2'
+    )
+    const expGen2CardBefore = screen.getByTestId('expert-card-exp_gen_2')
+
+    fireEvent.click(screen.getByTestId('expert-pin-btn-exp_gen_2'))
+    expect(screen.queryByTestId('expert-group-pinned')).not.toBeInTheDocument()
+    expect(
+      screen.getByTestId('expert-pinned-badge-exp_gen_2')
+    ).toBeInTheDocument()
+    const reorderedCards = generalGroup.querySelectorAll(
+      '[data-testid^="expert-card-"]'
+    )
+    expect(reorderedCards[0].getAttribute('data-testid')).toBe(
+      'expert-card-exp_gen_2'
+    )
+    expect(reorderedCards[0]).toBe(expGen2CardBefore)
+
+    // Verify both cover and avatar gracefully fall back on image error without broken <img>
+    const genCard = screen.getByTestId('expert-card-exp_gen')
+    const genImgs = genCard.querySelectorAll('img')
+    expect(genImgs.length).toBe(2)
+    fireEvent.error(genImgs[0])
+    fireEvent.error(genImgs[1])
+    expect(genCard.querySelectorAll('img').length).toBe(0)
+    expect(genCard.querySelector('.zjkp-avatar')?.textContent).toBe('C')
+
+    fireEvent.change(screen.getByTestId('expert-search-input'), {
+      target: { value: 'First-Last' },
+    })
     expect(screen.queryByTestId('expert-card-exp_gen')).not.toBeInTheDocument()
     expect(screen.getByTestId('expert-card-exp_task')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('expert-cat-all'))
+    fireEvent.change(screen.getByTestId('expert-search-input'), {
+      target: { value: '' },
+    })
     expect(screen.getByTestId('expert-card-exp_gen')).toBeInTheDocument()
 
-    // 3. Cycle ref slot & pick 8s duration pill & pure-ref Ctrl+Enter generation (blank idea!)
+    // 3. Example preview popover shows input/output and can populate idea
+    fireEvent.click(screen.getByTestId('expert-example-btn-exp_gen'))
+    expect(
+      await screen.findByTestId('expert-example-popover-exp_gen')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('expert-example-try-exp_gen'))
+    expect(
+      (screen.getByTestId('expert-idea-input') as HTMLTextAreaElement).value
+    ).not.toBe('')
+    // Clear idea again to verify pure-ref generation works cleanly
+    fireEvent.change(screen.getByTestId('expert-idea-input'), {
+      target: { value: '' },
+    })
+
+    // 4. Cycle ref slot & pick model-provided 8s duration pill & pure-ref Ctrl+Enter generation
     const slotBtn = screen.getByTestId('expert-ref-slot-0')
     fireEvent.click(slotBtn)
     fireEvent.click(screen.getByTestId('expert-duration-pill-8'))
     const genBtn = screen.getByTestId('expert-generate-btn')
     expect(genBtn).not.toBeDisabled()
+    const followUpInput = screen.getByTestId('expert-followup-input')
+    expect(followUpInput).toBeDisabled()
+
     fireEvent.keyDown(screen.getByTestId('expert-idea-input'), {
       key: 'Enter',
       ctrlKey: true,
@@ -843,8 +950,36 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
         })
       )
     })
+    expect(
+      await screen.findByTestId('expert-version-card-1')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('expert-generated-output')).toHaveValue(
+      'Pure-ref cinematic prompt output'
+    )
 
-    // 4. Open dedicated history drawer and restore history prompt
+    // 5. Follow-up refinement bar sends previous_prompt + follow_up_instruction and stacks v2 on top
+    expect(followUpInput).not.toBeDisabled()
+    fireEvent.change(followUpInput, {
+      target: { value: 'change lighting to golden dusk' },
+    })
+    fireEvent.click(screen.getByTestId('expert-followup-send-btn'))
+    await waitFor(() => {
+      expect(generateSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          expert_id: 'exp_gen',
+          previous_prompt: 'Pure-ref cinematic prompt output',
+          follow_up_instruction: 'change lighting to golden dusk',
+        })
+      )
+    })
+    expect(
+      await screen.findByTestId('expert-version-card-2')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('expert-generated-output')).toHaveValue(
+      'Golden dusk cinematic prompt with a ginger cat'
+    )
+
+    // 6. Open embedded history drawer and restore history prompt as v3
     fireEvent.click(screen.getByTestId('expert-history-drawer-btn'))
     await screen.findByTestId('expert-history-sheet')
     fireEvent.click(screen.getByTestId('expert-history-item-0'))
@@ -852,7 +987,7 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
       'Restored dramatic aerial shot over misty peaks.'
     )
 
-    // 5. Open nested form dialog -> 20,000 char counter + AI optimize + 1-click Undo
+    // 7. Open nested form dialog -> 20,000 char counter + AI optimize + 1-click Undo
     fireEvent.click(screen.getByTestId('expert-new-custom-btn'))
     await screen.findByTestId('expert-custom-editor-form')
     expect(screen.getByTestId('expert-editor-char-count')).toHaveTextContent(

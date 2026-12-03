@@ -301,11 +301,28 @@ export interface GenerateExpertPromptPayload {
   kind: 'image' | 'video'
   expert_id: string
   idea: string
+  previous_prompt?: string
+  follow_up_instruction?: string
   model_name: string
   routing_strategy?: string
   reference_assets?: StudioRefAsset[]
   target_duration_sec?: number
   recommend_camera?: boolean
+}
+
+export interface PromptExpertVersionCard {
+  id: string
+  version: number
+  expertId: string
+  expertName: string
+  expertAvatarUrl?: string
+  modelName: string
+  modelDisplayName?: string
+  prompt: string
+  recommendedCameras: string[]
+  followUpInstruction?: string
+  restoredFromHistory?: boolean
+  createdAt: number
 }
 
 export interface GenerateExpertPromptResult {

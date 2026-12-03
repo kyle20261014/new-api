@@ -18,23 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertCircle,
   Check,
   ChevronDown,
-  Copy,
-  Eye,
   History,
-  ImagePlus,
   Loader2,
-  Pencil,
+  Play,
   Plus,
   Search,
   Sparkles,
-  Tag,
-  Trash2,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -63,12 +57,25 @@ import {
   listPromptExpertHistory,
   listPromptExperts,
 } from './api'
-import { CAMERA_PRESET_MAP } from './camera-presets'
+import {
+  getChatModelCapabilityBadges,
+  groupExpertsForDisplay,
+  loadPinnedExpertIds,
+  resolveExpertDurationOptions,
+  resolveStudioRefModeKey,
+  savePinnedExpertIds,
+  type ModelCapabilityBadge,
+} from './prompt-expert-meta'
+import { PromptExpertCard, type ExpertCardReadiness } from './PromptExpertCard'
 import { PromptExpertFormDialog } from './PromptExpertFormDialog'
 import { PromptExpertHistorySheet } from './PromptExpertHistorySheet'
+import { PromptExpertResultsColumn } from './PromptExpertResultsColumn'
+
+import './prompt-expert-studio.css'
 import type {
   PromptExpertHistoryItem,
   PromptExpertItem,
+  PromptExpertVersionCard,
   StudioRefAsset,
 } from './types'
 
@@ -80,6 +87,9 @@ export interface PromptExpertStudioDialogProps {
   initialIdea: string
   initialRefs: StudioRefAsset[]
   initialDurationSec?: number
+  availableDurations?: number[]
+  maxRefImages?: number
+  refModeLabel?: string
   routingStrategy?: string
   onApplyPrompt: (
     prompt: string,
@@ -87,15 +97,6 @@ export interface PromptExpertStudioDialogProps {
     syncedRefs?: StudioRefAsset[]
   ) => void
 }
-
-const VIDEO_DURATION_OPTIONS = [0, 4, 5, 8, 10, 15, 20, 30] as const
-
-const EXPERT_CATEGORY_FILTERS = [
-  { id: 'all', labelKey: 'workspace.promptExpert.categoryAll' },
-  { id: '通用', labelKey: 'workspace.promptExpert.categoryGeneral' },
-  { id: '行业', labelKey: 'workspace.promptExpert.categoryIndustry' },
-  { id: '任务型', labelKey: 'workspace.promptExpert.categoryTask' },
-] as const
 
 const SLOT_ALIAS_MAP: Record<string, string> = {
   firstframe: 'firstFrame',
@@ -135,6 +136,12 @@ const IMAGE_SLOT_CYCLE: Record<'image' | 'video', ReadonlyArray<string>> = {
   video: ['referenceImage', 'firstFrame', 'lastFrame', 'personImage'],
 }
 
+const CAPABILITY_BADGE_KEYS: Record<ModelCapabilityBadge, string> = {
+  image: 'workspace.promptExpert.capBadgeImage',
+  video: 'workspace.promptExpert.capBadgeVideo',
+  audio: 'workspace.promptExpert.capBadgeAudio',
+}
+
 function normalizeSlotKey(raw?: string): string {
   if (!raw) return 'referenceImage'
   const trimmed = raw.trim()
@@ -161,47 +168,11 @@ function expectedKindForSlot(
   return 'image'
 }
 
-function isImageUrl(raw?: string): boolean {
-  if (!raw) return false
-  const trimmed = raw.trim()
-  return (
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://')
-  )
-}
-
-function isMultimodalChatModel(m: WorkspaceModelItem): boolean {
-  if ((m.attachment_limits?.max_image_count ?? 0) > 0) return true
-  const types = m.attachment_limits?.supported_types ?? []
-  return types.some((tp) => tp.toLowerCase().includes('image'))
-}
-
-function buildFallbackCoverGradient(seed: string): string {
-  let hash = 0
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) % 360
-  }
-  const h1 = Math.abs(hash) % 360
-  const h2 = (h1 + 40) % 360
-  return `linear-gradient(135deg, hsl(${h1}, 48%, 24%), hsl(${h2}, 54%, 15%))`
-}
-
-interface ExpertReadiness {
-  blocked: boolean
-  minRequired: number
-  maxAllowed: number
-  tooManyRefs: boolean
-  missingSlots: string[]
-}
-
-/**
- * Checks `min_ref_images` / `requires_ref`, `max_ref_images`, AND `required_slots` completeness (A2 / W-41).
- */
 function evaluateExpertRefReadiness(
   expert: PromptExpertItem,
-  refs: StudioRefAsset[]
-): ExpertReadiness {
+  refs: StudioRefAsset[],
+  studioMaxRefs: number
+): ExpertCardReadiness {
   let minReq = 0
   if (expert.min_ref_images > 0) {
     minReq = expert.min_ref_images
@@ -211,8 +182,8 @@ function evaluateExpertRefReadiness(
 
   const maxAllowed =
     expert.max_ref_images && expert.max_ref_images > 0
-      ? expert.max_ref_images
-      : 16
+      ? Math.min(expert.max_ref_images, studioMaxRefs)
+      : studioMaxRefs
 
   const requiredSlots = Array.isArray(expert.required_slots)
     ? expert.required_slots.filter(Boolean)
@@ -223,7 +194,6 @@ function evaluateExpertRefReadiness(
     const usedIndices = new Set<number>()
     for (const reqSlot of requiredSlots) {
       const canonicalReq = normalizeSlotKey(reqSlot)
-      // 1. Exact slot match (camelCase & snake_case normalized)
       const exactIdx = refs.findIndex(
         (r, i) =>
           !usedIndices.has(i) && normalizeSlotKey(r.slot) === canonicalReq
@@ -232,7 +202,6 @@ function evaluateExpertRefReadiness(
         usedIndices.add(exactIdx)
         continue
       }
-      // 2. Compatible media kind fallback
       const expectedKind = expectedKindForSlot(canonicalReq)
       const kindIdx = refs.findIndex(
         (r, i) => !usedIndices.has(i) && (r.kind || 'image') === expectedKind
@@ -257,16 +226,6 @@ function evaluateExpertRefReadiness(
   }
 }
 
-function expertCardClassName(blocked: boolean, selected: boolean): string {
-  if (blocked) {
-    return 'border-border/60 bg-muted/30 opacity-70'
-  }
-  if (selected) {
-    return 'border-sky-500 ring-2 ring-sky-500/25 bg-card'
-  }
-  return 'border-border bg-card hover:border-sky-500/50'
-}
-
 function normalizeAutoStrategy(raw?: string): AutoRoutingStrategy {
   if (
     raw === 'balanced' ||
@@ -279,12 +238,36 @@ function normalizeAutoStrategy(raw?: string): AutoRoutingStrategy {
   return 'balanced'
 }
 
+function matchesExpertSearch(
+  expert: PromptExpertItem,
+  queryLower: string
+): boolean {
+  if (!queryLower) return true
+  const haystack = [
+    expert.name,
+    expert.description,
+    expert.category,
+    expert.ref_note ?? '',
+    ...(expert.tags ?? []),
+  ]
+    .join(' ')
+    .toLowerCase()
+  return haystack.includes(queryLower)
+}
+
+interface GenerateMutationVars {
+  mode: 'generate' | 'refine'
+  previousPrompt?: string
+  followUpInstruction?: string
+}
+
 /**
- * Shared 3-Column `AI 帮写提示词` Expert Studio Modal (A2 / A3 / W-41):
- * - Column 1: Reference assets with interactive slot tags + Idea input (Ctrl/Cmd+Enter) + Video duration pill group + Camera rec toggle
- * - Column 2: Search + Category pills with counts + 2-column 16:9 cover/avatar/tag cards + Localized slot readiness guard + Nested Form Dialog
- * - Column 3: Writing model selector with vendor icon & multimodal badge + Routing strategy + Pure-ref generation + Disabled reason hint + Copy/Apply
- * - Header Action: Dedicated History Drawer (`PromptExpertHistorySheet`)
+ * Shared 3-Column `AI 帮写` Prompt Expert Studio Modal:
+ * - Header: Brand orange `AI` badge + `AI 帮写` + History toggle + `[× Esc]`
+ * - Column 1 (`1 专家会看到的`): Reference media grid with index badges & interactive slot pills + Idea textarea + Video duration pills & camera rec checkbox
+ * - Column 2 (`2 选一位专家`): Search + Official/Mine tabs + `+ 新建专家` + Grouped 3-column visual cards with Example popover & Pinning
+ * - Column 3 (`3 写出来的提示词`): Stacked multi-version result cards (newest on top) + bottom pinned follow-up refinement bar + built-in slide-over History drawer
+ * - Footer: Upward-opening Writing Model & Routing Strategy pickers + dynamic guard hint + Close + primary orange `开始写` CTA
  */
 export function PromptExpertStudioDialog(props: PromptExpertStudioDialogProps) {
   if (!props.open) return null
@@ -296,22 +279,36 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
 
+  const studioMaxRefs = Math.max(1, Math.min(16, props.maxRefImages ?? 16))
+  const durationOptions = useMemo(
+    () => resolveExpertDurationOptions(props.availableDurations),
+    [props.availableDurations]
+  )
+
   const [idea, setIdea] = useState(props.initialIdea)
   const [refs, setRefs] = useState<StudioRefAsset[]>(() =>
-    props.initialRefs.slice(0, 16)
+    props.initialRefs.slice(0, studioMaxRefs)
   )
-  const [durationSec, setDurationSec] = useState(
-    props.initialDurationSec !== undefined && props.initialDurationSec >= 0
-      ? props.initialDurationSec
-      : 5
-  )
+  const [durationSec, setDurationSec] = useState(() => {
+    if (
+      props.initialDurationSec !== undefined &&
+      props.initialDurationSec >= 0
+    ) {
+      return props.initialDurationSec
+    }
+    return durationOptions[0] ?? 5
+  })
   const [recommendCamera, setRecommendCamera] = useState(props.kind === 'video')
 
   const [expertTab, setExpertTab] = useState<'official' | 'user'>('official')
-  const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedExpertId, setSelectedExpertId] = useState('')
-  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({})
+  const [failedRefUrls, setFailedRefUrls] = useState<Record<string, boolean>>(
+    {}
+  )
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() =>
+    loadPinnedExpertIds(props.kind)
+  )
 
   const [formDialogOpen, setFormDialogOpen] = useState(false)
   const [editingExpert, setEditingExpert] = useState<PromptExpertItem | null>(
@@ -322,6 +319,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   )
   const [historyOpen, setHistoryOpen] = useState(false)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
+  const [routingPickerOpen, setRoutingPickerOpen] = useState(false)
 
   const [chatModel, setChatModel] = useState(
     props.chatModels[0]?.model_name ?? ''
@@ -329,8 +327,14 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   const [routingStrategy, setRoutingStrategy] = useState<AutoRoutingStrategy>(
     () => normalizeAutoStrategy(props.routingStrategy)
   )
-  const [generatedPrompt, setGeneratedPrompt] = useState('')
-  const [recommendedCameras, setRecommendedCameras] = useState<string[]>([])
+
+  const [versions, setVersions] = useState<PromptExpertVersionCard[]>([])
+  const [activeVersionId, setActiveVersionId] = useState('')
+  const [followUpText, setFollowUpText] = useState('')
+  const [activeMutationMode, setActiveMutationMode] = useState<
+    'generate' | 'refine'
+  >('generate')
+  const versionCounterRef = useRef(0)
   const [refPickerOpen, setRefPickerOpen] = useState(false)
 
   const expertsQuery = useQuery({
@@ -347,73 +351,59 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   })
 
   const allExperts = useMemo(() => expertsQuery.data ?? [], [expertsQuery.data])
-  const scopedExperts = useMemo(
-    () => allExperts.filter((e) => e.scope === expertTab),
-    [allExperts, expertTab]
-  )
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds])
+
+  const searchNormalized = searchQuery.trim().toLowerCase()
 
   const scopeCounts = useMemo(() => {
     let official = 0
     let user = 0
     for (const e of allExperts) {
+      if (!matchesExpertSearch(e, searchNormalized)) continue
       if (e.scope === 'official') official += 1
       else user += 1
     }
     return { official, user }
-  }, [allExperts])
+  }, [allExperts, searchNormalized])
 
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      all: scopedExperts.length,
-      通用: 0,
-      行业: 0,
-      任务型: 0,
-    }
-    for (const e of scopedExperts) {
-      const cat = e.category?.trim()
-      if (cat && Object.hasOwn(counts, cat)) {
-        counts[cat] += 1
-      }
-    }
-    return counts
-  }, [scopedExperts])
+  const totalUserExperts = useMemo(
+    () => allExperts.filter((e) => e.scope === 'user').length,
+    [allExperts]
+  )
 
-  const visibleExperts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    return scopedExperts.filter((e) => {
-      if (
-        categoryFilter !== 'all' &&
-        (e.category?.trim() || '') !== categoryFilter
-      ) {
-        return false
-      }
-      if (!q) return true
-      const haystack = [
-        e.name,
-        e.description,
-        e.category,
-        e.ref_note ?? '',
-        ...(e.tags ?? []),
-      ]
-        .join(' ')
-        .toLowerCase()
-      return haystack.includes(q)
-    })
-  }, [scopedExperts, categoryFilter, searchQuery])
+  const visibleExperts = useMemo(
+    () =>
+      allExperts.filter(
+        (e) => e.scope === expertTab && matchesExpertSearch(e, searchNormalized)
+      ),
+    [allExperts, expertTab, searchNormalized]
+  )
+
+  const expertGroups = useMemo(
+    () => groupExpertsForDisplay(visibleExperts, pinnedIds, expertTab),
+    [visibleExperts, pinnedIds, expertTab]
+  )
 
   const selectedExpert = useMemo(() => {
     const found = allExperts.find((e) => e.id === selectedExpertId)
-    if (found && !evaluateExpertRefReadiness(found, refs).blocked) return found
+    if (
+      found &&
+      !evaluateExpertRefReadiness(found, refs, studioMaxRefs).blocked
+    ) {
+      return found
+    }
     const firstValid = allExperts.find(
-      (e) => !evaluateExpertRefReadiness(e, refs).blocked
+      (e) => !evaluateExpertRefReadiness(e, refs, studioMaxRefs).blocked
     )
     return firstValid ?? found ?? null
-  }, [allExperts, selectedExpertId, refs])
+  }, [allExperts, selectedExpertId, refs, studioMaxRefs])
 
   const selectedReadiness = useMemo(
     () =>
-      selectedExpert ? evaluateExpertRefReadiness(selectedExpert, refs) : null,
-    [selectedExpert, refs]
+      selectedExpert
+        ? evaluateExpertRefReadiness(selectedExpert, refs, studioMaxRefs)
+        : null,
+    [selectedExpert, refs, studioMaxRefs]
   )
 
   const selectedChatModel = useMemo(
@@ -424,9 +414,30 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
     [props.chatModels, chatModel]
   )
 
-  const effectiveRefLimit = selectedReadiness?.maxAllowed ?? 16
+  const selectedChatCapabilities = useMemo(
+    () =>
+      selectedChatModel ? getChatModelCapabilityBadges(selectedChatModel) : [],
+    [selectedChatModel]
+  )
+
+  const activeRoutingMeta = useMemo(
+    () =>
+      SMART_ROUTING_STRATEGIES.find((s) => s.id === routingStrategy) ??
+      SMART_ROUTING_STRATEGIES[0],
+    [routingStrategy]
+  )
+
+  const activeVersion = useMemo(
+    () => versions.find((v) => v.id === activeVersionId) ?? versions[0] ?? null,
+    [versions, activeVersionId]
+  )
+
+  const effectiveRefLimit = selectedReadiness?.maxAllowed ?? studioMaxRefs
   const hasIdeaOrRef = Boolean(idea.trim()) || refs.length > 0
   const selectedBlocked = selectedReadiness ? selectedReadiness.blocked : true
+  const cameraSupportedByExpert =
+    props.kind === 'video' &&
+    (selectedExpert ? selectedExpert.supports_camera_rec !== false : true)
 
   const disabledReason = useMemo(() => {
     if (props.chatModels.length === 0) {
@@ -450,7 +461,7 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
       return slotLabels.length > 0 ? `${base} · ${slotLabels.join('、')}` : base
     }
     if (!hasIdeaOrRef) {
-      return t('workspace.promptExpert.disabledNeedIdeaOrRef')
+      return t('workspace.promptExpert.disabledNeedIdeaOrRefShort')
     }
     return null
   }, [
@@ -465,6 +476,20 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   const canGenerate =
     hasIdeaOrRef && !selectedBlocked && props.chatModels.length > 0
 
+  const refModePillText =
+    props.refModeLabel || t(resolveStudioRefModeKey(props.kind, refs))
+
+  const togglePinExpert = (expertId: string) => {
+    setPinnedIds((prev) => {
+      const exists = prev.includes(expertId)
+      const next = exists
+        ? prev.filter((id) => id !== expertId)
+        : [expertId, ...prev]
+      savePinnedExpertIds(props.kind, next)
+      return next
+    })
+  }
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deletePromptExpert(id),
     onSuccess: () => {
@@ -478,16 +503,19 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   })
 
   const generateMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (vars: GenerateMutationVars) => {
       if (!selectedExpert) {
         return Promise.reject(
           new Error(t('workspace.promptExpert.selectExpertError'))
         )
       }
+      setActiveMutationMode(vars.mode)
       return generateExpertPrompt({
         kind: props.kind,
         expert_id: selectedExpert.id,
         idea: idea.trim(),
+        previous_prompt: vars.previousPrompt,
+        follow_up_instruction: vars.followUpInstruction,
         model_name:
           selectedChatModel?.model_name ||
           chatModel ||
@@ -496,23 +524,64 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
         routing_strategy: routingStrategy,
         reference_assets: refs,
         target_duration_sec: props.kind === 'video' ? durationSec : 0,
-        recommend_camera: props.kind === 'video' && recommendCamera,
+        recommend_camera:
+          props.kind === 'video' && recommendCamera && cameraSupportedByExpert,
       })
     },
-    onSuccess: (res) => {
-      setGeneratedPrompt(res.prompt)
-      setRecommendedCameras(res.recommended_cameras ?? [])
+    onSuccess: (res, vars) => {
+      versionCounterRef.current += 1
+      const nextVersion = versionCounterRef.current
+      const cardId = res.id || `ver_${Date.now()}_${nextVersion}`
+      const card: PromptExpertVersionCard = {
+        id: cardId,
+        version: nextVersion,
+        expertId: selectedExpert?.id ?? res.history_item?.expert_id ?? '',
+        expertName: selectedExpert?.name ?? res.history_item?.expert_name ?? '',
+        expertAvatarUrl: selectedExpert?.avatar_url,
+        modelName: res.model_name || selectedChatModel?.model_name || '',
+        modelDisplayName:
+          selectedChatModel?.display_name || res.model_name || '',
+        prompt: res.prompt,
+        recommendedCameras: res.recommended_cameras ?? [],
+        followUpInstruction: vars.followUpInstruction,
+        createdAt:
+          res.history_item?.created_at || Math.floor(Date.now() / 1000),
+      }
+      setVersions((prev) => [card, ...prev])
+      setActiveVersionId(cardId)
+      if (vars.mode === 'refine') {
+        setFollowUpText('')
+      }
+      setHistoryOpen(false)
       void queryClient.invalidateQueries({
         queryKey: ['workspace', 'studios', 'experts', 'history', props.kind],
       })
-      toast.success(t('workspace.promptExpert.generatedToast'))
+      toast.success(
+        vars.mode === 'refine'
+          ? t('workspace.promptExpert.refinedToast')
+          : t('workspace.promptExpert.generatedToast')
+      )
     },
     onError: (err) => handleServerError(err),
   })
 
   const triggerGenerate = () => {
     if (!canGenerate || generateMutation.isPending) return
-    generateMutation.mutate()
+    generateMutation.mutate({ mode: 'generate' })
+  }
+
+  const triggerFollowUp = () => {
+    const trimmed = followUpText.trim()
+    if (!trimmed || !activeVersion || generateMutation.isPending) return
+    if (selectedBlocked || props.chatModels.length === 0) {
+      if (disabledReason) toast.warning(disabledReason)
+      return
+    }
+    generateMutation.mutate({
+      mode: 'refine',
+      previousPrompt: activeVersion.prompt,
+      followUpInstruction: trimmed,
+    })
   }
 
   const cycleRefSlot = (idx: number) => {
@@ -531,84 +600,352 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
   }
 
   const handleRestoreHistory = (item: PromptExpertHistoryItem) => {
-    setGeneratedPrompt(item.generated_prompt)
-    setRecommendedCameras(item.recommended_cameras ?? [])
+    versionCounterRef.current += 1
+    const nextVersion = versionCounterRef.current
+    const cardId = `hist_${item.id}_${nextVersion}`
+    const matchedModel = props.chatModels.find(
+      (m) => m.model_name === item.model_name
+    )
+    const card: PromptExpertVersionCard = {
+      id: cardId,
+      version: nextVersion,
+      expertId: item.expert_id,
+      expertName: item.expert_name,
+      modelName: item.model_name,
+      modelDisplayName: matchedModel?.display_name || item.model_name,
+      prompt: item.generated_prompt,
+      recommendedCameras: item.recommended_cameras ?? [],
+      restoredFromHistory: true,
+      createdAt: item.created_at,
+    }
+    setVersions((prev) => [card, ...prev])
+    setActiveVersionId(cardId)
     toast.success(t('workspace.promptExpert.historyRestoredToast'))
   }
 
+  const handleApplyHistoryDirectly = (item: PromptExpertHistoryItem) => {
+    props.onApplyPrompt(
+      item.generated_prompt.trim(),
+      item.recommended_cameras ?? [],
+      refs
+    )
+    props.onOpenChange(false)
+  }
+
+  const handleUseExampleIdea = (exampleIdea: string, expertId: string) => {
+    setIdea(exampleIdea)
+    const target = allExperts.find((e) => e.id === expertId)
+    if (
+      target &&
+      !evaluateExpertRefReadiness(target, refs, studioMaxRefs).blocked
+    ) {
+      setSelectedExpertId(expertId)
+    }
+    toast.success(t('workspace.promptExpert.exampleAppliedToast'))
+  }
+
   const historyItems = historyQuery.data ?? []
+
+  const footerContent = (
+    <>
+      <div className='bxgzt-foot-left'>
+        {/* Upward-opening Writing Model Picker */}
+        <Popover open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
+          <PopoverTrigger
+            render={
+              <button
+                type='button'
+                data-testid='expert-chat-model-trigger'
+                className='bxgzt-foot-picker'
+              />
+            }
+          >
+            <span className='bxgzt-foot-picker-label'>
+              {t('workspace.promptExpert.writingModelShort')}
+            </span>
+            {selectedChatModel ? (
+              <span className='flex min-w-0 items-center gap-1.5'>
+                <ModelAvatar
+                  iconUrl={selectedChatModel.icon_url}
+                  displayName={
+                    selectedChatModel.display_name ||
+                    selectedChatModel.model_name
+                  }
+                  modelName={selectedChatModel.model_name}
+                  vendor={selectedChatModel.vendor}
+                  size='tiny'
+                />
+                <span className='max-w-[140px] truncate font-medium'>
+                  {selectedChatModel.display_name ||
+                    selectedChatModel.model_name}
+                </span>
+                {selectedChatCapabilities.includes('image') ? (
+                  <span
+                    data-testid='expert-model-multimodal-badge'
+                    className='rounded bg-orange-500/15 px-1 py-0.25 text-[10px] font-medium text-orange-500 dark:text-orange-400'
+                  >
+                    {t('workspace.promptExpert.capBadgeImage')}
+                  </span>
+                ) : null}
+              </span>
+            ) : (
+              <span className='text-muted-foreground'>—</span>
+            )}
+            <ChevronDown
+              className='size-3.5 shrink-0 opacity-65'
+              aria-hidden='true'
+            />
+          </PopoverTrigger>
+          <PopoverContent
+            align='start'
+            side='top'
+            sideOffset={8}
+            className='max-h-72 w-80 overflow-y-auto p-1.5'
+          >
+            <div className='space-y-0.5'>
+              {props.chatModels.map((m) => {
+                const active = selectedChatModel?.model_name === m.model_name
+                const capBadges = getChatModelCapabilityBadges(m)
+                return (
+                  <button
+                    key={m.model_name}
+                    type='button'
+                    data-testid={`expert-chat-model-option-${m.model_name}`}
+                    onClick={() => {
+                      setChatModel(m.model_name)
+                      setModelPickerOpen(false)
+                    }}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                      active
+                        ? 'bg-orange-500/15 text-orange-600 dark:text-orange-300'
+                        : 'hover:bg-accent'
+                    )}
+                  >
+                    <ModelAvatar
+                      iconUrl={m.icon_url}
+                      displayName={m.display_name || m.model_name}
+                      modelName={m.model_name}
+                      vendor={m.vendor}
+                      size='tiny'
+                    />
+                    <span className='min-w-0 flex-1 truncate font-medium'>
+                      {m.display_name || m.model_name}
+                    </span>
+                    <span className='flex shrink-0 items-center gap-1'>
+                      {capBadges.map((cap) => (
+                        <Badge
+                          key={cap}
+                          variant='secondary'
+                          className='h-4 px-1.5 text-[10px] font-normal'
+                        >
+                          {t(CAPABILITY_BADGE_KEYS[cap])}
+                        </Badge>
+                      ))}
+                    </span>
+                    {active ? (
+                      <Check
+                        className='size-3.5 shrink-0 text-orange-500'
+                        aria-hidden='true'
+                      />
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        {/* Upward-opening Routing Strategy Picker */}
+        <Popover open={routingPickerOpen} onOpenChange={setRoutingPickerOpen}>
+          <PopoverTrigger
+            render={
+              <button
+                type='button'
+                data-testid='expert-routing-trigger'
+                className='bxgzt-foot-picker'
+              />
+            }
+          >
+            <span className='bxgzt-foot-picker-label'>
+              {t('workspace.promptExpert.routingModeShort')}
+            </span>
+            <span className='font-medium'>{t(activeRoutingMeta.labelKey)}</span>
+            <ChevronDown
+              className='size-3.5 shrink-0 opacity-65'
+              aria-hidden='true'
+            />
+          </PopoverTrigger>
+          <PopoverContent
+            align='start'
+            side='top'
+            sideOffset={8}
+            className='w-44 p-1.5'
+          >
+            <div
+              role='radiogroup'
+              aria-label={t('workspace.promptExpert.routingStrategyLabel')}
+              className='space-y-0.5'
+            >
+              {SMART_ROUTING_STRATEGIES.map((strat) => {
+                const active = routingStrategy === strat.id
+                return (
+                  <button
+                    key={strat.id}
+                    type='button'
+                    role='radio'
+                    aria-checked={active}
+                    data-testid={`expert-routing-${strat.id}`}
+                    onClick={() => {
+                      setRoutingStrategy(strat.id)
+                      setRoutingPickerOpen(false)
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
+                      active
+                        ? 'bg-orange-500/15 font-medium text-orange-600 dark:text-orange-300'
+                        : 'hover:bg-accent'
+                    )}
+                  >
+                    <span>{t(strat.labelKey)}</span>
+                    {active ? (
+                      <Check
+                        className='size-3.5 shrink-0 text-orange-500'
+                        aria-hidden='true'
+                      />
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+
+      <div className='bxgzt-foot-right'>
+        {!canGenerate && !generateMutation.isPending && disabledReason ? (
+          <span
+            data-testid='expert-generate-disabled-reason'
+            className='bxgzt-reason'
+          >
+            {disabledReason}
+          </span>
+        ) : null}
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          onClick={() => props.onOpenChange(false)}
+          className='bxgzt-cancel-btn'
+        >
+          {t('workspace.common.close')}
+        </Button>
+        <Button
+          type='button'
+          size='sm'
+          data-testid='expert-generate-btn'
+          title={t('workspace.promptExpert.shortcutHint')}
+          disabled={!canGenerate || generateMutation.isPending}
+          onClick={triggerGenerate}
+          className='bxgzt-start-btn gap-1.5'
+        >
+          {generateMutation.isPending && activeMutationMode === 'generate' ? (
+            <Loader2 className='size-3.5 animate-spin' aria-hidden='true' />
+          ) : (
+            <Play className='size-3.5 fill-current' aria-hidden='true' />
+          )}
+          <span>
+            {generateMutation.isPending && activeMutationMode === 'generate'
+              ? t('workspace.promptExpert.writingBtn')
+              : t('workspace.promptExpert.startWriteBtn')}
+          </span>
+        </Button>
+      </div>
+    </>
+  )
 
   return (
     <>
       <Dialog
         open={props.open}
         onOpenChange={props.onOpenChange}
-        title={t('workspace.promptExpert.title')}
-        description={t('workspace.promptExpert.subtitle')}
-        contentClassName='sm:max-w-6xl max-h-[92vh]'
-        headerActions={
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            data-testid='expert-history-drawer-btn'
-            onClick={() => setHistoryOpen(true)}
-            className='mr-8 h-8 gap-1.5 text-xs'
-          >
-            <History className='size-3.5' aria-hidden='true' />
-            <span>{t('workspace.promptExpert.historyTitle')}</span>
-            {historyItems.length > 0 ? (
-              <Badge
-                variant='secondary'
-                className='h-4 px-1.5 text-[10px] tabular-nums'
-              >
-                {formatNumber(historyItems.length, locale)}
-              </Badge>
-            ) : null}
-          </Button>
+        title={t('workspace.promptExpert.titleShort')}
+        showCloseButton={false}
+        headerLeading={
+          <span className='bxgzt-brand-badge' aria-hidden='true'>
+            AI
+          </span>
         }
+        contentClassName='bxgzt-dialog'
+        headerClassName='bxgzt-head'
+        titleClassName='bxgzt-title'
+        footerClassName='bxgzt-foot'
+        headerActions={
+          <>
+            <button
+              type='button'
+              data-testid='expert-history-drawer-btn'
+              data-active={historyOpen ? 'true' : 'false'}
+              aria-expanded={historyOpen}
+              aria-label={t('workspace.promptExpert.historyTitle')}
+              title={t('workspace.promptExpert.historyTitle')}
+              onClick={() => setHistoryOpen((prev) => !prev)}
+              className='bxgzt-head-btn'
+            >
+              <History className='size-3.5' aria-hidden='true' />
+              {historyItems.length > 0 ? (
+                <span className='text-[11px] tabular-nums'>
+                  {formatNumber(historyItems.length, locale)}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type='button'
+              aria-label={t('workspace.common.close')}
+              onClick={() => props.onOpenChange(false)}
+              className='bxgzt-head-btn'
+            >
+              <X className='size-3.5' aria-hidden='true' />
+              <kbd className='bxgzt-kbd'>Esc</kbd>
+            </button>
+          </>
+        }
+        footer={footerContent}
       >
-        <div
-          data-testid='prompt-expert-studio-grid'
-          className='grid grid-cols-1 gap-4 text-xs lg:grid-cols-12'
-        >
-          {/* Column 1 (3 cols): What the Expert Sees */}
-          <section className='border-border bg-muted/20 flex flex-col gap-3 rounded-xl border p-3 lg:col-span-3'>
-            <div className='text-foreground font-semibold'>
-              {t('workspace.promptExpert.col1Title')}
+        <div data-testid='prompt-expert-studio-grid' className='bxgzt-body'>
+          {/* Column 1: 1 专家会看到的 */}
+          <section className='bxgzt-col bxgzt-col--inputs'>
+            <div className='bxgzt-col-head'>
+              <span className='bxgzt-step-num' aria-hidden='true'>
+                1
+              </span>
+              <span>{t('workspace.promptExpert.col1Heading')}</span>
             </div>
 
-            <div className='space-y-1.5'>
-              <div className='flex items-center justify-between gap-2'>
-                <span
-                  className={cn(
-                    'text-[11px]',
-                    refs.length > effectiveRefLimit
-                      ? 'font-medium text-amber-700 dark:text-amber-400'
-                      : 'text-muted-foreground'
-                  )}
-                >
-                  {t('workspace.promptExpert.refsLabel', {
-                    count: formatNumber(refs.length, locale),
-                    max: formatNumber(effectiveRefLimit, locale),
-                  })}
-                </span>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  disabled={refs.length >= 16}
-                  onClick={() => setRefPickerOpen(true)}
-                  className='h-7 gap-1 px-2 text-[11px]'
-                >
-                  <ImagePlus className='size-3.5' aria-hidden='true' />
-                  <span>{t('workspace.promptExpert.addRefBtn')}</span>
-                </Button>
-              </div>
-              {refs.length > 0 ? (
-                <div className='grid grid-cols-3 gap-1.5'>
+            <div className='bxgzt-col-scroll'>
+              {/* Media Materials Block */}
+              <div className='scq-block'>
+                <div className='scq-block-head'>
+                  <span className='flex items-center gap-1.5'>
+                    <span>{t('workspace.promptExpert.materialTitle')}</span>
+                    <span className='scq-mode-pill'>{refModePillText}</span>
+                  </span>
+                  <span
+                    className={cn(
+                      'scq-limit',
+                      refs.length > effectiveRefLimit && 'scq-limit--over'
+                    )}
+                  >
+                    {t('workspace.promptExpert.maxRefsShort', {
+                      max: formatNumber(effectiveRefLimit, locale),
+                    })}
+                  </span>
+                </div>
+
+                <div className='scq-media-grid'>
                   {refs.map((ref, idx) => {
                     const isImg = (ref.kind || 'image') === 'image'
+                    const refUrl = ref.url?.trim() || ''
                     const slotLabel = localizeSlotName(
                       ref.slot || 'referenceImage',
                       t
@@ -616,12 +953,19 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                     return (
                       <div
                         key={`${ref.asset_id || ref.url || idx}`}
-                        className='border-border bg-card relative aspect-square overflow-hidden rounded-lg border'
+                        className='scq-thumb'
                       >
-                        {ref.url && isImg ? (
+                        {refUrl && isImg && !failedRefUrls[refUrl] ? (
                           <img
-                            src={ref.url}
+                            src={refUrl}
                             alt={ref.name || `ref-${idx + 1}`}
+                            decoding='async'
+                            onError={() =>
+                              setFailedRefUrls((prev) => ({
+                                ...prev,
+                                [refUrl]: true,
+                              }))
+                            }
                             className='size-full object-cover'
                           />
                         ) : (
@@ -631,15 +975,16 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                             </span>
                           </div>
                         )}
+                        <span className='scq-thumb-index'>{idx + 1}</span>
                         <button
                           type='button'
                           aria-label={t('workspace.promptExpert.removeRefAria')}
                           onClick={() =>
                             setRefs((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          className='absolute top-0.5 right-0.5 rounded-full bg-black/70 p-0.5 text-white hover:bg-black/90'
+                          className='scq-thumb-remove'
                         >
-                          <X className='size-3' aria-hidden='true' />
+                          <X className='size-2.5' aria-hidden='true' />
                         </button>
                         <button
                           type='button'
@@ -652,8 +997,8 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                           }
                           onClick={() => cycleRefSlot(idx)}
                           className={cn(
-                            'absolute right-0 bottom-0 left-0 truncate bg-black/70 px-1 py-0.5 text-center text-[10px] font-medium text-white backdrop-blur-xs',
-                            isImg && 'cursor-pointer hover:bg-sky-600/85'
+                            'scq-thumb-role',
+                            isImg && 'scq-thumb-role--interactive'
                           )}
                         >
                           {slotLabel}
@@ -661,671 +1006,361 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
                       </div>
                     )
                   })}
-                </div>
-              ) : (
-                <div className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-3 text-center text-[11px]'>
-                  {t('workspace.promptExpert.noRefsHint')}
-                </div>
-              )}
-            </div>
 
-            <div className='space-y-1'>
-              <div className='flex items-center justify-between gap-2'>
-                <label
-                  htmlFor='expert-idea-input'
-                  className='text-foreground font-medium'
-                >
-                  {t('workspace.promptExpert.ideaLabel')}
-                </label>
-                <span className='text-muted-foreground text-[10px]'>
-                  {t('workspace.promptExpert.shortcutHint')}
-                </span>
-              </div>
-              <Textarea
-                id='expert-idea-input'
-                data-testid='expert-idea-input'
-                value={idea}
-                onChange={(e) => setIdea(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault()
-                    triggerGenerate()
-                  }
-                }}
-                placeholder={t('workspace.promptExpert.ideaPlaceholderWithRef')}
-                className='min-h-[120px] text-xs'
-              />
-            </div>
-
-            {props.kind === 'video' ? (
-              <div className='border-border/60 space-y-2.5 border-t pt-2.5'>
-                <div className='space-y-1.5'>
-                  <span className='text-muted-foreground block text-[11px]'>
-                    {t('workspace.promptExpert.videoDurationLabel')}
-                  </span>
-                  <div
-                    role='radiogroup'
-                    aria-label={t('workspace.promptExpert.videoDurationLabel')}
-                    data-testid='expert-video-duration-select'
-                    className='flex flex-wrap gap-1'
+                  <button
+                    type='button'
+                    data-testid='expert-add-ref-tile'
+                    disabled={refs.length >= studioMaxRefs}
+                    onClick={() => setRefPickerOpen(true)}
+                    className='scq-add-tile'
                   >
-                    {VIDEO_DURATION_OPTIONS.map((d) => {
-                      const active = durationSec === d
-                      return (
-                        <button
-                          key={d}
-                          type='button'
-                          role='radio'
-                          aria-checked={active}
-                          value={String(d)}
-                          data-testid={`expert-duration-pill-${d}`}
-                          onClick={() => setDurationSec(d)}
-                          className={cn(
-                            'rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors',
-                            active
-                              ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                              : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                          )}
-                        >
-                          {d === 0
-                            ? t('workspace.promptExpert.durationUnlimited')
-                            : `${d}s`}
-                        </button>
-                      )
-                    })}
+                    <Plus className='size-4' aria-hidden='true' />
+                    <span>
+                      {props.kind === 'video'
+                        ? t('workspace.promptExpert.addRefBtn')
+                        : t('workspace.promptExpert.addImageTileBtn')}
+                    </span>
+                  </button>
+                </div>
+
+                {refs.length === 0 ? (
+                  <p className='text-[11px] text-[var(--bxgzt-muted)]'>
+                    {t('workspace.promptExpert.noRefsTextOnlyHint')}
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Creative Idea Block */}
+              <div className='scq-block scq-block--idea'>
+                <div className='scq-block-head'>
+                  <label htmlFor='expert-idea-input'>
+                    {t('workspace.promptExpert.ideaHeading')}
+                  </label>
+                  <span className='scq-limit'>
+                    {formatNumber([...idea].length, locale)}
+                  </span>
+                </div>
+                <Textarea
+                  id='expert-idea-input'
+                  data-testid='expert-idea-input'
+                  maxLength={4000}
+                  value={idea}
+                  onChange={(e) => setIdea(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault()
+                      triggerGenerate()
+                    }
+                  }}
+                  placeholder={t('workspace.promptExpert.ideaPlaceholderRef')}
+                  className='scq-textarea'
+                />
+              </div>
+
+              {/* Video-Only Duration Pills & Camera Recommendation Block */}
+              {props.kind === 'video' ? (
+                <div className='scq-block'>
+                  <div className='space-y-2'>
+                    <div className='scq-block-head'>
+                      <span>
+                        {t('workspace.promptExpert.videoDurationShort')}
+                      </span>
+                    </div>
+                    <div
+                      role='radiogroup'
+                      aria-label={t(
+                        'workspace.promptExpert.videoDurationLabel'
+                      )}
+                      data-testid='expert-video-duration-select'
+                      className='scq-duration-grid'
+                    >
+                      {durationOptions.map((d) => {
+                        const active = durationSec === d
+                        return (
+                          <button
+                            key={d}
+                            type='button'
+                            role='radio'
+                            aria-checked={active}
+                            value={String(d)}
+                            data-testid={`expert-duration-pill-${d}`}
+                            onClick={() => setDurationSec(d)}
+                            className='scq-duration-pill'
+                          >
+                            {d}
+                          </button>
+                        )
+                      })}
+                      <button
+                        type='button'
+                        role='radio'
+                        aria-checked={durationSec === 0}
+                        value='0'
+                        data-testid='expert-duration-pill-0'
+                        onClick={() => setDurationSec(0)}
+                        className='scq-duration-pill px-2'
+                      >
+                        {t('workspace.promptExpert.durationUnlimited')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className='space-y-1.5 border-t border-[var(--bxgzt-border)] pt-2.5'>
+                    <div className='text-[11px] font-semibold text-[var(--bxgzt-text-2)]'>
+                      {t('workspace.promptExpert.cameraSectionTitle')}
+                    </div>
+                    <label
+                      className='scq-camera-row'
+                      data-disabled={
+                        !cameraSupportedByExpert ? 'true' : 'false'
+                      }
+                    >
+                      <input
+                        type='checkbox'
+                        data-testid='expert-recommend-camera-toggle'
+                        disabled={!cameraSupportedByExpert}
+                        checked={recommendCamera && cameraSupportedByExpert}
+                        onChange={(e) => setRecommendCamera(e.target.checked)}
+                        className='scq-camera-checkbox'
+                      />
+                      <span className='space-y-0.5'>
+                        <span className='block text-xs font-medium text-[var(--bxgzt-text)]'>
+                          {t('workspace.promptExpert.recommendCameraShort')}
+                        </span>
+                        <span className='block text-[11px] leading-snug text-[var(--bxgzt-muted)]'>
+                          {cameraSupportedByExpert
+                            ? t('workspace.promptExpert.recommendCameraDesc')
+                            : t(
+                                'workspace.promptExpert.recommendCameraUnsupported'
+                              )}
+                        </span>
+                      </span>
+                    </label>
                   </div>
                 </div>
-                <label className='flex cursor-pointer items-center justify-between gap-2'>
-                  <span className='text-foreground'>
-                    {t('workspace.promptExpert.recommendCameraToggle')}
-                  </span>
-                  <input
-                    type='checkbox'
-                    data-testid='expert-recommend-camera-toggle'
-                    checked={recommendCamera}
-                    onChange={(e) => setRecommendCamera(e.target.checked)}
-                  />
-                </label>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </section>
 
-          {/* Column 2 (5 cols): Choose an Expert (Search + Category Pills + 2-Col Visual Cards) */}
-          <section className='border-border bg-muted/20 flex flex-col gap-2.5 rounded-xl border p-3 lg:col-span-5'>
-            <div className='flex items-center justify-between gap-2'>
-              <span className='text-foreground font-semibold'>
-                {t('workspace.promptExpert.col2Title')}
+          {/* Column 2: 2 选一位专家 */}
+          <section className='bxgzt-col'>
+            <div className='bxgzt-col-head'>
+              <span className='bxgzt-step-num' aria-hidden='true'>
+                2
               </span>
-              <Button
+              <span>{t('workspace.promptExpert.col2Heading')}</span>
+            </div>
+
+            <div className='zjlb-search-wrap'>
+              <Search
+                className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2'
+                aria-hidden='true'
+              />
+              <Input
+                data-testid='expert-search-input'
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('workspace.promptExpert.searchPlaceholderShort')}
+                className='zjlb-search-input'
+              />
+              {searchQuery ? (
+                <button
+                  type='button'
+                  aria-label={t('workspace.common.clear')}
+                  onClick={() => setSearchQuery('')}
+                  className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2'
+                >
+                  <X className='size-3.5' aria-hidden='true' />
+                </button>
+              ) : null}
+            </div>
+
+            <div className='zjlb-toolbar'>
+              <div className='zjlb-tabs' role='tablist'>
+                {(['official', 'user'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type='button'
+                    role='tab'
+                    aria-selected={expertTab === tab}
+                    data-testid={`expert-tab-${tab}`}
+                    data-active={expertTab === tab ? 'true' : 'false'}
+                    onClick={() => setExpertTab(tab)}
+                    className='zjlb-tab'
+                  >
+                    <span>
+                      {tab === 'official'
+                        ? t('workspace.promptExpert.tabOfficial')
+                        : t('workspace.promptExpert.tabMine')}
+                    </span>
+                    <span className='zjlb-tab-count'>
+                      {formatNumber(scopeCounts[tab], locale)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <button
                 type='button'
-                size='sm'
-                variant='outline'
                 data-testid='expert-new-custom-btn'
                 onClick={() => {
                   setEditingExpert(null)
                   setFormDialogOpen(true)
                 }}
-                className='h-7 gap-1 px-2 text-[11px]'
+                className='zjlb-new-btn'
               >
                 <Plus className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.promptExpert.newCustomBtn')}</span>
-              </Button>
+                <span>{t('workspace.promptExpert.newCustomShortBtn')}</span>
+              </button>
             </div>
 
-            {/* Scope Tabs + Search */}
-            <div className='flex flex-wrap items-center gap-2'>
-              <div className='flex items-center gap-1'>
-                {(['official', 'user'] as const).map((tab) => (
+            <div className='zjlb-scroll' data-testid='expert-cards-grid'>
+              {expertTab === 'user' &&
+              totalUserExperts === 0 &&
+              !searchNormalized ? (
+                <div className='flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--bxgzt-border-strong)] px-4 py-12 text-center'>
+                  <div className='jgq-empty-icon' aria-hidden='true'>
+                    <Sparkles className='size-5' />
+                  </div>
+                  <p className='max-w-xs text-xs leading-relaxed text-[var(--bxgzt-text-2)]'>
+                    {t('workspace.promptExpert.emptyMineHint')}
+                  </p>
                   <button
-                    key={tab}
                     type='button'
-                    data-testid={`expert-tab-${tab}`}
                     onClick={() => {
-                      setExpertTab(tab)
-                      setCategoryFilter('all')
+                      setEditingExpert(null)
+                      setFormDialogOpen(true)
                     }}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
-                      expertTab === tab
-                        ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                        : 'border-border text-muted-foreground hover:text-foreground'
-                    )}
+                    className='zjlb-new-btn h-9 px-4 text-xs'
                   >
-                    <span>{t(`workspace.promptExpert.scope.${tab}`)}</span>
-                    <span className='tabular-nums opacity-75'>
-                      ({formatNumber(scopeCounts[tab], locale)})
-                    </span>
+                    <Plus className='size-3.5' aria-hidden='true' />
+                    <span>{t('workspace.promptExpert.newCustomShortBtn')}</span>
                   </button>
-                ))}
-              </div>
-              <div className='relative min-w-[140px] flex-1'>
-                <Search
-                  className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2'
-                  aria-hidden='true'
-                />
-                <Input
-                  data-testid='expert-search-input'
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('workspace.promptExpert.searchPlaceholder')}
-                  className='h-7 pr-7 pl-8 text-[11px]'
-                />
-                {searchQuery ? (
-                  <button
-                    type='button'
-                    aria-label={t('workspace.common.clear')}
-                    onClick={() => setSearchQuery('')}
-                    className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2'
-                  >
-                    <X className='size-3' aria-hidden='true' />
-                  </button>
-                ) : null}
-              </div>
-            </div>
+                </div>
+              ) : null}
 
-            {/* Category Filter Pills with Counts */}
-            <div
-              role='group'
-              aria-label={t('workspace.admin.fieldCategory')}
-              className='flex flex-wrap items-center gap-1.5'
-            >
-              {EXPERT_CATEGORY_FILTERS.map((cat) => {
-                const active = categoryFilter === cat.id
-                const count = categoryCounts[cat.id] ?? 0
-                return (
-                  <button
-                    key={cat.id}
-                    type='button'
-                    aria-pressed={active}
-                    data-testid={`expert-cat-${cat.id}`}
-                    onClick={() => setCategoryFilter(cat.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors',
-                      active
-                        ? 'border-sky-500 bg-sky-500/12 font-medium text-sky-600 dark:text-sky-300'
-                        : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    <span>{t(cat.labelKey)}</span>
-                    <span className='text-[10px] tabular-nums opacity-75'>
-                      {formatNumber(count, locale)}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* 2-Column 16:9 Visual Expert Cards Grid */}
-            <div className='max-h-[430px] overflow-y-auto pr-1'>
-              {visibleExperts.length === 0 ? (
-                <div className='border-border/70 text-muted-foreground rounded-xl border border-dashed py-10 text-center text-xs'>
+              {!(
+                expertTab === 'user' &&
+                totalUserExperts === 0 &&
+                !searchNormalized
+              ) && expertGroups.length === 0 ? (
+                <div className='rounded-xl border border-dashed border-[var(--bxgzt-border)] py-12 text-center text-xs text-[var(--bxgzt-muted)]'>
                   {t('workspace.promptExpert.emptyMatch')}
                 </div>
-              ) : (
-                <div
-                  data-testid='expert-cards-grid'
-                  className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'
-                >
-                  {visibleExperts.map((expert) => {
-                    const readiness = evaluateExpertRefReadiness(expert, refs)
-                    const selected = selectedExpert?.id === expert.id
-                    const hasCover =
-                      isImageUrl(expert.cover_url) && !failedCovers[expert.id]
-                    const hasAvatarImg = isImageUrl(expert.avatar_url)
-                    const localizedMissingSlots = readiness.missingSlots.map(
-                      (s) => localizeSlotName(s, t)
-                    )
-                    const tags = expert.tags ?? []
+              ) : null}
 
-                    return (
-                      <div
-                        key={expert.id}
-                        data-testid={`expert-card-${expert.id}`}
-                        data-blocked={readiness.blocked ? 'true' : 'false'}
-                        className={cn(
-                          'relative flex flex-col overflow-hidden rounded-xl border transition-all',
-                          expertCardClassName(readiness.blocked, selected)
-                        )}
-                      >
-                        <button
-                          type='button'
-                          disabled={readiness.blocked}
-                          onClick={() => setSelectedExpertId(expert.id)}
-                          className='flex flex-1 flex-col text-left disabled:cursor-not-allowed'
-                        >
-                          {/* 16:9 Cover Header + Dark Gradient Mask + Floating Avatar + Selected Badge */}
-                          <div
-                            className='relative aspect-video w-full overflow-hidden'
-                            style={
-                              hasCover
-                                ? undefined
-                                : {
-                                    background: buildFallbackCoverGradient(
-                                      expert.id || expert.name
-                                    ),
-                                  }
-                            }
-                          >
-                            {hasCover && expert.cover_url ? (
-                              <img
-                                src={expert.cover_url}
-                                alt={expert.name}
-                                loading='lazy'
-                                onError={() =>
-                                  setFailedCovers((prev) => ({
-                                    ...prev,
-                                    [expert.id]: true,
-                                  }))
-                                }
-                                className='size-full object-cover'
-                              />
-                            ) : null}
-                            <div className='absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent' />
-
-                            {/* Selected Corner Checkmark */}
-                            {selected && !readiness.blocked ? (
-                              <span
-                                data-testid={`expert-selected-badge-${expert.id}`}
-                                className='absolute top-2 right-2 flex size-5 items-center justify-center rounded-full bg-sky-500 text-white shadow-sm'
-                              >
-                                <Check
-                                  className='size-3'
-                                  strokeWidth={3}
-                                  aria-hidden='true'
-                                />
-                              </span>
-                            ) : null}
-
-                            {/* Floating Circular Avatar + Name Overlay */}
-                            <div className='absolute right-2 bottom-2 left-2 flex items-center gap-2'>
-                              <span className='bg-card/95 ring-background/85 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold shadow-sm ring-2'>
-                                {hasAvatarImg && expert.avatar_url ? (
-                                  <img
-                                    src={expert.avatar_url}
-                                    alt=''
-                                    loading='lazy'
-                                    className='size-full object-cover'
-                                  />
-                                ) : (
-                                  <span>
-                                    {expert.avatar_url?.trim() ||
-                                      expert.name.slice(0, 1)}
-                                  </span>
-                                )}
-                              </span>
-                              <div className='min-w-0 flex-1'>
-                                <div className='truncate text-xs font-semibold text-white drop-shadow-xs'>
-                                  {expert.name}
-                                </div>
-                                {expert.category ? (
-                                  <span className='inline-block rounded bg-black/45 px-1.5 py-0.25 text-[10px] text-white/90'>
-                                    {expert.category}
-                                  </span>
-                                ) : null}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Card Body: Description, Tags, Ref Note */}
-                          <div className='flex flex-1 flex-col gap-1.5 p-2.5'>
-                            {expert.description ? (
-                              <p className='text-muted-foreground line-clamp-2 text-[11px] leading-relaxed'>
-                                {expert.description}
-                              </p>
-                            ) : null}
-
-                            {tags.length > 0 ? (
-                              <div className='flex flex-wrap gap-1'>
-                                {tags.slice(0, 3).map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className='bg-muted text-muted-foreground inline-flex items-center gap-0.5 rounded px-1.5 py-0.25 text-[10px]'
-                                  >
-                                    <Tag
-                                      className='size-2.5 opacity-60'
-                                      aria-hidden='true'
-                                    />
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-
-                            {expert.ref_note ? (
-                              <p className='text-muted-foreground/90 bg-muted/40 line-clamp-2 rounded px-1.5 py-1 text-[10px] leading-snug'>
-                                {expert.ref_note}
-                              </p>
-                            ) : null}
-
-                            {readiness.blocked ? (
-                              <div
-                                data-testid={`expert-missing-ref-guard-${expert.id}`}
-                                className='mt-auto flex items-start gap-1 pt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400'
-                              >
-                                <AlertCircle
-                                  className='mt-0.5 size-3.5 shrink-0'
-                                  aria-hidden='true'
-                                />
-                                <span>
-                                  {readiness.tooManyRefs
-                                    ? t(
-                                        'workspace.promptExpert.disabledTooManyRefs',
-                                        {
-                                          max: formatNumber(
-                                            readiness.maxAllowed,
-                                            locale
-                                          ),
-                                        }
-                                      )
-                                    : `${t(
-                                        'workspace.promptExpert.missingRefGuard',
-                                        {
-                                          min: formatNumber(
-                                            readiness.minRequired,
-                                            locale
-                                          ),
-                                        }
-                                      )}${
-                                        localizedMissingSlots.length > 0
-                                          ? ` · ${localizedMissingSlots.join('、')}`
-                                          : ''
-                                      }`}
-                                </span>
-                              </div>
-                            ) : null}
-                          </div>
-                        </button>
-
-                        {expert.scope === 'user' ? (
-                          <div className='border-border/60 bg-muted/20 flex items-center justify-end gap-1 border-t px-2 py-1'>
-                            <button
-                              type='button'
-                              data-testid={`expert-edit-${expert.id}`}
-                              aria-label={t(
-                                'workspace.promptExpert.editCustomAria'
-                              )}
-                              onClick={() => {
-                                setEditingExpert(expert)
-                                setFormDialogOpen(true)
-                              }}
-                              className='text-muted-foreground hover:text-foreground rounded p-1'
-                            >
-                              <Pencil className='size-3.5' aria-hidden='true' />
-                            </button>
-                            <button
-                              type='button'
-                              aria-label={t(
-                                'workspace.promptExpert.deleteCustomAria'
-                              )}
-                              onClick={() => setDeleteTarget(expert)}
-                              className='text-muted-foreground hover:text-destructive rounded p-1'
-                            >
-                              <Trash2 className='size-3.5' aria-hidden='true' />
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Column 3 (4 cols): Generated Prompt, Vendor-Icon Model Selector & Routing Strategy */}
-          <section className='border-border bg-muted/20 flex flex-col gap-3 rounded-xl border p-3 lg:col-span-4'>
-            <div className='text-foreground font-semibold'>
-              {t('workspace.promptExpert.col3Title')}
-            </div>
-
-            {/* Writing Model Selector with Vendor Icon & Multimodal Badge */}
-            <div className='space-y-1'>
-              <span className='text-muted-foreground block text-[11px]'>
-                {t('workspace.promptExpert.writingModelLabel')}
-              </span>
-              <Popover open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
-                <PopoverTrigger
-                  render={
-                    <button
-                      type='button'
-                      data-testid='expert-chat-model-trigger'
-                      className='border-input bg-background hover:bg-accent/50 flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-xs transition-colors'
-                    />
-                  }
-                >
-                  {selectedChatModel ? (
-                    <span className='flex min-w-0 flex-1 items-center gap-2'>
-                      <ModelAvatar
-                        iconUrl={selectedChatModel.icon_url}
-                        displayName={
-                          selectedChatModel.display_name ||
-                          selectedChatModel.model_name
-                        }
-                        modelName={selectedChatModel.model_name}
-                        vendor={selectedChatModel.vendor}
-                        size='tiny'
-                      />
-                      <span className='truncate font-medium'>
-                        {selectedChatModel.display_name ||
-                          selectedChatModel.model_name}
+              {expertGroups.map((group) => (
+                <div key={group.id} data-testid={`expert-group-${group.id}`}>
+                  {group.labelKey || group.rawLabel ? (
+                    <div className='zjlb-group-head'>
+                      <span>
+                        {group.labelKey ? t(group.labelKey) : group.rawLabel}
                       </span>
-                      {isMultimodalChatModel(selectedChatModel) ? (
-                        <Badge
-                          variant='secondary'
-                          data-testid='expert-model-multimodal-badge'
-                          className='shrink-0 gap-0.5 px-1.5 py-0 text-[10px]'
-                        >
-                          <Eye className='size-2.5' aria-hidden='true' />
-                          <span>
-                            {t('workspace.promptExpert.multimodalBadge')}
-                          </span>
-                        </Badge>
-                      ) : null}
-                    </span>
-                  ) : (
-                    <span className='text-muted-foreground'>
-                      {t('workspace.promptExpert.disabledNoChatModel')}
-                    </span>
-                  )}
-                  <ChevronDown
-                    className='text-muted-foreground size-3.5 shrink-0'
-                    aria-hidden='true'
-                  />
-                </PopoverTrigger>
-                <PopoverContent
-                  align='start'
-                  className='max-h-64 w-80 overflow-y-auto p-1.5'
-                >
-                  <div className='space-y-0.5'>
-                    {props.chatModels.map((m) => {
-                      const active =
-                        selectedChatModel?.model_name === m.model_name
-                      const multimodal = isMultimodalChatModel(m)
+                      <span className='zjlb-group-count'>
+                        {formatNumber(group.items.length, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className='zjlb-grid'>
+                    {group.items.map((expert) => {
+                      const readiness = evaluateExpertRefReadiness(
+                        expert,
+                        refs,
+                        studioMaxRefs
+                      )
+                      const localizedMissingSlots = readiness.missingSlots.map(
+                        (s) => localizeSlotName(s, t)
+                      )
                       return (
-                        <button
-                          key={m.model_name}
-                          type='button'
-                          data-testid={`expert-chat-model-option-${m.model_name}`}
-                          onClick={() => {
-                            setChatModel(m.model_name)
-                            setModelPickerOpen(false)
+                        <PromptExpertCard
+                          key={expert.id}
+                          expert={expert}
+                          readiness={readiness}
+                          selected={selectedExpert?.id === expert.id}
+                          pinned={pinnedSet.has(expert.id)}
+                          localizedMissingSlots={localizedMissingSlots}
+                          onSelect={setSelectedExpertId}
+                          onTogglePin={togglePinExpert}
+                          onUseExampleIdea={handleUseExampleIdea}
+                          onEdit={(item) => {
+                            setEditingExpert(item)
+                            setFormDialogOpen(true)
                           }}
-                          className={cn(
-                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
-                            active
-                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                              : 'hover:bg-accent'
-                          )}
-                        >
-                          <ModelAvatar
-                            iconUrl={m.icon_url}
-                            displayName={m.display_name || m.model_name}
-                            modelName={m.model_name}
-                            vendor={m.vendor}
-                            size='tiny'
-                          />
-                          <div className='min-w-0 flex-1'>
-                            <div className='truncate font-medium'>
-                              {m.display_name || m.model_name}
-                            </div>
-                            <div className='text-muted-foreground truncate font-mono text-[10px]'>
-                              {m.model_name}
-                            </div>
-                          </div>
-                          {multimodal ? (
-                            <Badge
-                              variant='outline'
-                              className='shrink-0 gap-0.5 px-1.5 py-0 text-[10px]'
-                            >
-                              <Eye className='size-2.5' aria-hidden='true' />
-                              <span>
-                                {t('workspace.promptExpert.multimodalBadge')}
-                              </span>
-                            </Badge>
-                          ) : null}
-                          {active ? (
-                            <Check
-                              className='size-3.5 shrink-0 text-sky-500'
-                              aria-hidden='true'
-                            />
-                          ) : null}
-                        </button>
+                          onDelete={setDeleteTarget}
+                        />
                       )
                     })}
                   </div>
-                </PopoverContent>
-              </Popover>
-            </div>
-
-            {/* Smart Routing Strategy Switcher */}
-            <div className='space-y-1'>
-              <span className='text-muted-foreground text-[11px]'>
-                {t('workspace.promptExpert.routingStrategyLabel')}
-              </span>
-              <div
-                role='radiogroup'
-                aria-label={t('workspace.promptExpert.routingStrategyLabel')}
-                className='grid grid-cols-2 gap-1'
-              >
-                {SMART_ROUTING_STRATEGIES.map((strat) => {
-                  const active = routingStrategy === strat.id
-                  return (
-                    <button
-                      key={strat.id}
-                      type='button'
-                      role='radio'
-                      aria-checked={active}
-                      data-testid={`expert-routing-${strat.id}`}
-                      onClick={() => setRoutingStrategy(strat.id)}
-                      className={cn(
-                        'rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors',
-                        active
-                          ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
-                          : 'border-border bg-card text-muted-foreground hover:bg-accent'
-                      )}
-                    >
-                      {t(strat.labelKey)}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className='space-y-1.5'>
-              <Button
-                type='button'
-                size='sm'
-                data-testid='expert-generate-btn'
-                disabled={!canGenerate || generateMutation.isPending}
-                onClick={triggerGenerate}
-                className='w-full gap-1.5'
-              >
-                {generateMutation.isPending ? (
-                  <Loader2
-                    className='size-3.5 animate-spin'
-                    aria-hidden='true'
-                  />
-                ) : (
-                  <Sparkles className='size-3.5' aria-hidden='true' />
-                )}
-                <span>{t('workspace.promptExpert.generateBtn')}</span>
-              </Button>
-              {!canGenerate && !generateMutation.isPending && disabledReason ? (
-                <p
-                  data-testid='expert-generate-disabled-reason'
-                  className='text-muted-foreground flex items-start gap-1 text-[11px]'
-                >
-                  <AlertCircle
-                    className='mt-0.5 size-3 shrink-0 text-amber-600 dark:text-amber-400'
-                    aria-hidden='true'
-                  />
-                  <span>{disabledReason}</span>
-                </p>
-              ) : null}
-            </div>
-
-            <Textarea
-              data-testid='expert-generated-output'
-              value={generatedPrompt}
-              onChange={(e) => setGeneratedPrompt(e.target.value)}
-              placeholder={t('workspace.promptExpert.outputPlaceholder')}
-              className='min-h-[190px] flex-1 text-xs leading-relaxed'
-            />
-
-            {recommendedCameras.length > 0 ? (
-              <div className='flex flex-wrap items-center gap-1'>
-                <span className='text-muted-foreground text-[11px]'>
-                  {t('workspace.promptExpert.recommendedCamerasLabel')}
-                </span>
-                {recommendedCameras.map((key) => {
-                  const preset = CAMERA_PRESET_MAP.get(key)
-                  return (
-                    <Badge
-                      key={key}
-                      variant='secondary'
-                      className='text-[10px]'
-                    >
-                      {preset ? t(preset.labelKey) : key}
-                    </Badge>
-                  )
-                })}
-              </div>
-            ) : null}
-
-            <div className='flex items-center gap-2'>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                disabled={!generatedPrompt.trim()}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(generatedPrompt)
-                  toast.success(t('workspace.promptExpert.copiedToast'))
-                }}
-                className='flex-1 gap-1 text-xs'
-              >
-                <Copy className='size-3.5' aria-hidden='true' />
-                <span>{t('workspace.common.copy')}</span>
-              </Button>
-              <Button
-                type='button'
-                size='sm'
-                data-testid='expert-apply-btn'
-                disabled={!generatedPrompt.trim()}
-                onClick={() => {
-                  props.onApplyPrompt(
-                    generatedPrompt.trim(),
-                    recommendedCameras,
-                    refs
-                  )
-                  props.onOpenChange(false)
-                }}
-                className='flex-1 text-xs'
-              >
-                {t('workspace.promptExpert.applyToComposerBtn')}
-              </Button>
+                </div>
+              ))}
             </div>
           </section>
+
+          {/* Column 3: 3 写出来的提示词 */}
+          <section className='bxgzt-col'>
+            <div className='bxgzt-col-head'>
+              <span className='bxgzt-step-num' aria-hidden='true'>
+                3
+              </span>
+              <span>{t('workspace.promptExpert.col3Heading')}</span>
+            </div>
+
+            <PromptExpertResultsColumn
+              versions={versions}
+              activeVersionId={activeVersion?.id ?? ''}
+              isGenerating={generateMutation.isPending}
+              isRefining={activeMutationMode === 'refine'}
+              activeExpertName={selectedExpert?.name}
+              activeModelDisplayName={
+                selectedChatModel?.display_name || selectedChatModel?.model_name
+              }
+              followUpText={followUpText}
+              onFollowUpChange={setFollowUpText}
+              onSubmitFollowUp={triggerFollowUp}
+              onSelectActiveVersion={setActiveVersionId}
+              onUpdateVersionPrompt={(id, nextPrompt) =>
+                setVersions((prev) =>
+                  prev.map((v) =>
+                    v.id === id ? { ...v, prompt: nextPrompt } : v
+                  )
+                )
+              }
+              onRemoveVersionCamera={(id, cameraKey) =>
+                setVersions((prev) =>
+                  prev.map((v) =>
+                    v.id === id
+                      ? {
+                          ...v,
+                          recommendedCameras: v.recommendedCameras.filter(
+                            (k) => k !== cameraKey
+                          ),
+                        }
+                      : v
+                  )
+                )
+              }
+              onApplyVersion={(ver) => {
+                props.onApplyPrompt(
+                  ver.prompt.trim(),
+                  ver.recommendedCameras,
+                  refs
+                )
+                props.onOpenChange(false)
+              }}
+            />
+          </section>
+
+          {/* Built-In Slide-Over History Panel Overlaying Column 3 */}
+          <PromptExpertHistorySheet
+            embedded
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+            items={historyItems}
+            isLoading={historyQuery.isLoading}
+            onRestore={handleRestoreHistory}
+            onApplyDirectly={handleApplyHistoryDirectly}
+          />
         </div>
       </Dialog>
 
@@ -1338,6 +1373,19 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
         defaultModelName={selectedChatModel?.model_name || chatModel}
         routingStrategy={routingStrategy}
         onSaved={(saved, wasEditing) => {
+          queryClient.setQueryData<PromptExpertItem[]>(
+            ['workspace', 'studios', 'experts', props.kind],
+            (prev) => {
+              if (!prev) return [saved]
+              const idx = prev.findIndex((item) => item.id === saved.id)
+              if (idx >= 0) {
+                const next = [...prev]
+                next[idx] = saved
+                return next
+              }
+              return [saved, ...prev]
+            }
+          )
           void queryClient.invalidateQueries({
             queryKey: ['workspace', 'studios', 'experts', props.kind],
           })
@@ -1351,14 +1399,6 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
         }}
       />
 
-      <PromptExpertHistorySheet
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        items={historyItems}
-        isLoading={historyQuery.isLoading}
-        onRestore={handleRestoreHistory}
-      />
-
       <ReferenceAssetPickerDialog
         open={refPickerOpen}
         onOpenChange={setRefPickerOpen}
@@ -1367,12 +1407,12 @@ function PromptExpertStudioDialogContent(props: PromptExpertStudioDialogProps) {
             ? ['image', 'video', 'audio', 'document']
             : ['image']
         }
-        maxSelect={Math.max(1, 16 - refs.length)}
+        maxSelect={Math.max(1, studioMaxRefs - refs.length)}
         onConfirm={(picked) => {
           setRefs((prev) => {
             const next = [...prev]
             for (const asset of picked) {
-              if (next.length >= 16) break
+              if (next.length >= studioMaxRefs) break
               let slot = 'referenceImage'
               if (asset.kind === 'video') slot = 'referenceVideo'
               else if (asset.kind === 'audio') slot = 'referenceAudio'
