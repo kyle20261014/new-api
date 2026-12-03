@@ -562,6 +562,10 @@ func GetUserTopUps(c *gin.Context) {
 		common.ApiErrorT(c, "Failed to load iDataRiver order history")
 		return
 	}
+	if err := model.PopulateYundingTopUpQuotas(topups); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)
@@ -589,6 +593,10 @@ func GetAllTopUps(c *gin.Context) {
 
 	if err := model.PopulateIdataRiverSummaries(c.Request.Context(), topups); err != nil {
 		common.ApiErrorT(c, "Failed to load iDataRiver order history")
+		return
+	}
+	if err := model.PopulateYundingTopUpQuotas(topups); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	pageInfo.SetTotal(int(total))

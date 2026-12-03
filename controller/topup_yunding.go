@@ -191,6 +191,7 @@ func quoteYundingTopUp(
 	cfg setting.YundingConfig,
 	displayType string,
 	quotaPerUnit float64,
+	usdExchangeRate float64,
 	amount int64,
 	method *constant.YundingPayMethod,
 	group string,
@@ -227,6 +228,53 @@ func quoteYundingTopUp(
 		return yundingTopUpQuote{}, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": minTopUp})
 	}
 
+	topupGroupRatio := common.GetTopupGroupRatio(group)
+	if topupGroupRatio == 0 {
+		topupGroupRatio = 1
+	}
+
+	discount := 1.0
+	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok && ds > 0 {
+		discount = ds
+	}
+
+	if displayType == operation_setting.QuotaDisplayTypeCNY {
+		if math.IsNaN(usdExchangeRate) || math.IsInf(usdExchangeRate, 0) || usdExchangeRate <= 0 {
+			return yundingTopUpQuote{}, common.NewMessage("Payment configuration error")
+		}
+		dExchangeRate := decimal.NewFromFloat(usdExchangeRate)
+		dAmountCNY := decimal.NewFromInt(amount)
+
+		creditedQuota, err := common.WalletQuotaFromDecimalStrict(
+			dAmountCNY.Mul(dQuotaPerUnit).Div(dExchangeRate).Round(0),
+		)
+		if err != nil || creditedQuota <= 0 {
+			return yundingTopUpQuote{}, model.ErrInvalidTopUpQuota
+		}
+
+		normalizedAmount := dAmountCNY.Div(dExchangeRate).Round(0).IntPart()
+		if normalizedAmount < 1 {
+			normalizedAmount = 1
+		}
+
+		payMoney := dAmountCNY.
+			Mul(decimal.NewFromFloat(getYundingUnitPrice(cfg))).
+			Div(dExchangeRate).
+			Mul(decimal.NewFromFloat(topupGroupRatio)).
+			Mul(decimal.NewFromFloat(discount)).
+			Round(2)
+		if payMoney.LessThan(decimal.NewFromFloat(0.01)) {
+			return yundingTopUpQuote{}, common.NewMessage("Payment amount is too low")
+		}
+
+		return yundingTopUpQuote{
+			minTopUp:         minTopUp,
+			normalizedAmount: normalizedAmount,
+			creditedQuota:    creditedQuota,
+			payMoney:         payMoney,
+		}, nil
+	}
+
 	normalizedAmount := amount
 	if displayType == operation_setting.QuotaDisplayTypeTokens {
 		dAmount := decimal.NewFromInt(amount)
@@ -246,16 +294,6 @@ func quoteYundingTopUp(
 	)
 	if err != nil || creditedQuota <= 0 {
 		return yundingTopUpQuote{}, model.ErrInvalidTopUpQuota
-	}
-
-	topupGroupRatio := common.GetTopupGroupRatio(group)
-	if topupGroupRatio == 0 {
-		topupGroupRatio = 1
-	}
-
-	discount := 1.0
-	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok && ds > 0 {
-		discount = ds
 	}
 
 	payMoney := decimal.NewFromInt(normalizedAmount).
@@ -305,11 +343,12 @@ func RequestYundingAmount(c *gin.Context) {
 		return
 	}
 
-	// Capture displayType and QuotaPerUnit once so validation, capacity check, and pricing
-	// are always derived from the exact same billing unit snapshot.
+	// Capture displayType, QuotaPerUnit, and USDExchangeRate once so validation, capacity check,
+	// and pricing are always derived from the exact same billing unit snapshot.
 	displayType := operation_setting.GetQuotaDisplayType()
 	quotaPerUnit := common.QuotaPerUnit
-	quote, err := quoteYundingTopUp(cfg, displayType, quotaPerUnit, req.Amount, selectedMethod, group)
+	usdExchangeRate := operation_setting.USDExchangeRate
+	quote, err := quoteYundingTopUp(cfg, displayType, quotaPerUnit, usdExchangeRate, req.Amount, selectedMethod, group)
 	if err != nil {
 		paymentError(c, err)
 		return
@@ -348,11 +387,12 @@ func RequestYundingPay(c *gin.Context) {
 		return
 	}
 
-	// Snapshot global display mode and unit once so stored Amount, capacity check, and gateway Money
-	// are mathematically guaranteed to share one billing unit.
+	// Snapshot global display mode, unit, and exchange rate once so stored quota, capacity check,
+	// and gateway Money are mathematically guaranteed to share one billing snapshot.
 	displayType := operation_setting.GetQuotaDisplayType()
 	quotaPerUnit := common.QuotaPerUnit
-	quote, err := quoteYundingTopUp(cfg, displayType, quotaPerUnit, req.Amount, &method, group)
+	usdExchangeRate := operation_setting.USDExchangeRate
+	quote, err := quoteYundingTopUp(cfg, displayType, quotaPerUnit, usdExchangeRate, req.Amount, &method, group)
 	if err != nil {
 		paymentError(c, err)
 		return
@@ -376,7 +416,8 @@ func RequestYundingPay(c *gin.Context) {
 		return
 	}
 
-	tradeNo := fmt.Sprintf("%s%dNO%s%d", yundingTopUpTradePrefix, id, common.GetRandomString(6), time.Now().Unix())
+	now := time.Now().Unix()
+	tradeNo := fmt.Sprintf("%s%dNO%s%d", yundingTopUpTradePrefix, id, common.GetRandomString(6), now)
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          quote.normalizedAmount,
@@ -384,10 +425,18 @@ func RequestYundingPay(c *gin.Context) {
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodYunding,
 		PaymentProvider: model.PaymentProviderYunding,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      now,
 		Status:          common.TopUpStatusPending,
 	}
-	if err := topUp.Insert(); err != nil {
+	meta := &model.YundingTopUpOrder{
+		TradeNo:         tradeNo,
+		UserID:          id,
+		DisplayCurrency: displayType,
+		DisplayAmount:   req.Amount,
+		CreditedQuota:   quote.creditedQuota,
+		CreateTime:      now,
+	}
+	if err := model.InsertYundingTopUpAttempt(topUp, meta); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("YundingPay failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return

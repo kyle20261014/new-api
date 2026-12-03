@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -10,10 +11,19 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { PaymentSettingsSection } from '../payment-settings-section'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  useSystemConfigStore
+    .getState()
+    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+})
 
 it('keeps General first and selected by default, with iDataRiver last and reachable by click and keyboard', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
@@ -335,6 +345,92 @@ it('shows unconfigured hint instead of window origin when YundingPay default not
       )
     ).toBeVisible()
     expect(screen.queryByText(/\/api\/yunding\/notify/)).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('renders preset amount options and discounts in CNY when system display currency is CNY', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <PaymentSettingsSection
+        defaultValues={{
+          PayAddress: '',
+          EpayId: '',
+          EpayKey: '',
+          Price: 6.7,
+          MinTopUp: 1,
+          CustomCallbackAddress: '',
+          PayMethods: '[]',
+          AmountOptions: '[10, 100]',
+          AmountDiscount: '{"100": 0.9}',
+          StripeApiSecret: '',
+          StripeWebhookSecret: '',
+          StripePriceId: '',
+          StripeUnitPrice: 1,
+          StripeMinTopUp: 1,
+          StripePromotionCodesEnabled: false,
+          CreemApiKey: '',
+          CreemWebhookSecret: '',
+          CreemTestMode: false,
+          CreemProducts: '[]',
+        }}
+        waffoDefaultValues={{
+          WaffoEnabled: false,
+          WaffoApiKey: '',
+          WaffoPrivateKey: '',
+          WaffoPublicCert: '',
+          WaffoSandboxPublicCert: '',
+          WaffoSandboxApiKey: '',
+          WaffoSandboxPrivateKey: '',
+          WaffoSandbox: false,
+          WaffoMerchantId: '',
+          WaffoCurrency: 'USD',
+          WaffoUnitPrice: 1,
+          WaffoMinTopUp: 1,
+          WaffoNotifyUrl: '',
+          WaffoReturnUrl: '',
+          WaffoPayMethods: '[]',
+        }}
+        waffoPancakeDefaultValues={{
+          WaffoPancakeMerchantID: '',
+          WaffoPancakePrivateKey: '',
+          WaffoPancakeReturnURL: '',
+        }}
+        complianceDefaults={{
+          confirmed: true,
+          termsVersion: 'v1',
+          confirmedAt: 1,
+          confirmedBy: 1,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  try {
+    expect(screen.getByRole('button', { name: 'Remove $10' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Remove $100' })).toBeVisible()
+
+    act(() => {
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType: 'CNY',
+          usdExchangeRate: 6.7,
+        },
+      })
+    })
+
+    expect(screen.getByRole('button', { name: 'Remove ¥10' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Remove ¥100' })).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Remove $10' })
+    ).not.toBeInTheDocument()
+    expect(screen.getAllByText('¥100').length).toBeGreaterThanOrEqual(2)
   } finally {
     view.unmount()
     client.clear()

@@ -24,6 +24,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useSystemConfig } from '@/hooks/use-system-config'
 
 import { safeJsonParseWithValidation } from '../utils/json-parser'
 import { isArray } from '../utils/json-validators'
@@ -38,6 +39,9 @@ export function AmountOptionsVisualEditor({
   onChange,
 }: AmountOptionsVisualEditorProps) {
   const { t } = useTranslation()
+  const { currency } = useSystemConfig()
+  const isCny = currency?.quotaDisplayType === 'CNY'
+  const currencySymbol = isCny ? '¥' : '$'
   const [newAmount, setNewAmount] = useState('')
 
   const amounts = useMemo(() => {
@@ -112,7 +116,10 @@ export function AmountOptionsVisualEditor({
                 className='text-base'
                 copyable={false}
               >
-                <span className='font-mono'>${amount}</span>
+                <span className='font-mono'>
+                  {currencySymbol}
+                  {amount}
+                </span>
                 <Button
                   type='button'
                   variant='ghost'
@@ -123,7 +130,11 @@ export function AmountOptionsVisualEditor({
                     handleRemove(amount)
                   }}
                   className='hover:bg-muted-foreground/20 size-auto p-0.5'
-                  aria-label={t('Remove ${{amount}}', { amount })}
+                  aria-label={
+                    isCny
+                      ? t('Remove ¥{{amount}}', { amount })
+                      : t('Remove ${{amount}}', { amount })
+                  }
                 >
                   <X className='h-3.5 w-3.5' />
                 </Button>
