@@ -58,6 +58,7 @@ func setupYundingControllerTestEnv(t *testing.T) (*gorm.DB, *model.User) {
 	require.NoError(t, model.InitDB())
 	db := model.DB
 	model.LOG_DB = db
+	require.NoError(t, model.MigrateYunding(db))
 	model.InitOptionMap()
 
 	confirmPaymentComplianceForTest(t)
@@ -622,22 +623,33 @@ func TestYundingQuoteSnapshotConsistency(t *testing.T) {
 		},
 	}
 
-	usdQuote, err := quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeUSD, 500000, 10, &cfg.PayMethods[0], "default")
+	usdQuote, err := quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeUSD, 500000, 7.3, 10, &cfg.PayMethods[0], "default")
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), usdQuote.normalizedAmount)
 	assert.Equal(t, 5000000, usdQuote.creditedQuota)
 	assert.Equal(t, "73.00", usdQuote.payMoney.StringFixed(2))
 
-	tokensQuote, err := quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 1000000, &cfg.PayMethods[0], "default")
+	cnyCfg := cfg
+	cnyCfg.UnitPrice = 6.7
+	cnyQuote, err := quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 6.7, 100, &cnyCfg.PayMethods[0], "default")
+	require.NoError(t, err)
+	assert.Equal(t, int64(15), cnyQuote.normalizedAmount)
+	assert.Equal(t, 7462687, cnyQuote.creditedQuota)
+	assert.Equal(t, "100.00", cnyQuote.payMoney.StringFixed(2))
+
+	_, err = quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 0, 100, &cnyCfg.PayMethods[0], "default")
+	require.Error(t, err)
+
+	tokensQuote, err := quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 7.3, 1000000, &cfg.PayMethods[0], "default")
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), tokensQuote.normalizedAmount)
 	assert.Equal(t, 1000000, tokensQuote.creditedQuota)
 	assert.Equal(t, "14.60", tokensQuote.payMoney.StringFixed(2))
 
-	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 500000, &cfg.PayMethods[0], "default")
+	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 7.3, 500000, &cfg.PayMethods[0], "default")
 	require.Error(t, err)
 
-	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 1250000, &cfg.PayMethods[0], "default")
+	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 7.3, 1250000, &cfg.PayMethods[0], "default")
 	require.Error(t, err)
 }
 
@@ -810,4 +822,137 @@ func TestYundingPartialSaveDuplicateCodeAndDBReloadSafety(t *testing.T) {
 	assert.True(t, reloaded.Enabled)
 	assert.InDelta(t, 8.5, reloaded.UnitPrice, 0.0001)
 	assert.Empty(t, reloaded.CallbackIPs)
+}
+
+func TestYundingCNYDisplayDirectRechargeAndManualComplete(t *testing.T) {
+	db, user := setupYundingControllerTestEnv(t)
+
+	var seenAmounts []string
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		require.NoError(t, common.DecodeJson(r.Body, &req))
+		require.True(t, yunding.Verify(req, req["sign"], setting.GetYundingConfig().ApiKey))
+		seenAmounts = append(seenAmounts, req["amount"])
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"Success","data":{"paymentUrl":"https://cashier.example.com/pay/cny","orderNo":"YDCNY001"}}`))
+	}))
+	defer gw.Close()
+
+	common.QuotaPerUnit = 500000
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	operation_setting.USDExchangeRate = 6.7
+	cfg := setting.GetYundingConfig()
+	cfg.GatewayUrl = gw.URL
+	cfg.UnitPrice = 6.7
+	cfg.MinTopUp = 1
+	setting.SetYundingConfig(cfg)
+	yundingHTTPClient = gw.Client()
+	apiKey := cfg.ApiKey
+
+	// 1. Amount preview in CNY mode: preset/custom 100 means ¥100.00 RMB directly
+	recAmt := httptest.NewRecorder()
+	ctxAmt, _ := gin.CreateTestContext(recAmt)
+	ctxAmt.Set("id", user.Id)
+	ctxAmt.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/amount", strings.NewReader(`{"amount":100,"pay_method_code":"8019"}`))
+	ctxAmt.Request.Header.Set("Content-Type", "application/json")
+	RequestYundingAmount(ctxAmt)
+	var amtResp struct {
+		Message string `json:"message"`
+		Data    string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recAmt.Body.Bytes(), &amtResp))
+	require.Equal(t, "success", amtResp.Message)
+	assert.Equal(t, "100.00", amtResp.Data)
+
+	// 2. Create ¥100 order -> gateway receives "100.00", extension table records exact 7,462,687 quota
+	recPay := httptest.NewRecorder()
+	ctxPay, _ := gin.CreateTestContext(recPay)
+	ctxPay.Set("id", user.Id)
+	ctxPay.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/pay", strings.NewReader(`{"amount":100,"pay_method_code":"8019"}`))
+	ctxPay.Request.Header.Set("Content-Type", "application/json")
+	RequestYundingPay(ctxPay)
+	var payResp struct {
+		Message string `json:"message"`
+		Data    struct {
+			OrderID string `json:"order_id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recPay.Body.Bytes(), &payResp))
+	require.Equal(t, "success", payResp.Message)
+	require.NotEmpty(t, payResp.Data.OrderID)
+	assert.Equal(t, []string{"100.00"}, seenAmounts)
+
+	var meta model.YundingTopUpOrder
+	require.NoError(t, db.Where("trade_no = ?", payResp.Data.OrderID).First(&meta).Error)
+	assert.Equal(t, operation_setting.QuotaDisplayTypeCNY, meta.DisplayCurrency)
+	assert.Equal(t, int64(100), meta.DisplayAmount)
+	assert.Equal(t, 7462687, meta.CreditedQuota)
+
+	// 3. Callback settles exact 7,462,687 quota (¥100 / 6.7 * 500,000 rounded)
+	notifyParams := map[string]string{
+		"merchantOrderNo": payResp.Data.OrderID,
+		"orderNo":         "YDCNY001",
+		"orderType":       yunding.OrderStatusSuccess,
+		"origAmount":      "100",
+	}
+	notifyParams["sign"] = yunding.Sign(notifyParams, apiKey)
+	notifyBytes, err := common.Marshal(notifyParams)
+	require.NoError(t, err)
+
+	recNotify := httptest.NewRecorder()
+	ctxNotify, _ := gin.CreateTestContext(recNotify)
+	ctxNotify.Request = httptest.NewRequest(http.MethodPost, "/api/yunding/notify", bytes.NewReader(notifyBytes))
+	ctxNotify.Request.Header.Set("Content-Type", "application/json")
+	ctxNotify.Request.RemoteAddr = "8.217.165.200:54321"
+	YundingNotify(ctxNotify)
+	assert.Equal(t, "success", recNotify.Body.String())
+
+	var reloadedUser model.User
+	require.NoError(t, db.Where("id = ?", user.Id).First(&reloadedUser).Error)
+	assert.Equal(t, 100+7462687, reloadedUser.Quota)
+
+	// 4. User billing history returns exact credited_quota for CNY display
+	recList := httptest.NewRecorder()
+	ctxList, _ := gin.CreateTestContext(recList)
+	ctxList.Set("id", user.Id)
+	ctxList.Request = httptest.NewRequest(http.MethodGet, "/api/user/topup?p=1&page_size=10", nil)
+	GetUserTopUps(ctxList)
+	var listResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Items []struct {
+				TradeNo       string `json:"trade_no"`
+				CreditedQuota int    `json:"credited_quota"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recList.Body.Bytes(), &listResp))
+	require.True(t, listResp.Success)
+	require.Len(t, listResp.Data.Items, 1)
+	assert.Equal(t, payResp.Data.OrderID, listResp.Data.Items[0].TradeNo)
+	assert.Equal(t, 7462687, listResp.Data.Items[0].CreditedQuota)
+
+	// 5. Admin manual completion of a second pending ¥200 CNY order also credits exact 14,925,373 quota
+	recPay2 := httptest.NewRecorder()
+	ctxPay2, _ := gin.CreateTestContext(recPay2)
+	ctxPay2.Set("id", user.Id)
+	ctxPay2.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/pay", strings.NewReader(`{"amount":200,"pay_method_code":"8019"}`))
+	ctxPay2.Request.Header.Set("Content-Type", "application/json")
+	RequestYundingPay(ctxPay2)
+	require.NoError(t, common.Unmarshal(recPay2.Body.Bytes(), &payResp))
+	require.Equal(t, "success", payResp.Message)
+	assert.Equal(t, []string{"100.00", "200.00"}, seenAmounts)
+
+	recManual := httptest.NewRecorder()
+	ctxManual, _ := gin.CreateTestContext(recManual)
+	ctxManual.Request = httptest.NewRequest(http.MethodPost, "/api/topup/complete", strings.NewReader(`{"trade_no":"`+payResp.Data.OrderID+`"}`))
+	ctxManual.Request.Header.Set("Content-Type", "application/json")
+	ctxManual.Request.RemoteAddr = "127.0.0.1:12345"
+	AdminCompleteTopUp(ctxManual)
+	var manualResp map[string]any
+	require.NoError(t, common.Unmarshal(recManual.Body.Bytes(), &manualResp))
+	require.Equal(t, true, manualResp["success"])
+
+	require.NoError(t, db.Where("id = ?", user.Id).First(&reloadedUser).Error)
+	assert.Equal(t, 100+7462687+14925373, reloadedUser.Quota)
 }

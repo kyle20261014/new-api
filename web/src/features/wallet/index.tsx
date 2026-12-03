@@ -103,9 +103,24 @@ export function Wallet(props: WalletProps) {
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
 
-  // Calculate effective display exchange rate matching quotaDisplayType
+  const activePaymentType =
+    selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
+  const hasLegacyUsdGateway = Boolean(
+    topupInfo?.enable_online_topup ||
+    topupInfo?.enable_stripe_topup ||
+    topupInfo?.enable_waffo_topup ||
+    topupInfo?.enable_waffo_pancake_topup
+  )
+  const isCnyDirectAmount =
+    currency?.quotaDisplayType === 'CNY' &&
+    (isYundingPayment(activePaymentType) || !hasLegacyUsdGateway)
+
+  // Calculate effective display exchange rate matching quotaDisplayType.
+  // When recharge input/presets are already denominated in CNY, avoid multiplying
+  // by usdExchangeRate a second time in preset cards and the confirmation dialog.
   const effectiveUsdExchangeRate = useMemo(() => {
     if (
+      isCnyDirectAmount ||
       currency?.quotaDisplayType === 'USD' ||
       currency?.quotaDisplayType === 'TOKENS'
     ) {
@@ -116,6 +131,7 @@ export function Wallet(props: WalletProps) {
     }
     return currency?.usdExchangeRate || 1
   }, [
+    isCnyDirectAmount,
     currency?.quotaDisplayType,
     currency?.usdExchangeRate,
     currency?.customCurrencyExchangeRate,
@@ -142,18 +158,28 @@ export function Wallet(props: WalletProps) {
     useYundingPayment()
 
   const effectivePriceRatio = useMemo(() => {
-    const activePaymentType =
-      selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
-    if (
+    const baseUnitPrice =
       isYundingPayment(activePaymentType) &&
       topupInfo?.enable_yunding_topup &&
       topupInfo.yunding_unit_price &&
       topupInfo.yunding_unit_price > 0
-    ) {
-      return topupInfo.yunding_unit_price
+        ? topupInfo.yunding_unit_price
+        : (status?.price as number) || 1
+    if (isCnyDirectAmount) {
+      const rate =
+        currency?.usdExchangeRate && currency.usdExchangeRate > 0
+          ? currency.usdExchangeRate
+          : 1
+      return baseUnitPrice / rate
     }
-    return (status?.price as number) || 1
-  }, [selectedPaymentMethod?.type, status?.price, topupInfo])
+    return baseUnitPrice
+  }, [
+    activePaymentType,
+    currency?.usdExchangeRate,
+    isCnyDirectAmount,
+    status?.price,
+    topupInfo,
+  ])
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {

@@ -50,7 +50,7 @@ import {
 } from '@/features/mowan/idatariver/cny-reference'
 import { formatPaymentAmount } from '@/features/mowan/idatariver/format'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -203,6 +203,28 @@ export function BillingHistoryDialog({
               <div className='space-y-3'>
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
+                  let amountDisplay: string
+                  if (record.idatariver) {
+                    amountDisplay = `${formatPaymentAmount(record.idatariver.quota, language)} USD`
+                  } else if (
+                    record.credited_quota &&
+                    record.credited_quota > 0
+                  ) {
+                    amountDisplay = formatQuotaWithCurrency(
+                      record.credited_quota,
+                      {
+                        digitsLarge: 2,
+                        digitsSmall: 2,
+                        abbreviate: false,
+                      }
+                    )
+                  } else {
+                    amountDisplay = formatCurrencyFromUSD(record.amount, {
+                      digitsLarge: 2,
+                      digitsSmall: 2,
+                      abbreviate: false,
+                    })
+                  }
                   return (
                     <div
                       key={record.id}
@@ -267,13 +289,7 @@ export function BillingHistoryDialog({
                               : t('Amount')}
                           </Label>
                           <div className='text-sm font-semibold'>
-                            {record.idatariver
-                              ? `${formatPaymentAmount(record.idatariver.quota, language)} USD`
-                              : formatCurrencyFromUSD(record.amount, {
-                                  digitsLarge: 2,
-                                  digitsSmall: 2,
-                                  abbreviate: false,
-                                })}
+                            {amountDisplay}
                           </div>
                           {record.idatariver && (
                             <CnyReference usd={record.idatariver.quota} />

@@ -301,6 +301,8 @@ export interface TopupRecord {
   user_id: number
   /** Topup amount (quota) */
   amount: number
+  /** Exact credited raw quota when persisted by extension provider */
+  credited_quota?: number
   /** Payment amount (actual money paid) */
   money: number
   /** Trade/order number */

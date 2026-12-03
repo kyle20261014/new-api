@@ -34,6 +34,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { useSystemConfig } from '@/hooks/use-system-config'
 
 const createAmountDiscountDialogSchema = (t: (key: string) => string) =>
   z.object({
@@ -72,6 +73,8 @@ export function AmountDiscountDialog({
   editData,
 }: AmountDiscountDialogProps) {
   const { t } = useTranslation()
+  const { currency } = useSystemConfig()
+  const isCny = currency?.quotaDisplayType === 'CNY'
   const isEditMode = !!editData
   const amountDiscountDialogSchema = createAmountDiscountDialogSchema(t)
 
@@ -147,7 +150,11 @@ export function AmountDiscountDialog({
             name='amount'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Recharge Amount (USD)')}</FormLabel>
+                <FormLabel>
+                  {isCny
+                    ? t('Recharge Amount (CNY)')
+                    : t('Recharge Amount (USD)')}
+                </FormLabel>
                 <FormControl>
                   <Input
                     type='number'

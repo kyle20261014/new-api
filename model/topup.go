@@ -24,6 +24,7 @@ type TopUp struct {
 	CreateTime      int64              `json:"create_time"`
 	CompleteTime    int64              `json:"complete_time"`
 	Status          string             `json:"status"`
+	CreditedQuota   int                `json:"credited_quota,omitempty" gorm:"-"`
 	IdataRiver      *IdataRiverSummary `json:"idatariver,omitempty" gorm:"-"`
 }
 
@@ -490,7 +491,9 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		// - Stripe 订单：Money 代表经分组倍率换算后的美元数量，直接 * QuotaPerUnit
 		// - 其他订单（如易支付）：Amount 为美元数量，* QuotaPerUnit
 		var quotaErr error
-		if topUp.PaymentProvider == PaymentProviderStripe {
+		if topUp.PaymentProvider == PaymentProviderYunding {
+			quotaToAdd, quotaErr = resolveYundingCreditedQuotaTx(tx, topUp)
+		} else if topUp.PaymentProvider == PaymentProviderStripe {
 			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 			)
@@ -763,9 +766,7 @@ func RechargeYunding(tradeNo string, actualAmountRaw string, callerIp string) (a
 			return ErrTopUpAmountMismatch
 		}
 		var quotaErr error
-		quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
-			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-		)
+		quotaToAdd, quotaErr = resolveYundingCreditedQuotaTx(tx, topUp)
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}

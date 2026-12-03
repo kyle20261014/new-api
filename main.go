@@ -322,6 +322,9 @@ func InitResources() error {
 		if err = model.MigrateIdataRiver(model.DB); err != nil {
 			return fmt.Errorf("initialize iDataRiver payment schema: %w", err)
 		}
+		if err = model.MigrateYunding(model.DB); err != nil {
+			return fmt.Errorf("initialize YundingPay payment schema: %w", err)
+		}
 		if err = model.MigrateTokenRouting(model.DB); err != nil {
 			return fmt.Errorf("initialize smart routing schema: %w", err)
 		}
