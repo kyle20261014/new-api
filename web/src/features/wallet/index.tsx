@@ -47,11 +47,14 @@ import {
   useCreemPayment,
   useWaffoPayment,
   useWaffoPancakePayment,
+  useYundingPayment,
 } from './hooks'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
+  getLowestYundingChannelSelection,
   dispatchSelectedPayment,
+  isYundingPayment,
 } from './lib'
 import type {
   UserWalletData,
@@ -59,6 +62,7 @@ import type {
   PresetAmount,
   CreemProduct,
   WaffoPayMethod,
+  YundingPayMethod,
 } from './types'
 
 interface WalletProps {
@@ -79,6 +83,12 @@ export function Wallet(props: WalletProps) {
   const [selectedWaffoMethodIndex, setSelectedWaffoMethodIndex] = useState<
     number | null
   >(null)
+  const [selectedYundingMethodIndex, setSelectedYundingMethodIndex] = useState<
+    number | null
+  >(null)
+  const [selectedYundingMethodCode, setSelectedYundingMethodCode] = useState<
+    string | null
+  >(null)
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
@@ -93,12 +103,23 @@ export function Wallet(props: WalletProps) {
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
 
-  // Calculate effective exchange rate - when display type is USD, use rate of 1
+  // Calculate effective display exchange rate matching quotaDisplayType
   const effectiveUsdExchangeRate = useMemo(() => {
-    return currency?.quotaDisplayType === 'USD'
-      ? 1
-      : currency?.usdExchangeRate || 1
-  }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
+    if (
+      currency?.quotaDisplayType === 'USD' ||
+      currency?.quotaDisplayType === 'TOKENS'
+    ) {
+      return 1
+    }
+    if (currency?.quotaDisplayType === 'CUSTOM') {
+      return currency?.customCurrencyExchangeRate || 1
+    }
+    return currency?.usdExchangeRate || 1
+  }, [
+    currency?.quotaDisplayType,
+    currency?.usdExchangeRate,
+    currency?.customCurrencyExchangeRate,
+  ])
   const {
     amount: paymentAmount,
     calculating,
@@ -117,6 +138,22 @@ export function Wallet(props: WalletProps) {
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
+  const { processing: yundingProcessing, processYundingPayment } =
+    useYundingPayment()
+
+  const effectivePriceRatio = useMemo(() => {
+    const activePaymentType =
+      selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
+    if (
+      isYundingPayment(activePaymentType) &&
+      topupInfo?.enable_yunding_topup &&
+      topupInfo.yunding_unit_price &&
+      topupInfo.yunding_unit_price > 0
+    ) {
+      return topupInfo.yunding_unit_price
+    }
+    return (status?.price as number) || 1
+  }, [selectedPaymentMethod?.type, status?.price, topupInfo])
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -133,6 +170,29 @@ export function Wallet(props: WalletProps) {
       setUserLoading(false)
     }
   }, [])
+
+  const pendingExternalRefreshUntilRef = useRef(0)
+  const lastFocusRefreshAtRef = useRef(0)
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      const now = Date.now()
+      if (
+        pendingExternalRefreshUntilRef.current <= now ||
+        document.visibilityState !== 'visible' ||
+        now - lastFocusRefreshAtRef.current < 3000
+      ) {
+        return
+      }
+      lastFocusRefreshAtRef.current = now
+      void fetchUser()
+    }
+    window.addEventListener('focus', refreshOnReturn)
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn)
+      document.removeEventListener('visibilitychange', refreshOnReturn)
+    }
+  }, [fetchUser])
 
   const idr = useIdataRiver(user?.id, props.initialTradeNo, fetchUser)
 
@@ -152,14 +212,39 @@ export function Wallet(props: WalletProps) {
   useEffect(() => {
     if (topupInfo && !topupAmountInitializedRef.current) {
       topupAmountInitializedRef.current = true
-      const minTopup = getMinTopupAmount(topupInfo)
+      const minTopup = getMinTopupAmount(
+        topupInfo,
+        currency?.quotaDisplayType,
+        currency?.quotaPerUnit
+      )
       setTopupAmount(minTopup)
 
       // Calculate initial payment amount with default payment type
       const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      calculatePaymentAmount(minTopup, defaultPaymentType)
+      if (isYundingPayment(defaultPaymentType)) {
+        const channel = getLowestYundingChannelSelection(
+          topupInfo,
+          currency?.quotaDisplayType,
+          currency?.quotaPerUnit
+        )
+        setSelectedYundingMethodIndex(channel.index)
+        setSelectedYundingMethodCode(channel.code ?? null)
+        calculatePaymentAmount(
+          minTopup,
+          defaultPaymentType,
+          channel.index,
+          channel.code ? { payMethodCode: channel.code } : undefined
+        )
+      } else {
+        calculatePaymentAmount(minTopup, defaultPaymentType)
+      }
     }
-  }, [topupInfo, calculatePaymentAmount])
+  }, [
+    topupInfo,
+    currency?.quotaDisplayType,
+    currency?.quotaPerUnit,
+    calculatePaymentAmount,
+  ])
 
   // Get current payment type (selected or default)
   const getCurrentPaymentType = useCallback(() => {
@@ -170,20 +255,36 @@ export function Wallet(props: WalletProps) {
   const handleSelectPreset = (preset: PresetAmount) => {
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
-    calculatePaymentAmount(preset.value, getCurrentPaymentType())
+    calculatePaymentAmount(
+      preset.value,
+      getCurrentPaymentType(),
+      selectedYundingMethodIndex ?? undefined,
+      selectedYundingMethodCode
+        ? { payMethodCode: selectedYundingMethodCode }
+        : undefined
+    )
   }
 
   // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
     setTopupAmount(amount)
     setSelectedPreset(null)
-    calculatePaymentAmount(amount, getCurrentPaymentType())
+    calculatePaymentAmount(
+      amount,
+      getCurrentPaymentType(),
+      selectedYundingMethodIndex ?? undefined,
+      selectedYundingMethodCode
+        ? { payMethodCode: selectedYundingMethodCode }
+        : undefined
+    )
   }
 
   // Handle payment method selection
   const handlePaymentMethodSelect = async (method: PaymentMethod) => {
     setSelectedPaymentMethod(method)
     setSelectedWaffoMethodIndex(null)
+    setSelectedYundingMethodIndex(null)
+    setSelectedYundingMethodCode(null)
     setPaymentLoading(method.type)
 
     try {
@@ -213,12 +314,19 @@ export function Wallet(props: WalletProps) {
         regular: processPayment,
         waffo: processWaffoPayment,
         waffoPancake: processWaffoPancakePayment,
-      }
+        yunding: processYundingPayment,
+      },
+      selectedYundingMethodIndex,
+      selectedYundingMethodCode
     )
 
     if (success) {
       setConfirmDialogOpen(false)
-      await fetchUser()
+      if (isYundingPayment(selectedPaymentMethod.type)) {
+        pendingExternalRefreshUntilRef.current = Date.now() + 3 * 60 * 1000
+      } else {
+        await fetchUser()
+      }
     }
   }
 
@@ -271,11 +379,44 @@ export function Wallet(props: WalletProps) {
       icon: method.icon,
     })
     setSelectedWaffoMethodIndex(index)
+    setSelectedYundingMethodIndex(null)
+    setSelectedYundingMethodCode(null)
     setPaymentLoading(loadingKey)
 
     try {
       await calculatePaymentAmount(topupAmount, PAYMENT_TYPES.WAFFO)
       setConfirmDialogOpen(true)
+    } finally {
+      setPaymentLoading(null)
+    }
+  }
+
+  const handleYundingMethodSelect = async (
+    method: YundingPayMethod,
+    index: number
+  ) => {
+    const loadingKey = `yunding-${index}`
+    setSelectedPaymentMethod({
+      name: method.name,
+      type: PAYMENT_TYPES.YUNDING,
+      icon: method.icon,
+      min_topup: method.min_topup,
+    })
+    setSelectedWaffoMethodIndex(null)
+    setSelectedYundingMethodIndex(index)
+    setSelectedYundingMethodCode(method.code)
+    setPaymentLoading(loadingKey)
+
+    try {
+      const quotedAmount = await calculatePaymentAmount(
+        topupAmount,
+        PAYMENT_TYPES.YUNDING,
+        index,
+        { notifyOnError: true, payMethodCode: method.code }
+      )
+      if (quotedAmount > 0) {
+        setConfirmDialogOpen(true)
+      }
     } finally {
       setPaymentLoading(null)
     }
@@ -336,8 +477,10 @@ export function Wallet(props: WalletProps) {
                   redeeming={redeeming}
                   topupLink={topupInfo?.topup_link}
                   loading={topupLoading}
-                  priceRatio={(status?.price as number) || 1}
+                  priceRatio={effectivePriceRatio}
                   usdExchangeRate={effectiveUsdExchangeRate}
+                  quotaDisplayType={currency?.quotaDisplayType}
+                  quotaPerUnit={currency?.quotaPerUnit}
                   onOpenBilling={() => setBillingDialogOpen(true)}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
@@ -349,6 +492,10 @@ export function Wallet(props: WalletProps) {
                   enableWaffoPancakeTopup={
                     topupInfo?.enable_waffo_pancake_topup
                   }
+                  enableYundingTopup={topupInfo?.enable_yunding_topup}
+                  yundingPayMethods={topupInfo?.yunding_pay_methods}
+                  yundingMinTopup={topupInfo?.yunding_min_topup}
+                  onYundingMethodSelect={handleYundingMethodSelect}
                 />
               </div>
 
@@ -381,7 +528,12 @@ export function Wallet(props: WalletProps) {
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
-        processing={processing || waffoProcessing || pancakeProcessing}
+        processing={
+          processing ||
+          waffoProcessing ||
+          pancakeProcessing ||
+          yundingProcessing
+        }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
       />

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -79,9 +85,11 @@ it('keeps General first and selected by default, with iDataRiver last and reacha
       'Creem',
       'Waffo Pancake',
       'Waffo',
+      'YundingPay',
       'iDataRiver',
     ])
     const general = tabs.getByRole('tab', { name: 'General' })
+    const yunding = tabs.getByRole('tab', { name: 'YundingPay' })
     const idr = tabs.getByRole('tab', { name: 'iDataRiver' })
     expect(general).toHaveAttribute('aria-selected', 'true')
     expect(
@@ -94,8 +102,10 @@ it('keeps General first and selected by default, with iDataRiver last and reacha
       await screen.findByRole('switch', { name: 'Enable iDataRiver' })
     ).toBeVisible()
     await user.keyboard('{ArrowLeft}')
+    expect(yunding).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
     expect(tabs.getByRole('tab', { name: /^Waffo$/ })).toHaveFocus()
-    await user.keyboard('{ArrowRight}')
+    await user.keyboard('{ArrowRight}{ArrowRight}')
     expect(idr).toHaveFocus()
     await user.keyboard('{Home}')
     expect(general).toHaveFocus()
@@ -105,6 +115,226 @@ it('keeps General first and selected by default, with iDataRiver last and reacha
     expect(idr).toHaveFocus()
     expect(idr).toHaveAttribute('aria-selected', 'true')
     expect(put).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('displays server default notify URL and saves YundingPay atomically while clearing API key input', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  const put = vi.spyOn(api, 'put')
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { enabled: true, key_configured: true },
+    },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <PaymentSettingsSection
+        defaultValues={{
+          PayAddress: '',
+          EpayId: '',
+          EpayKey: '',
+          Price: 1,
+          MinTopUp: 1,
+          CustomCallbackAddress: '',
+          PayMethods: '[]',
+          AmountOptions: '[]',
+          AmountDiscount: '{}',
+          StripeApiSecret: '',
+          StripeWebhookSecret: '',
+          StripePriceId: '',
+          StripeUnitPrice: 1,
+          StripeMinTopUp: 1,
+          StripePromotionCodesEnabled: false,
+          CreemApiKey: '',
+          CreemWebhookSecret: '',
+          CreemTestMode: false,
+          CreemProducts: '[]',
+        }}
+        waffoDefaultValues={{
+          WaffoEnabled: false,
+          WaffoApiKey: '',
+          WaffoPrivateKey: '',
+          WaffoPublicCert: '',
+          WaffoSandboxPublicCert: '',
+          WaffoSandboxApiKey: '',
+          WaffoSandboxPrivateKey: '',
+          WaffoSandbox: false,
+          WaffoMerchantId: '',
+          WaffoCurrency: 'USD',
+          WaffoUnitPrice: 1,
+          WaffoMinTopUp: 1,
+          WaffoNotifyUrl: '',
+          WaffoReturnUrl: '',
+          WaffoPayMethods: '[]',
+        }}
+        waffoPancakeDefaultValues={{
+          WaffoPancakeMerchantID: '',
+          WaffoPancakePrivateKey: '',
+          WaffoPancakeReturnURL: '',
+        }}
+        yundingDefaultValues={{
+          YundingEnabled: false,
+          YundingGatewayUrl: 'https://gw.example.com',
+          YundingMerchantCode: 'MCH001',
+          YundingApiKey: '',
+          YundingNotifyUrl: '',
+          YundingCallbackIPs: '8.217.165.200',
+          YundingUnitPrice: 7.3,
+          YundingMinTopUp: 1,
+          YundingPayMethods: JSON.stringify([
+            { name: 'Alipay', icon: 'SiAlipay', code: '8019' },
+          ]),
+        }}
+        yundingDefaultNotifyUrl='https://cb.example.com/api/yunding/notify'
+        complianceDefaults={{
+          confirmed: true,
+          termsVersion: 'v1',
+          confirmedAt: 1,
+          confirmedBy: 1,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  try {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'YundingPay' }))
+    expect(
+      screen.getByText('https://cb.example.com/api/yunding/notify')
+    ).toBeVisible()
+
+    const keyInput = screen.getByLabelText('API Key') as HTMLInputElement
+    await user.type(keyInput, 'new_secret_key_123')
+    await user.click(screen.getByRole('switch', { name: 'Enable YundingPay' }))
+    const form = keyInput.form
+    expect(form).not.toBeNull()
+    if (form) {
+      fireEvent.submit(form)
+    }
+
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith('/api/option/yunding/save', {
+        enabled: true,
+        api_key: 'new_secret_key_123',
+      })
+    })
+    expect(put).not.toHaveBeenCalled()
+    expect(keyInput.value).toBe('')
+
+    // Immediate second submit without further edits must not re-send YundingPay save
+    if (form) {
+      fireEvent.submit(form)
+    }
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    // Editing channels updates the saved baseline so a repeat submit does not re-send
+    const addBtn = screen.getByRole('button', { name: 'Add payment method' })
+    await user.click(addBtn)
+    await user.type(screen.getByPlaceholderText('e.g. Alipay'), 'WeChat')
+    await user.type(screen.getByPlaceholderText('8019'), '8020')
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    if (form) {
+      fireEvent.submit(form)
+    }
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenLastCalledWith('/api/option/yunding/save', {
+        pay_methods: JSON.stringify([
+          { name: 'Alipay', icon: 'SiAlipay', code: '8019' },
+          { name: 'WeChat', icon: 'SiAlipay', code: '8020' },
+        ]),
+      })
+    })
+    if (form) {
+      fireEvent.submit(form)
+    }
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledTimes(2)
+    })
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('shows unconfigured hint instead of window origin when YundingPay default notify URL is empty', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <PaymentSettingsSection
+        defaultValues={{
+          PayAddress: '',
+          EpayId: '',
+          EpayKey: '',
+          Price: 1,
+          MinTopUp: 1,
+          CustomCallbackAddress: '',
+          PayMethods: '[]',
+          AmountOptions: '[]',
+          AmountDiscount: '{}',
+          StripeApiSecret: '',
+          StripeWebhookSecret: '',
+          StripePriceId: '',
+          StripeUnitPrice: 1,
+          StripeMinTopUp: 1,
+          StripePromotionCodesEnabled: false,
+          CreemApiKey: '',
+          CreemWebhookSecret: '',
+          CreemTestMode: false,
+          CreemProducts: '[]',
+        }}
+        waffoDefaultValues={{
+          WaffoEnabled: false,
+          WaffoApiKey: '',
+          WaffoPrivateKey: '',
+          WaffoPublicCert: '',
+          WaffoSandboxPublicCert: '',
+          WaffoSandboxApiKey: '',
+          WaffoSandboxPrivateKey: '',
+          WaffoSandbox: false,
+          WaffoMerchantId: '',
+          WaffoCurrency: 'USD',
+          WaffoUnitPrice: 1,
+          WaffoMinTopUp: 1,
+          WaffoNotifyUrl: '',
+          WaffoReturnUrl: '',
+          WaffoPayMethods: '[]',
+        }}
+        waffoPancakeDefaultValues={{
+          WaffoPancakeMerchantID: '',
+          WaffoPancakePrivateKey: '',
+          WaffoPancakeReturnURL: '',
+        }}
+        yundingDefaultNotifyUrl=''
+        complianceDefaults={{
+          confirmed: true,
+          termsVersion: 'v1',
+          confirmedAt: 1,
+          confirmedBy: 1,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  try {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'YundingPay' }))
+    expect(
+      screen.getByText(
+        'Not configured (set ServerAddress or CustomCallbackAddress)'
+      )
+    ).toBeVisible()
+    expect(screen.queryByText(/\/api\/yunding\/notify/)).not.toBeInTheDocument()
   } finally {
     view.unmount()
     client.clear()

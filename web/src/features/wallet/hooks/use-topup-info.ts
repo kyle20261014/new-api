@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getTopupInfo } from '../api'
@@ -32,6 +33,7 @@ import type {
   CreemProduct,
   PaymentMethod,
   WaffoPayMethod,
+  YundingPayMethod,
 } from '../types'
 
 // ============================================================================
@@ -100,6 +102,26 @@ function parseWaffoPayMethods(data: unknown): WaffoPayMethod[] {
     .filter((item) => item.name)
 }
 
+function parseYundingPayMethods(data: unknown): YundingPayMethod[] {
+  return parseJsonArray(data)
+    .filter(
+      (item): item is Record<string, unknown> =>
+        !!item && typeof item === 'object'
+    )
+    .map((item) => {
+      const rawMinTopup = Number(item.min_topup)
+      const normalizedMinTopup =
+        Number.isFinite(rawMinTopup) && rawMinTopup > 0 ? rawMinTopup : 0
+      return {
+        name: typeof item.name === 'string' ? item.name.trim() : '',
+        icon: typeof item.icon === 'string' ? item.icon.trim() : undefined,
+        code: typeof item.code === 'string' ? item.code.trim() : '',
+        min_topup: normalizedMinTopup,
+      }
+    })
+    .filter((item) => item.name && item.code)
+}
+
 function parseCreemProducts(data: unknown): CreemProduct[] {
   return parseJsonArray(data)
     .filter(
@@ -166,8 +188,8 @@ function parseDiscountMap(data: unknown): Record<number, number> {
 }
 
 export function useTopupInfo() {
+  const { currency } = useSystemConfig()
   const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
-  const [presetAmounts, setPresetAmounts] = useState<PresetAmount[]>([])
   const [loading, setLoading] = useState(true)
 
   const fetchTopupInfo = useCallback(async () => {
@@ -193,27 +215,36 @@ export function useTopupInfo() {
         waffo_pay_methods: parseWaffoPayMethods(
           response.data.waffo_pay_methods
         ),
+        yunding_pay_methods: parseYundingPayMethods(
+          response.data.yunding_pay_methods
+        ),
       }
 
       setTopupInfo(processedData)
-
-      if (processedData.amount_options.length > 0) {
-        const customPresets = mergePresetAmounts(
-          processedData.amount_options,
-          processedData.discount || {}
-        )
-        setPresetAmounts(customPresets)
-      } else {
-        const minTopup = getMinTopupAmount(processedData)
-        const defaultPresets = generatePresetAmounts(minTopup)
-        setPresetAmounts(defaultPresets)
-      }
     } catch (err) {
       handleServerError(err)
     } finally {
       setLoading(false)
     }
   }, [])
+
+  const presetAmounts = useMemo<PresetAmount[]>(() => {
+    if (!topupInfo) {
+      return []
+    }
+    if (topupInfo.amount_options.length > 0) {
+      return mergePresetAmounts(
+        topupInfo.amount_options,
+        topupInfo.discount || {}
+      )
+    }
+    const minTopup = getMinTopupAmount(
+      topupInfo,
+      currency?.quotaDisplayType,
+      currency?.quotaPerUnit
+    )
+    return generatePresetAmounts(minTopup)
+  }, [topupInfo, currency?.quotaDisplayType, currency?.quotaPerUnit])
 
   useEffect(() => {
     let cancelled = false

@@ -45,6 +45,9 @@ export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
 export type WaffoPaymentResponse = ApiResponse<
   { payment_url?: string } | string
 >
+export type YundingPaymentResponse = ApiResponse<
+  { payment_url?: string; order_id?: string } | string
+>
 export type WaffoPancakePaymentResponse = ApiResponse<
   | {
       checkout_url?: string
@@ -117,6 +120,20 @@ export interface WaffoPayMethod {
 }
 
 /**
+ * YundingPay payment method configuration
+ */
+export interface YundingPayMethod {
+  /** Display name of payment method */
+  name: string
+  /** Optional react-icons name or safe image URL */
+  icon?: string
+  /** YundingPay channel code */
+  code: string
+  /** Optional channel minimum topup amount */
+  min_topup?: number
+}
+
+/**
  * Topup configuration information
  */
 export interface TopupInfo {
@@ -150,6 +167,14 @@ export interface TopupInfo {
   enable_waffo_pancake_topup?: boolean
   /** Minimum topup amount for Waffo Pancake */
   waffo_pancake_min_topup?: number
+  /** Whether YundingPay topup is enabled */
+  enable_yunding_topup?: boolean
+  /** Available YundingPay payment methods */
+  yunding_pay_methods?: YundingPayMethod[]
+  /** Minimum topup amount for YundingPay */
+  yunding_min_topup?: number
+  /** Unit price configured for YundingPay */
+  yunding_unit_price?: number
   /** Whether redemption code usage is enabled */
   enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */
@@ -205,11 +230,27 @@ export interface WaffoPancakePaymentRequest {
 }
 
 /**
+ * YundingPay payment request parameters
+ */
+export interface YundingPaymentRequest {
+  /** Topup amount */
+  amount: number
+  /** Optional server-side YundingPay payment method index */
+  pay_method_index?: number
+  /** Stable YundingPay channel code */
+  pay_method_code?: string
+}
+
+/**
  * Amount calculation request
  */
 export interface AmountRequest {
   /** Topup amount to calculate */
   amount: number
+  /** Optional server-side payment method index */
+  pay_method_index?: number
+  /** Optional stable YundingPay channel code */
+  pay_method_code?: string
 }
 
 /**
@@ -247,7 +288,7 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
 
 /**
  * Topup billing record

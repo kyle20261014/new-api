@@ -42,6 +42,7 @@ import {
   getDiscountLabel,
   getPaymentIcon,
   getMinTopupAmount,
+  getYundingMethodMinTopupAmount,
   calculatePresetPricing,
 } from '../lib'
 import type {
@@ -50,6 +51,7 @@ import type {
   TopupInfo,
   CreemProduct,
   WaffoPayMethod,
+  YundingPayMethod,
 } from '../types'
 import { CreemProductsSection } from './creem-products-section'
 
@@ -74,6 +76,8 @@ interface RechargeFormCardProps {
   loading?: boolean
   priceRatio?: number
   usdExchangeRate?: number
+  quotaDisplayType?: string
+  quotaPerUnit?: number
   onOpenBilling?: () => void
   creemProducts?: CreemProduct[]
   enableCreemTopup?: boolean
@@ -83,6 +87,10 @@ interface RechargeFormCardProps {
   waffoMinTopup?: number
   onWaffoMethodSelect?: (method: WaffoPayMethod, index: number) => void
   enableWaffoPancakeTopup?: boolean
+  enableYundingTopup?: boolean
+  yundingPayMethods?: YundingPayMethod[]
+  yundingMinTopup?: number
+  onYundingMethodSelect?: (method: YundingPayMethod, index: number) => void
 }
 
 export function RechargeFormCard({
@@ -106,6 +114,8 @@ export function RechargeFormCard({
   loading,
   priceRatio = 1,
   usdExchangeRate = 1,
+  quotaDisplayType,
+  quotaPerUnit,
   onOpenBilling,
   creemProducts,
   enableCreemTopup,
@@ -115,6 +125,10 @@ export function RechargeFormCard({
   waffoMinTopup,
   onWaffoMethodSelect,
   enableWaffoPancakeTopup,
+  enableYundingTopup,
+  yundingPayMethods,
+  yundingMinTopup,
+  onYundingMethodSelect,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
   const [localAmount, setLocalAmount] = useState(topupAmount.toString())
@@ -138,14 +152,19 @@ export function RechargeFormCard({
     topupInfo?.enable_online_topup ||
     topupInfo?.enable_stripe_topup ||
     enableWaffoTopup ||
-    enableWaffoPancakeTopup
+    enableWaffoPancakeTopup ||
+    enableYundingTopup
   const hasAnyTopup =
     hasConfigurableTopup || enableCreemTopup || enableFixedPackages
   const hasStandardPaymentMethods =
     Array.isArray(topupInfo?.pay_methods) && topupInfo.pay_methods.length > 0
+  const hasYundingPaymentMethods =
+    Boolean(enableYundingTopup) &&
+    Array.isArray(yundingPayMethods) &&
+    yundingPayMethods.length > 0
   const hasWaffoPaymentMethods =
     Array.isArray(waffoPayMethods) && waffoPayMethods.length > 0
-  const minTopup = getMinTopupAmount(topupInfo)
+  const minTopup = getMinTopupAmount(topupInfo, quotaDisplayType, quotaPerUnit)
   const redemptionEnabled = topupInfo?.enable_redemption !== false
 
   if (loading) {
@@ -332,7 +351,7 @@ export function RechargeFormCard({
                 <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                   {t('Payment Method')}
                 </Label>
-                {hasStandardPaymentMethods ? (
+                {hasStandardPaymentMethods || hasYundingPaymentMethods ? (
                   <div className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3'>
                     {topupInfo?.pay_methods?.map((method) => {
                       const minTopup = Math.max(
@@ -397,17 +416,88 @@ export function RechargeFormCard({
                         button
                       )
                     })}
+                    {hasYundingPaymentMethods &&
+                      onYundingMethodSelect &&
+                      yundingPayMethods?.map((method, index) => {
+                        const loadingKey = `yunding-${index}`
+                        const methodKey = `yunding-${index}-${method.code}`
+                        const effectiveMin = getYundingMethodMinTopupAmount(
+                          method,
+                          yundingMinTopup,
+                          quotaDisplayType,
+                          quotaPerUnit
+                        )
+                        const disabled = effectiveMin > topupAmount
+                        const disabledReason = disabled
+                          ? t('Minimum topup amount: {{amount}}', {
+                              amount: effectiveMin,
+                            })
+                          : undefined
+                        const disabledLabel = disabled
+                          ? `${t('Minimum:')} ${effectiveMin}`
+                          : undefined
+
+                        const button = (
+                          <Button
+                            key={methodKey}
+                            variant='outline'
+                            onClick={() => onYundingMethodSelect(method, index)}
+                            disabled={disabled || !!paymentLoading}
+                            title={disabledReason}
+                            aria-label={
+                              disabledReason
+                                ? `${method.name}. ${disabledReason}`
+                                : method.name
+                            }
+                            className='min-h-14 min-w-0 justify-start gap-2 rounded-lg px-3 py-2 text-left'
+                          >
+                            {paymentLoading === loadingKey ? (
+                              <Loader2 className='h-4 w-4 animate-spin' />
+                            ) : (
+                              getPaymentIcon(
+                                'yunding',
+                                'h-4 w-4',
+                                method.icon,
+                                method.name
+                              )
+                            )}
+                            <span className='flex min-w-0 flex-col items-start gap-0.5'>
+                              <span className='max-w-full truncate'>
+                                {method.name}
+                              </span>
+                              {disabledLabel && (
+                                <span className='text-muted-foreground max-w-full truncate text-[11px] leading-4 font-normal'>
+                                  {disabledLabel}
+                                </span>
+                              )}
+                            </span>
+                          </Button>
+                        )
+
+                        return disabled ? (
+                          <TooltipProvider key={methodKey}>
+                            <Tooltip>
+                              <TooltipTrigger render={button} />
+                              <TooltipContent>{disabledReason}</TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        ) : (
+                          button
+                        )
+                      })}
                   </div>
                 ) : null}
-                {!hasStandardPaymentMethods && !hasWaffoPaymentMethods && (
-                  <Alert>
-                    <AlertDescription>
-                      {t(
-                        'No payment methods available. Please contact administrator.'
-                      )}
-                    </AlertDescription>
-                  </Alert>
-                )}
+                {!hasStandardPaymentMethods &&
+                  !hasYundingPaymentMethods &&
+                  !hasWaffoPaymentMethods && (
+                    <Alert>
+                      <AlertDescription>
+                        {t(
+                          'No payment methods available. Please contact administrator.'
+                        )}
+                      </AlertDescription>
+                    </Alert>
+                  )}
               </div>
 
               {enableWaffoTopup &&

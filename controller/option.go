@@ -85,7 +85,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" || k == "IdataRiverKeyConfigured" {
+		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" || k == "IdataRiverKeyConfigured" || k == "YundingKeyConfigured" || k == "YundingDefaultNotifyUrl" {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -111,7 +111,18 @@ func GetOptions(c *gin.Context) {
 	options = append(options, &model.Option{
 		Key: "IdataRiverKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["IdataRiverApiKey"]) != ""),
 	})
+	options = append(options, &model.Option{
+		Key: "YundingKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["YundingApiKey"]) != ""),
+	})
 	common.OptionMapRWMutex.Unlock()
+	defaultYundingNotifyUrl := ""
+	if callbackAddr := strings.TrimRight(strings.TrimSpace(service.GetCallbackAddress()), "/"); callbackAddr != "" {
+		defaultYundingNotifyUrl = callbackAddr + "/api/yunding/notify"
+	}
+	options = append(options, &model.Option{
+		Key:   "YundingDefaultNotifyUrl",
+		Value: defaultYundingNotifyUrl,
+	})
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.
 	for key, values := range map[string]map[string]string{
@@ -205,6 +216,11 @@ func UpdateOption(c *gin.Context) {
 	switch option.Key {
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
+			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+			return
+		}
+	case "YundingEnabled":
+		if strings.TrimSpace(option.Value.(string)) == "true" && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
 			return
 		}

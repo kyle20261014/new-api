@@ -177,6 +177,43 @@ func TestEpayWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 	require.False(t, isEpayWebhookEnabled())
 }
 
+func TestYundingWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
+	confirmPaymentComplianceForTest(t)
+	originalCfg := setting.GetYundingConfig()
+	t.Cleanup(func() {
+		setting.SetYundingConfig(originalCfg)
+	})
+
+	cfg := setting.YundingConfig{
+		Enabled:      true,
+		GatewayUrl:   "https://pay.example.com",
+		MerchantCode: "MCH001",
+		ApiKey:       "",
+		UnitPrice:    7.3,
+		MinTopUp:     1,
+		PayMethods:   originalCfg.PayMethods,
+	}
+	setting.SetYundingConfig(cfg)
+	require.False(t, isYundingTopUpEnabled())
+	require.False(t, isYundingWebhookEnabled())
+
+	cfg.ApiKey = "secret_key"
+	setting.SetYundingConfig(cfg)
+	require.True(t, isYundingTopUpEnabled())
+	require.True(t, isYundingWebhookEnabled())
+
+	cfg.GatewayUrl = "https://user:pass@pay.example.com"
+	setting.SetYundingConfig(cfg)
+	require.False(t, isYundingTopUpEnabled())
+	require.False(t, isYundingWebhookEnabled())
+
+	cfg.GatewayUrl = "https://pay.example.com"
+	cfg.Enabled = false
+	setting.SetYundingConfig(cfg)
+	require.False(t, isYundingTopUpEnabled())
+	require.False(t, isYundingWebhookEnabled())
+}
+
 func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 	confirmPaymentComplianceForTest(t)
 	originalPayAddress := operation_setting.PayAddress

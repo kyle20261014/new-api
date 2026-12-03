@@ -111,17 +111,113 @@ export function isWaffoPancakePayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.WAFFO_PANCAKE
 }
 
+/**
+ * Check if payment method is YundingPay
+ */
+export function isYundingPayment(paymentType: string): boolean {
+  return paymentType === PAYMENT_TYPES.YUNDING
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase()
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '[::1]' ||
+    normalized === '::1'
+  )
+}
+
+/**
+ * Allow https redirect targets (or loopback http in local dev/tests) without userinfo.
+ */
+export function isSafeHttpPaymentUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return false
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.username || parsed.password) {
+      return false
+    }
+    if (parsed.protocol === 'https:') {
+      return Boolean(parsed.hostname)
+    }
+    return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Pre-open a blank tab synchronously inside the user click handler so browsers
+ * do not block the checkout redirect after the async order creation finishes.
+ */
+export function openPaymentPopup(): Window | null {
+  if (typeof window === 'undefined') {
+    return null
+  }
+  const popup = window.open('', '_blank')
+  if (popup) {
+    try {
+      popup.opener = null
+    } catch {
+      // Ignore cross-origin or readonly opener environments.
+    }
+  }
+  return popup
+}
+
+export function closePaymentPopup(popup: Window | null): void {
+  if (!popup || popup.closed) {
+    return
+  }
+  try {
+    popup.close()
+  } catch {
+    // Ignore close errors.
+  }
+}
+
+/**
+ * Navigate a pre-opened popup to a validated checkout URL, falling back to
+ * same-tab navigation if popups were blocked.
+ */
+export function navigatePaymentPopup(
+  popup: Window | null,
+  url: string
+): boolean {
+  if (!isSafeHttpPaymentUrl(url)) {
+    closePaymentPopup(popup)
+    return false
+  }
+  if (popup && !popup.closed) {
+    popup.location.replace(url)
+    return true
+  }
+  window.location.href = url
+  return true
+}
+
 export interface PaymentProcessors {
   regular: (topupAmount: number, paymentType: string) => Promise<boolean>
   waffo: (topupAmount: number, payMethodIndex: number) => Promise<boolean>
   waffoPancake: (topupAmount: number) => Promise<boolean>
+  yunding?: (
+    topupAmount: number,
+    payMethodIndex: number,
+    payMethodCode?: string
+  ) => Promise<boolean>
 }
 
 export async function dispatchSelectedPayment(
   paymentMethod: PaymentMethod,
   topupAmount: number,
   waffoMethodIndex: number | null,
-  processors: PaymentProcessors
+  processors: PaymentProcessors,
+  yundingMethodIndex: number | null = null,
+  yundingMethodCode: string | null = null
 ): Promise<boolean> {
   if (isWaffoPayment(paymentMethod.type)) {
     if (waffoMethodIndex === null) {
@@ -134,7 +230,149 @@ export async function dispatchSelectedPayment(
     return processors.waffoPancake(topupAmount)
   }
 
+  if (isYundingPayment(paymentMethod.type)) {
+    if (
+      (yundingMethodIndex === null && !yundingMethodCode) ||
+      !processors.yunding
+    ) {
+      return false
+    }
+    return processors.yunding(
+      topupAmount,
+      yundingMethodIndex ?? 0,
+      yundingMethodCode ?? undefined
+    )
+  }
+
   return processors.regular(topupAmount, paymentMethod.type)
+}
+
+function parseDecimalToScaledBigInt(value: number): {
+  digits: bigint
+  scale: number
+} {
+  if (!Number.isFinite(value)) {
+    return { digits: 0n, scale: 0 }
+  }
+  const raw = String(value).trim()
+  const normalized =
+    raw.includes('e') || raw.includes('E') ? value.toFixed(12) : raw
+  const dotIdx = normalized.indexOf('.')
+  if (dotIdx === -1) {
+    return { digits: BigInt(normalized || '0'), scale: 0 }
+  }
+  const intPart = normalized.slice(0, dotIdx)
+  const fracPart = normalized.slice(dotIdx + 1).replace(/0+$/, '')
+  return {
+    digits: BigInt(`${intPart}${fracPart}` || '0'),
+    scale: fracPart.length,
+  }
+}
+
+/**
+ * Exact decimal multiplication rounded half-away-from-zero to 2 decimal places,
+ * matching backend shopspring/decimal.Round(2) (e.g. 0.35 * 7.3 -> "2.56").
+ */
+export function multiplyMoneyFixed2(amount: number, rate: number): string {
+  const a = parseDecimalToScaledBigInt(amount)
+  const b = parseDecimalToScaledBigInt(rate)
+  const product = a.digits * b.digits
+  const totalScale = a.scale + b.scale
+  let cents: bigint
+  if (totalScale <= 2) {
+    cents = product * 10n ** BigInt(2 - totalScale)
+  } else {
+    const divisor = 10n ** BigInt(totalScale - 2)
+    const quotient = product / divisor
+    const remainder = product % divisor
+    const absRem = remainder < 0n ? -remainder : remainder
+    if (absRem * 2n >= divisor) {
+      cents = product >= 0n ? quotient + 1n : quotient - 1n
+    } else {
+      cents = quotient
+    }
+  }
+  const negative = cents < 0n
+  const absCents = negative ? -cents : cents
+  const whole = absCents / 100n
+  const frac = (absCents % 100n).toString().padStart(2, '0')
+  return `${negative ? '-' : ''}${whole.toString()}.${frac}`
+}
+
+/**
+ * Scale a unit-based minimum topup amount to raw tokens when quota display type is TOKENS.
+ */
+export function scaleMinTopupForDisplay(
+  minAmount: number,
+  quotaDisplayType?: string,
+  quotaPerUnit: number = 500000
+): number {
+  if (!Number.isFinite(minAmount) || minAmount <= 0) {
+    return 0
+  }
+  if (quotaDisplayType === 'TOKENS') {
+    const unit = quotaPerUnit > 0 ? quotaPerUnit : 500000
+    return Math.round(minAmount * unit)
+  }
+  return minAmount
+}
+
+/**
+ * Get the effective minimum topup amount for a YundingPay channel.
+ */
+export function getYundingMethodMinTopupAmount(
+  method: { min_topup?: number },
+  yundingMinTopup?: number,
+  quotaDisplayType?: string,
+  quotaPerUnit?: number
+): number {
+  const baseMin = Math.max(
+    method.min_topup || 0,
+    yundingMinTopup || DEFAULT_MIN_TOPUP
+  )
+  return scaleMinTopupForDisplay(baseMin, quotaDisplayType, quotaPerUnit)
+}
+
+export function getLowestYundingChannelSelection(
+  topupInfo: TopupInfo,
+  quotaDisplayType?: string,
+  quotaPerUnit?: number
+): { minTopup: number; index: number; code?: string } {
+  const methods = topupInfo.yunding_pay_methods || []
+  if (methods.length === 0) {
+    return {
+      minTopup: scaleMinTopupForDisplay(
+        topupInfo.yunding_min_topup || DEFAULT_MIN_TOPUP,
+        quotaDisplayType,
+        quotaPerUnit
+      ),
+      index: 0,
+    }
+  }
+  let bestIndex = 0
+  let bestMin = getYundingMethodMinTopupAmount(
+    methods[0],
+    topupInfo.yunding_min_topup,
+    quotaDisplayType,
+    quotaPerUnit
+  )
+  for (let i = 1; i < methods.length; i++) {
+    const candidateMin = getYundingMethodMinTopupAmount(
+      methods[i],
+      topupInfo.yunding_min_topup,
+      quotaDisplayType,
+      quotaPerUnit
+    )
+    if (candidateMin < bestMin) {
+      bestMin = candidateMin
+      bestIndex = i
+    }
+  }
+  return {
+    minTopup: bestMin,
+    index: bestIndex,
+    code: methods[bestIndex].code,
+  }
 }
 
 /**
@@ -162,13 +400,21 @@ export function getDefaultPaymentType(topupInfo: TopupInfo | null): string {
     return PAYMENT_TYPES.WAFFO_PANCAKE
   }
 
+  if (topupInfo.enable_yunding_topup) {
+    return PAYMENT_TYPES.YUNDING
+  }
+
   return DEFAULT_PAYMENT_TYPE
 }
 
 /**
  * Get minimum topup amount from topup info
  */
-export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
+export function getMinTopupAmount(
+  topupInfo: TopupInfo | null,
+  quotaDisplayType?: string,
+  quotaPerUnit?: number
+): number {
   if (!topupInfo) {
     return DEFAULT_MIN_TOPUP
   }
@@ -187,6 +433,14 @@ export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
 
   if (topupInfo.enable_waffo_pancake_topup) {
     return topupInfo.waffo_pancake_min_topup || DEFAULT_MIN_TOPUP
+  }
+
+  if (topupInfo.enable_yunding_topup) {
+    return getLowestYundingChannelSelection(
+      topupInfo,
+      quotaDisplayType,
+      quotaPerUnit
+    ).minTopup
   }
 
   return DEFAULT_MIN_TOPUP

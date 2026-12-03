@@ -51,7 +51,11 @@ import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import { confirmPaymentCompliance } from '../api'
+import {
+  confirmPaymentCompliance,
+  saveYundingConfig,
+  type SaveYundingConfigRequest,
+} from '../api'
 import {
   SettingsForm,
   SettingsSwitchContent,
@@ -82,6 +86,12 @@ import {
   WaffoSettingsSection,
   type WaffoSettingsValues,
 } from './waffo-settings-section'
+import {
+  type YundingChannelItem,
+  type YundingFieldValues,
+  YundingSettingsSection,
+  type YundingSettingsValues,
+} from './yunding-settings-section'
 
 function isHttpOriginUrl(value: string) {
   const trimmed = value.trim()
@@ -179,14 +189,36 @@ const paymentSchema = z.object({
   WaffoPancakeMerchantID: z.string(),
   WaffoPancakePrivateKey: z.string(),
   WaffoPancakeReturnURL: z.string(),
+  YundingEnabled: z.boolean(),
+  YundingGatewayUrl: z.string(),
+  YundingMerchantCode: z.string(),
+  YundingApiKey: z.string(),
+  YundingNotifyUrl: z.string(),
+  YundingCallbackIPs: z.string(),
+  YundingUnitPrice: z.coerce.number().min(0),
+  YundingMinTopUp: z.coerce.number().min(1),
 })
 
 type PaymentFormValues = z.infer<typeof paymentSchema>
 type WaffoFormFieldValues = Omit<WaffoSettingsValues, 'WaffoPayMethods'>
 type PaymentBaseFormValues = Omit<
   PaymentFormValues,
-  keyof WaffoFormFieldValues | keyof WaffoPancakeSettingsValues
+  | keyof WaffoFormFieldValues
+  | keyof WaffoPancakeSettingsValues
+  | keyof YundingFieldValues
 >
+
+const DEFAULT_YUNDING_SETTINGS: YundingSettingsValues = {
+  YundingEnabled: false,
+  YundingGatewayUrl: '',
+  YundingMerchantCode: '',
+  YundingApiKey: '',
+  YundingNotifyUrl: '',
+  YundingCallbackIPs: '',
+  YundingUnitPrice: 7.3,
+  YundingMinTopUp: 1,
+  YundingPayMethods: '[]',
+}
 
 const CURRENT_COMPLIANCE_TERMS_VERSION = 'v1'
 const paymentTabContentClassName = 'mt-6 min-w-0'
@@ -202,6 +234,9 @@ type PaymentSettingsSectionProps = {
   defaultValues: PaymentBaseFormValues
   waffoDefaultValues: WaffoSettingsValues
   waffoPancakeDefaultValues: WaffoPancakeSettingsValues
+  yundingDefaultValues?: YundingSettingsValues
+  yundingKeyConfigured?: boolean
+  yundingDefaultNotifyUrl?: string
   waffoPancakeProvisionedStoreID?: string
   waffoPancakeProvisionedProductID?: string
   complianceDefaults: PaymentComplianceDefaults
@@ -216,10 +251,22 @@ function parseWaffoPayMethods(value: string): PayMethod[] {
   }
 }
 
+function parseYundingPayMethods(value: string): YundingChannelItem[] {
+  try {
+    const parsed = JSON.parse(value || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 export function PaymentSettingsSection({
   defaultValues,
   waffoDefaultValues,
   waffoPancakeDefaultValues,
+  yundingDefaultValues = DEFAULT_YUNDING_SETTINGS,
+  yundingKeyConfigured = false,
+  yundingDefaultNotifyUrl = '',
   waffoPancakeProvisionedStoreID,
   waffoPancakeProvisionedProductID,
   complianceDefaults,
@@ -232,8 +279,14 @@ export function PaymentSettingsSection({
       ...defaultValues,
       ...waffoDefaultValues,
       ...waffoPancakeDefaultValues,
+      ...yundingDefaultValues,
     }),
-    [defaultValues, waffoDefaultValues, waffoPancakeDefaultValues]
+    [
+      defaultValues,
+      waffoDefaultValues,
+      waffoPancakeDefaultValues,
+      yundingDefaultValues,
+    ]
   )
   const initialRef = React.useRef(initialFormValues)
   const defaultsSignature = React.useMemo(
@@ -252,6 +305,14 @@ export function PaymentSettingsSection({
   const [waffoPayMethods, setWaffoPayMethods] = React.useState<PayMethod[]>(
     () => parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods)
   )
+  const [yundingPayMethods, setYundingPayMethods] = React.useState<
+    YundingChannelItem[]
+  >(() => parseYundingPayMethods(yundingDefaultValues.YundingPayMethods))
+  const yundingSavedPayMethodsRef = React.useRef<string>(
+    JSON.stringify(
+      parseYundingPayMethods(yundingDefaultValues.YundingPayMethods)
+    )
+  )
   const [waffoPancakeSelection, setWaffoPancakeSelection] =
     React.useState<WaffoPancakeBinding>({
       storeID: waffoPancakeProvisionedStoreID ?? '',
@@ -266,6 +327,14 @@ export function PaymentSettingsSection({
   React.useEffect(() => {
     setWaffoPayMethods(parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods))
   }, [waffoDefaultValues.WaffoPayMethods])
+
+  React.useEffect(() => {
+    const parsed = parseYundingPayMethods(
+      yundingDefaultValues.YundingPayMethods
+    )
+    setYundingPayMethods(parsed)
+    yundingSavedPayMethodsRef.current = JSON.stringify(parsed)
+  }, [yundingDefaultValues.YundingPayMethods])
 
   React.useEffect(() => {
     const nextBinding = {
@@ -407,6 +476,19 @@ export function PaymentSettingsSection({
     [setPaymentValue]
   )
 
+  const setYundingValue = React.useCallback(
+    <K extends keyof YundingFieldValues>(
+      key: K,
+      value: YundingFieldValues[K]
+    ) => {
+      setPaymentValue(
+        key as keyof PaymentFormValues,
+        value as PaymentFormValues[keyof PaymentFormValues]
+      )
+    },
+    [setPaymentValue]
+  )
+
   React.useEffect(() => {
     const parsedDefaults = JSON.parse(defaultsSignature) as PaymentFormValues
     initialRef.current = parsedDefaults
@@ -460,6 +542,15 @@ export function PaymentSettingsSection({
       WaffoPancakeReturnURL: removeTrailingSlash(
         values.WaffoPancakeReturnURL.trim()
       ),
+      YundingEnabled: values.YundingEnabled,
+      YundingGatewayUrl: removeTrailingSlash(values.YundingGatewayUrl),
+      YundingMerchantCode: values.YundingMerchantCode.trim(),
+      YundingApiKey: values.YundingApiKey.trim(),
+      YundingNotifyUrl: values.YundingNotifyUrl.trim(),
+      YundingCallbackIPs: values.YundingCallbackIPs.trim(),
+      YundingUnitPrice: values.YundingUnitPrice,
+      YundingMinTopUp: values.YundingMinTopUp,
+      YundingPayMethods: JSON.stringify(yundingPayMethods),
     }
 
     const initial = {
@@ -507,6 +598,17 @@ export function PaymentSettingsSection({
       WaffoPancakeReturnURL: removeTrailingSlash(
         initialRef.current.WaffoPancakeReturnURL.trim()
       ),
+      YundingEnabled: initialRef.current.YundingEnabled,
+      YundingGatewayUrl: removeTrailingSlash(
+        initialRef.current.YundingGatewayUrl
+      ),
+      YundingMerchantCode: initialRef.current.YundingMerchantCode.trim(),
+      YundingApiKey: initialRef.current.YundingApiKey.trim(),
+      YundingNotifyUrl: initialRef.current.YundingNotifyUrl.trim(),
+      YundingCallbackIPs: initialRef.current.YundingCallbackIPs.trim(),
+      YundingUnitPrice: initialRef.current.YundingUnitPrice,
+      YundingMinTopUp: initialRef.current.YundingMinTopUp,
+      YundingPayMethods: yundingSavedPayMethodsRef.current,
     }
 
     const updates: Array<{ key: string; value: string | number | boolean }> = []
@@ -704,6 +806,39 @@ export function PaymentSettingsSection({
       updates.push({ key: 'WaffoPayMethods', value: sanitized.WaffoPayMethods })
     }
 
+    const yundingPayload: SaveYundingConfigRequest = {}
+    if (sanitized.YundingEnabled !== initial.YundingEnabled) {
+      yundingPayload.enabled = sanitized.YundingEnabled
+    }
+    if (sanitized.YundingGatewayUrl !== initial.YundingGatewayUrl) {
+      yundingPayload.gateway_url = sanitized.YundingGatewayUrl
+    }
+    if (sanitized.YundingMerchantCode !== initial.YundingMerchantCode) {
+      yundingPayload.merchant_code = sanitized.YundingMerchantCode
+    }
+    if (sanitized.YundingApiKey.length > 0) {
+      yundingPayload.api_key = sanitized.YundingApiKey
+    }
+    if (sanitized.YundingNotifyUrl !== initial.YundingNotifyUrl) {
+      yundingPayload.notify_url = sanitized.YundingNotifyUrl
+    }
+    if (sanitized.YundingCallbackIPs !== initial.YundingCallbackIPs) {
+      yundingPayload.callback_ips = sanitized.YundingCallbackIPs
+    }
+    if (sanitized.YundingUnitPrice !== initial.YundingUnitPrice) {
+      yundingPayload.unit_price = sanitized.YundingUnitPrice
+    }
+    if (sanitized.YundingMinTopUp !== initial.YundingMinTopUp) {
+      yundingPayload.min_topup = sanitized.YundingMinTopUp
+    }
+    if (
+      normalizeJsonForComparison(sanitized.YundingPayMethods) !==
+      normalizeJsonForComparison(initial.YundingPayMethods)
+    ) {
+      yundingPayload.pay_methods = sanitized.YundingPayMethods
+    }
+    const hasYundingChanges = Object.keys(yundingPayload).length > 0
+
     const hasWaffoPancakeChanges =
       sanitized.WaffoPancakeMerchantID !== initial.WaffoPancakeMerchantID ||
       sanitized.WaffoPancakePrivateKey.length > 0 ||
@@ -711,13 +846,41 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
-    if (updates.length === 0 && !hasWaffoPancakeChanges) {
+    if (updates.length === 0 && !hasWaffoPancakeChanges && !hasYundingChanges) {
       toast.info(t('No changes to save'))
       return
     }
 
     for (const update of updates) {
       await updateOption.mutateAsync(update)
+    }
+
+    if (hasYundingChanges) {
+      try {
+        const yundingRes = await saveYundingConfig(yundingPayload)
+        if (!yundingRes.success) {
+          handleServerError(yundingRes, t('Failed to save YundingPay settings'))
+          return
+        }
+        form.setValue('YundingApiKey', '', { shouldDirty: false })
+        yundingSavedPayMethodsRef.current = sanitized.YundingPayMethods
+        initialRef.current = {
+          ...initialRef.current,
+          YundingEnabled: sanitized.YundingEnabled,
+          YundingGatewayUrl: sanitized.YundingGatewayUrl,
+          YundingMerchantCode: sanitized.YundingMerchantCode,
+          YundingApiKey: '',
+          YundingNotifyUrl: sanitized.YundingNotifyUrl,
+          YundingCallbackIPs: sanitized.YundingCallbackIPs,
+          YundingUnitPrice: sanitized.YundingUnitPrice,
+          YundingMinTopUp: sanitized.YundingMinTopUp,
+        }
+        queryClient.invalidateQueries({ queryKey: ['system-options'] })
+        toast.success(t('YundingPay settings saved'))
+      } catch (error) {
+        handleServerError(error, t('Failed to save YundingPay settings'))
+        return
+      }
     }
 
     if (!hasWaffoPancakeChanges) {
@@ -801,6 +964,17 @@ export function PaymentSettingsSection({
     WaffoPancakePrivateKey: currentFormValues.WaffoPancakePrivateKey,
     WaffoPancakeReturnURL: currentFormValues.WaffoPancakeReturnURL,
   }
+  const yundingValues: YundingSettingsValues = {
+    YundingEnabled: currentFormValues.YundingEnabled,
+    YundingGatewayUrl: currentFormValues.YundingGatewayUrl,
+    YundingMerchantCode: currentFormValues.YundingMerchantCode,
+    YundingApiKey: currentFormValues.YundingApiKey,
+    YundingNotifyUrl: currentFormValues.YundingNotifyUrl,
+    YundingCallbackIPs: currentFormValues.YundingCallbackIPs,
+    YundingUnitPrice: currentFormValues.YundingUnitPrice,
+    YundingMinTopUp: currentFormValues.YundingMinTopUp,
+    YundingPayMethods: JSON.stringify(yundingPayMethods),
+  }
 
   return (
     <SettingsSection title={t('Payment Gateway')}>
@@ -883,13 +1057,14 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[50rem] grid-cols-7'>
+              <TabsList className='grid min-w-[56rem] grid-cols-8'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
                 <TabsTrigger value='waffo'>Waffo</TabsTrigger>
+                <TabsTrigger value='yunding'>{t('YundingPay')}</TabsTrigger>
                 <TabsTrigger value='idatariver'>iDataRiver</TabsTrigger>
               </TabsList>
             </div>
@@ -1638,6 +1813,17 @@ export function PaymentSettingsSection({
                 onValueChange={setWaffoValue}
                 payMethods={waffoPayMethods}
                 onPayMethodsChange={setWaffoPayMethods}
+              />
+            </TabsContent>
+
+            <TabsContent value='yunding' className={paymentTabContentClassName}>
+              <YundingSettingsSection
+                values={yundingValues}
+                keyConfigured={yundingKeyConfigured}
+                defaultNotifyUrl={yundingDefaultNotifyUrl}
+                onValueChange={setYundingValue}
+                payMethods={yundingPayMethods}
+                onPayMethodsChange={setYundingPayMethods}
               />
             </TabsContent>
           </Tabs>

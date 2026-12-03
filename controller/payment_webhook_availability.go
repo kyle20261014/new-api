@@ -108,3 +108,23 @@ func isEpayWebhookConfigured() bool {
 func isEpayWebhookEnabled() bool {
 	return isEpayTopUpEnabled()
 }
+
+func isYundingWebhookConfigured() bool {
+	return setting.GetYundingConfig().WebhookConfigured()
+}
+
+func isYundingTopUpEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	cfg := setting.GetYundingConfig()
+	return cfg.Enabled && cfg.TopUpConfigured()
+}
+
+func isYundingWebhookEnabled() bool {
+	if !isPaymentComplianceConfirmed() {
+		return false
+	}
+	cfg := setting.GetYundingConfig()
+	return cfg.Enabled && cfg.WebhookConfigured()
+}
