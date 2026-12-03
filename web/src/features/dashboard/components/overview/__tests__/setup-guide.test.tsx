@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -36,6 +43,7 @@ import { OverviewDashboard } from '../overview-dashboard'
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
 let keyLookupError: Error | null
+let mockedKeys: Array<{ id: number; name: string; key: string; status: number }>
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -52,6 +60,8 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false } },
   })
   keyLookupError = null
+  mockedKeys = [{ id: 1, name: 'App key', key: 'masked1234567890', status: 1 }]
+
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
       case '/api/token/?p=1&size=10':
@@ -60,7 +70,7 @@ beforeEach(() => {
           data: {
             success: true,
             data: {
-              items: [{ id: 1, name: 'App key', key: 'masked', status: 1 }],
+              items: mockedKeys,
             },
           },
         }
@@ -68,25 +78,66 @@ beforeEach(() => {
         return {
           data: {
             data: {
+              server_address: 'https://api.example.com',
               api_info_enabled: false,
-              announcements_enabled: false,
-              faq_enabled: false,
-              uptime_kuma_enabled: false,
+              announcements_enabled: true,
+              faq_enabled: true,
+              uptime_kuma_enabled: true,
             },
           },
         }
       case '/api/user/models':
-        return { data: { success: true, data: ['gpt-4o-mini'] } }
+        return { data: { success: true, data: ['gpt-4o-mini', 'claude-3-7'] } }
       case '/api/data/self':
         return { data: { success: true, data: [] } }
+      case '/api/pricing':
+        return {
+          data: {
+            success: true,
+            data: [],
+            vendors: [],
+            group_ratio: {},
+            usable_group: {},
+            supported_endpoint: {},
+            auto_groups: [],
+          },
+        }
+      case '/api/perf-metrics/summary':
+        return {
+          data: {
+            success: true,
+            data: { summary: null, models: [] },
+          },
+        }
       default:
         throw new Error(`Unexpected dashboard request: ${url}`)
     }
+  })
+
+  vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
+    if (url === '/api/token/') {
+      const body = payload as { name: string }
+      const created = {
+        id: mockedKeys.length + 1,
+        name: body.name,
+        key: 'created1234567890',
+        status: 1,
+      }
+      mockedKeys = [created, ...mockedKeys]
+      return { data: { success: true, data: created } }
+    }
+    if (url.startsWith('/api/token/') && url.endsWith('/key')) {
+      return {
+        data: { success: true, data: { key: 'real-secret-token-value' } },
+      }
+    }
+    throw new Error(`Unexpected POST request: ${url}`)
   })
 })
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   client.clear()
   useAuthStore.setState(useAuthStore.getInitialState(), true)
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
@@ -107,27 +158,26 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
-  it('shows usage first and only a header entry when setup is complete', async () => {
+  it('shows usage first and a collapsed 3/3 header toggle when setup is complete', async () => {
     await renderOverview()
 
     const toggle = await screen.findByRole('button', { name: 'Setup guide' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveTextContent('3/3')
     expect(
       screen.getAllByRole('heading').map((heading) => heading.textContent)
     ).toEqual(['Overview', 'Usage at a glance'])
-    expect(screen.queryByText('Setup guide complete')).not.toBeInTheDocument()
-    expect(screen.queryByText('Setup progress: 3/3')).not.toBeInTheDocument()
-    for (const name of ['API Keys', 'Channels', 'Usage Logs', 'Pricing']) {
-      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-    }
-    const panel = document.getElementById(
-      toggle.getAttribute('aria-controls') ?? ''
-    )
+    expect(screen.queryByText('Announcements')).not.toBeInTheDocument()
+    expect(screen.queryByText('FAQ')).not.toBeInTheDocument()
+    expect(screen.queryByText('Uptime')).not.toBeInTheDocument()
+
+    const controlsId = toggle.getAttribute('aria-controls') ?? ''
+    const panel = document.querySelector(`[id="${controlsId}"]`)
     expect(panel).toBeInTheDocument()
     expect(panel).not.toBeVisible()
   })
 
-  it('toggles the completed guide with the keyboard and restores focus after hiding it', async () => {
+  it('toggles the guide via keyboard and restores focus after clicking Hide setup guide', async () => {
     const user = userEvent.setup()
     await renderOverview()
     const toggle = await screen.findByRole('button', { name: 'Setup guide' })
@@ -137,27 +187,20 @@ describe('overview setup guide', () => {
     await user.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(
-      document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+      screen.getByRole('heading', { name: 'Start calling the API in 3 steps' })
     ).toBeVisible()
-    expect(
-      screen.getByRole('heading', {
-        name: 'Build on your API gateway in minutes',
-      })
-    ).toBeVisible()
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^API Keys/ })).toBeVisible()
-    )
 
     await user.keyboard(' ')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveFocus()
+
     await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Hide setup guide' }))
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveFocus()
   })
 
-  it('restores the completed guide preference after remounting', async () => {
+  it('restores the guide visibility preference after remounting', async () => {
     const user = userEvent.setup()
     const first = await renderOverview()
     await user.click(await screen.findByRole('button', { name: 'Setup guide' }))
@@ -174,43 +217,84 @@ describe('overview setup guide', () => {
     expect(
       await screen.findByRole('button', { name: 'Setup guide' })
     ).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Setup guide complete')).not.toBeInTheDocument()
   })
 
-  it('keeps the existing progress banner when an incomplete guide is manually collapsed', async () => {
+  it('expands automatically for incomplete setup, creates a key inline, and opens the client dialog', async () => {
     const user = userEvent.setup()
-    useAuthStore
-      .getState()
-      .auth.setUser({ id: 1, username: 'new-user', role: 1 })
+    mockedKeys = []
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'new-user',
+      role: 1,
+      quota: 500000,
+      used_quota: 0,
+      request_count: 0,
+    })
     await renderOverview()
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Hide setup guide' })
-    )
-    expect(screen.getByText('Setup progress: 1/3')).toBeVisible()
+    const toggle = await screen.findByRole('button', { name: 'Setup guide' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveTextContent('1/3')
+
+    const nameInput = screen.getByLabelText('API key name')
+    await user.type(nameInput, 'My test bot')
+    await user.click(screen.getByRole('button', { name: 'Create key' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('My test bot')).toBeVisible()
+    })
+    expect(toggle).toHaveTextContent('2/3')
+
+    const connectBtn = await screen.findByRole('button', {
+      name: 'Connect to client',
+    })
     expect(
-      screen.getByText('Setup guide is collapsed. Expand it anytime.')
-    ).toBeVisible()
-    expect(screen.getByRole('button', { name: 'API Keys' })).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: 'Setup guide' })
+      screen.queryByRole('link', { name: 'Playground' })
     ).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show setup guide' }))
+    await user.click(connectBtn)
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Connect to client',
+    })
+    expect(within(dialog).getByText('CC Switch')).toBeVisible()
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'OpenAI Compatible (General)',
+      })
+    )
     expect(
-      screen.getByRole('button', { name: 'Hide setup guide' })
+      await within(dialog).findByText('https://api.example.com/v1')
+    ).toBeVisible()
+    expect(
+      await within(dialog).findByText('sk-real-secret-token-value')
+    ).toBeVisible()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Claude Code' })
+    )
+    expect(
+      within(dialog).getByText(
+        /export ANTHROPIC_BASE_URL="https:\/\/api\.example\.com"/
+      )
     ).toBeVisible()
   })
 
-  it('removes the collapsed progress banner when the remaining setup step completes', async () => {
+  it('updates header step count live when the final step completes', async () => {
     useAuthStore.getState().auth.setUser({
       id: 1,
       username: 'dashboard-user',
       role: 1,
       quota: 1000000,
+      used_quota: 0,
+      request_count: 0,
     })
     window.localStorage.setItem(storageKey, 'collapsed')
     await renderOverview()
-    expect(await screen.findByText('Setup progress: 2/3')).toBeVisible()
+
+    const toggle = await screen.findByRole('button', { name: 'Setup guide' })
+    expect(toggle).toHaveTextContent('2/3')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
 
     act(() => {
       useAuthStore.getState().auth.setUser({
@@ -218,24 +302,19 @@ describe('overview setup guide', () => {
         username: 'dashboard-user',
         role: 1,
         quota: 1000000,
+        used_quota: 100,
         request_count: 1,
       })
     })
-    expect(
-      await screen.findByRole('button', { name: 'Setup guide' })
-    ).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText(/Setup progress:/)).not.toBeInTheDocument()
+    expect(toggle).toHaveTextContent('3/3')
   })
 
-  it('does not show a completed setup entry when the key lookup fails', async () => {
+  it('keeps the setup guide expanded when the key lookup fails', async () => {
     keyLookupError = new Error('Key lookup unavailable')
     await renderOverview()
 
     expect(
       await screen.findByRole('button', { name: 'Hide setup guide' })
     ).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: 'Setup guide' })
-    ).not.toBeInTheDocument()
   })
 })

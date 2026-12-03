@@ -1346,4 +1346,18 @@ export const STATIC_I18N_KEYS = [
   'workspace.promptExpert.categoryGeneral',
   'workspace.promptExpert.categoryIndustry',
   'workspace.promptExpert.categoryTask',
+
+  // Overview API info protocols & model availability categories
+  'OpenAI Compatible',
+  'Anthropic Compatible',
+  'Gemini Compatible',
+  'Image & Media Generation',
+  'Also supports /v1/responses, /v1/models, and /v1/embeddings',
+  'For Claude Code and similar clients, enter the Base URL without /v1',
+  'Both /v1beta/models/... and /v1/models/... paths are supported',
+  'Also supports /v1/images/edits, /v1/videos, and /v1/audio/*',
+  'Chat',
+  'Image',
+  'Video',
+  'Audio',
 ] as const

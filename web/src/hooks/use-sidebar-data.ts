@@ -23,7 +23,6 @@ import {
   ClipboardList,
   CreditCard,
   FileText,
-  FlaskConical,
   Globe,
   Home,
   Info,
@@ -87,11 +86,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('AI Workspace'),
             url: '/workspace',
             icon: Sparkles,
-          },
-          {
-            title: t('Playground'),
-            url: '/playground',
-            icon: FlaskConical,
           },
           {
             title: t('Chat'),
