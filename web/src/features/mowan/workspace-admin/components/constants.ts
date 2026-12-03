@@ -352,3 +352,13 @@ export function isWorkspaceModelCategory(
     value === 'audio'
   )
 }
+
+export function isAssetImageUrl(value?: string): boolean {
+  if (!value) return false
+  const trimmed = value.trim()
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://')
+  )
+}

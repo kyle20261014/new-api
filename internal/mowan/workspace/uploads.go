@@ -74,7 +74,7 @@ func StoreValidatedUpload(db *gorm.DB, userID int, purpose string, data []byte) 
 	if userID <= 0 {
 		return nil, "", common.NewMessage("Unauthorized")
 	}
-	if !slices.Contains([]string{"evidence", "background"}, purpose) {
+	if !slices.Contains([]string{"evidence", "background", "catalog_asset"}, purpose) {
 		purpose = "evidence"
 	}
 	mimeStr, ext, err := ValidateImagePayload(data)
@@ -109,6 +109,36 @@ func StoreValidatedUpload(db *gorm.DB, userID int, purpose string, data []byte) 
 		return nil, "", err
 	}
 	return record, "/api/mowan/workspace/uploads/" + uploadID, nil
+}
+
+// NormalizeCatalogAssetURL sanitizes a catalog/expert/skill image URL for persistence.
+// It rejects active schemes (javascript:, vbscript:, data:) and strips short-lived HMAC
+// query strings from internal `/api/mowan/workspace/uploads/<id>` paths so DB rows stay canonical.
+func NormalizeCatalogAssetURL(raw string, maxRunes int) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/api/mowan/workspace/uploads/") {
+		cleanPath, _, _ := strings.Cut(trimmed, "?")
+		id := strings.TrimPrefix(cleanPath, "/api/mowan/workspace/uploads/")
+		if id == "" || strings.ContainsAny(id, "/\\?#.") {
+			return ""
+		}
+		trimmed = "/api/mowan/workspace/uploads/" + id
+	}
+	if maxRunes <= 0 {
+		maxRunes = 512
+	}
+	runes := []rune(trimmed)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return trimmed
 }
 
 func ResolveUploadFilePath(record *WorkspaceUpload) (string, error) {

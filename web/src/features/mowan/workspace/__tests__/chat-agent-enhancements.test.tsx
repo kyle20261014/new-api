@@ -32,7 +32,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
 
-import * as workspaceApi from '../api'
 import { AdvancedSettingsDialog } from '../agent/AdvancedSettingsDialog'
 import * as agentApi from '../agent/api'
 import { MemoryDialog } from '../agent/MemoryDialog'
@@ -46,6 +45,7 @@ import {
   type UserAdvancedSettings,
   type WorkspaceSkillItem,
 } from '../agent/types'
+import * as workspaceApi from '../api'
 import { DocumentArtifactCard } from '../artifacts/DocumentArtifactCard'
 import { MarkmapCard } from '../artifacts/MarkmapCard'
 import {
@@ -734,25 +734,13 @@ describe('SkillsDialog — free vs $ paid dependency split, AI Polish Undo, ffla
     // mode switcher updates 50k <-> 30k limit, public switch reveals check_only switch,
     // AI Polish + 1-click Undo restores exact pre-polish text, and avatar upload stores asset URL!
     const avatarUploadSpy = vi
-      .spyOn(assetsApi, 'uploadWorkspaceAsset')
+      .spyOn(workspaceApi, 'uploadWorkspaceCatalogAsset')
       .mockResolvedValue({
-        id: 'ast_avatar_1',
-        user_id: 1,
-        kind: 'image',
-        semantic_tag: '',
-        name: 'avatar.png',
-        description: '',
+        id: 'up_avatar_1',
+        url: '/api/mowan/workspace/uploads/up_avatar_1',
+        preview_url: '/api/mowan/workspace/uploads/up_avatar_1?sig=test',
         mime_type: 'image/png',
-        file_ext: '.png',
         size_bytes: 128,
-        url: '/api/mowan/workspace/assets/ast_avatar_1/content',
-        meta: {},
-        pinned: false,
-        locked: false,
-        permanent: false,
-        expires_at: null,
-        created_at: 1700000000,
-        updated_at: 1700000000,
       })
 
     fireEvent.click(screen.getByTestId('skills-create-btn'))
@@ -830,6 +818,207 @@ describe('SkillsDialog — free vs $ paid dependency split, AI Polish Undo, ffla
     await expect(extractSkillTextFromFile(bombFile)).rejects.toThrow(
       /exceeds 2 MB limit/i
     )
+  })
+
+  it('SkillsDialog renders HD icons, recommend_resident badge, community author_avatar, polish model switcher, and copy/export .md', async () => {
+    const officialProtectedSkill: WorkspaceSkillItem = {
+      id: 'skl_off_1',
+      author_user_id: 0,
+      author_name: '魔丸官方',
+      source: 'official',
+      category: 'life',
+      name: 'Official Companion',
+      avatar: '/images/mowan/workspace/skills/companion.png',
+      description: 'Warm daily companion.',
+      content: '',
+      content_hidden: true,
+      required_tools: [],
+      is_public: true,
+      check_only: true,
+      recommend_resident: true,
+      is_owner: false,
+      install_count: 100,
+      score: 98,
+      active_mode: '',
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }
+    const readableCommunitySkill: WorkspaceSkillItem = {
+      id: 'skl_comm_1',
+      author_user_id: 88,
+      author_name: 'Lin',
+      author_avatar: '/api/mowan/workspace/uploads/lin_av',
+      source: 'community',
+      category: 'writing',
+      name: 'Open Essay Craft',
+      avatar: '📝',
+      description: 'Structured essays',
+      content: '# Essay Rules\nWrite crisp paragraphs.',
+      content_hidden: false,
+      required_tools: ['web_search'],
+      is_public: true,
+      check_only: false,
+      recommend_resident: false,
+      is_owner: false,
+      install_count: 25,
+      score: 90,
+      active_mode: '',
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }
+    vi.spyOn(agentApi, 'listWorkspaceSkills').mockResolvedValue({
+      items: [officialProtectedSkill, readableCommunitySkill],
+      active: {
+        resident: null,
+        on_demand: [],
+        on_demand_count: 0,
+        max_on_demand: 30,
+        resident_limit: 30000,
+        on_demand_max_len: 50000,
+      },
+    })
+    const polishSpy = vi
+      .spyOn(agentApi, 'polishSkillPrompt')
+      .mockResolvedValue({
+        original_content: 'Draft skill prompt',
+        polished_content: 'Polished by Claude',
+        model_name: 'claude-3-7-sonnet',
+        prompt_tokens: 20,
+        completion_tokens: 15,
+        total_tokens: 35,
+        quota_cost: 12,
+      })
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    })
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:skill-md')
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+
+    const chatModels: WorkspaceModelItem[] = [
+      {
+        model_name: 'gpt-4o',
+        display_name: 'GPT-4o',
+        category: 'chat',
+        vendor: 'OpenAI',
+        icon_url: '',
+        summary: '',
+        guide_markdown: '',
+        is_new: false,
+        sort_order: 1,
+        success_rate: null,
+        samples_24h: 0,
+        latency_ms: null,
+        response_samples_1h: 0,
+        selectable_channel_count: 1,
+        quote: { comparison: 'unavailable', currency: 'USD', prices: [] },
+        attachment_limits: {
+          max_count: 10,
+          max_image_count: 5,
+          max_doc_count: 5,
+          max_single_mb: 10,
+          max_total_mb: 20,
+          supported_types: ['image/png'],
+        },
+      },
+      {
+        model_name: 'claude-3-7-sonnet',
+        display_name: 'Claude 3.7 Sonnet',
+        category: 'chat',
+        vendor: 'Anthropic',
+        icon_url: '',
+        summary: '',
+        guide_markdown: '',
+        is_new: false,
+        sort_order: 2,
+        success_rate: null,
+        samples_24h: 0,
+        latency_ms: null,
+        response_samples_1h: 0,
+        selectable_channel_count: 1,
+        quote: { comparison: 'unavailable', currency: 'USD', prices: [] },
+        attachment_limits: {
+          max_count: 10,
+          max_image_count: 5,
+          max_doc_count: 5,
+          max_single_mb: 10,
+          max_total_mb: 20,
+          supported_types: ['image/png'],
+        },
+      },
+    ]
+
+    render(
+      <SkillsDialog
+        open
+        onOpenChange={() => {}}
+        activeModelName='gpt-4o'
+        chatModels={chatModels}
+      />
+    )
+
+    const officialCard = await screen.findByTestId('skill-card-skl_off_1')
+    expect(
+      screen.getByTestId('skill-recommend-resident-skl_off_1')
+    ).toBeInTheDocument()
+    expect(officialCard.querySelector('img')?.getAttribute('src')).toBe(
+      '/images/mowan/workspace/skills/companion.png'
+    )
+    expect(
+      screen.queryByTestId('skill-community-author-skl_off_1')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId('skill-install-btn-skl_off_1')
+    ).not.toBeInTheDocument()
+
+    const commAuthor = screen.getByTestId('skill-community-author-skl_comm_1')
+    expect(commAuthor.querySelector('img')?.getAttribute('src')).toBe(
+      '/api/mowan/workspace/uploads/lin_av'
+    )
+
+    fireEvent.click(screen.getByTestId('skill-detail-btn-skl_off_1'))
+    await screen.findByTestId('skill-detail-view')
+    expect(
+      screen.queryByTestId('skill-detail-copy-btn')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId('skill-detail-export-md-btn')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('skill-detail-back-btn'))
+
+    fireEvent.click(screen.getByTestId('skill-detail-btn-skl_comm_1'))
+    await screen.findByTestId('skill-detail-view')
+    fireEvent.click(screen.getByTestId('skill-detail-copy-btn'))
+    expect(writeTextSpy).toHaveBeenCalledWith(
+      '# Essay Rules\nWrite crisp paragraphs.'
+    )
+    fireEvent.click(screen.getByTestId('skill-detail-export-md-btn'))
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:skill-md')
+    fireEvent.click(screen.getByTestId('skill-detail-back-btn'))
+
+    fireEvent.click(screen.getByTestId('skills-create-btn'))
+    await screen.findByTestId('skill-editor-form')
+    const modelSelect = screen.getByTestId('skill-polish-model-select')
+    fireEvent.change(modelSelect, { target: { value: 'claude-3-7-sonnet' } })
+    fireEvent.change(screen.getByTestId('skill-editor-content'), {
+      target: { value: 'Draft skill prompt' },
+    })
+    fireEvent.click(screen.getByTestId('skill-polish-btn'))
+    await waitFor(() => {
+      expect(polishSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model_name: 'claude-3-7-sonnet',
+          content: 'Draft skill prompt',
+        })
+      )
+    })
   })
 })
 

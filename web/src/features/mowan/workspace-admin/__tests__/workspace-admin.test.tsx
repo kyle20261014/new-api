@@ -741,4 +741,251 @@ describe('WorkspaceAdminPage operations UI', () => {
       })
     })
   })
+
+  it('supports expert/skill category filter pills, local image upload, duplicate-as-new, and multi-select batch updates', async () => {
+    vi.spyOn(workspaceApi, 'adminGetWorkspaceModels').mockResolvedValue([])
+    vi.spyOn(workspaceApi, 'adminGetPromptExperts').mockResolvedValue([
+      {
+        id: 'exp_a',
+        kind: 'image',
+        scope: 'official',
+        user_id: 0,
+        name: 'General Illustrator',
+        description: 'Clean illustration',
+        category: '通用',
+        cover_url: '/images/mowan/workspace/experts/a.jpg',
+        avatar_url: '/images/mowan/workspace/experts/a-av.jpg',
+        tags: ['插画'],
+        ref_note: '可上传风格参考图',
+        system_prompt: 'Illustrate vividly',
+        requires_ref: false,
+        min_ref_images: 0,
+        max_ref_images: 4,
+        required_slots: [],
+        supports_camera_rec: false,
+        sort_order: 1,
+        enabled: true,
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        id: 'exp_b',
+        kind: 'video',
+        scope: 'official',
+        user_id: 0,
+        name: 'Task Storyboard',
+        description: 'Shot planning',
+        category: '任务型',
+        cover_url: '',
+        avatar_url: '🎬',
+        tags: ['分镜'],
+        ref_note: '上传角色图',
+        system_prompt: 'Plan shots',
+        requires_ref: true,
+        min_ref_images: 1,
+        max_ref_images: 6,
+        required_slots: ['firstFrame'],
+        supports_camera_rec: true,
+        sort_order: 2,
+        enabled: true,
+        created_at: 1,
+        updated_at: 1,
+      },
+    ])
+    vi.spyOn(workspaceApi, 'adminGetSkills').mockResolvedValue([
+      {
+        id: 'sk_1',
+        author_user_id: 0,
+        author_name: '魔丸官方',
+        source: 'official',
+        category: 'writing',
+        name: 'Copywriter Pro',
+        avatar: '/images/mowan/workspace/skills/copywriter.png',
+        description: 'High conversion copy',
+        content: 'Write copy',
+        content_hidden: false,
+        required_tools: [],
+        is_public: true,
+        check_only: true,
+        recommend_resident: true,
+        install_count: 10,
+        score: 95,
+        status: 'active',
+        created_at: 1,
+        updated_at: 1,
+      },
+      {
+        id: 'sk_2',
+        author_user_id: 0,
+        author_name: '魔丸官方',
+        source: 'official',
+        category: 'coding',
+        name: 'Code Reviewer',
+        avatar: '/images/mowan/workspace/skills/coder.png',
+        description: 'Reviews PRs',
+        content: 'Review code',
+        content_hidden: false,
+        required_tools: [],
+        is_public: true,
+        check_only: true,
+        recommend_resident: false,
+        install_count: 20,
+        score: 92,
+        status: 'active',
+        created_at: 1,
+        updated_at: 1,
+      },
+    ])
+    vi.spyOn(workspaceApi, 'adminGetSkillReports').mockResolvedValue([])
+
+    const uploadSpy = vi
+      .spyOn(workspaceApi, 'adminUploadWorkspaceAsset')
+      .mockResolvedValue({
+        id: 'up_admin_1',
+        url: '/api/mowan/workspace/uploads/up_admin_1',
+        preview_url: '/api/mowan/workspace/uploads/up_admin_1?sig=1',
+        mime_type: 'image/png',
+        size_bytes: 256,
+      })
+    const createExpertSpy = vi
+      .spyOn(workspaceApi, 'adminCreatePromptExpert')
+      .mockResolvedValue({
+        id: 'exp_dup',
+        kind: 'image',
+        scope: 'official',
+        user_id: 0,
+        name: 'General Illustrator (Copy)',
+        description: 'Clean illustration',
+        category: '通用',
+        cover_url: '/api/mowan/workspace/uploads/up_admin_1',
+        avatar_url: '/images/mowan/workspace/experts/a-av.jpg',
+        tags: ['插画'],
+        ref_note: '可上传风格参考图',
+        system_prompt: 'Illustrate vividly',
+        requires_ref: false,
+        min_ref_images: 0,
+        max_ref_images: 4,
+        required_slots: [],
+        supports_camera_rec: false,
+        sort_order: 2,
+        enabled: true,
+        created_at: 2,
+        updated_at: 2,
+      })
+    const batchExpertsSpy = vi
+      .spyOn(workspaceApi, 'adminBatchUpdatePromptExperts')
+      .mockResolvedValue({ updated: 2 })
+    const batchSkillsSpy = vi
+      .spyOn(workspaceApi, 'adminBatchUpdateSkills')
+      .mockResolvedValue({ updated: 2 })
+    const createSkillSpy = vi
+      .spyOn(workspaceApi, 'adminCreateOfficialSkill')
+      .mockResolvedValue({
+        id: 'sk_dup',
+        author_user_id: 0,
+        author_name: '魔丸官方',
+        source: 'official',
+        category: 'writing',
+        name: 'Copywriter Pro (Copy)',
+        avatar: '/images/mowan/workspace/skills/copywriter.png',
+        description: 'High conversion copy',
+        content: 'Write copy',
+        content_hidden: false,
+        required_tools: [],
+        is_public: true,
+        check_only: true,
+        recommend_resident: true,
+        install_count: 0,
+        score: 95,
+        status: 'active',
+        created_at: 2,
+        updated_at: 2,
+      })
+
+    await renderAdminPage()
+
+    // 1. Prompt Experts: category pill filter, duplicate-as-new with cover upload, and batch disable
+    fireEvent.click(screen.getByRole('tab', { name: 'Prompt Experts' }))
+    await screen.findByTestId('admin-expert-row-exp_a')
+    expect(screen.getByTestId('admin-expert-row-exp_b')).toBeInTheDocument()
+
+    const expCatGroup = screen.getByRole('group', { name: 'Category' })
+    fireEvent.click(
+      within(expCatGroup).getByRole('button', { name: /Task-Oriented/ })
+    )
+    expect(
+      screen.queryByTestId('admin-expert-row-exp_a')
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId('admin-expert-row-exp_b')).toBeInTheDocument()
+    fireEvent.click(within(expCatGroup).getByRole('button', { name: /^All/ }))
+
+    // Duplicate expert + upload local cover image
+    fireEvent.click(screen.getByTestId('admin-expert-duplicate-exp_a'))
+    const expDialog = await screen.findByRole('dialog')
+    expect(within(expDialog).getByLabelText('Name')).toHaveValue(
+      'General Illustrator (Copy)'
+    )
+    const coverInput = screen.getByTestId('admin-expert-cover-upload-input')
+    fireEvent.change(coverInput, {
+      target: {
+        files: [new File(['png'], 'cover.png', { type: 'image/png' })],
+      },
+    })
+    await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(within(expDialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(createExpertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'General Illustrator (Copy)',
+          cover_url: '/api/mowan/workspace/uploads/up_admin_1',
+        })
+      )
+    })
+
+    // Select all filtered experts & batch disable
+    fireEvent.click(screen.getByTestId('admin-experts-select-all'))
+    fireEvent.click(screen.getByTestId('admin-experts-batch-disable'))
+    await waitFor(() => {
+      expect(batchExpertsSpy).toHaveBeenCalledWith({
+        ids: ['exp_a', 'exp_b'],
+        enabled: false,
+      })
+    })
+
+    // 2. Skills: 9 category pills, WYSIWYG recommend_resident badge, duplicate, and batch check_only toggle
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills & Moderation' }))
+    await screen.findByTestId('admin-skill-row-sk_1')
+    expect(screen.getByTestId('admin-skill-recommend-sk_1')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('admin-skills-cat-coding'))
+    expect(screen.queryByTestId('admin-skill-row-sk_1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('admin-skill-row-sk_2')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('admin-skills-cat-all'))
+
+    fireEvent.click(screen.getByTestId('admin-skill-duplicate-sk_1'))
+    const skDialog = await screen.findByRole('dialog')
+    expect(within(skDialog).getByLabelText('Name')).toHaveValue(
+      'Copywriter Pro (Copy)'
+    )
+    fireEvent.click(within(skDialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(createSkillSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Copywriter Pro (Copy)',
+          recommend_resident: true,
+        })
+      )
+    })
+
+    fireEvent.click(screen.getByTestId('admin-skills-select-all'))
+    fireEvent.click(screen.getByTestId('admin-skills-batch-checkonly-off'))
+    await waitFor(() => {
+      expect(batchSkillsSpy).toHaveBeenCalledWith({
+        ids: ['sk_1', 'sk_2'],
+        check_only: false,
+      })
+    })
+  })
 })

@@ -70,6 +70,7 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
+import { AdminImageUploadField } from './AdminImageUploadField'
 import {
   AdminCardsSkeleton,
   AdminMarkdownField,
@@ -130,6 +131,7 @@ export function AdminModelsSection() {
   const [displayName, setDisplayName] = useState('')
   const [vendor, setVendor] = useState('')
   const [iconUrl, setIconUrl] = useState('')
+  const [iconPreviewUrl, setIconPreviewUrl] = useState('')
   const [summary, setSummary] = useState('')
   const [guideMarkdown, setGuideMarkdown] = useState('')
   const [paramSchemaJson, setParamSchemaJson] = useState('')
@@ -150,6 +152,7 @@ export function AdminModelsSection() {
     setDisplayName(item.meta?.display_name || item.model_name)
     setVendor(item.meta?.vendor || '')
     setIconUrl(item.meta?.icon_url || '')
+    setIconPreviewUrl(item.meta?.icon_url || '')
     setSummary(item.meta?.summary || '')
     setGuideMarkdown(item.meta?.guide_markdown || '')
     setParamSchemaJson(item.meta?.param_schema_json || '')
@@ -656,7 +659,7 @@ export function AdminModelsSection() {
             className='bg-muted/30 flex-row items-center gap-3 p-3.5'
           >
             <ModelAvatar
-              iconUrl={iconUrl}
+              iconUrl={iconPreviewUrl || iconUrl}
               displayName={displayName || editing?.model_name || '?'}
               modelName={editing?.model_name}
               vendor={vendor}
@@ -747,77 +750,69 @@ export function AdminModelsSection() {
             </div>
 
             <div className='space-y-2 sm:col-span-2'>
-              <div className='flex items-center justify-between gap-2'>
-                <Label htmlFor={`${formIdPrefix}-icon-url`}>
-                  {t('workspace.admin.fieldIconUrl')}
-                </Label>
-                {iconUrl.trim() ? (
-                  <Button
-                    type='button'
-                    size='xs'
-                    variant='ghost'
-                    onClick={() => setIconUrl('')}
-                    className='text-muted-foreground h-6 px-1.5 text-[11px]'
-                  >
-                    {t('workspace.admin.iconAutoMatchBtn')}
-                  </Button>
-                ) : null}
-              </div>
-              <Input
+              <AdminImageUploadField
                 id={`${formIdPrefix}-icon-url`}
-                type='url'
-                autoCorrect='off'
-                autoCapitalize='none'
-                spellCheck={false}
+                label={t('workspace.admin.fieldIconUrl')}
                 value={iconUrl}
-                onChange={(e) => setIconUrl(e.target.value)}
+                onChange={setIconUrl}
+                previewUrl={iconPreviewUrl}
+                onPreviewUrlChange={setIconPreviewUrl}
                 placeholder='https://...'
-              />
-              <div
-                role='group'
-                aria-label={t('workspace.admin.builtinIconsLabel')}
-                className='flex flex-wrap items-center gap-1.5'
+                clearLabel={t('workspace.admin.iconAutoMatchBtn')}
+                uploadTestId='admin-model-icon-upload'
               >
-                <button
-                  type='button'
-                  aria-pressed={!iconUrl.trim()}
-                  onClick={() => setIconUrl('')}
-                  className={cn(
-                    'focus-visible:ring-ring/50 inline-flex h-8 cursor-pointer items-center rounded-lg border px-2 text-[11px] font-medium transition-all outline-none focus-visible:ring-2',
-                    !iconUrl.trim()
-                      ? 'border-primary/50 bg-primary/10 text-primary'
-                      : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:text-foreground'
-                  )}
+                <div
+                  role='group'
+                  aria-label={t('workspace.admin.builtinIconsLabel')}
+                  className='flex flex-wrap items-center gap-1.5'
                 >
-                  {t('workspace.admin.iconAutoOption')}
-                </button>
-                {MODEL_BUILTIN_ICON_PRESETS.map((preset) => {
-                  const active = iconUrl.trim() === preset.url
-                  return (
-                    <button
-                      key={preset.url}
-                      type='button'
-                      aria-pressed={active}
-                      title={preset.label}
-                      onClick={() => setIconUrl(preset.url)}
-                      className={cn(
-                        'focus-visible:ring-ring/50 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-all outline-none focus-visible:ring-2',
-                        active
-                          ? 'border-primary bg-primary/10 text-foreground font-medium shadow-2xs'
-                          : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:bg-muted/40 hover:text-foreground'
-                      )}
-                    >
-                      <img
-                        src={preset.url}
-                        alt=''
-                        aria-hidden='true'
-                        className='size-4 shrink-0 rounded-xs object-contain'
-                      />
-                      <span>{preset.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
+                  <button
+                    type='button'
+                    aria-pressed={!iconUrl.trim()}
+                    onClick={() => {
+                      setIconUrl('')
+                      setIconPreviewUrl('')
+                    }}
+                    className={cn(
+                      'focus-visible:ring-ring/50 inline-flex h-8 cursor-pointer items-center rounded-lg border px-2 text-[11px] font-medium transition-all outline-none focus-visible:ring-2',
+                      !iconUrl.trim()
+                        ? 'border-primary/50 bg-primary/10 text-primary'
+                        : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:text-foreground'
+                    )}
+                  >
+                    {t('workspace.admin.iconAutoOption')}
+                  </button>
+                  {MODEL_BUILTIN_ICON_PRESETS.map((preset) => {
+                    const active = iconUrl.trim() === preset.url
+                    return (
+                      <button
+                        key={preset.url}
+                        type='button'
+                        aria-pressed={active}
+                        title={preset.label}
+                        onClick={() => {
+                          setIconUrl(preset.url)
+                          setIconPreviewUrl(preset.url)
+                        }}
+                        className={cn(
+                          'focus-visible:ring-ring/50 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-all outline-none focus-visible:ring-2',
+                          active
+                            ? 'border-primary bg-primary/10 text-foreground font-medium shadow-2xs'
+                            : 'border-border/70 bg-background text-muted-foreground hover:border-border hover:bg-muted/40 hover:text-foreground'
+                        )}
+                      >
+                        <img
+                          src={preset.url}
+                          alt=''
+                          aria-hidden='true'
+                          className='size-4 shrink-0 rounded-xs object-contain'
+                        />
+                        <span>{preset.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </AdminImageUploadField>
             </div>
 
             <div className='space-y-1.5 sm:col-span-2'>

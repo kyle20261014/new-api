@@ -286,9 +286,14 @@ export interface AdminPromptExpertRecord {
   name: string
   description: string
   category: string
+  cover_url?: string
+  avatar_url?: string
+  tags?: string[]
+  ref_note?: string
   system_prompt: string
   requires_ref: boolean
   min_ref_images: number
+  max_ref_images?: number
   required_slots: string[]
   supports_camera_rec: boolean
   sort_order: number
@@ -302,9 +307,14 @@ export interface AdminPromptExpertInput {
   name: string
   description: string
   category: string
+  cover_url?: string
+  avatar_url?: string
+  tags?: string[]
+  ref_note?: string
   system_prompt: string
   requires_ref: boolean
   min_ref_images: number
+  max_ref_images?: number
   required_slots: string[]
   supports_camera_rec: boolean
   sort_order: number
@@ -315,6 +325,7 @@ export interface AdminWorkspaceSkillRecord {
   id: string
   author_user_id: number
   author_name: string
+  author_avatar?: string
   source: 'official' | 'community' | 'user'
   category: string
   name: string
@@ -325,6 +336,7 @@ export interface AdminWorkspaceSkillRecord {
   required_tools: string[]
   is_public: boolean
   check_only: boolean
+  recommend_resident?: boolean
   install_count: number
   score: number
   status?: 'active' | 'hidden'
@@ -340,8 +352,10 @@ export interface AdminUpsertSkillInput {
   content: string
   required_tools: string[]
   author_name?: string
+  author_avatar?: string
   is_public?: boolean
   check_only?: boolean
+  recommend_resident?: boolean
   status?: 'active' | 'hidden'
   score?: number
 }

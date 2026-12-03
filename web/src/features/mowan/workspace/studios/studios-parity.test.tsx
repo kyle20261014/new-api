@@ -305,7 +305,10 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
     expect(screen.queryByTestId('image-complexity-select')).toBeNull()
 
     expect(
-      formatCatalogQuote(seedreamModel.quote, { multiplier: 2, locale: 'en-US' })
+      formatCatalogQuote(seedreamModel.quote, {
+        multiplier: 2,
+        locale: 'en-US',
+      })
     ).toBe('0.16 USD')
   })
 
@@ -379,9 +382,7 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
     expect(screen.queryByTestId('video-open-camera-plaza-btn')).toBeNull()
     expect(screen.getByTestId('video-qr-upload-btn')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('video-ref-link-toggle'))
-    expect(
-      screen.getByTestId('video-reference-link-input')
-    ).toBeInTheDocument()
+    expect(screen.getByTestId('video-reference-link-input')).toBeInTheDocument()
 
     const remixBtn = await screen.findByTestId('task-remix-svid_1')
     fireEvent.click(remixBtn)
@@ -668,5 +669,203 @@ describe('Studios Parity Fixes (W-10, W-11, W-13, W-37 ~ W-43, W-53)', () => {
     const compactRow = await screen.findByTestId('task-compact-row-tsk_v9')
     expect(compactRow).toHaveClass('task-table-row')
     expect(compactRow).toHaveTextContent('Veo 3')
+  })
+
+  it('A2/A3: PromptExpertStudioDialog supports search/category filtering, localized slot guards, pure-ref generation, slot cycling, history sheet, and nested form AI optimize + undo', async () => {
+    vi.spyOn(studioApi, 'listPromptExpertHistory').mockResolvedValue([
+      {
+        id: 'hist_1',
+        user_id: 1,
+        kind: 'video',
+        expert_id: 'exp_gen',
+        expert_name: 'Cinematic Director',
+        model_name: 'gpt-4o',
+        idea: '',
+        ref_count: 1,
+        target_duration_sec: 8,
+        recommend_camera: true,
+        generated_prompt: 'Restored dramatic aerial shot over misty peaks.',
+        recommended_cameras: ['pan_right'],
+        quota_cost: 30,
+        created_at: 1700000100,
+      },
+    ])
+    vi.spyOn(studioApi, 'listPromptExperts').mockResolvedValue([
+      {
+        id: 'exp_gen',
+        kind: 'video',
+        scope: 'official',
+        user_id: 0,
+        name: 'Cinematic Director',
+        description: 'Film grade storytelling',
+        category: '通用',
+        cover_url: '/images/mowan/workspace/experts/demo-cover.jpg',
+        avatar_url: '/images/mowan/workspace/experts/demo-avatar.jpg',
+        tags: ['电影感', '分镜'],
+        ref_note: '可上传任意参考图以保持画风一致',
+        system_prompt: 'Write film prompts',
+        requires_ref: false,
+        min_ref_images: 0,
+        max_ref_images: 6,
+        required_slots: [],
+        supports_camera_rec: true,
+        sort_order: 1,
+        enabled: true,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+      {
+        id: 'exp_task',
+        kind: 'video',
+        scope: 'official',
+        user_id: 0,
+        name: 'First-Last Transition',
+        description: 'Requires first and last frames',
+        category: '任务型',
+        cover_url: '',
+        avatar_url: '🎬',
+        tags: ['首尾帧'],
+        ref_note: '需上传首帧与尾帧各一张',
+        system_prompt: 'Bridge frames',
+        requires_ref: true,
+        min_ref_images: 2,
+        max_ref_images: 4,
+        required_slots: ['firstFrame', 'lastFrame'],
+        supports_camera_rec: true,
+        sort_order: 2,
+        enabled: true,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+    ])
+    const generateSpy = vi
+      .spyOn(studioApi, 'generateExpertPrompt')
+      .mockResolvedValue({
+        id: 'gen_1',
+        prompt: 'Pure-ref cinematic prompt output',
+        recommended_cameras: [],
+        quota_cost: 40,
+        model_name: 'gpt-4o',
+        history_item: {
+          id: 'gen_1',
+          user_id: 1,
+          kind: 'video',
+          expert_id: 'exp_gen',
+          expert_name: 'Cinematic Director',
+          model_name: 'gpt-4o',
+          idea: '',
+          ref_count: 1,
+          target_duration_sec: 8,
+          recommend_camera: true,
+          generated_prompt: 'Pure-ref cinematic prompt output',
+          recommended_cameras: [],
+          quota_cost: 40,
+          created_at: 1700000200,
+        },
+      })
+    const optimizeSpy = vi
+      .spyOn(studioApi, 'optimizeExpertPrompt')
+      .mockResolvedValue({
+        original_prompt: 'Rough system prompt',
+        optimized_prompt: 'Structured optimized system prompt',
+        model_name: 'gpt-4o',
+        quota_cost: 15,
+      })
+
+    const chatModel = makeModel({
+      model_name: 'gpt-4o',
+      display_name: 'GPT-4o',
+      category: 'chat',
+      attachment_limits: {
+        max_count: 10,
+        max_image_count: 8,
+        max_doc_count: 5,
+        max_single_mb: 10,
+        max_total_mb: 20,
+        supported_types: ['image/png'],
+      },
+    })
+
+    const Wrapper = createWrapper()
+    render(
+      <Wrapper>
+        <PromptExpertStudioDialog
+          open
+          onOpenChange={() => {}}
+          kind='video'
+          chatModels={[chatModel]}
+          initialIdea=''
+          initialRefs={[
+            {
+              asset_id: 'ref_1',
+              url: 'https://cdn.example.com/a.png',
+              kind: 'image',
+              slot: 'referenceImage',
+            },
+          ]}
+          onApplyPrompt={() => {}}
+        />
+      </Wrapper>
+    )
+
+    // 1. Visual card with cover/tags/ref_note & localized missing slot guard (never raw 'firstFrame'!)
+    await screen.findByTestId('expert-card-exp_gen')
+    const missingGuard = screen.getByTestId('expert-missing-ref-guard-exp_task')
+    expect(missingGuard.textContent).not.toContain('firstFrame')
+    expect(missingGuard.textContent).not.toContain('lastFrame')
+    expect(
+      screen.getByTestId('expert-model-multimodal-badge')
+    ).toBeInTheDocument()
+
+    // 2. Category pill filter & search
+    fireEvent.click(screen.getByTestId('expert-cat-任务型'))
+    expect(screen.queryByTestId('expert-card-exp_gen')).not.toBeInTheDocument()
+    expect(screen.getByTestId('expert-card-exp_task')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('expert-cat-all'))
+    expect(screen.getByTestId('expert-card-exp_gen')).toBeInTheDocument()
+
+    // 3. Cycle ref slot & pick 8s duration pill & pure-ref Ctrl+Enter generation (blank idea!)
+    const slotBtn = screen.getByTestId('expert-ref-slot-0')
+    fireEvent.click(slotBtn)
+    fireEvent.click(screen.getByTestId('expert-duration-pill-8'))
+    const genBtn = screen.getByTestId('expert-generate-btn')
+    expect(genBtn).not.toBeDisabled()
+    fireEvent.keyDown(screen.getByTestId('expert-idea-input'), {
+      key: 'Enter',
+      ctrlKey: true,
+    })
+    await waitFor(() => {
+      expect(generateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expert_id: 'exp_gen',
+          idea: '',
+          target_duration_sec: 8,
+        })
+      )
+    })
+
+    // 4. Open dedicated history drawer and restore history prompt
+    fireEvent.click(screen.getByTestId('expert-history-drawer-btn'))
+    await screen.findByTestId('expert-history-sheet')
+    fireEvent.click(screen.getByTestId('expert-history-item-0'))
+    expect(screen.getByTestId('expert-generated-output')).toHaveValue(
+      'Restored dramatic aerial shot over misty peaks.'
+    )
+
+    // 5. Open nested form dialog -> 20,000 char counter + AI optimize + 1-click Undo
+    fireEvent.click(screen.getByTestId('expert-new-custom-btn'))
+    await screen.findByTestId('expert-custom-editor-form')
+    expect(screen.getByTestId('expert-editor-char-count')).toHaveTextContent(
+      '20,000'
+    )
+    const promptInput = screen.getByTestId('expert-editor-prompt-input')
+    fireEvent.change(promptInput, { target: { value: 'Rough system prompt' } })
+    fireEvent.click(screen.getByTestId('expert-optimize-btn'))
+    await waitFor(() => {
+      expect(optimizeSpy).toHaveBeenCalledTimes(1)
+      expect(promptInput).toHaveValue('Structured optimized system prompt')
+    })
+    fireEvent.click(screen.getByTestId('expert-optimize-undo-btn'))
+    expect(promptInput).toHaveValue('Rough system prompt')
   })
 })

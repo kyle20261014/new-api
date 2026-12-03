@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1093,4 +1094,192 @@ func TestRealPresetVoicePreviewPipelineW42(t *testing.T) {
 	// Non-audio HTML response from CDN MUST be rejected cleanly with 503
 	badCDNRec := serveSample("voice-04", "")
 	assert.Equal(t, http.StatusServiceUnavailable, badCDNRec.Code)
+}
+
+func TestPromptExpertsUpgradeSeedMigrationRefOnlyOptimizeAndBatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := newStudiosTestDB(t)
+	user := seedTestUser(t, db, 260, 500_000)
+
+	// 1. Verify all 65 official experts (34 image + 31 video) carry local static cover/avatar, tags, ref_note,
+	//    and every referenced file exists under web/public/images/mowan/workspace/experts/.
+	var official []PromptExpert
+	require.NoError(t, db.Where("scope = ?", "official").Order("sort_order asc, id asc").Find(&official).Error)
+	require.Len(t, official, 65)
+
+	var imgCount, vidCount int
+	repoRoot := filepath.Join("..", "..", "..")
+	for _, exp := range official {
+		if exp.Kind == "image" {
+			imgCount++
+		} else if exp.Kind == "video" {
+			vidCount++
+		}
+		assert.True(t, strings.HasPrefix(exp.CoverURL, "/images/mowan/workspace/experts/"), "expert %s missing local cover_url", exp.ID)
+		assert.True(t, strings.HasPrefix(exp.AvatarURL, "/images/mowan/workspace/experts/"), "expert %s missing local avatar_url", exp.ID)
+		assert.NotEmpty(t, exp.Tags, "expert %s missing tags", exp.ID)
+		assert.NotEmpty(t, exp.RefNote, "expert %s missing ref_note", exp.ID)
+
+		coverDisk := filepath.Join(repoRoot, "web", "public", filepath.FromSlash(strings.TrimPrefix(exp.CoverURL, "/")))
+		avatarDisk := filepath.Join(repoRoot, "web", "public", filepath.FromSlash(strings.TrimPrefix(exp.AvatarURL, "/")))
+		_, errCover := os.Stat(coverDisk)
+		_, errAvatar := os.Stat(avatarDisk)
+		assert.NoError(t, errCover, "cover file missing on disk for %s: %s", exp.ID, coverDisk)
+		assert.NoError(t, errAvatar, "avatar file missing on disk for %s: %s", exp.ID, avatarDisk)
+	}
+	assert.Equal(t, 34, imgCount)
+	assert.Equal(t, 31, vidCount)
+
+	// 2. Non-destructive metadata backfill on existing official rows preserves admin-edited system_prompt across repeated Migrate.
+	target := official[0]
+	const customAdminPrompt = "ADMIN CUSTOMIZED SYSTEM PROMPT MUST SURVIVE MIGRATION"
+	require.NoError(t, db.Model(&PromptExpert{}).Where("id = ?", target.ID).Updates(map[string]any{
+		"cover_url":     "",
+		"avatar_url":    "",
+		"tags_json":     "[]",
+		"ref_note":      "",
+		"system_prompt": customAdminPrompt,
+	}).Error)
+	require.NoError(t, Migrate(db))
+	require.NoError(t, Migrate(db)) // idempotent 2nd run
+
+	var reloaded PromptExpert
+	require.NoError(t, db.First(&reloaded, "id = ?", target.ID).Error)
+	assert.Equal(t, customAdminPrompt, reloaded.SystemPrompt, "migration backfill must never overwrite admin-customized system_prompt")
+	assert.True(t, strings.HasPrefix(reloaded.CoverURL, "/images/mowan/workspace/experts/"))
+	assert.True(t, strings.HasPrefix(reloaded.AvatarURL, "/images/mowan/workspace/experts/"))
+	assert.NotEmpty(t, reloaded.Tags)
+	assert.NotEmpty(t, reloaded.RefNote)
+
+	// 3. 20,000 rune limit & max_ref_images validation.
+	assert.Equal(t, 20000, MaxExpertPromptRunes)
+	okInput := PromptExpertInput{
+		Kind:         "image",
+		Name:         "Long Prompt Expert",
+		Category:     "任务型",
+		SystemPrompt: strings.Repeat("创", 12000),
+		MinRefImages: 1,
+		MaxRefImages: 4,
+		Tags:         []string{"写实", "电商"},
+		RefNote:      "请上传一张清晰主体图",
+	}
+	require.NoError(t, validateExpertInput(&okInput))
+
+	overLimit := okInput
+	overLimit.SystemPrompt = strings.Repeat("a", MaxExpertPromptRunes+1)
+	require.Error(t, validateExpertInput(&overLimit))
+
+	badMax := okInput
+	badMax.MinRefImages = 3
+	badMax.MaxRefImages = 2
+	require.Error(t, validateExpertInput(&badMax))
+
+	// 4. Pure reference-image generation (blank idea + valid ref asset) & max_ref_images upper bound.
+	boundedExpert := &PromptExpert{
+		ID:           "exp_user_bounded_1",
+		Kind:         "image",
+		Scope:        "user",
+		UserID:       user.Id,
+		Name:         "Ref Only Bounded Expert",
+		Category:     "任务型",
+		SystemPrompt: "Write a clean visual prompt from reference images.",
+		RequiresRef:  true,
+		MinRefImages: 1,
+		MaxRefImages: 2,
+		Enabled:      true,
+	}
+	require.NoError(t, db.Create(boundedExpert).Error)
+
+	var seenOptModel string
+	prevExecs := ReplaceExecutors(ExecutorSet{
+		TextCompletion: func(_ context.Context, req TextCompletionRequest) (*TextCompletionResult, error) {
+			seenOptModel = req.ModelName
+			return &TextCompletionResult{
+				Text:      "Detailed cinematic prompt derived from uploaded references.",
+				ModelName: req.ModelName,
+				QuotaCost: 120,
+			}, nil
+		},
+	})
+	t.Cleanup(func() { ReplaceExecutors(prevExecs) })
+
+	// Blank idea + 1 ref succeeds.
+	genRes, err := GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:      "image",
+		ExpertID:  boundedExpert.ID,
+		Idea:      "   ",
+		ModelName: "gpt-4o",
+		ReferenceAssets: []StudioRefAsset{
+			{AssetID: "a1", URL: "https://cdn.example.com/r1.png", Kind: "image", Slot: "referenceImage"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, genRes.Prompt, "Detailed cinematic prompt")
+	assert.Equal(t, int64(120), genRes.QuotaCost)
+
+	// Blank idea + 0 refs rejected.
+	_, err = GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:      "image",
+		ExpertID:  target.ID,
+		Idea:      "",
+		ModelName: "gpt-4o",
+	})
+	require.Error(t, err)
+
+	// Exceeding max_ref_images (3 > 2) rejected.
+	_, err = GenerateExpertPrompt(ctx, db, user.Id, GenerateExpertPromptRequest{
+		Kind:      "image",
+		ExpertID:  boundedExpert.ID,
+		Idea:      "test",
+		ModelName: "gpt-4o",
+		ReferenceAssets: []StudioRefAsset{
+			{AssetID: "a1", Kind: "image"},
+			{AssetID: "a2", Kind: "image"},
+			{AssetID: "a3", Kind: "image"},
+		},
+	})
+	require.Error(t, err)
+
+	// 5. AI Optimize Expert System Prompt (custom model, real gateway billing, input bound).
+	optRes, err := OptimizeExpertPrompt(ctx, db, user.Id, OptimizeExpertPromptRequest{
+		Kind:         "image",
+		Name:         "Editorial Fashion",
+		Description:  "Magazine photography prompt helper",
+		SystemPrompt: "Write good fashion prompts.",
+		ModelName:    "gpt-4o",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-4o", seenOptModel)
+	assert.Equal(t, "Write good fashion prompts.", optRes.OriginalPrompt)
+	assert.NotEmpty(t, optRes.OptimizedPrompt)
+	assert.Equal(t, int64(120), optRes.QuotaCost)
+
+	_, err = OptimizeExpertPrompt(ctx, db, user.Id, OptimizeExpertPromptRequest{
+		Kind:         "image",
+		SystemPrompt: strings.Repeat("x", MaxExpertPromptRunes+1),
+		ModelName:    "gpt-4o",
+	})
+	require.Error(t, err)
+
+	// 6. Admin batch enable/disable official experts.
+	batchIDs := []string{official[0].ID, official[1].ID}
+	batchOffRec := performStudioJSONRequest(t, 1, http.MethodPost, "/api/mowan/admin/workspace/prompt-experts/batch", AdminBatchUpdatePromptExperts, map[string]any{
+		"ids":     batchIDs,
+		"enabled": false,
+	})
+	require.Equal(t, http.StatusOK, batchOffRec.Code, batchOffRec.Body.String())
+
+	var disabledCount int64
+	require.NoError(t, db.Model(&PromptExpert{}).Where("id IN ? AND enabled = ?", batchIDs, false).Count(&disabledCount).Error)
+	assert.Equal(t, int64(2), disabledCount)
+
+	batchOnRec := performStudioJSONRequest(t, 1, http.MethodPost, "/api/mowan/admin/workspace/prompt-experts/batch", AdminBatchUpdatePromptExperts, map[string]any{
+		"ids":     batchIDs,
+		"enabled": true,
+	})
+	require.Equal(t, http.StatusOK, batchOnRec.Code, batchOnRec.Body.String())
+	var reEnabledCount int64
+	require.NoError(t, db.Model(&PromptExpert{}).Where("id IN ? AND enabled = ?", batchIDs, true).Count(&reEnabledCount).Error)
+	assert.Equal(t, int64(2), reEnabledCount)
 }

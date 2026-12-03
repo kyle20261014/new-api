@@ -148,9 +148,14 @@ type PromptExpert struct {
 	Name              string                    `gorm:"type:varchar(120);not null" json:"name"`
 	Description       string                    `gorm:"type:varchar(500);not null;default:''" json:"description"`
 	Category          string                    `gorm:"type:varchar(64);not null;default:''" json:"category"`
+	CoverURL          string                    `gorm:"type:varchar(512);not null;default:''" json:"cover_url"`
+	AvatarURL         string                    `gorm:"type:varchar(512);not null;default:''" json:"avatar_url"`
+	Tags              workspace.JSONStringSlice `gorm:"column:tags_json;type:text" json:"tags"`
+	RefNote           string                    `gorm:"type:varchar(300);not null;default:''" json:"ref_note"`
 	SystemPrompt      string                    `gorm:"type:text;not null" json:"system_prompt"`
 	RequiresRef       bool                      `gorm:"not null;default:false" json:"requires_ref"`
 	MinRefImages      int                       `gorm:"not null;default:0" json:"min_ref_images"`
+	MaxRefImages      int                       `gorm:"not null;default:0" json:"max_ref_images"`
 	RequiredSlots     workspace.JSONStringSlice `gorm:"column:required_slots_json;type:text" json:"required_slots"`
 	SupportsCameraRec bool                      `gorm:"not null;default:false" json:"supports_camera_rec"`
 	SortOrder         int                       `gorm:"not null;default:0;index" json:"sort_order"`

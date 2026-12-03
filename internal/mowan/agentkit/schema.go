@@ -158,24 +158,26 @@ func (MemoryTidySnapshot) TableName() string { return "mowan_memory_tidy_snapsho
 
 // WorkspaceSkill represents official, personal, and community-shared skills (A19).
 type WorkspaceSkill struct {
-	ID            string                    `gorm:"type:varchar(64);primaryKey" json:"id"`
-	AuthorUserID  int                       `gorm:"index;not null;default:0" json:"author_user_id"`
-	AuthorName    string                    `gorm:"type:varchar(128);not null;default:''" json:"author_name"`
-	Source        string                    `gorm:"type:varchar(24);index;not null;default:'user'" json:"source"` // official | user | community
-	Category      string                    `gorm:"type:varchar(32);index;not null;default:'writing'" json:"category"`
-	Name          string                    `gorm:"type:varchar(120);not null" json:"name"`
-	Avatar        string                    `gorm:"type:varchar(512);not null;default:'✨'" json:"avatar"`
-	Description   string                    `gorm:"type:text" json:"description"`
-	Content       string                    `gorm:"type:text" json:"content"`
-	RequiredTools workspace.JSONStringSlice `gorm:"column:required_tools_json;type:text" json:"required_tools"`
-	IsPublic      bool                      `gorm:"index;not null;default:false" json:"is_public"`
-	CheckOnly     bool                      `gorm:"not null;default:false" json:"check_only"`
-	InstallCount  int64                     `gorm:"index;not null;default:0" json:"install_count"`
-	UseCount      int64                     `gorm:"not null;default:0" json:"use_count"`
-	Score         float64                   `gorm:"index;not null;default:0" json:"score"`
-	Status        string                    `gorm:"type:varchar(24);index;not null;default:'active'" json:"status"` // active | hidden
-	CreatedAt     int64                     `gorm:"autoCreateTime;index" json:"created_at"`
-	UpdatedAt     int64                     `gorm:"autoUpdateTime" json:"updated_at"`
+	ID                string                    `gorm:"type:varchar(64);primaryKey" json:"id"`
+	AuthorUserID      int                       `gorm:"index;not null;default:0" json:"author_user_id"`
+	AuthorName        string                    `gorm:"type:varchar(128);not null;default:''" json:"author_name"`
+	AuthorAvatar      string                    `gorm:"type:varchar(512);not null;default:''" json:"author_avatar"`
+	Source            string                    `gorm:"type:varchar(24);index;not null;default:'user'" json:"source"` // official | user | community
+	Category          string                    `gorm:"type:varchar(32);index;not null;default:'writing'" json:"category"`
+	Name              string                    `gorm:"type:varchar(120);not null" json:"name"`
+	Avatar            string                    `gorm:"type:varchar(512);not null;default:'✨'" json:"avatar"`
+	Description       string                    `gorm:"type:text" json:"description"`
+	Content           string                    `gorm:"type:text" json:"content"`
+	RequiredTools     workspace.JSONStringSlice `gorm:"column:required_tools_json;type:text" json:"required_tools"`
+	IsPublic          bool                      `gorm:"index;not null;default:false" json:"is_public"`
+	CheckOnly         bool                      `gorm:"not null;default:false" json:"check_only"`
+	RecommendResident bool                      `gorm:"not null;default:false" json:"recommend_resident"`
+	InstallCount      int64                     `gorm:"index;not null;default:0" json:"install_count"`
+	UseCount          int64                     `gorm:"not null;default:0" json:"use_count"`
+	Score             float64                   `gorm:"index;not null;default:0" json:"score"`
+	Status            string                    `gorm:"type:varchar(24);index;not null;default:'active'" json:"status"` // active | hidden
+	CreatedAt         int64                     `gorm:"autoCreateTime;index" json:"created_at"`
+	UpdatedAt         int64                     `gorm:"autoUpdateTime" json:"updated_at"`
 }
 
 func (WorkspaceSkill) TableName() string { return "mowan_skills" }

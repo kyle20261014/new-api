@@ -152,6 +152,7 @@ export interface WorkspaceSkillItem {
   id: string
   author_user_id: number
   author_name: string
+  author_avatar?: string
   source: 'official' | 'user' | 'community'
   category: string
   name: string
@@ -162,6 +163,7 @@ export interface WorkspaceSkillItem {
   required_tools: string[]
   is_public: boolean
   check_only: boolean
+  recommend_resident?: boolean
   is_owner: boolean
   install_count: number
   use_count?: number

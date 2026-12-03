@@ -57,6 +57,7 @@ func RegisterRoutes(api *gin.RouterGroup) {
 	adminGrp := api.Group("/mowan/admin/workspace", middleware.DisableCache(), middleware.TokenOperationAudit(), middleware.AdminAuth())
 	registerAdminPermissionRoute(adminGrp, http.MethodGet, "/skills", authz.WorkspaceAdminRead, HandleAdminListSkills)
 	registerAdminPermissionRoute(adminGrp, http.MethodPost, "/skills", authz.WorkspaceAdminWrite, HandleAdminCreateSkill)
+	registerAdminPermissionRoute(adminGrp, http.MethodPost, "/skills/batch", authz.WorkspaceAdminWrite, HandleAdminBatchUpdateSkills)
 	registerAdminPermissionRoute(adminGrp, http.MethodPut, "/skills/:id", authz.WorkspaceAdminWrite, HandleAdminUpdateSkill)
 	registerAdminPermissionRoute(adminGrp, http.MethodDelete, "/skills/:id", authz.WorkspaceAdminWrite, HandleAdminDeleteSkill)
 	registerAdminPermissionRoute(adminGrp, http.MethodGet, "/skills/reports", authz.WorkspaceAdminRead, HandleAdminListSkillReports)
@@ -625,6 +626,11 @@ func HandleAdminListSkills(c *gin.Context) {
 		writeAgentError(c, err)
 		return
 	}
+	viewerID := c.GetInt("id")
+	for i := range items {
+		items[i].Avatar = signSkillMediaURL(items[i].Avatar, viewerID)
+		items[i].AuthorAvatar = signSkillMediaURL(items[i].AuthorAvatar, viewerID)
+	}
 	common.ApiSuccess(c, gin.H{"items": items})
 }
 
@@ -643,6 +649,21 @@ func HandleAdminCreateSkill(c *gin.Context) {
 	common.ApiSuccess(c, created)
 }
 
+func HandleAdminBatchUpdateSkills(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
+	var req AdminBatchSkillsInput
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		writeAgentError(c, common.NewMessage("Invalid batch skill payload"))
+		return
+	}
+	updated, err := AdminBatchUpdateSkills(c.Request.Context(), model.DB, req)
+	if err != nil {
+		writeAgentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"updated": updated})
+}
+
 func HandleAdminUpdateSkill(c *gin.Context) {
 	var req AdminUpsertSkillInput
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -654,6 +675,9 @@ func HandleAdminUpdateSkill(c *gin.Context) {
 		writeAgentError(c, err)
 		return
 	}
+	viewerID := c.GetInt("id")
+	updated.Avatar = signSkillMediaURL(updated.Avatar, viewerID)
+	updated.AuthorAvatar = signSkillMediaURL(updated.AuthorAvatar, viewerID)
 	common.ApiSuccess(c, updated)
 }
 

@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   RouterProvider,
@@ -470,9 +473,7 @@ describe('verifier iteration-2 regression suite (Fixes 1–3)', () => {
       </QueryClientProvider>
     )
 
-    fireEvent.click(
-      await screen.findByRole('tab', { name: 'Chat Runtime' })
-    )
+    fireEvent.click(await screen.findByRole('tab', { name: 'Chat Runtime' }))
     const toggle = await screen.findByTestId('admin-inject-model-identity')
     await waitFor(() => {
       expect(getDefaultsSpy).toHaveBeenCalledTimes(1)
@@ -929,5 +930,56 @@ describe('verifier iteration-3 regression suite (A2 light-mode bridge & data-the
         expiry_days: 14,
       })
     })
+  })
+
+  it('keeps workspace Base UI dropdown positioners & nested sheets above modal dialogs and styles native selects for both themes', () => {
+    const dialogFlowCss = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'src/features/mowan/llm-demo/dialog-flow.css'
+      ),
+      'utf8'
+    )
+    const workspaceCss = readFileSync(
+      path.resolve(process.cwd(), 'src/features/mowan/workspace/workspace.css'),
+      'utf8'
+    )
+
+    // Base UI floating popups (Select / Popover / DropdownMenu / Combobox / Tooltip)
+    // must elevate their `isolate z-50` Positioner above primary (310) & nested (360) modals
+    for (const slot of [
+      'select-content',
+      'popover-content',
+      'dropdown-menu-content',
+      'combobox-content',
+      'tooltip-content',
+    ]) {
+      expect(dialogFlowCss).toContain(
+        `body:has(.demo-shell) div:has(> [data-slot='${slot}'])`
+      )
+    }
+    expect(dialogFlowCss).toContain('z-index: 410 !important;')
+
+    // Nested Sheet (e.g. PromptExpertHistorySheet over PromptExpertStudioDialog)
+    expect(dialogFlowCss).toContain(
+      "[data-slot='sheet-portal']:has(.ws-nested-dialog) [data-slot='sheet-overlay']"
+    )
+    expect(dialogFlowCss).toContain(
+      "[data-slot='sheet-content'].ws-nested-dialog"
+    )
+    expect(workspaceCss).toContain(
+      "[data-slot='sheet-content'].ws-nested-dialog"
+    )
+
+    // Native selects carry explicit dark/light color-scheme + option styling & TaskPanel chevron
+    expect(workspaceCss).toContain('.ws-native-select')
+    expect(workspaceCss).toContain('.ws-native-select option')
+    expect(workspaceCss).toContain('.jngc-polish-model-select')
+    expect(workspaceCss).toMatch(
+      /\.task-source-filters select\.task-filter-control\s*\{[^}]*appearance:\s*auto/
+    )
+    expect(workspaceCss).toMatch(
+      /\.task-source-filters select\.task-filter-control\s*\{[^}]*color-scheme:\s*dark/
+    )
   })
 })

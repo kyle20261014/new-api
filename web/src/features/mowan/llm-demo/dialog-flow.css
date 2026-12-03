@@ -3,7 +3,9 @@
  *   260-280  Mobile sheets / Transfer / Merge / Export popovers
  *   300/310  First-level PrototypeDialog overlay / content
  *   320      Fullscreen prompt editor & Web sandbox fullscreen preview
- *   350/360  Nested ConfirmDialog (alert-dialog) & nested sub-modals
+ *   350/360  Nested ConfirmDialog (alert-dialog), nested Sheet & nested sub-modals
+ *   410      Base UI floating popups (Select / Popover / DropdownMenu / Combobox / Tooltip)
+ *   420      HelpPopover (`?` contextual bubble)
  */
 body:has(.demo-shell) [data-slot='dialog-overlay'] {
   z-index: 300;
@@ -40,17 +42,23 @@ body:has(.demo-shell) [data-slot='dialog-content'] {
   z-index: 310;
 }
 
-/* Nested dialogs & ConfirmDialog (alert-dialog) always rise above primary dialogs (310) & fullscreen (320) */
+/* Nested dialogs, nested Sheet & ConfirmDialog (alert-dialog) always rise above primary dialogs (310) & fullscreen (320) */
 body:has(.demo-shell) [data-slot='alert-dialog-overlay'],
 body:has(.demo-shell) .ws-nested-dialog-overlay,
 [data-slot='dialog-portal']:has(.ws-nested-dialog) [data-slot='dialog-overlay'],
 [data-slot='dialog-portal']:has(.ws-nested-dialog-content)
   [data-slot='dialog-overlay'],
+[data-slot='sheet-portal']:has(.ws-nested-dialog) [data-slot='sheet-overlay'],
 body:has(.demo-shell)
   div:has(> .ws-nested-dialog)
   > [data-slot='dialog-overlay'],
 body:has(.demo-shell)
-  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog) {
+  div:has(> .ws-nested-dialog)
+  > [data-slot='sheet-overlay'],
+body:has(.demo-shell)
+  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog),
+body:has(.demo-shell)
+  [data-slot='sheet-overlay']:has(~ [data-slot='sheet-content'].ws-nested-dialog) {
   z-index: 350 !important;
   background: rgba(0, 0, 0, 0.72);
   -webkit-backdrop-filter: blur(8px);
@@ -66,12 +74,22 @@ html[data-theme='light']
   [data-slot='dialog-portal']:has(.ws-nested-dialog-content)
   [data-slot='dialog-overlay'],
 html[data-theme='light']
+  [data-slot='sheet-portal']:has(.ws-nested-dialog)
+  [data-slot='sheet-overlay'],
+html[data-theme='light']
   body:has(.demo-shell)
   div:has(> .ws-nested-dialog)
   > [data-slot='dialog-overlay'],
 html[data-theme='light']
   body:has(.demo-shell)
-  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog) {
+  div:has(> .ws-nested-dialog)
+  > [data-slot='sheet-overlay'],
+html[data-theme='light']
+  body:has(.demo-shell)
+  [data-slot='dialog-overlay']:has(~ [data-slot='dialog-content'].ws-nested-dialog),
+html[data-theme='light']
+  body:has(.demo-shell)
+  [data-slot='sheet-overlay']:has(~ [data-slot='sheet-content'].ws-nested-dialog) {
   background: rgba(15, 23, 42, 0.4);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
@@ -80,9 +98,30 @@ html[data-theme='light']
 body:has(.demo-shell) [data-slot='alert-dialog-content'],
 body:has(.demo-shell) .ws-nested-dialog-content,
 body:has(.demo-shell) [data-slot='dialog-content'].ws-nested-dialog,
+body:has(.demo-shell) [data-slot='sheet-content'].ws-nested-dialog,
 body:has(.demo-shell) [data-slot='alert-dialog-content'].ws-nested-dialog {
   z-index: 360 !important;
+}
+
+body:has(.demo-shell) [data-slot='alert-dialog-content'],
+body:has(.demo-shell) .ws-nested-dialog-content,
+body:has(.demo-shell) [data-slot='dialog-content'].ws-nested-dialog,
+body:has(.demo-shell) [data-slot='alert-dialog-content'].ws-nested-dialog {
   animation: ws-dialog-enter 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Base UI floating popups (Select / Popover / DropdownMenu / Combobox / Tooltip)
+ * wrap their popup inside a Positioner with `isolate z-50`. Elevate that Positioner
+ * above primary (310) & nested (360) workspace dialogs and below HelpPopover (420)
+ * so dropdowns inside PromptExpertStudioDialog, CompareDialog, MediaProcessorDialog,
+ * and MediaProcessingConfirmDialog never get buried behind their enclosing modal.
+ */
+body:has(.demo-shell) div:has(> [data-slot='select-content']),
+body:has(.demo-shell) div:has(> [data-slot='popover-content']),
+body:has(.demo-shell) div:has(> [data-slot='dropdown-menu-content']),
+body:has(.demo-shell) div:has(> [data-slot='combobox-content']),
+body:has(.demo-shell) div:has(> [data-slot='tooltip-content']) {
+  z-index: 410 !important;
 }
 
 /* Popover, HelpPopover & floating TaskPanel subtle entrance transitions (W-45) */

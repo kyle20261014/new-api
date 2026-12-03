@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
+	"github.com/QuantumNous/new-api/middleware"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,6 +29,7 @@ const (
 	MaxSkillNameRunes     = 80
 	MaxSkillDescRunes     = 300
 	MaxSkillAvatarRunes   = 512
+	MaxSkillBatchIDs      = 200
 )
 
 func sanitizeSkillAvatar(raw string) string {
@@ -40,9 +42,34 @@ func sanitizeSkillAvatar(raw string) string {
 		return "✨"
 	}
 	if strings.HasPrefix(avatar, "/") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return truncateRunesClean(avatar, MaxSkillAvatarRunes)
+		if normalized := workspace.NormalizeCatalogAssetURL(avatar, MaxSkillAvatarRunes); normalized != "" {
+			return normalized
+		}
+		return "✨"
 	}
 	return truncateRunesClean(avatar, 16)
+}
+
+func sanitizeSkillOptionalURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return workspace.NormalizeCatalogAssetURL(trimmed, MaxSkillAvatarRunes)
+	}
+	return ""
+}
+
+func signSkillMediaURL(raw string, viewerUserID int) string {
+	if viewerUserID > 0 && strings.HasPrefix(raw, "/api/mowan/workspace/uploads/") {
+		return middleware.SignWorkspaceMediaURL(raw, viewerUserID)
+	}
+	return raw
 }
 
 var (
@@ -111,27 +138,29 @@ func skillCategoryFilterValues(cat string) []string {
 }
 
 type SkillView struct {
-	ID            string   `json:"id"`
-	AuthorUserID  int      `json:"author_user_id"`
-	AuthorName    string   `json:"author_name"`
-	Source        string   `json:"source"`
-	Category      string   `json:"category"`
-	Name          string   `json:"name"`
-	Avatar        string   `json:"avatar"`
-	Description   string   `json:"description"`
-	Content       string   `json:"content"`
-	ContentHidden bool     `json:"content_hidden"`
-	RequiredTools []string `json:"required_tools"`
-	IsPublic      bool     `json:"is_public"`
-	CheckOnly     bool     `json:"check_only"`
-	IsOwner       bool     `json:"is_owner"`
-	InstallCount  int64    `json:"install_count"`
-	UseCount      int64    `json:"use_count"`
-	Score         float64  `json:"score"`
-	Status        string   `json:"status,omitempty"`
-	ActiveMode    string   `json:"active_mode"` // "" | resident | on_demand
-	CreatedAt     int64    `json:"created_at"`
-	UpdatedAt     int64    `json:"updated_at"`
+	ID                string   `json:"id"`
+	AuthorUserID      int      `json:"author_user_id"`
+	AuthorName        string   `json:"author_name"`
+	AuthorAvatar      string   `json:"author_avatar"`
+	Source            string   `json:"source"`
+	Category          string   `json:"category"`
+	Name              string   `json:"name"`
+	Avatar            string   `json:"avatar"`
+	Description       string   `json:"description"`
+	Content           string   `json:"content"`
+	ContentHidden     bool     `json:"content_hidden"`
+	RequiredTools     []string `json:"required_tools"`
+	IsPublic          bool     `json:"is_public"`
+	CheckOnly         bool     `json:"check_only"`
+	RecommendResident bool     `json:"recommend_resident"`
+	IsOwner           bool     `json:"is_owner"`
+	InstallCount      int64    `json:"install_count"`
+	UseCount          int64    `json:"use_count"`
+	Score             float64  `json:"score"`
+	Status            string   `json:"status,omitempty"`
+	ActiveMode        string   `json:"active_mode"` // "" | resident | on_demand
+	CreatedAt         int64    `json:"created_at"`
+	UpdatedAt         int64    `json:"updated_at"`
 }
 
 func toSkillView(s WorkspaceSkill, viewerUserID int, isAdmin bool, activeMode string) SkillView {
@@ -152,27 +181,29 @@ func toSkillView(s WorkspaceSkill, viewerUserID int, isAdmin bool, activeMode st
 		cat = normalized
 	}
 	return SkillView{
-		ID:            s.ID,
-		AuthorUserID:  s.AuthorUserID,
-		AuthorName:    s.AuthorName,
-		Source:        s.Source,
-		Category:      cat,
-		Name:          s.Name,
-		Avatar:        s.Avatar,
-		Description:   s.Description,
-		Content:       content,
-		ContentHidden: contentHidden,
-		RequiredTools: reqTools,
-		IsPublic:      s.IsPublic,
-		CheckOnly:     s.CheckOnly,
-		IsOwner:       isOwner,
-		InstallCount:  s.InstallCount,
-		UseCount:      s.UseCount,
-		Score:         s.Score,
-		Status:        s.Status,
-		ActiveMode:    activeMode,
-		CreatedAt:     s.CreatedAt,
-		UpdatedAt:     s.UpdatedAt,
+		ID:                s.ID,
+		AuthorUserID:      s.AuthorUserID,
+		AuthorName:        s.AuthorName,
+		AuthorAvatar:      signSkillMediaURL(s.AuthorAvatar, viewerUserID),
+		Source:            s.Source,
+		Category:          cat,
+		Name:              s.Name,
+		Avatar:            signSkillMediaURL(s.Avatar, viewerUserID),
+		Description:       s.Description,
+		Content:           content,
+		ContentHidden:     contentHidden,
+		RequiredTools:     reqTools,
+		IsPublic:          s.IsPublic,
+		CheckOnly:         s.CheckOnly,
+		RecommendResident: s.RecommendResident,
+		IsOwner:           isOwner,
+		InstallCount:      s.InstallCount,
+		UseCount:          s.UseCount,
+		Score:             s.Score,
+		Status:            s.Status,
+		ActiveMode:        activeMode,
+		CreatedAt:         s.CreatedAt,
+		UpdatedAt:         s.UpdatedAt,
 	}
 }
 
@@ -442,6 +473,7 @@ func GetActiveSkillsRawForExecution(ctx context.Context, db *gorm.DB, userID int
 type UpsertSkillInput struct {
 	Name          string   `json:"name"`
 	Avatar        string   `json:"avatar"`
+	AuthorAvatar  string   `json:"author_avatar"`
 	Category      string   `json:"category"`
 	Description   string   `json:"description"`
 	Content       string   `json:"content"`
@@ -477,6 +509,7 @@ func CreateUserSkill(ctx context.Context, db *gorm.DB, userID int, authorName st
 		ID:            "skl_" + strings.ReplaceAll(common.GetUUID(), "-", ""),
 		AuthorUserID:  userID,
 		AuthorName:    strings.TrimSpace(authorName),
+		AuthorAvatar:  sanitizeSkillOptionalURL(in.AuthorAvatar),
 		Source:        source,
 		Category:      category,
 		Name:          name,
@@ -523,6 +556,9 @@ func UpdateUserSkill(ctx context.Context, db *gorm.DB, userID int, skillID strin
 	skill.Name = name
 	if avatar := strings.TrimSpace(in.Avatar); avatar != "" {
 		skill.Avatar = sanitizeSkillAvatar(avatar)
+	}
+	if authorAvatar := strings.TrimSpace(in.AuthorAvatar); authorAvatar != "" {
+		skill.AuthorAvatar = sanitizeSkillOptionalURL(authorAvatar)
 	}
 	skill.Category = category
 	skill.Description = truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes)
@@ -1094,18 +1130,27 @@ func PolishSkillContent(ctx context.Context, db *gorm.DB, userID int, modelName,
 // ============================================================================
 
 type AdminUpsertSkillInput struct {
-	Name          string   `json:"name"`
-	Avatar        string   `json:"avatar"`
-	Category      string   `json:"category"`
-	Description   string   `json:"description"`
-	Content       string   `json:"content"`
-	RequiredTools []string `json:"required_tools"`
-	AuthorName    string   `json:"author_name"`
-	Source        string   `json:"source"`
-	IsPublic      *bool    `json:"is_public"`
-	CheckOnly     *bool    `json:"check_only"`
-	Status        string   `json:"status"` // active | hidden
-	Score         *float64 `json:"score"`
+	Name              string   `json:"name"`
+	Avatar            string   `json:"avatar"`
+	AuthorAvatar      string   `json:"author_avatar"`
+	Category          string   `json:"category"`
+	Description       string   `json:"description"`
+	Content           string   `json:"content"`
+	RequiredTools     []string `json:"required_tools"`
+	AuthorName        string   `json:"author_name"`
+	Source            string   `json:"source"`
+	IsPublic          *bool    `json:"is_public"`
+	CheckOnly         *bool    `json:"check_only"`
+	RecommendResident *bool    `json:"recommend_resident"`
+	Status            string   `json:"status"` // active | hidden
+	Score             *float64 `json:"score"`
+}
+
+type AdminBatchSkillsInput struct {
+	IDs               []string `json:"ids"`
+	Status            string   `json:"status"` // optional: active | hidden
+	CheckOnly         *bool    `json:"check_only"`
+	RecommendResident *bool    `json:"recommend_resident"`
 }
 
 func AdminListSkills(ctx context.Context, db *gorm.DB, sourceFilter, query string) ([]SkillView, error) {
@@ -1161,9 +1206,13 @@ func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in 
 	if in.IsPublic != nil {
 		isPublic = *in.IsPublic
 	}
-	checkOnly := false
+	checkOnly := isPublic
 	if in.CheckOnly != nil {
 		checkOnly = *in.CheckOnly && isPublic
+	}
+	recommendResident := false
+	if in.RecommendResident != nil {
+		recommendResident = *in.RecommendResident
 	}
 	score := 90.0
 	if in.Score != nil && !math.IsNaN(*in.Score) && !math.IsInf(*in.Score, 0) && *in.Score >= 0 && *in.Score <= 1000 {
@@ -1172,22 +1221,24 @@ func AdminCreateOfficialSkill(ctx context.Context, db *gorm.DB, adminID int, in 
 
 	now := time.Now().Unix()
 	skill := WorkspaceSkill{
-		ID:            "skill_official_" + strings.ReplaceAll(common.GetUUID(), "-", "")[:16],
-		AuthorUserID:  0,
-		AuthorName:    truncateRunesClean(authorName, 120),
-		Source:        "official",
-		Category:      category,
-		Name:          name,
-		Avatar:        avatar,
-		Description:   truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes),
-		Content:       content,
-		RequiredTools: sanitizeRequiredTools(in.RequiredTools),
-		IsPublic:      isPublic,
-		CheckOnly:     checkOnly,
-		Score:         score,
-		Status:        status,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:                "skill_official_" + strings.ReplaceAll(common.GetUUID(), "-", "")[:16],
+		AuthorUserID:      0,
+		AuthorName:        truncateRunesClean(authorName, 120),
+		AuthorAvatar:      sanitizeSkillOptionalURL(in.AuthorAvatar),
+		Source:            "official",
+		Category:          category,
+		Name:              name,
+		Avatar:            avatar,
+		Description:       truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes),
+		Content:           content,
+		RequiredTools:     sanitizeRequiredTools(in.RequiredTools),
+		IsPublic:          isPublic,
+		CheckOnly:         checkOnly,
+		RecommendResident: recommendResident,
+		Score:             score,
+		Status:            status,
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 	if err := db.WithContext(ctx).Create(&skill).Error; err != nil {
 		return nil, err
@@ -1226,6 +1277,9 @@ func AdminUpdateSkill(ctx context.Context, db *gorm.DB, skillID string, in Admin
 	if author := strings.TrimSpace(in.AuthorName); author != "" {
 		skill.AuthorName = truncateRunesClean(author, 120)
 	}
+	if authorAvatar := strings.TrimSpace(in.AuthorAvatar); authorAvatar != "" {
+		skill.AuthorAvatar = sanitizeSkillOptionalURL(authorAvatar)
+	}
 	skill.Category = category
 	skill.Description = truncateRunesClean(strings.TrimSpace(in.Description), MaxSkillDescRunes)
 	skill.Content = content
@@ -1235,6 +1289,9 @@ func AdminUpdateSkill(ctx context.Context, db *gorm.DB, skillID string, in Admin
 	}
 	if in.CheckOnly != nil {
 		skill.CheckOnly = *in.CheckOnly && skill.IsPublic
+	}
+	if in.RecommendResident != nil {
+		skill.RecommendResident = *in.RecommendResident
 	}
 	if st := strings.TrimSpace(strings.ToLower(in.Status)); st == "active" || st == "hidden" {
 		skill.Status = st
@@ -1268,4 +1325,48 @@ func AdminDeleteSkill(ctx context.Context, db *gorm.DB, skillID string) error {
 		}
 		return tx.Where("skill_id = ?", trimmedID).Delete(&SkillReport{}).Error
 	})
+}
+
+func AdminBatchUpdateSkills(ctx context.Context, db *gorm.DB, in AdminBatchSkillsInput) (int64, error) {
+	if db == nil {
+		return 0, errors.New("agentkit database unavailable")
+	}
+	cleaned := make([]string, 0, len(in.IDs))
+	seen := make(map[string]bool, len(in.IDs))
+	for _, raw := range in.IDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	if len(cleaned) == 0 || len(cleaned) > MaxSkillBatchIDs {
+		return 0, common.NewMessage("Please select between 1 and 200 skills")
+	}
+	updates := map[string]any{}
+	if st := strings.TrimSpace(strings.ToLower(in.Status)); st != "" {
+		if st != "active" && st != "hidden" {
+			return 0, common.NewMessage("Invalid skill status")
+		}
+		updates["status"] = st
+	}
+	if in.CheckOnly != nil {
+		updates["check_only"] = *in.CheckOnly
+	}
+	if in.RecommendResident != nil {
+		updates["recommend_resident"] = *in.RecommendResident
+	}
+	if len(updates) == 0 {
+		return 0, common.NewMessage("No batch update action specified")
+	}
+	updates["updated_at"] = time.Now().Unix()
+	res := db.WithContext(ctx).
+		Model(&WorkspaceSkill{}).
+		Where("id IN ?", cleaned).
+		Updates(updates)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return res.RowsAffected, nil
 }

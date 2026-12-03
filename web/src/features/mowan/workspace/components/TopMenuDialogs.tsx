@@ -379,8 +379,7 @@ function DevicesDialog(props: {
               const deviceLabel =
                 friendlyParts.length > 0
                   ? friendlyParts.join(' · ')
-                  : session.user_agent ||
-                    t('workspace.devices.unknownDevice')
+                  : session.user_agent || t('workspace.devices.unknownDevice')
               const locationField = (
                 session as typeof session & { location?: string }
               ).location
@@ -726,7 +725,9 @@ function SupportDialog(props: {
       <div className='tishikuang-body space-y-3 text-left text-xs leading-relaxed'>
         {props.support.hours ? (
           <div className='text-center'>
-            <p className='tishikuang-line'>{t('workspace.support.hoursLabel')}</p>
+            <p className='tishikuang-line'>
+              {t('workspace.support.hoursLabel')}
+            </p>
             <p className='tishikuang-hours'>{props.support.hours}</p>
           </div>
         ) : null}
@@ -1505,7 +1506,11 @@ function TicketSubmissionDialog(props: {
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className={isComplaint ? 'complaint-input' : 'feedback-input'}
+                  className={
+                    isComplaint
+                      ? 'complaint-input ws-native-select'
+                      : 'feedback-input ws-native-select'
+                  }
                 >
                   {categoryOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>

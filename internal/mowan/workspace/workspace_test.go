@@ -114,11 +114,13 @@ func newTestWorkspaceEngine(userID int, role int) *gin.Engine {
 	ws.GET("/feedbacks", ListFeedbacks)
 	ws.POST("/feedbacks", CreateFeedback)
 	ws.POST("/uploads/evidence", UploadEvidence)
+	ws.POST("/uploads/catalog-asset", UploadCatalogAsset)
 	ws.GET("/uploads/:id", ServeUpload)
 	ws.GET("/help", ListHelpArticles)
 	ws.GET("/support", GetSupportConfig)
 
 	wsAdmin := engine.Group("/api/mowan/admin/workspace")
+	wsAdmin.POST("/uploads/asset", UploadCatalogAsset)
 	wsAdmin.GET("/models", AdminListModels)
 	wsAdmin.POST("/models", AdminUpsertModelMeta)
 	wsAdmin.PUT("/models/:model_name", AdminUpsertModelMeta)
@@ -1198,4 +1200,83 @@ func TestAdminRelayDefaultsCRUDAndValidation(t *testing.T) {
 	assert.Equal(t, 1800, payload["cache_read_tokens"])
 	assert.Equal(t, 500, payload["cache_creation_tokens"])
 	assert.Equal(t, ChatProtocolClaudeMessages, payload["relay_protocol"])
+}
+
+func TestCatalogAssetUploadCrossUserAccessAndPrivacyIsolation(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+	owner := model.User{Id: 801, Username: "owner801", AffCode: "aff801", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	other := model.User{Id: 802, Username: "other802", AffCode: "aff802", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	admin := model.User{Id: 803, Username: "admin803", AffCode: "aff803", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleAdminUser}
+	require.NoError(t, db.Create(&[]model.User{owner, other, admin}).Error)
+
+	ownerEngine := newTestWorkspaceEngine(owner.Id, owner.Role)
+	otherEngine := newTestWorkspaceEngine(other.Id, other.Role)
+	adminEngine := newTestWorkspaceEngine(admin.Id, admin.Role)
+
+	uploadFile := func(engine *gin.Engine, endpoint, filename string, payload []byte, purpose string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		if purpose != "" {
+			require.NoError(t, w.WriteField("purpose", purpose))
+		}
+		part, err := w.CreateFormFile("file", filename)
+		require.NoError(t, err)
+		_, err = part.Write(payload)
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+
+		req := httptest.NewRequest(http.MethodPost, endpoint, &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+
+	pngBytes := makeValidPNGBytes(t)
+
+	// 1. Admin uploads catalog asset -> canonical URL + signed preview_url, readable by any logged-in workspace user with nosniff.
+	adminUpRec := uploadFile(adminEngine, "/api/mowan/admin/workspace/uploads/asset", "cover.png", pngBytes, "")
+	require.Equal(t, http.StatusOK, adminUpRec.Code, adminUpRec.Body.String())
+	var upResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			ID         string `json:"id"`
+			URL        string `json:"url"`
+			PreviewURL string `json:"preview_url"`
+			MimeType   string `json:"mime_type"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(adminUpRec.Body.Bytes(), &upResp))
+	require.True(t, upResp.Success)
+	assert.Equal(t, "/api/mowan/workspace/uploads/"+upResp.Data.ID, upResp.Data.URL)
+	assert.Contains(t, upResp.Data.PreviewURL, "/api/mowan/workspace/uploads/"+upResp.Data.ID)
+	assert.Equal(t, "image/png", upResp.Data.MimeType)
+
+	otherGetCatalog := performJSONRequest(t, otherEngine, http.MethodGet, upResp.Data.URL, nil)
+	assert.Equal(t, http.StatusOK, otherGetCatalog.Code)
+	assert.Equal(t, "nosniff", otherGetCatalog.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, pngBytes, otherGetCatalog.Body.Bytes())
+
+	// 2. Disguised SVG & HTML payloads are strictly rejected on catalog-asset endpoint.
+	svgRec := uploadFile(ownerEngine, "/api/mowan/workspace/uploads/catalog-asset", "evil.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>`), "")
+	assert.Equal(t, http.StatusBadRequest, svgRec.Code)
+	htmlRec := uploadFile(ownerEngine, "/api/mowan/workspace/uploads/catalog-asset", "fake.png", []byte(`<html><script>alert(1)</script></html>`), "")
+	assert.Equal(t, http.StatusBadRequest, htmlRec.Code)
+
+	// 3. Private evidence upload remains strictly isolated from other non-admin users.
+	evRec := uploadFile(ownerEngine, "/api/mowan/workspace/uploads/evidence", "proof.png", pngBytes, "evidence")
+	require.Equal(t, http.StatusOK, evRec.Code)
+	var evResp struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(evRec.Body.Bytes(), &evResp))
+	otherGetEv := performJSONRequest(t, otherEngine, http.MethodGet, "/api/mowan/workspace/uploads/"+evResp.Data.ID, nil)
+	assert.Equal(t, http.StatusForbidden, otherGetEv.Code)
+
+	// 4. NormalizeCatalogAssetURL strips HMAC query strings and blocks dangerous schemes.
+	assert.Equal(t, "/api/mowan/workspace/uploads/abc123", NormalizeCatalogAssetURL("/api/mowan/workspace/uploads/abc123?uid=1&exp=999&sig=deadbeef", 512))
+	assert.Empty(t, NormalizeCatalogAssetURL("javascript:alert(1)", 512))
+	assert.Empty(t, NormalizeCatalogAssetURL("data:image/svg+xml;base64,PHN2Zz4=", 512))
 }

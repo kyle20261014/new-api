@@ -248,6 +248,42 @@ export async function createWorkspaceFeedback(payload: {
   return body.data
 }
 
+export interface WorkspaceCatalogAssetUploadResult {
+  id: string
+  url: string
+  preview_url: string
+  mime_type: string
+  size_bytes: number
+}
+
+export async function uploadWorkspaceCatalogAsset(
+  file: File
+): Promise<WorkspaceCatalogAssetUploadResult> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post<ApiResponse<WorkspaceCatalogAssetUploadResult>>(
+    '/api/mowan/workspace/uploads/catalog-asset',
+    form
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing catalog asset upload response')
+  return body.data
+}
+
+export async function adminUploadWorkspaceAsset(
+  file: File
+): Promise<WorkspaceCatalogAssetUploadResult> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post<ApiResponse<WorkspaceCatalogAssetUploadResult>>(
+    '/api/mowan/admin/workspace/uploads/asset',
+    form
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing admin asset upload response')
+  return body.data
+}
+
 export async function uploadWorkspaceEvidence(
   file: File,
   purpose: 'evidence' | 'background' = 'evidence'
@@ -600,6 +636,18 @@ export async function adminDeletePromptExpert(id: string): Promise<void> {
   requireServerSuccess(res.data)
 }
 
+export async function adminBatchUpdatePromptExperts(payload: {
+  ids: string[]
+  enabled: boolean
+}): Promise<{ updated: number }> {
+  const res = await api.post<ApiResponse<{ updated: number }>>(
+    '/api/mowan/admin/workspace/prompt-experts/batch',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data ?? { updated: 0 }
+}
+
 export async function adminGetSkills(
   params?: { source?: 'official' | 'all' | 'community' | 'user'; q?: string },
   signal?: AbortSignal
@@ -645,6 +693,20 @@ export async function adminDeleteSkill(id: string): Promise<void> {
     `/api/mowan/admin/workspace/skills/${encodeURIComponent(id)}`
   )
   requireServerSuccess(res.data)
+}
+
+export async function adminBatchUpdateSkills(payload: {
+  ids: string[]
+  status?: 'active' | 'hidden'
+  check_only?: boolean
+  recommend_resident?: boolean
+}): Promise<{ updated: number }> {
+  const res = await api.post<ApiResponse<{ updated: number }>>(
+    '/api/mowan/admin/workspace/skills/batch',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  return body.data ?? { updated: 0 }
 }
 
 export async function adminGetSkillReports(

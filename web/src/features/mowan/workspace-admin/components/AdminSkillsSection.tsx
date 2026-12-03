@@ -18,10 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  CheckCircle2,
+  CopyPlus,
   Download,
   EyeOff,
   Globe,
   Lock,
+  LockOpen,
   Pencil,
   Plus,
   ShieldAlert,
@@ -49,12 +52,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ComboboxInput } from '@/components/ui/combobox-input'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
+  adminBatchUpdateSkills,
   adminCreateOfficialSkill,
   adminDeleteSkill,
   adminGetSkillReports,
@@ -71,6 +76,7 @@ import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
+import { AdminImageUploadField } from './AdminImageUploadField'
 import {
   AdminListSkeleton,
   AdminMarkdownField,
@@ -88,6 +94,7 @@ import {
 } from './AdminShared'
 import {
   ALL_SKILL_TOOL_KEYS,
+  isAssetImageUrl,
   PAID_SKILL_TOOL_SET,
   REPORT_QUICK_NOTE_KEYS,
   REPORT_STATUS_LABEL_KEYS,
@@ -110,6 +117,42 @@ function getReportTone(status: ReportStatus): StatusPillTone {
   return 'neutral'
 }
 
+function renderSkillIcon(
+  value: string,
+  sizeClassName: string,
+  textClassName = 'text-base'
+) {
+  if (isAssetImageUrl(value)) {
+    return (
+      <span
+        className={cn(
+          'bg-muted border-border/60 flex shrink-0 items-center justify-center overflow-hidden rounded-lg border',
+          sizeClassName
+        )}
+      >
+        <img
+          src={value}
+          alt=''
+          loading='lazy'
+          className='size-full object-cover'
+        />
+      </span>
+    )
+  }
+  return (
+    <span
+      aria-hidden='true'
+      className={cn(
+        'bg-muted flex shrink-0 items-center justify-center rounded-lg',
+        sizeClassName,
+        textClassName
+      )}
+    >
+      {value.trim() || '✨'}
+    </span>
+  )
+}
+
 export function AdminSkillsSection() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -124,6 +167,8 @@ export function AdminSkillsSection() {
     'pending'
   )
 
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
   const [editing, setEditing] = useState<
     AdminWorkspaceSkillRecord | 'new' | null
   >(null)
@@ -132,6 +177,7 @@ export function AdminSkillsSection() {
 
   const [name, setName] = useState('')
   const [avatar, setAvatar] = useState('✨')
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('')
   const [category, setCategory] = useState('writing')
   const [authorName, setAuthorName] = useState('魔丸官方')
   const [description, setDescription] = useState('')
@@ -140,7 +186,8 @@ export function AdminSkillsSection() {
   const [score, setScore] = useState(90)
   const [status, setStatus] = useState<'active' | 'hidden'>('active')
   const [isPublic, setIsPublic] = useState(true)
-  const [checkOnly, setCheckOnly] = useState(false)
+  const [checkOnly, setCheckOnly] = useState(true)
+  const [recommendResident, setRecommendResident] = useState(false)
 
   const [reportDrafts, setReportDrafts] = useState<
     Record<
@@ -170,6 +217,7 @@ export function AdminSkillsSection() {
     setEditing('new')
     setName('')
     setAvatar('✨')
+    setAvatarPreviewUrl('')
     setCategory('writing')
     setAuthorName('魔丸官方')
     setDescription('')
@@ -178,13 +226,15 @@ export function AdminSkillsSection() {
     setScore(90)
     setStatus('active')
     setIsPublic(true)
-    setCheckOnly(false)
+    setCheckOnly(true)
+    setRecommendResident(false)
   }
 
   const openEditSkill = (item: AdminWorkspaceSkillRecord) => {
     setEditing(item)
     setName(item.name)
     setAvatar(item.avatar || '✨')
+    setAvatarPreviewUrl(item.avatar || '')
     setCategory(item.category || 'writing')
     setAuthorName(item.author_name || '')
     setDescription(item.description || '')
@@ -194,6 +244,24 @@ export function AdminSkillsSection() {
     setStatus(item.status === 'hidden' ? 'hidden' : 'active')
     setIsPublic(item.is_public)
     setCheckOnly(item.check_only)
+    setRecommendResident(Boolean(item.recommend_resident))
+  }
+
+  const openDuplicateSkill = (item: AdminWorkspaceSkillRecord) => {
+    setEditing('new')
+    setName(`${item.name} (${t('workspace.admin.copySuffix')})`)
+    setAvatar(item.avatar || '✨')
+    setAvatarPreviewUrl(item.avatar || '')
+    setCategory(item.category || 'writing')
+    setAuthorName(item.author_name || '魔丸官方')
+    setDescription(item.description || '')
+    setContent(item.content || '')
+    setRequiredTools(item.required_tools ?? [])
+    setScore(item.score ?? 90)
+    setStatus(item.status === 'hidden' ? 'hidden' : 'active')
+    setIsPublic(item.is_public)
+    setCheckOnly(item.check_only)
+    setRecommendResident(Boolean(item.recommend_resident))
   }
 
   const saveSkillMutation = useMutation({
@@ -210,6 +278,7 @@ export function AdminSkillsSection() {
         status,
         is_public: isPublic,
         check_only: checkOnly,
+        recommend_resident: recommendResident,
       }
       if (editing === 'new') {
         return adminCreateOfficialSkill(payload)
@@ -244,6 +313,27 @@ export function AdminSkillsSection() {
     onError: (err) => handleServerError(err),
   })
 
+  const batchSkillsMutation = useMutation({
+    mutationFn: (payload: {
+      ids: string[]
+      status?: 'active' | 'hidden'
+      check_only?: boolean
+      recommend_resident?: boolean
+    }) => adminBatchUpdateSkills(payload),
+    onSuccess: (res) => {
+      setSelectedIds([])
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace-admin', 'skills'],
+      })
+      toast.success(
+        t('workspace.admin.batchUpdatedToast', {
+          count: formatNumber(res.updated, locale),
+        })
+      )
+    },
+    onError: (err) => handleServerError(err),
+  })
+
   const reviewReportMutation = useMutation({
     mutationFn: (rep: AdminSkillReportRecord) => {
       const draft = reportDrafts[rep.id] ?? {
@@ -268,10 +358,47 @@ export function AdminSkillsSection() {
   const skills = skillsQuery.data ?? EMPTY_SKILLS
   const reports = reportsQuery.data ?? EMPTY_REPORTS
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: skills.length }
+    for (const cat of SKILL_CATEGORIES) {
+      counts[cat] = 0
+    }
+    for (const s of skills) {
+      if (s.category && Object.hasOwn(counts, s.category)) {
+        counts[s.category] += 1
+      }
+    }
+    return counts
+  }, [skills])
+
   const filteredSkills = useMemo(() => {
     if (categoryFilter === 'all') return skills
     return skills.filter((s) => s.category === categoryFilter)
   }, [skills, categoryFilter])
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const visibleSelectedCount = useMemo(
+    () => filteredSkills.filter((s) => selectedSet.has(s.id)).length,
+    [filteredSkills, selectedSet]
+  )
+  const allVisibleSelected =
+    filteredSkills.length > 0 && visibleSelectedCount === filteredSkills.length
+
+  const toggleSelectOne = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      if (!checked) return prev.filter((item) => item !== id)
+      return prev.includes(id) ? prev : [...prev, id]
+    })
+  }
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    if (checked) {
+      setSelectedIds(filteredSkills.map((s) => s.id))
+    } else {
+      const visibleIds = new Set(filteredSkills.map((s) => s.id))
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)))
+    }
+  }
 
   const stats = useMemo(() => {
     let officialCount = 0
@@ -303,17 +430,6 @@ export function AdminSkillsSection() {
         value: 'community' as const,
         label: t('workspace.admin.skillsSourceCommunity'),
       },
-    ],
-    [t]
-  )
-
-  const categoryFilterOptions = useMemo(
-    () => [
-      { value: 'all', label: t('workspace.admin.filterAllCategories') },
-      ...SKILL_CATEGORIES.map((cat) => ({
-        value: cat,
-        label: t(SKILL_CATEGORY_LABEL_KEYS[cat] ?? cat),
-      })),
     ],
     [t]
   )
@@ -469,6 +585,7 @@ export function AdminSkillsSection() {
       <div className='grid gap-3 xl:grid-cols-2'>
         {filteredSkills.map((skill) => {
           const isHidden = skill.status === 'hidden'
+          const isSelected = selectedSet.has(skill.id)
           const catLabelKey = SKILL_CATEGORY_LABEL_KEYS[skill.category]
           const sourceLabel =
             skill.source === 'official'
@@ -481,24 +598,45 @@ export function AdminSkillsSection() {
               data-testid={`admin-skill-row-${skill.id}`}
               className={cn(
                 'border-border/80 bg-background/60 hover:border-primary/35 flex flex-col justify-between gap-3 rounded-xl border p-4 transition-all duration-150',
+                isSelected && 'border-primary/70 ring-primary/25 ring-2',
                 isHidden && 'opacity-75'
               )}
             >
               <div className='space-y-2.5'>
                 <div className='flex items-start justify-between gap-2.5'>
                   <div className='flex min-w-0 items-center gap-2.5'>
-                    <span
-                      aria-hidden='true'
-                      className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-lg text-base'
-                    >
-                      {skill.avatar || '✨'}
-                    </span>
+                    <Checkbox
+                      data-testid={`admin-skill-select-${skill.id}`}
+                      checked={isSelected}
+                      aria-label={t('workspace.admin.selectItemAria', {
+                        name: skill.name,
+                      })}
+                      onCheckedChange={(v) =>
+                        toggleSelectOne(skill.id, Boolean(v))
+                      }
+                    />
+                    {renderSkillIcon(
+                      skill.avatar || '✨',
+                      'size-10',
+                      'text-lg'
+                    )}
                     <div className='min-w-0'>
                       <h3 className='text-foreground truncate text-sm font-semibold'>
                         {skill.name}
                       </h3>
                       <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-xs'>
-                        <span>{skill.author_name}</span>
+                        <span className='inline-flex items-center gap-1'>
+                          {isAssetImageUrl(skill.author_avatar) &&
+                          skill.author_avatar ? (
+                            <img
+                              src={skill.author_avatar}
+                              alt=''
+                              loading='lazy'
+                              className='size-3.5 rounded-full object-cover'
+                            />
+                          ) : null}
+                          <span>{skill.author_name}</span>
+                        </span>
                         <span className='inline-flex items-center gap-0.5 tabular-nums'>
                           <Star
                             className='text-warning size-3 fill-current'
@@ -532,6 +670,18 @@ export function AdminSkillsSection() {
                   <Badge variant='outline' className='text-[11px]'>
                     {catLabelKey ? t(catLabelKey) : skill.category}
                   </Badge>
+                  {skill.recommend_resident ? (
+                    <Badge
+                      variant='secondary'
+                      data-testid={`admin-skill-recommend-${skill.id}`}
+                      className='border-primary/30 bg-primary/10 text-primary gap-1 border text-[11px]'
+                    >
+                      <Sparkles className='size-2.5' aria-hidden='true' />
+                      <span>
+                        {t('workspace.skills.recommendResidentBadge')}
+                      </span>
+                    </Badge>
+                  ) : null}
                   {skill.is_public ? (
                     <Badge
                       variant='outline'
@@ -590,6 +740,17 @@ export function AdminSkillsSection() {
               </div>
 
               <footer className='border-border/60 flex items-center justify-end gap-1.5 border-t pt-2.5'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  data-testid={`admin-skill-duplicate-${skill.id}`}
+                  onClick={() => openDuplicateSkill(skill)}
+                  className='h-7 gap-1 text-xs'
+                >
+                  <CopyPlus className='size-3' aria-hidden='true' />
+                  <span>{t('workspace.admin.duplicateBtn')}</span>
+                </Button>
                 <Button
                   type='button'
                   size='sm'
@@ -776,6 +937,8 @@ export function AdminSkillsSection() {
     )
   }
 
+  const activeAvatarPreview = avatarPreviewUrl || avatar
+
   return (
     <div data-testid='admin-skills-section' className='space-y-5'>
       <AdminStatStrip
@@ -840,28 +1003,20 @@ export function AdminSkillsSection() {
           </CardAction>
         </CardHeader>
 
-        <CardContent className='space-y-4'>
+        <CardContent className='space-y-3.5'>
           <AdminToolbar
             ariaLabel={t('workspace.admin.skillsOfficialTitle')}
             className='bg-muted/25'
           >
-            <div className='flex flex-wrap items-center gap-2'>
-              <AdminSegmentedFilter
-                value={sourceFilter}
-                onChange={setSourceFilter}
-                options={sourceOptions}
-                ariaLabel={t('workspace.admin.skillsOfficialTitle')}
-              />
-              <div className='w-40'>
-                <AdminSelectField
-                  size='sm'
-                  value={categoryFilter}
-                  onValueChange={setCategoryFilter}
-                  options={categoryFilterOptions}
-                  ariaLabel={t('workspace.admin.fieldCategory')}
-                />
-              </div>
-            </div>
+            <AdminSegmentedFilter
+              value={sourceFilter}
+              onChange={(next) => {
+                setSourceFilter(next)
+                setSelectedIds([])
+              }}
+              options={sourceOptions}
+              ariaLabel={t('workspace.admin.skillsOfficialTitle')}
+            />
             <AdminSearchInput
               value={searchQuery}
               onChange={setSearchQuery}
@@ -869,6 +1024,163 @@ export function AdminSkillsSection() {
               className='sm:w-56'
             />
           </AdminToolbar>
+
+          {/* 9 Standard Skill Category Filter Pills with Counts */}
+          <div
+            role='group'
+            aria-label={t('workspace.admin.fieldCategory')}
+            data-testid='admin-skills-category-pills'
+            className='flex flex-wrap items-center gap-1.5'
+          >
+            <button
+              type='button'
+              aria-pressed={categoryFilter === 'all'}
+              data-testid='admin-skills-cat-all'
+              onClick={() => setCategoryFilter('all')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                categoryFilter === 'all'
+                  ? 'border-primary/50 bg-primary/10 text-primary'
+                  : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <span>{t('workspace.admin.filterAllCategories')}</span>
+              <span className='text-[11px] tabular-nums opacity-75'>
+                {formatNumber(categoryCounts.all ?? 0, locale)}
+              </span>
+            </button>
+            {SKILL_CATEGORIES.map((cat) => {
+              const active = categoryFilter === cat
+              return (
+                <button
+                  key={cat}
+                  type='button'
+                  aria-pressed={active}
+                  data-testid={`admin-skills-cat-${cat}`}
+                  onClick={() => setCategoryFilter(cat)}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                    active
+                      ? 'border-primary/50 bg-primary/10 text-primary'
+                      : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <span>{t(SKILL_CATEGORY_LABEL_KEYS[cat] ?? cat)}</span>
+                  <span className='text-[11px] tabular-nums opacity-75'>
+                    {formatNumber(categoryCounts[cat] ?? 0, locale)}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Multi-Select & Batch Action Bar */}
+          {filteredSkills.length > 0 ? (
+            <div
+              data-testid='admin-skills-batch-bar'
+              className='border-border/70 bg-muted/25 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs'
+            >
+              <label className='inline-flex cursor-pointer items-center gap-2 font-medium'>
+                <Checkbox
+                  data-testid='admin-skills-select-all'
+                  checked={allVisibleSelected}
+                  onCheckedChange={(v) => toggleSelectAllVisible(Boolean(v))}
+                />
+                <span>{t('workspace.admin.selectAllFiltered')}</span>
+                {selectedIds.length > 0 ? (
+                  <Badge
+                    variant='secondary'
+                    className='text-[11px] tabular-nums'
+                  >
+                    {t('workspace.admin.selectedCountTag', {
+                      count: formatNumber(selectedIds.length, locale),
+                    })}
+                  </Badge>
+                ) : null}
+              </label>
+              {selectedIds.length > 0 ? (
+                <div className='flex flex-wrap items-center gap-1.5'>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    data-testid='admin-skills-batch-enable'
+                    disabled={batchSkillsMutation.isPending}
+                    onClick={() =>
+                      batchSkillsMutation.mutate({
+                        ids: selectedIds,
+                        status: 'active',
+                      })
+                    }
+                    className='h-7 gap-1 text-xs'
+                  >
+                    <CheckCircle2 className='size-3' aria-hidden='true' />
+                    <span>{t('workspace.admin.batchEnableBtn')}</span>
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    data-testid='admin-skills-batch-disable'
+                    disabled={batchSkillsMutation.isPending}
+                    onClick={() =>
+                      batchSkillsMutation.mutate({
+                        ids: selectedIds,
+                        status: 'hidden',
+                      })
+                    }
+                    className='h-7 gap-1 text-xs'
+                  >
+                    <EyeOff className='size-3' aria-hidden='true' />
+                    <span>{t('workspace.admin.batchDisableBtn')}</span>
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    data-testid='admin-skills-batch-checkonly-on'
+                    disabled={batchSkillsMutation.isPending}
+                    onClick={() =>
+                      batchSkillsMutation.mutate({
+                        ids: selectedIds,
+                        check_only: true,
+                      })
+                    }
+                    className='h-7 gap-1 text-xs'
+                  >
+                    <Lock className='size-3' aria-hidden='true' />
+                    <span>{t('workspace.admin.batchCheckOnlyOnBtn')}</span>
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    data-testid='admin-skills-batch-checkonly-off'
+                    disabled={batchSkillsMutation.isPending}
+                    onClick={() =>
+                      batchSkillsMutation.mutate({
+                        ids: selectedIds,
+                        check_only: false,
+                      })
+                    }
+                    className='h-7 gap-1 text-xs'
+                  >
+                    <LockOpen className='size-3' aria-hidden='true' />
+                    <span>{t('workspace.admin.batchCheckOnlyOffBtn')}</span>
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => setSelectedIds([])}
+                    className='h-7 text-xs'
+                  >
+                    {t('workspace.common.clear')}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {skillsCatalogContent}
         </CardContent>
@@ -935,13 +1247,9 @@ export function AdminSkillsSection() {
         }
       >
         <div className='space-y-4'>
+          {/* WYSIWYG Skill Card Preview */}
           <div className='border-border/70 bg-muted/30 flex items-center gap-3 rounded-xl border p-3.5'>
-            <span
-              aria-hidden='true'
-              className='bg-background flex size-10 shrink-0 items-center justify-center rounded-lg border text-lg shadow-xs'
-            >
-              {avatar.trim() || '✨'}
-            </span>
+            {renderSkillIcon(activeAvatarPreview || '✨', 'size-11', 'text-lg')}
             <div className='min-w-0 flex-1'>
               <div className='flex flex-wrap items-center gap-1.5'>
                 <span className='text-foreground truncate text-sm font-semibold'>
@@ -950,6 +1258,21 @@ export function AdminSkillsSection() {
                 <Badge variant='secondary' className='text-[11px]'>
                   {t(SKILL_CATEGORY_LABEL_KEYS[category] ?? category)}
                 </Badge>
+                {recommendResident ? (
+                  <Badge
+                    variant='secondary'
+                    className='border-primary/30 bg-primary/10 text-primary gap-0.5 border text-[10px]'
+                  >
+                    <Sparkles className='size-2.5' aria-hidden='true' />
+                    <span>{t('workspace.skills.recommendResidentBadge')}</span>
+                  </Badge>
+                ) : null}
+                {checkOnly ? (
+                  <Badge variant='outline' className='gap-0.5 text-[10px]'>
+                    <Lock className='size-2.5' aria-hidden='true' />
+                    <span>{t('workspace.admin.badgeCheckOnly')}</span>
+                  </Badge>
+                ) : null}
               </div>
               <p className='text-muted-foreground truncate text-xs'>
                 {authorName.trim() || '魔丸官方'} ·{' '}
@@ -976,10 +1299,29 @@ export function AdminSkillsSection() {
             </div>
 
             <div className='space-y-1.5'>
-              <Label htmlFor={`${formIdPrefix}-skill-avatar`}>
-                {t('workspace.admin.fieldAvatar')}
+              <Label htmlFor={`${formIdPrefix}-skill-category`}>
+                {t('workspace.admin.fieldCategory')}
               </Label>
-              <div className='space-y-2'>
+              <AdminSelectField
+                id={`${formIdPrefix}-skill-category`}
+                value={category}
+                onValueChange={setCategory}
+                options={skillCategoryOptions}
+              />
+            </div>
+
+            <div className='sm:col-span-2'>
+              <AdminImageUploadField
+                id={`${formIdPrefix}-skill-avatar`}
+                label={t('workspace.admin.fieldAvatar')}
+                value={avatar}
+                onChange={setAvatar}
+                previewUrl={avatarPreviewUrl}
+                onPreviewUrlChange={setAvatarPreviewUrl}
+                aspect='square'
+                placeholder='/images/mowan/workspace/skills/... or ✨'
+                uploadTestId='admin-skill-avatar-upload'
+              >
                 <div
                   role='group'
                   aria-label={`${t('workspace.admin.fieldAvatar')} (${t('workspace.admin.quickTemplatesLabel').replaceAll(/[:：]\s*$/g, '')})`}
@@ -992,7 +1334,10 @@ export function AdminSkillsSection() {
                         key={emoji}
                         type='button'
                         aria-pressed={active}
-                        onClick={() => setAvatar(emoji)}
+                        onClick={() => {
+                          setAvatar(emoji)
+                          setAvatarPreviewUrl(emoji)
+                        }}
                         className={cn(
                           'focus-visible:ring-ring/50 flex size-7 cursor-pointer items-center justify-center rounded-md border text-sm transition-all outline-none focus-visible:ring-2',
                           active
@@ -1005,26 +1350,7 @@ export function AdminSkillsSection() {
                     )
                   })}
                 </div>
-                <Input
-                  id={`${formIdPrefix}-skill-avatar`}
-                  value={avatar}
-                  onChange={(e) => setAvatar(e.target.value)}
-                  placeholder='✨'
-                  className='h-8 text-xs'
-                />
-              </div>
-            </div>
-
-            <div className='space-y-1.5'>
-              <Label htmlFor={`${formIdPrefix}-skill-category`}>
-                {t('workspace.admin.fieldCategory')}
-              </Label>
-              <AdminSelectField
-                id={`${formIdPrefix}-skill-category`}
-                value={category}
-                onValueChange={setCategory}
-                options={skillCategoryOptions}
-              />
+              </AdminImageUploadField>
             </div>
 
             <div className='space-y-1.5'>
@@ -1042,25 +1368,6 @@ export function AdminSkillsSection() {
             </div>
 
             <div className='space-y-1.5'>
-              <Label htmlFor={`${formIdPrefix}-skill-score`}>
-                {t('workspace.admin.fieldScore')}
-              </Label>
-              <Input
-                id={`${formIdPrefix}-skill-score`}
-                type='number'
-                step='0.5'
-                value={score}
-                onChange={(e) => setScore(Number(e.target.value) || 0)}
-              />
-              <AdminPresetPills
-                value={score}
-                onSelect={setScore}
-                options={scorePresetOptions}
-                ariaLabel={t('workspace.admin.fieldScore')}
-              />
-            </div>
-
-            <div className='space-y-1.5'>
               <Label htmlFor={`${formIdPrefix}-skill-status`}>
                 {t('workspace.admin.fieldStatus')}
               </Label>
@@ -1070,6 +1377,28 @@ export function AdminSkillsSection() {
                 onValueChange={setStatus}
                 options={skillStatusOptions}
               />
+            </div>
+
+            <div className='space-y-1.5 sm:col-span-2'>
+              <Label htmlFor={`${formIdPrefix}-skill-score`}>
+                {t('workspace.admin.fieldScore')}
+              </Label>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Input
+                  id={`${formIdPrefix}-skill-score`}
+                  type='number'
+                  step='0.5'
+                  value={score}
+                  onChange={(e) => setScore(Number(e.target.value) || 0)}
+                  className='w-24 tabular-nums'
+                />
+                <AdminPresetPills
+                  value={score}
+                  onSelect={setScore}
+                  options={scorePresetOptions}
+                  ariaLabel={t('workspace.admin.fieldScore')}
+                />
+              </div>
             </div>
 
             <div className='space-y-1.5 sm:col-span-2'>
@@ -1121,18 +1450,26 @@ export function AdminSkillsSection() {
               />
             </div>
 
-            <AdminSwitchCard
-              id={`${formIdPrefix}-skill-public`}
-              checked={isPublic}
-              onCheckedChange={setIsPublic}
-              label={t('workspace.admin.fieldIsPublic')}
-            />
-            <AdminSwitchCard
-              id={`${formIdPrefix}-skill-check-only`}
-              checked={checkOnly}
-              onCheckedChange={setCheckOnly}
-              label={t('workspace.admin.fieldCheckOnly')}
-            />
+            <div className='grid gap-2.5 sm:col-span-2 sm:grid-cols-3'>
+              <AdminSwitchCard
+                id={`${formIdPrefix}-skill-public`}
+                checked={isPublic}
+                onCheckedChange={setIsPublic}
+                label={t('workspace.admin.fieldIsPublic')}
+              />
+              <AdminSwitchCard
+                id={`${formIdPrefix}-skill-check-only`}
+                checked={checkOnly}
+                onCheckedChange={setCheckOnly}
+                label={t('workspace.admin.fieldCheckOnly')}
+              />
+              <AdminSwitchCard
+                id={`${formIdPrefix}-skill-recommend-resident`}
+                checked={recommendResident}
+                onCheckedChange={setRecommendResident}
+                label={t('workspace.admin.fieldRecommendResident')}
+              />
+            </div>
           </div>
         </div>
       </Dialog>

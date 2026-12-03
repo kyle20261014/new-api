@@ -1341,4 +1341,9 @@ export const STATIC_I18N_KEYS = [
   'workspace.mediaTools.op.volume.label',
   'workspace.mediaTools.op.volume.helpTitle',
   'workspace.mediaTools.op.volume.helpDesc',
+  // Prompt expert category filter dynamic keys
+  'workspace.promptExpert.categoryAll',
+  'workspace.promptExpert.categoryGeneral',
+  'workspace.promptExpert.categoryIndustry',
+  'workspace.promptExpert.categoryTask',
 ] as const

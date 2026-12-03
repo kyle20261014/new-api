@@ -303,6 +303,11 @@ func GetModels(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load workspace models"))
 		return
 	}
+	for i := range models {
+		if strings.HasPrefix(models[i].IconURL, "/api/mowan/workspace/uploads/") {
+			models[i].IconURL = middleware.SignWorkspaceMediaURL(models[i].IconURL, userID)
+		}
+	}
 	common.ApiSuccess(c, gin.H{"items": models, "vendors": vendors})
 }
 
@@ -763,11 +768,61 @@ func UploadEvidence(c *gin.Context) {
 		writeWorkspaceBadRequest(c, err)
 		return
 	}
+	signed := middleware.SignWorkspaceMediaURL(urlStr, userID)
+	outURL := signed
+	if record.Purpose == "catalog_asset" {
+		outURL = urlStr
+	}
 	common.ApiSuccess(c, gin.H{
-		"id":         record.ID,
-		"url":        middleware.SignWorkspaceMediaURL(urlStr, userID),
-		"mime_type":  record.MimeType,
-		"size_bytes": record.SizeBytes,
+		"id":          record.ID,
+		"url":         outURL,
+		"preview_url": signed,
+		"mime_type":   record.MimeType,
+		"size_bytes":  record.SizeBytes,
+	})
+}
+
+// UploadCatalogAsset stores a magic-byte validated PNG/JPG/WebP/GIF image with purpose="catalog_asset"
+// so experts, skills, and model catalog icons can be displayed cleanly across authenticated workspace users.
+func UploadCatalogAsset(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Unauthorized"))
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxEvidenceUploadBytes+65536)
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Image file is required and cannot exceed 10 MB"))
+		return
+	}
+	if fileHeader.Size > MaxEvidenceUploadBytes {
+		writeWorkspaceBadRequest(c, common.NewMessage("Image size cannot exceed 10 MB"))
+		return
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Failed to read uploaded image"))
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, MaxEvidenceUploadBytes+1))
+	if err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Failed to read uploaded image"))
+		return
+	}
+	record, urlStr, err := StoreValidatedUpload(model.DB.WithContext(c.Request.Context()), userID, "catalog_asset", data)
+	if err != nil {
+		writeWorkspaceBadRequest(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"id":          record.ID,
+		"url":         urlStr,
+		"preview_url": middleware.SignWorkspaceMediaURL(urlStr, userID),
+		"mime_type":   record.MimeType,
+		"size_bytes":  record.SizeBytes,
 	})
 }
 
@@ -788,7 +843,7 @@ func ServeUpload(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	if record.UserID != userID {
+	if record.Purpose != "catalog_asset" && record.UserID != userID {
 		allowed := false
 		if c.GetInt("role") >= common.RoleAdminUser {
 			allowed = authz.Can(userID, c.GetInt("role"), authz.WorkspaceAdminRead)
@@ -805,7 +860,11 @@ func ServeUpload(c *gin.Context) {
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
-	c.Header("Cache-Control", "private, max-age=3600")
+	if record.Purpose == "catalog_asset" {
+		c.Header("Cache-Control", "private, max-age=86400")
+	} else {
+		c.Header("Cache-Control", "private, max-age=3600")
+	}
 	c.File(fullPath)
 }
 
