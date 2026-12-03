@@ -32,6 +32,7 @@ func RegisterRoutes(api *gin.RouterGroup) {
 	grp.DELETE("/prompt-experts/:id", HandleDeletePromptExpert)
 	grp.GET("/prompt-experts/history", HandleListPromptExpertHistory)
 	grp.POST("/prompt-experts/generate", middleware.UserCriticalRateLimit("workspace-studio-expert"), HandleGenerateExpertPrompt)
+	grp.POST("/prompt-experts/optimize", middleware.UserCriticalRateLimit("workspace-studio-expert"), HandleOptimizeExpertPrompt)
 
 	// A15 — Audio Studio, Structured AI Lyrics, 40-Voice Picker & Dual-Slot Voice Clone
 	grp.POST("/audio/generate-lyrics", middleware.UserCriticalRateLimit("workspace-studio-lyrics"), HandleGenerateLyrics)

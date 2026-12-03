@@ -22,6 +22,7 @@ func init() {
 		"DELETE /api/mowan/workspace/studios/prompt-experts/:id":    accessTokenScopeRule("profile:write"),
 		"GET /api/mowan/workspace/studios/prompt-experts/history":   accessTokenScopeRule("profile:read"),
 		"POST /api/mowan/workspace/studios/prompt-experts/generate": accessTokenSessionRule,
+		"POST /api/mowan/workspace/studios/prompt-experts/optimize": accessTokenSessionRule,
 
 		// A15 — Audio Studio, Structured AI Lyrics, Voice Catalog & Dual-Slot Voice Clone
 		"POST /api/mowan/workspace/studios/audio/generate-lyrics":  accessTokenSessionRule,

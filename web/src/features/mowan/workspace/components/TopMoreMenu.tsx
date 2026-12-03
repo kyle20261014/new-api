@@ -141,11 +141,12 @@ export function TopMoreMenu(props: TopMoreMenuProps) {
 
   useLayoutEffect(() => {
     if (!themeOpen || !themeBtnRef.current) return
+    let raf = 0
     const update = () => {
       const rect = themeBtnRef.current?.getBoundingClientRect()
       if (!rect) return
-      const popW = 232
-      const popH = 340
+      const popW = themePopoverRef.current?.offsetWidth || 232
+      const popH = themePopoverRef.current?.offsetHeight || 340
       let left = Math.round(rect.left - 44)
       if (left + popW > window.innerWidth - 12) {
         left = window.innerWidth - popW - 12
@@ -153,13 +154,23 @@ export function TopMoreMenu(props: TopMoreMenuProps) {
       if (left < 12) left = 12
       let top = Math.round(rect.bottom + 8)
       if (top + popH > window.innerHeight - 12) {
-        top = Math.max(12, window.innerHeight - popH - 12)
+        const aboveTop = Math.round(rect.top - popH - 8)
+        top =
+          aboveTop >= 12
+            ? aboveTop
+            : Math.max(12, window.innerHeight - popH - 12)
       }
       setThemePos({ top, left })
     }
     update()
+    raf = window.requestAnimationFrame(update)
     window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
   }, [themeOpen])
 
   useEffect(() => {

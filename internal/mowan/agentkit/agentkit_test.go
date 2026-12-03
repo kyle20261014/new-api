@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -113,6 +114,7 @@ func newAgentKitTestRouter(userID, role int) *gin.Engine {
 	admin := engine.Group("/api/mowan/admin/workspace/skills")
 	admin.GET("", middleware.RequirePermission(authz.WorkspaceAdminRead), HandleAdminListSkills)
 	admin.POST("", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminCreateSkill)
+	admin.POST("/batch", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminBatchUpdateSkills)
 	admin.PUT("/:id", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminUpdateSkill)
 	admin.DELETE("/:id", middleware.RequirePermission(authz.WorkspaceAdminWrite), HandleAdminDeleteSkill)
 	admin.GET("/reports", middleware.RequirePermission(authz.WorkspaceAdminRead), HandleAdminListSkillReports)
@@ -140,13 +142,52 @@ func performAgentJSON(t *testing.T, engine *gin.Engine, method, path string, bod
 func TestAgentKitMigrationsIdempotentAndOfficialSeeds(t *testing.T) {
 	db := setupAgentKitTestDB(t)
 
-	// Re-running Migrate must be idempotent without duplicating official seeds.
+	// Simulate an existing DB with a legacy official seed + binding and a custom user skill.
+	require.NoError(t, db.Create(&WorkspaceSkill{
+		ID:       "skill_official_research_analyst",
+		Source:   "official",
+		Category: "education",
+		Name:     "Legacy Official Skill",
+		Status:   "active",
+	}).Error)
+	require.NoError(t, db.Create(&UserSkillBinding{
+		UserID:  77,
+		SkillID: "skill_official_research_analyst",
+		Mode:    SkillModeOnDemand,
+	}).Error)
+	require.NoError(t, db.Create(&WorkspaceSkill{
+		ID:           "skill_user_keep_me",
+		AuthorUserID: 77,
+		Source:       "user",
+		Category:     "writing",
+		Name:         "My Custom Skill",
+		Status:       "active",
+	}).Error)
+
+	// Re-running Migrate must be idempotent, cleanly replace legacy seeds, and preserve user skills.
 	require.NoError(t, workspace.Migrate(db))
 	require.NoError(t, Migrate(db))
 
-	var officialCount int64
-	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("source = ?", "official").Count(&officialCount).Error)
-	assert.GreaterOrEqual(t, officialCount, int64(6), "official curated skills should be seeded once")
+	var officialSkills []WorkspaceSkill
+	require.NoError(t, db.Where("source = ?", "official").Find(&officialSkills).Error)
+	assert.Len(t, officialSkills, 51, "51 official curated skills should be seeded once")
+
+	for _, sk := range officialSkills {
+		_, validCat := normalizeSkillCategory(sk.Category)
+		assert.True(t, validCat, "official skill %s has invalid category %q", sk.ID, sk.Category)
+		assert.NotEmpty(t, strings.TrimSpace(sk.Content), "official skill %s must have non-empty content", sk.ID)
+		for _, tool := range sk.RequiredTools {
+			assert.True(t, FreeSkillTools[tool] || PaidSkillTools[tool], "official skill %s has unknown tool %q", sk.ID, tool)
+		}
+	}
+
+	var legacyCnt int64
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id IN ?", legacyOfficialSkillIDs).Count(&legacyCnt).Error)
+	assert.Equal(t, int64(0), legacyCnt, "legacy official skill placeholders should be replaced")
+
+	var customCnt int64
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", "skill_user_keep_me").Count(&customCnt).Error)
+	assert.Equal(t, int64(1), customCnt, "user skills must be preserved")
 }
 
 func TestAdvancedSettingsRulesAndThreeLayerBudget(t *testing.T) {
@@ -3071,4 +3112,108 @@ func TestBeforePromptBuildRuntimeIdentityToggle(t *testing.T) {
 	staticOff, _ := ctxOff.ExtraParams["_agentkit_static_system"].(string)
 	assert.NotContains(t, staticOff, workspace.RuntimeIdentityPrefix)
 	assert.Contains(t, staticOff, "Always answer in concise bullet points.")
+}
+
+func TestOfficialSkillsUpgradeLocalIconsRecommendResidentCheckOnlyAndBatch(t *testing.T) {
+	db := setupAgentKitTestDB(t)
+	ctx := context.Background()
+	viewer := seedAgentTestUser(t, db, 951, "skills_viewer", common.RoleCommonUser)
+	author := seedAgentTestUser(t, db, 952, "community_author", common.RoleCommonUser)
+	admin := seedAgentTestUser(t, db, 953, "skills_admin", common.RoleAdminUser)
+
+	// 1. Verify all 51 official skills have local HD icons on disk, check_only=true by default, and curated recommend_resident skills.
+	var official []WorkspaceSkill
+	require.NoError(t, db.Where("source = ?", "official").Order("id asc").Find(&official).Error)
+	require.Len(t, official, 51)
+
+	repoRoot := filepath.Join("..", "..", "..")
+	recommendCount := 0
+	for _, sk := range official {
+		assert.True(t, strings.HasPrefix(sk.Avatar, "/images/mowan/workspace/skills/"), "skill %s missing local icon: %s", sk.ID, sk.Avatar)
+		assert.True(t, sk.CheckOnly, "official skill %s must default to check_only=true", sk.ID)
+		if sk.RecommendResident {
+			recommendCount++
+		}
+		iconDisk := filepath.Join(repoRoot, "web", "public", filepath.FromSlash(strings.TrimPrefix(sk.Avatar, "/")))
+		_, errStat := os.Stat(iconDisk)
+		assert.NoError(t, errStat, "skill icon missing on disk for %s: %s", sk.ID, iconDisk)
+	}
+	assert.GreaterOrEqual(t, recommendCount, 3, "curated high-frequency official skills should be marked recommend_resident=true")
+
+	// 2. Smooth upgrade of legacy emoji official record across repeated Migrate while preserving admin-edited content.
+	target := official[0]
+	const adminEditedContent = "Admin customized official skill instructions preserved."
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", target.ID).Updates(map[string]any{
+		"avatar":             "✨",
+		"content":            adminEditedContent,
+		"recommend_resident": false,
+	}).Error)
+	require.NoError(t, Migrate(db))
+	require.NoError(t, Migrate(db))
+
+	var upgraded WorkspaceSkill
+	require.NoError(t, db.First(&upgraded, "id = ?", target.ID).Error)
+	assert.True(t, strings.HasPrefix(upgraded.Avatar, "/images/mowan/workspace/skills/"), "legacy emoji avatar must smoothly upgrade to local HD icon")
+	assert.Equal(t, adminEditedContent, upgraded.Content, "migration must preserve admin-edited content")
+
+	// 3. Non-author viewing default check_only=true official skill: hidden content & clone blocked, activation allowed.
+	viewerItems, err := ListSkillsForUser(ctx, db, viewer.Id, false, ListSkillsFilter{Source: "official"})
+	require.NoError(t, err)
+	require.Len(t, viewerItems, 51)
+	assert.True(t, viewerItems[0].CheckOnly)
+	assert.True(t, viewerItems[0].ContentHidden)
+	assert.Empty(t, viewerItems[0].Content)
+
+	_, err = InstallUserSkill(ctx, db, viewer.Id, viewer.Username, viewerItems[0].ID)
+	require.ErrorIs(t, err, ErrSkillForbidden, "check_only official skill must reject cloning by regular user")
+
+	actRes, err := ActivateUserSkill(ctx, db, viewer.Id, viewerItems[0].ID, ActivateSkillInput{
+		Mode:                SkillModeOnDemand,
+		AutoEnableFreeTools: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, actRes.Activated)
+
+	// 4. Community skill preserves author_avatar when published.
+	commSkill, err := CreateUserSkill(ctx, db, author.Id, author.Username, UpsertSkillInput{
+		Name:         "Community Helper",
+		Avatar:       "🧠",
+		AuthorAvatar: "/api/mowan/workspace/uploads/author_av_1",
+		Category:     "writing",
+		Description:  "Shared prompt",
+		Content:      "Help users write clearly.",
+		IsPublic:     true,
+		CheckOnly:    false,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, commSkill.AuthorAvatar, "/api/mowan/workspace/uploads/author_av_1")
+
+	// 5. Admin batch update: status active/hidden + check_only toggle (HTTP + Casbin).
+	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{
+		authz.ResourceWorkspace: {"read": true, "write": true},
+	}))
+	adminEngine := newAgentKitTestRouter(admin.Id, common.RoleAdminUser)
+	batchIDs := []string{official[0].ID, official[1].ID}
+
+	checkOffRec := performAgentJSON(t, adminEngine, http.MethodPost, "/api/mowan/admin/workspace/skills/batch", map[string]any{
+		"ids":        batchIDs,
+		"check_only": false,
+		"status":     "hidden",
+	})
+	require.Equal(t, http.StatusOK, checkOffRec.Code, checkOffRec.Body.String())
+
+	var updatedBatch []WorkspaceSkill
+	require.NoError(t, db.Where("id IN ?", batchIDs).Find(&updatedBatch).Error)
+	require.Len(t, updatedBatch, 2)
+	for _, sk := range updatedBatch {
+		assert.False(t, sk.CheckOnly)
+		assert.Equal(t, "hidden", sk.Status)
+	}
+
+	restoreRec := performAgentJSON(t, adminEngine, http.MethodPost, "/api/mowan/admin/workspace/skills/batch", map[string]any{
+		"ids":        batchIDs,
+		"check_only": true,
+		"status":     "active",
+	})
+	require.Equal(t, http.StatusOK, restoreRec.Code, restoreRec.Body.String())
 }

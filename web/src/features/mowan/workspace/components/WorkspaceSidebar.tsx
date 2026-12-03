@@ -375,22 +375,38 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
 
   useLayoutEffect(() => {
     if (!vendorMenuOpen) return
+    let raf = 0
     const updatePosition = () => {
       const rect = vendorBtnRef.current?.getBoundingClientRect()
       if (!rect) return
-      const menuWidth = 176
+      const menuWidth = vendorMenuRef.current?.offsetWidth || 176
+      const menuHeight = Math.min(
+        264,
+        vendorMenuRef.current?.offsetHeight || 264
+      )
+      const spaceBelow = window.innerHeight - rect.bottom - 14
+      const spaceAbove = rect.top - 14
+      const top =
+        spaceBelow < menuHeight && spaceAbove > spaceBelow
+          ? Math.max(8, Math.round(rect.top - menuHeight - 6))
+          : Math.min(
+              Math.round(rect.bottom + 6),
+              Math.max(8, window.innerHeight - menuHeight - 8)
+            )
       setVendorMenuPos({
-        top: Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 270)),
+        top,
         left: Math.max(
           8,
-          Math.min(rect.left, window.innerWidth - menuWidth - 8)
+          Math.min(Math.round(rect.left), window.innerWidth - menuWidth - 8)
         ),
       })
     }
     updatePosition()
+    raf = window.requestAnimationFrame(updatePosition)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     return () => {
+      window.cancelAnimationFrame(raf)
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
@@ -893,7 +909,10 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                           vendor={item.vendor}
                         />
                         {isActive ? (
-                          <span className='model-indicator' aria-hidden='true' />
+                          <span
+                            className='model-indicator'
+                            aria-hidden='true'
+                          />
                         ) : null}
                         {item.is_new ? (
                           <span className='model-new-badge'>NEW</span>
@@ -1061,9 +1080,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                 </div>
               }
             >
-              <LazyDemoCategoriesSidebarBridge
-                onSelect={props.onCloseMobile}
-              />
+              <LazyDemoCategoriesSidebarBridge onSelect={props.onCloseMobile} />
             </Suspense>
           </div>
         ) : null}

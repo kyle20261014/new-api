@@ -231,9 +231,14 @@ export interface PromptExpertItem {
   name: string
   description: string
   category: string
+  cover_url?: string
+  avatar_url?: string
+  tags?: string[]
+  ref_note?: string
   system_prompt: string
   requires_ref: boolean
   min_ref_images: number
+  max_ref_images?: number
   required_slots: string[]
   supports_camera_rec: boolean
   sort_order: number
@@ -247,11 +252,32 @@ export interface PromptExpertInput {
   name: string
   description?: string
   category?: string
+  cover_url?: string
+  avatar_url?: string
+  tags?: string[]
+  ref_note?: string
   system_prompt: string
   requires_ref?: boolean
   min_ref_images?: number
+  max_ref_images?: number
   required_slots?: string[]
   supports_camera_rec?: boolean
+}
+
+export interface OptimizeExpertPromptPayload {
+  kind: 'image' | 'video'
+  name?: string
+  description?: string
+  system_prompt: string
+  model_name?: string
+  routing_strategy?: string
+}
+
+export interface OptimizeExpertPromptResult {
+  original_prompt: string
+  optimized_prompt: string
+  model_name: string
+  quota_cost: number
 }
 
 export interface PromptExpertHistoryItem {

@@ -20,8 +20,10 @@ import { QueryClientContext } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Check,
+  Copy,
   DollarSign,
   Download,
+  FileDown,
   Flag,
   ImagePlus,
   Loader2,
@@ -56,8 +58,9 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import { uploadWorkspaceAsset } from '../assets/api'
+import { getWorkspaceModels, uploadWorkspaceCatalogAsset } from '../api'
 import { PrototypeDialog } from '../components/shared'
+import type { WorkspaceBootstrapData, WorkspaceModelItem } from '../types'
 import {
   activateWorkspaceSkill,
   createWorkspaceSkill,
@@ -87,7 +90,37 @@ export interface SkillsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   activeModelName?: string
+  chatModels?: WorkspaceModelItem[]
   onActiveSkillsChanged?: (summary: ActiveSkillsSummary) => void
+}
+
+function buildSkillMarkdownExport(skill: WorkspaceSkillItem): string {
+  const escapeYaml = (raw: string) =>
+    `"${raw.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll(/\r?\n/g, ' ')}"`
+  const lines = [
+    '---',
+    `name: ${escapeYaml(skill.name)}`,
+    `category: ${escapeYaml(skill.category || 'writing')}`,
+  ]
+  if (skill.description?.trim()) {
+    lines.push(`description: ${escapeYaml(skill.description.trim())}`)
+  }
+  if ((skill.required_tools ?? []).length > 0) {
+    lines.push(
+      `required_tools: [${skill.required_tools.map((tool) => escapeYaml(tool)).join(', ')}]`
+    )
+  }
+  lines.push('---', '', skill.content.trim(), '')
+  return lines.join('\n')
+}
+
+function sanitizeExportFilename(name: string): string {
+  const cleaned = name
+    .trim()
+    .replaceAll(/[\\/:*?"<>|]/g, '-')
+    .replaceAll(/\s+/g, '-')
+    .slice(0, 64)
+  return `${cleaned || 'skill'}.md`
 }
 
 type SkillsPanelView = 'list' | 'editor'
@@ -178,6 +211,13 @@ export function SkillsDialog(props: SkillsDialogProps) {
 
   const [polishing, setPolishing] = useState(false)
   const [prePolishContent, setPrePolishContent] = useState<string | null>(null)
+  const [polishModel, setPolishModel] = useState(props.activeModelName ?? '')
+  const [fetchedChatModels, setFetchedChatModels] = useState<
+    WorkspaceModelItem[]
+  >([])
+  const [failedAuthorAvatars, setFailedAuthorAvatars] = useState<
+    Record<string, boolean>
+  >({})
 
   const [pendingImport, setPendingImport] = useState<SkillImportParsed | null>(
     null
@@ -201,7 +241,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
   const syncActiveSkillsCache = useCallback(
     (summary?: ActiveSkillsSummary) => {
       if (summary) {
-        queryClient?.setQueryData(['workspace', 'agent', 'active-skills'], summary)
+        queryClient?.setQueryData(
+          ['workspace', 'agent', 'active-skills'],
+          summary
+        )
       }
       void queryClient?.invalidateQueries({
         queryKey: ['workspace', 'agent', 'active-skills'],
@@ -258,6 +301,66 @@ export function SkillsDialog(props: SkillsDialogProps) {
     void loadSkills(controller.signal)
     return () => controller.abort()
   }, [props.open, loadSkills])
+
+  const cachedChatModels = useMemo(() => {
+    if (props.chatModels && props.chatModels.length > 0) {
+      return props.chatModels.filter((m) => m.category === 'chat')
+    }
+    const bootstrap = queryClient?.getQueryData<WorkspaceBootstrapData>([
+      'workspace',
+      'bootstrap',
+    ])
+    if (bootstrap?.models?.length) {
+      return bootstrap.models.filter((m) => m.category === 'chat')
+    }
+    return []
+  }, [props.chatModels, queryClient])
+
+  useEffect(() => {
+    if (
+      !props.open ||
+      panelView !== 'editor' ||
+      cachedChatModels.length > 0 ||
+      fetchedChatModels.length > 0
+    ) {
+      return
+    }
+    const controller = new AbortController()
+    void getWorkspaceModels(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const chats = (res.items ?? []).filter((m) => m.category === 'chat')
+        if (chats.length > 0) {
+          setFetchedChatModels(chats)
+        }
+      })
+      .catch(() => {
+        // Fallback silently to activeModelName if model catalog is unavailable.
+      })
+    return () => controller.abort()
+  }, [props.open, panelView, cachedChatModels.length, fetchedChatModels.length])
+
+  const polishModelOptions = useMemo(() => {
+    const sourceModels =
+      cachedChatModels.length > 0 ? cachedChatModels : fetchedChatModels
+    const opts: Array<{ model_name: string; label: string }> = []
+    const seen = new Set<string>()
+    for (const m of sourceModels) {
+      if (!m.model_name || seen.has(m.model_name)) continue
+      seen.add(m.model_name)
+      opts.push({
+        model_name: m.model_name,
+        label: m.display_name || m.model_name,
+      })
+    }
+    if (props.activeModelName && !seen.has(props.activeModelName)) {
+      opts.unshift({
+        model_name: props.activeModelName,
+        label: props.activeModelName,
+      })
+    }
+    return opts
+  }, [cachedChatModels, fetchedChatModels, props.activeModelName])
 
   const detailSkill = useMemo(
     () =>
@@ -389,6 +492,9 @@ export function SkillsDialog(props: SkillsDialogProps) {
     setFormIsPublic(false)
     setFormCheckOnly(false)
     setPrePolishContent(null)
+    setPolishModel(
+      props.activeModelName || polishModelOptions[0]?.model_name || ''
+    )
     setDragActive(false)
     setPanelView('editor')
   }
@@ -408,6 +514,9 @@ export function SkillsDialog(props: SkillsDialogProps) {
     setFormIsPublic(skill.is_public)
     setFormCheckOnly(skill.check_only)
     setPrePolishContent(null)
+    setPolishModel(
+      props.activeModelName || polishModelOptions[0]?.model_name || ''
+    )
     setDragActive(false)
     setPanelView('editor')
   }
@@ -427,16 +536,15 @@ export function SkillsDialog(props: SkillsDialogProps) {
   }
 
   const handleAvatarUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+    if (!file.type || !allowed.includes(file.type.toLowerCase())) {
       toast.error(t('workspace.skills.avatarInvalidTypeToast'))
       return
     }
     setUploadingAvatar(true)
     try {
-      const uploaded = await uploadWorkspaceAsset(file, {
-        name: file.name,
-      })
-      setFormAvatar(uploaded.url)
+      const uploaded = await uploadWorkspaceCatalogAsset(file)
+      setFormAvatar(uploaded.preview_url || uploaded.url)
       toast.success(t('workspace.skills.avatarUploadSuccessToast'))
     } catch (err) {
       handleServerError(err)
@@ -520,7 +628,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
     const snapshotBefore = formContent
     try {
       const res = await polishSkillPrompt({
-        model_name: props.activeModelName,
+        model_name: polishModel || props.activeModelName,
         content: snapshotBefore,
         target_mode: formTargetMode,
       })
@@ -532,6 +640,27 @@ export function SkillsDialog(props: SkillsDialogProps) {
     } finally {
       setPolishing(false)
     }
+  }
+
+  const handleCopyDetailContent = (skill: WorkspaceSkillItem) => {
+    if (skill.content_hidden || (skill.check_only && !skill.is_owner)) return
+    void navigator.clipboard?.writeText(skill.content)
+    toast.success(t('workspace.skills.copiedContentToast'))
+  }
+
+  const handleExportDetailMarkdown = (skill: WorkspaceSkillItem) => {
+    if (skill.content_hidden || (skill.check_only && !skill.is_owner)) return
+    const md = buildSkillMarkdownExport(skill)
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = sanitizeExportFilename(skill.name)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    toast.success(t('workspace.skills.exportedMdToast'))
   }
 
   const handleUndoPolish = () => {
@@ -660,10 +789,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
         <>
           <img src={formAvatar} alt='' />
           <span
-            className={cn(
-              'jngc-avatar-mask',
-              uploadingAvatar && 'is-visible'
-            )}
+            className={cn('jngc-avatar-mask', uploadingAvatar && 'is-visible')}
           >
             {uploadingAvatar ? (
               <span className='jngc-spinner small' />
@@ -712,7 +838,9 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   if (!dragActive) setDragActive(true)
                 }}
                 onDragLeave={(e) => {
-                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  if (
+                    e.currentTarget.contains(e.relatedTarget as Node | null)
+                  ) {
                     return
                   }
                   setDragActive(false)
@@ -825,9 +953,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
                       <span className='jngc-mode-icon' aria-hidden='true'>
                         <Check size={10} strokeWidth={3} />
                       </span>
-                      <strong>
-                        {t('workspace.skills.modeOnDemandTitle')}
-                      </strong>
+                      <strong>{t('workspace.skills.modeOnDemandTitle')}</strong>
                       <em>{t('workspace.skills.modeOnDemandDesc')}</em>
                     </button>
 
@@ -847,9 +973,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
                       >
                         <Pin size={10} strokeWidth={2.4} />
                       </span>
-                      <strong>
-                        {t('workspace.skills.modeResidentTitle')}
-                      </strong>
+                      <strong>{t('workspace.skills.modeResidentTitle')}</strong>
                       <em>{t('workspace.skills.modeResidentDesc')}</em>
                     </button>
                   </div>
@@ -927,6 +1051,25 @@ export function SkillsDialog(props: SkillsDialogProps) {
                           <Undo2 size={11} aria-hidden='true' />
                           <span>{t('workspace.skills.undoPolishBtn')}</span>
                         </button>
+                      ) : null}
+                      {polishModelOptions.length > 0 ? (
+                        <select
+                          data-testid='skill-polish-model-select'
+                          aria-label={t('workspace.skills.polishModelLabel')}
+                          value={
+                            polishModel ||
+                            polishModelOptions[0]?.model_name ||
+                            ''
+                          }
+                          onChange={(e) => setPolishModel(e.target.value)}
+                          className='jngc-polish-model-select ws-native-select max-w-[165px] truncate'
+                        >
+                          {polishModelOptions.map((opt) => (
+                            <option key={opt.model_name} value={opt.model_name}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
                       ) : null}
                       <button
                         type='button'
@@ -1277,12 +1420,21 @@ export function SkillsDialog(props: SkillsDialogProps) {
                     )
                     const isAvatarUrl = isAvatarImageUrl(skill.avatar)
                     const sourceTag = normalizeSkillSourceTag(skill.source)
+                    const isOfficial = skill.source === 'official'
+                    const hasAuthorAvatar =
+                      !isOfficial &&
+                      isAvatarImageUrl(skill.author_avatar) &&
+                      !failedAuthorAvatars[skill.id]
+                    const hasPaidTool = skill.required_tools.some((tk) =>
+                      (PAID_SKILL_TOOL_KEYS as readonly string[]).includes(tk)
+                    )
 
                     return (
                       <article
                         key={skill.id}
                         data-testid={`skill-card-${skill.id}`}
-                        className={`jngc-card ${isOnDemand ? 'checked' : ''} ${isResident ? 'resident' : ''}`}
+                        data-source={skill.source}
+                        className={`jngc-card ${isOnDemand ? 'checked' : ''} ${isResident ? 'resident' : ''} ${isOfficial ? 'is-official' : 'is-community'}`}
                       >
                         <button
                           type='button'
@@ -1329,10 +1481,22 @@ export function SkillsDialog(props: SkillsDialogProps) {
                                   `workspace.skills.categories.${skill.category}`
                                 )}
                               </span>
+                              {skill.recommend_resident ? (
+                                <span
+                                  data-testid={`skill-recommend-resident-${skill.id}`}
+                                  className='jngc-tag tag-resident inline-flex items-center gap-0.5'
+                                >
+                                  <Sparkles size={9} aria-hidden='true' />
+                                  {t('workspace.skills.recommendResidentBadge')}
+                                </span>
+                              ) : null}
                               {skill.required_tools.length > 0 ? (
-                                <span className='jngc-tag tag-tool'>
+                                <span className='jngc-tag tag-tool inline-flex items-center gap-0.5'>
                                   <Wrench size={9} aria-hidden='true' />
                                   {skill.required_tools.length}
+                                  {hasPaidTool ? (
+                                    <DollarSign size={8} aria-hidden='true' />
+                                  ) : null}
                                 </span>
                               ) : null}
                               {skill.check_only ? (
@@ -1361,14 +1525,31 @@ export function SkillsDialog(props: SkillsDialogProps) {
                           {skill.description}
                         </p>
 
-                        {skill.author_name ? (
-                          <div className='jngc-card-author pointer-events-none relative z-[2]'>
-                            <span
-                              className='jngc-author-letter'
-                              aria-hidden='true'
-                            >
-                              {skill.author_name.slice(0, 1).toUpperCase()}
-                            </span>
+                        {!isOfficial && skill.author_name ? (
+                          <div
+                            data-testid={`skill-community-author-${skill.id}`}
+                            className='jngc-card-author pointer-events-none relative z-[2]'
+                          >
+                            {hasAuthorAvatar && skill.author_avatar ? (
+                              <img
+                                src={skill.author_avatar}
+                                alt=''
+                                loading='lazy'
+                                onError={() =>
+                                  setFailedAuthorAvatars((prev) => ({
+                                    ...prev,
+                                    [skill.id]: true,
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <span
+                                className='jngc-author-letter'
+                                aria-hidden='true'
+                              >
+                                {skill.author_name.slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
                             <span>
                               {t('workspace.skills.sharedByAuthor', {
                                 author: skill.author_name,
@@ -1384,34 +1565,6 @@ export function SkillsDialog(props: SkillsDialogProps) {
                           >
                             {t('workspace.skills.checkOnlyHiddenNotice')}
                           </p>
-                        ) : null}
-
-                        {skill.required_tools.length > 0 ? (
-                          <div className='pointer-events-none relative z-[2] flex flex-wrap gap-1'>
-                            {skill.required_tools.map((tk) => {
-                              const isPaid = (
-                                PAID_SKILL_TOOL_KEYS as readonly string[]
-                              ).includes(tk)
-                              return (
-                                <span
-                                  key={tk}
-                                  className={cn(
-                                    'jngc-tag inline-flex items-center gap-0.5',
-                                    isPaid ? 'tag-tool' : 'tag-cat'
-                                  )}
-                                >
-                                  {isPaid ? (
-                                    <DollarSign size={9} aria-hidden='true' />
-                                  ) : null}
-                                  <span>
-                                    {t(
-                                      `workspace.advancedSettings.items.${tk}.label`
-                                    )}
-                                  </span>
-                                </span>
-                              )
-                            })}
-                          </div>
                         ) : null}
 
                         <footer className='jngc-card-foot'>
@@ -1687,7 +1840,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   </>
                 }
               >
-                <div className='jngc-body max-h-[60vh]' data-testid='skill-detail-view'>
+                <div
+                  className='jngc-body max-h-[60vh]'
+                  data-testid='skill-detail-view'
+                >
                   <div className='jngc-detail-head'>
                     <span className='jngc-card-avatar jngc-detail-avatar'>
                       {hasAvatarImg ? (
@@ -1708,6 +1864,12 @@ export function SkillsDialog(props: SkillsDialogProps) {
                             `workspace.skills.categories.${detailSkill.category}`
                           )}
                         </span>
+                        {detailSkill.recommend_resident ? (
+                          <span className='jngc-tag tag-resident inline-flex items-center gap-0.5'>
+                            <Sparkles size={9} aria-hidden='true' />
+                            {t('workspace.skills.recommendResidentBadge')}
+                          </span>
+                        ) : null}
                         {isResident ? (
                           <span className='jngc-tag tag-resident'>
                             <Pin size={9} aria-hidden='true' />
@@ -1765,11 +1927,40 @@ export function SkillsDialog(props: SkillsDialogProps) {
                   ) : null}
 
                   <div className='jngc-field'>
-                    <span className='jngc-field-label'>
-                      {t('workspace.skills.detailContentLabel')}
-                    </span>
+                    <div className='mb-1.5 flex flex-wrap items-center justify-between gap-2'>
+                      <span className='jngc-field-label !mb-0'>
+                        {t('workspace.skills.detailContentLabel')}
+                      </span>
+                      {!detailSkill.content_hidden &&
+                      (detailSkill.is_owner || !detailSkill.check_only) &&
+                      Boolean(detailSkill.content?.trim()) ? (
+                        <div className='flex items-center gap-1.5'>
+                          <button
+                            type='button'
+                            className='jngc-mini-btn'
+                            data-testid='skill-detail-copy-btn'
+                            onClick={() => handleCopyDetailContent(detailSkill)}
+                          >
+                            <Copy size={11} aria-hidden='true' />
+                            <span>{t('workspace.skills.copyContentBtn')}</span>
+                          </button>
+                          <button
+                            type='button'
+                            className='jngc-mini-btn'
+                            data-testid='skill-detail-export-md-btn'
+                            onClick={() =>
+                              handleExportDetailMarkdown(detailSkill)
+                            }
+                          >
+                            <FileDown size={11} aria-hidden='true' />
+                            <span>{t('workspace.skills.exportMdBtn')}</span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                     <div className='jngc-content-view'>
-                      {detailSkill.content_hidden ? (
+                      {detailSkill.content_hidden ||
+                      (detailSkill.check_only && !detailSkill.is_owner) ? (
                         <span className='italic opacity-75'>
                           {t('workspace.skills.checkOnlyHiddenNotice')}
                         </span>

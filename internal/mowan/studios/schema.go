@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/workspace"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // StudioJSONMap stores map[string]any as a JSON string column.
@@ -149,9 +148,14 @@ type PromptExpert struct {
 	Name              string                    `gorm:"type:varchar(120);not null" json:"name"`
 	Description       string                    `gorm:"type:varchar(500);not null;default:''" json:"description"`
 	Category          string                    `gorm:"type:varchar(64);not null;default:''" json:"category"`
+	CoverURL          string                    `gorm:"type:varchar(512);not null;default:''" json:"cover_url"`
+	AvatarURL         string                    `gorm:"type:varchar(512);not null;default:''" json:"avatar_url"`
+	Tags              workspace.JSONStringSlice `gorm:"column:tags_json;type:text" json:"tags"`
+	RefNote           string                    `gorm:"type:varchar(300);not null;default:''" json:"ref_note"`
 	SystemPrompt      string                    `gorm:"type:text;not null" json:"system_prompt"`
 	RequiresRef       bool                      `gorm:"not null;default:false" json:"requires_ref"`
 	MinRefImages      int                       `gorm:"not null;default:0" json:"min_ref_images"`
+	MaxRefImages      int                       `gorm:"not null;default:0" json:"max_ref_images"`
 	RequiredSlots     workspace.JSONStringSlice `gorm:"column:required_slots_json;type:text" json:"required_slots"`
 	SupportsCameraRec bool                      `gorm:"not null;default:false" json:"supports_camera_rec"`
 	SortOrder         int                       `gorm:"not null;default:0;index" json:"sort_order"`
@@ -307,161 +311,6 @@ func Migrate(db *gorm.DB) error {
 	}
 	if err := seedDefaultPromptExperts(db); err != nil {
 		return fmt.Errorf("seed default prompt experts: %w", err)
-	}
-	return nil
-}
-
-func seedDefaultPromptExperts(db *gorm.DB) error {
-	defaults := []PromptExpert{
-		// Official Image Experts (A13)
-		{
-			ID:           "exp_img_commercial_photo",
-			Kind:         "image",
-			Scope:        "official",
-			Name:         "商业摄影大片总监",
-			Description:  "擅长写实光影、镜头焦段、景深与质感描述，适合人像、产品与建筑摄影。",
-			Category:     "摄影写实",
-			SystemPrompt: "You are an elite commercial photography art director. Rewrite the user's idea into a vivid, cohesive image generation prompt specifying subject details, lighting setup, lens focal length, composition, textures, and color grading. Output only the polished prompt.",
-			RequiresRef:  false,
-			MinRefImages: 0,
-			SortOrder:    10,
-			Enabled:      true,
-		},
-		{
-			ID:           "exp_img_illustration",
-			Kind:         "image",
-			Scope:        "official",
-			Name:         "插画与二次元概念画师",
-			Description:  "擅长风格化插画、角色立绘、笔触质感与氛围构图。",
-			Category:     "插画动漫",
-			SystemPrompt: "You are a senior concept artist and anime illustrator. Transform the user's concept into a detailed visual prompt covering art style, linework, palette harmony, character pose, environment storytelling, and atmospheric lighting. Output only the polished prompt.",
-			RequiresRef:  false,
-			MinRefImages: 0,
-			SortOrder:    20,
-			Enabled:      true,
-		},
-		{
-			ID:           "exp_img_poster_design",
-			Kind:         "image",
-			Scope:        "official",
-			Name:         "品牌视觉与海报设计师",
-			Description:  "聚焦版式层次、主视觉焦点、留白与商业海报设计语言。",
-			Category:     "设计海报",
-			SystemPrompt: "You are a senior brand visual and poster designer. Expand the user's brief into a crisp image generation prompt detailing layout hierarchy, focal typography placement, negative space, surface materials, and modern studio art direction. Output only the polished prompt.",
-			RequiresRef:  false,
-			MinRefImages: 0,
-			SortOrder:    30,
-			Enabled:      true,
-		},
-		{
-			ID:            "exp_img_ref_edit",
-			Kind:          "image",
-			Scope:         "official",
-			Name:          "参考图精修与主体迁移专家",
-			Description:   "基于已上传参考图保持人物/商品主体一致，精准改背景、光影或风格（需先上传参考图）。",
-			Category:      "参考编辑",
-			SystemPrompt:  "You are a precision image-to-image editing specialist. Using the user's attached reference image(s), craft a prompt that explicitly preserves subject identity, proportions, and key details while seamlessly applying the requested scene, lighting, or style changes. Output only the polished prompt.",
-			RequiresRef:   true,
-			MinRefImages:  1,
-			RequiredSlots: workspace.JSONStringSlice{"referenceImage"},
-			SortOrder:     40,
-			Enabled:       true,
-		},
-		{
-			ID:            "exp_img_ecommerce_studio",
-			Kind:          "image",
-			Scope:         "official",
-			Name:          "电商商品场景精拍专家",
-			Description:   "基于商品原图生成高级商业场景图与多角度卖点展示（需先上传参考图）。",
-			Category:      "电商商品",
-			SystemPrompt:  "You are an e-commerce product photography director. Based on the attached product reference image(s), write a photorealistic studio or lifestyle staging prompt preserving product logo, silhouette, and finish while designing complementary props and softbox lighting. Output only the polished prompt.",
-			RequiresRef:   true,
-			MinRefImages:  1,
-			RequiredSlots: workspace.JSONStringSlice{"referenceImage"},
-			SortOrder:     50,
-			Enabled:       true,
-		},
-
-		// Official Video Experts (A14)
-		{
-			ID:                "exp_vid_cinematic_t2v",
-			Kind:              "video",
-			Scope:             "official",
-			Name:              "电影级文生视频导演",
-			Description:       "将创意拆解为节奏清晰的主体动作、环境动态、镜头语言与光影氛围。",
-			Category:          "电影叙事",
-			SystemPrompt:      "You are a film director crafting prompts for AI video generation. Structure the prompt with clear subject motion, scene atmosphere, pacing matched to the target duration, lighting continuity, and optional camera choreography. Output the polished video prompt.",
-			RequiresRef:       false,
-			MinRefImages:      0,
-			SupportsCameraRec: true,
-			SortOrder:         10,
-			Enabled:           true,
-		},
-		{
-			ID:                "exp_vid_ad_choreographer",
-			Kind:              "video",
-			Scope:             "official",
-			Name:              "商业广告与运镜编导",
-			Description:       "擅长节奏紧凑的商业短片与精准运镜调度，支持自动推荐运镜组合。",
-			Category:          "商业广告",
-			SystemPrompt:      "You are a commercial video director specializing in high-impact product and lifestyle spots. Write a concise, dynamic video prompt with crisp motion beats, premium lighting, and cinematic camera movement suited to the requested duration.",
-			RequiresRef:       false,
-			MinRefImages:      0,
-			SupportsCameraRec: true,
-			SortOrder:         20,
-			Enabled:           true,
-		},
-		{
-			ID:                "exp_vid_i2v_motion",
-			Kind:              "video",
-			Scope:             "official",
-			Name:              "图生视频动态活化专家",
-			Description:       "根据已上传参考图/首帧设计自然连贯的微动作、物理反馈与运镜（需先上传图片）。",
-			Category:          "图生视频",
-			SystemPrompt:      "You are an image-to-video animation director. Starting from the attached reference image, describe natural, physically coherent motion for the subject, subtle environmental dynamics (wind, light reflections, hair/fabric), and smooth camera motion without contradicting the original framing.",
-			RequiresRef:       true,
-			MinRefImages:      1,
-			RequiredSlots:     workspace.JSONStringSlice{"referenceImage"},
-			SupportsCameraRec: true,
-			SortOrder:         30,
-			Enabled:           true,
-		},
-		{
-			ID:                "exp_vid_first_last",
-			Kind:              "video",
-			Scope:             "official",
-			Name:              "首尾帧转场导演",
-			Description:       "专为首尾帧工作流设计，规划从首帧自然过渡到尾帧的动作与镜头轨迹（需首帧和尾帧 2 张图）。",
-			Category:          "首尾帧转场",
-			SystemPrompt:      "You are a transition director for first-and-last-frame video generation. Choreograph a smooth, physically plausible visual progression connecting the first frame to the last frame within the target duration, detailing intermediate subject motion and continuous camera movement.",
-			RequiresRef:       true,
-			MinRefImages:      2,
-			RequiredSlots:     workspace.JSONStringSlice{"firstFrame", "lastFrame"},
-			SupportsCameraRec: true,
-			SortOrder:         40,
-			Enabled:           true,
-		},
-		{
-			ID:                "exp_vid_omni_ref",
-			Kind:              "video",
-			Scope:             "official",
-			Name:              "多模态全能参考编剧",
-			Description:       "融合参考图、参考视频动作与参考音频节奏编写分镜提示词（需至少 1 项参考素材）。",
-			Category:          "全能参考",
-			SystemPrompt:      "You are a multimodal video director. Synthesize the user's attached reference images, videos, and/or audio into a unified scene prompt specifying character consistency, action timing, sound-synced rhythm, and camera direction.",
-			RequiresRef:       true,
-			MinRefImages:      1,
-			RequiredSlots:     workspace.JSONStringSlice{"referenceImage"},
-			SupportsCameraRec: true,
-			SortOrder:         50,
-			Enabled:           true,
-		},
-	}
-
-	for i := range defaults {
-		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&defaults[i]).Error; err != nil {
-			return err
-		}
 	}
 	return nil
 }

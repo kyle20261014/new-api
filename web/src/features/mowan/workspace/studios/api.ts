@@ -27,6 +27,8 @@ import type {
   GenerateExpertPromptPayload,
   GenerateExpertPromptResult,
   ImageGeneratePayload,
+  OptimizeExpertPromptPayload,
+  OptimizeExpertPromptResult,
   PromptExpertHistoryItem,
   PromptExpertInput,
   PromptExpertItem,
@@ -257,6 +259,18 @@ export async function generateExpertPrompt(
   )
   const body = requireServerSuccess(res.data)
   if (!body.data) throw new Error('Missing generated prompt payload')
+  return body.data
+}
+
+export async function optimizeExpertPrompt(
+  payload: OptimizeExpertPromptPayload
+): Promise<OptimizeExpertPromptResult> {
+  const res = await api.post<ApiResponse<OptimizeExpertPromptResult>>(
+    `${BASE}/prompt-experts/optimize`,
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  if (!body.data) throw new Error('Missing optimized prompt payload')
   return body.data
 }
 

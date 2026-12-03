@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -55,11 +56,15 @@ func AdminListModels(c *gin.Context) {
 	}
 	sort.Strings(sortedNames)
 
+	viewerID := c.GetInt("id")
 	items := make([]AdminModelView, 0, len(sortedNames))
 	for _, name := range sortedNames {
 		var ptr *ModelWorkspaceMeta
 		if m, ok := metaByName[name]; ok {
 			copyM := m
+			if viewerID > 0 && strings.HasPrefix(copyM.IconURL, "/api/mowan/workspace/uploads/") {
+				copyM.IconURL = middleware.SignWorkspaceMediaURL(copyM.IconURL, viewerID)
+			}
 			ptr = &copyM
 		}
 		items = append(items, AdminModelView{
@@ -120,7 +125,7 @@ func AdminUpsertModelMeta(c *gin.Context) {
 		Category:        cat,
 		DisplayName:     strings.TrimSpace(req.DisplayName),
 		Vendor:          strings.TrimSpace(req.Vendor),
-		IconURL:         strings.TrimSpace(req.IconURL),
+		IconURL:         NormalizeCatalogAssetURL(req.IconURL, 512),
 		Summary:         strings.TrimSpace(req.Summary),
 		GuideMarkdown:   req.GuideMarkdown,
 		IsNew:           req.IsNew,
@@ -151,6 +156,9 @@ func AdminUpsertModelMeta(c *gin.Context) {
 	}
 	var saved ModelWorkspaceMeta
 	_ = db.First(&saved, "model_name = ?", modelName).Error
+	if viewerID := c.GetInt("id"); viewerID > 0 && strings.HasPrefix(saved.IconURL, "/api/mowan/workspace/uploads/") {
+		saved.IconURL = middleware.SignWorkspaceMediaURL(saved.IconURL, viewerID)
+	}
 	common.ApiSuccess(c, saved)
 }
 

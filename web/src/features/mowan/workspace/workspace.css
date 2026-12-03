@@ -238,13 +238,50 @@ html[data-theme='light'] .action-menu-trigger .ws-unread-dot {
   cursor: pointer;
 }
 
-.ws-param-select option {
+.ws-param-select,
+.ws-native-select {
+  color-scheme: dark;
+}
+
+.ws-param-select option,
+.ws-native-select option {
   background: #14171f;
   color: #f5fbff;
 }
 
-html[data-theme='light'] .ws-param-select option {
+html[data-theme='light'] .ws-param-select,
+html[data-theme='light'] .ws-native-select {
+  color-scheme: light;
+}
+
+html[data-theme='light'] .ws-param-select option,
+html[data-theme='light'] .ws-native-select option {
   background: var(--bg-elevated, #ffffff);
+  color: #0f172a;
+}
+
+/* Skills Plaza AI polish model selector styled cleanly alongside .jngc-mini-btn */
+.source-skills-portal select.jngc-polish-model-select {
+  appearance: auto;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 11px;
+  line-height: 1;
+  outline: none;
+  cursor: pointer;
+}
+
+.source-skills-portal select.jngc-polish-model-select:focus-visible {
+  border-color: rgba(0, 202, 224, 0.65);
+}
+
+html[data-theme='light'] .source-skills-portal select.jngc-polish-model-select {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(15, 23, 42, 0.04);
   color: #0f172a;
 }
 
@@ -327,9 +364,11 @@ html[data-theme='light'] .ws-flow-pill[aria-pressed='true'] {
 
 /* Native select styled cleanly inside prototype TaskPanel filters */
 .task-source-filters select.task-filter-control {
+  appearance: auto;
   padding-inline: 8px;
   background: rgba(255, 255, 255, 0.04);
   color: inherit;
+  color-scheme: dark;
   cursor: pointer;
 }
 
@@ -341,6 +380,7 @@ html[data-theme='light'] .ws-flow-pill[aria-pressed='true'] {
 html[data-theme='light'] .task-source-filters select.task-filter-control {
   background: rgba(15, 23, 42, 0.04);
   color: #0f172a;
+  color-scheme: light;
 }
 
 html[data-theme='light'] .task-source-filters select.task-filter-control option {
@@ -1438,15 +1478,19 @@ html[data-theme='light'] .ws-markmap-svg.markmap {
   color: var(--markmap-text-color);
 }
 
-/* Nested modals opened over parent workspace dialogs (aligned with dialog-flow.css W-36 ladder) */
+/* Nested modals & sheets opened over parent workspace dialogs (aligned with dialog-flow.css W-36 ladder) */
 [data-slot='dialog-portal']:has(.ws-nested-dialog) [data-slot='dialog-overlay'],
+[data-slot='sheet-portal']:has(.ws-nested-dialog) [data-slot='sheet-overlay'],
 body:has(.demo-shell) div:has(> .ws-nested-dialog) > [data-slot='dialog-overlay'],
+body:has(.demo-shell) div:has(> .ws-nested-dialog) > [data-slot='sheet-overlay'],
 body:has(.demo-shell) .ws-nested-dialog-overlay {
   z-index: 350 !important;
 }
 
 body:has(.demo-shell) [data-slot='dialog-content'].ws-nested-dialog,
 [data-slot='dialog-content'].ws-nested-dialog,
+body:has(.demo-shell) [data-slot='sheet-content'].ws-nested-dialog,
+[data-slot='sheet-content'].ws-nested-dialog,
 body:has(.demo-shell) .ws-nested-dialog-content {
   z-index: 360 !important;
 }

@@ -177,7 +177,7 @@ function LyricsGeneratorDialogContent(props: LyricsGeneratorDialogProps) {
             id='lyrics-writing-model'
             value={activeChatModel?.model_name ?? selectedModel}
             onChange={(e) => setSelectedModel(e.target.value)}
-            className='border-input bg-background text-foreground h-9 w-full rounded-lg border px-2.5 text-xs'
+            className='ws-native-select border-input bg-background text-foreground h-9 w-full rounded-lg border px-2.5 text-xs'
           >
             {props.chatModels.map((m) => (
               <option key={m.model_name} value={m.model_name}>
