@@ -27,6 +27,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
+import {
+  closePaymentPopup,
+  multiplyMoneyFixed2,
+  navigatePaymentPopup,
+  openPaymentPopup,
+} from '@/features/wallet/lib/payment'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -37,6 +43,7 @@ import {
   paySubscriptionCreem,
   paySubscriptionEpay,
   paySubscriptionWaffoPancake,
+  paySubscriptionYunding,
   paySubscriptionBalance,
 } from '../../api'
 import { formatDuration, formatResetPeriod } from '../../lib'
@@ -47,6 +54,12 @@ interface PaymentMethod {
   name?: string
 }
 
+interface YundingMethodOption {
+  name: string
+  code: string
+  icon?: string
+}
+
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -55,11 +68,14 @@ interface Props {
   enableCreem?: boolean
   enableWaffoPancake?: boolean
   enableOnlineTopUp?: boolean
+  enableYunding?: boolean
   epayMethods?: PaymentMethod[]
+  yundingMethods?: YundingMethodOption[]
   purchaseLimit?: number
   purchaseCount?: number
   userQuota?: number
   onPurchaseSuccess?: () => void | Promise<void>
+  onExternalPaymentOpened?: () => void
 }
 
 export function SubscriptionPurchaseDialog(props: Props) {
@@ -67,6 +83,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const { currency } = useSystemConfig()
   const [paying, setPaying] = useState(false)
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
+  const [selectedYundingIndex, setSelectedYundingIndex] = useState('0')
 
   useEffect(() => {
     if (props.open && props.epayMethods && props.epayMethods.length > 0) {
@@ -75,6 +92,14 @@ export function SubscriptionPurchaseDialog(props: Props) {
       setSelectedEpayMethod('')
     }
   }, [props.open, props.epayMethods])
+
+  useEffect(() => {
+    if (props.open && props.yundingMethods && props.yundingMethods.length > 0) {
+      setSelectedYundingIndex('0')
+    } else if (!props.open) {
+      setSelectedYundingIndex('0')
+    }
+  }, [props.open, props.yundingMethods])
 
   const plan = props.plan?.plan
   if (!plan) return null
@@ -85,9 +110,29 @@ export function SubscriptionPurchaseDialog(props: Props) {
     props.enableWaffoPancake && !!plan.waffo_pancake_product_id
   const hasEpay =
     props.enableOnlineTopUp && (props.epayMethods || []).length > 0
-  const hasAnyPayment = hasStripe || hasCreem || hasWaffoPancake || hasEpay
+  const yundingMethods = props.yundingMethods || []
+  const hasYunding = Boolean(props.enableYunding && yundingMethods.length > 0)
+  const hasAnyPayment =
+    hasStripe || hasCreem || hasWaffoPancake || hasEpay || hasYunding
   const totalAmount = Number(plan.total_amount || 0)
   const price = Number(plan.price_amount || 0).toFixed(2)
+  const planCurrency = (plan.currency || 'USD').toUpperCase()
+  const planCurrencySymbol = planCurrency === 'CNY' ? '¥' : '$'
+  const hasValidExchangeRate =
+    currency?.usdExchangeRateValid === true &&
+    Boolean(currency.usdExchangeRate && currency.usdExchangeRate > 0)
+  let yundingCnyFormatted = ''
+  if (planCurrency === 'CNY') {
+    yundingCnyFormatted = price
+  } else if (hasValidExchangeRate) {
+    yundingCnyFormatted = multiplyMoneyFixed2(
+      Number(plan.price_amount || 0),
+      currency.usdExchangeRate
+    )
+  }
+  const showYundingCnySummary =
+    hasYunding && planCurrency !== 'CNY' && hasValidExchangeRate
+  const yundingDisabledByRate = planCurrency !== 'CNY' && !hasValidExchangeRate
   const quotaPerUnit =
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
@@ -202,6 +247,38 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
   }
 
+  const handlePayYunding = async (methodIndex: number) => {
+    const selectedMethod = yundingMethods[methodIndex]
+    const popup = openPaymentPopup()
+    setPaying(true)
+    try {
+      const res = await paySubscriptionYunding({
+        plan_id: plan.id,
+        pay_method_index: methodIndex,
+        ...(selectedMethod?.code
+          ? { pay_method_code: selectedMethod.code }
+          : {}),
+      })
+      if (res.message === 'success' && res.data?.payment_url) {
+        if (!navigatePaymentPopup(popup, res.data.payment_url)) {
+          toast.error(t('Invalid payment redirect URL'))
+          return
+        }
+        toast.success(t('Payment page opened'))
+        props.onExternalPaymentOpened?.()
+        props.onOpenChange(false)
+      } else {
+        closePaymentPopup(popup)
+        handleServerError(res, t('Payment request failed'))
+      }
+    } catch (error) {
+      closePaymentPopup(popup)
+      handleServerError(error, t('Payment request failed'))
+    } finally {
+      setPaying(false)
+    }
+  }
+
   const handlePayBalance = async () => {
     if (!allowBalancePay) {
       toast.error(t('This plan does not allow balance redemption'))
@@ -286,8 +363,17 @@ export function SubscriptionPurchaseDialog(props: Props) {
           <Separator />
           <div className='flex items-center justify-between'>
             <span className='text-sm font-medium'>{t('Amount Due')}</span>
-            <span className='text-primary text-lg font-bold'>${price}</span>
+            <span className='text-primary text-lg font-bold'>
+              {planCurrencySymbol}
+              {price}
+            </span>
           </div>
+          {showYundingCnySummary && (
+            <div className='text-muted-foreground flex items-center justify-between text-xs'>
+              <span>{t('YundingPay Payable (CNY)')}</span>
+              <span>¥{yundingCnyFormatted}</span>
+            </div>
+          )}
         </div>
 
         {limitReached && (
@@ -369,6 +455,42 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     Waffo Pancake
                   </Button>
                 )}
+              </div>
+            )}
+            {hasYunding && yundingMethods.length === 1 && (
+              <Button
+                variant='outline'
+                className='w-full'
+                onClick={() => handlePayYunding(0)}
+                disabled={paying || limitReached || yundingDisabledByRate}
+              >
+                {yundingMethods[0].name}
+              </Button>
+            )}
+            {hasYunding && yundingMethods.length > 1 && (
+              <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
+                <Combobox
+                  options={yundingMethods.map((m, idx) => ({
+                    value: String(idx),
+                    label: m.name,
+                  }))}
+                  value={selectedYundingIndex}
+                  onValueChange={(v) =>
+                    v !== null && setSelectedYundingIndex(v)
+                  }
+                  disabled={limitReached || yundingDisabledByRate}
+                  className='flex-1'
+                />
+                <Button
+                  onClick={() =>
+                    handlePayYunding(
+                      Number.parseInt(selectedYundingIndex, 10) || 0
+                    )
+                  }
+                  disabled={paying || limitReached || yundingDisabledByRate}
+                >
+                  {t('Pay')}
+                </Button>
               </div>
             )}
             {hasEpay && (

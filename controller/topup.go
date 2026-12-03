@@ -26,10 +26,10 @@ import (
 func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
-	// 获取支付方式
-	payMethods := operation_setting.PayMethods
-	if !complianceConfirmed {
-		payMethods = []map[string]string{}
+	// 获取支付方式（未启用易支付时不返回默认易支付方式，避免影响其他支付通道默认询价）
+	payMethods := make([]map[string]string, 0)
+	if isEpayTopUpEnabled() {
+		payMethods = append(payMethods, operation_setting.PayMethods...)
 	}
 
 	// 如果启用了 Stripe 支付，添加到支付方法列表
@@ -97,6 +97,9 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	yundingCfg := setting.GetYundingConfig()
+	enableYunding := complianceConfirmed && yundingCfg.Enabled && yundingCfg.TopUpConfigured()
+
 	data := gin.H{
 		"enable_online_topup":              isEpayTopUpEnabled(),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
@@ -104,6 +107,7 @@ func GetTopUpInfo(c *gin.Context) {
 		"enable_idatariver_topup":          complianceConfirmed && setting.GetIdataRiverConfig().Enabled && setting.GetIdataRiverConfig().Configured(),
 		"enable_waffo_topup":               enableWaffo,
 		"enable_waffo_pancake_topup":       enableWaffoPancake,
+		"enable_yunding_topup":             enableYunding,
 		"enable_redemption":                complianceConfirmed,
 		"payment_compliance_confirmed":     complianceConfirmed,
 		"payment_compliance_terms_version": operation_setting.CurrentComplianceTermsVersion,
@@ -113,12 +117,20 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			return nil
 		}(),
+		"yunding_pay_methods": func() any {
+			if enableYunding {
+				return yundingCfg.PayMethods
+			}
+			return nil
+		}(),
 		"creem_products":          setting.CreemProducts,
 		"pay_methods":             payMethods,
 		"min_topup":               operation_setting.MinTopUp,
 		"stripe_min_topup":        setting.StripeMinTopUp,
 		"waffo_min_topup":         setting.WaffoMinTopUp,
 		"waffo_pancake_min_topup": setting.WaffoPancakeMinTopUp,
+		"yunding_min_topup":       yundingCfg.MinTopUp,
+		"yunding_unit_price":      getYundingUnitPrice(yundingCfg),
 		"amount_options":          operation_setting.GetPaymentSetting().AmountOptions,
 		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
 		"topup_link":              common.TopUpLink,

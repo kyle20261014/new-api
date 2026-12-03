@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
@@ -27,14 +27,17 @@ import {
   calculateStripeAmount,
   calculateWaffoAmount,
   calculateWaffoPancakeAmount,
+  calculateYundingAmount,
   requestPayment,
   requestStripePayment,
   isApiSuccess,
 } from '../api'
 import {
+  getPaymentErrorTranslation,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
+  isYundingPayment,
   submitPaymentForm,
 } from '../lib'
 import type { AmountRequest, AmountResponse } from '../types'
@@ -50,6 +53,13 @@ export interface PaymentAmountCalculators {
   stripe: AmountCalculator
   waffo: AmountCalculator
   waffoPancake: AmountCalculator
+  yunding?: AmountCalculator
+}
+
+export interface PaymentQuoteResult {
+  ok: boolean
+  amount: number
+  response?: AmountResponse
 }
 
 const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
@@ -57,13 +67,16 @@ const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   stripe: calculateStripeAmount,
   waffo: calculateWaffoAmount,
   waffoPancake: calculateWaffoPancakeAmount,
+  yunding: calculateYundingAmount,
 }
 
-export async function requestPaymentAmount(
+export async function requestPaymentQuote(
   topupAmount: number,
   paymentType: string,
-  calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
-): Promise<number> {
+  calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators,
+  payMethodIndex?: number,
+  payMethodCode?: string
+): Promise<PaymentQuoteResult> {
   let calculator = calculators.regular
   if (isStripePayment(paymentType)) {
     calculator = calculators.stripe
@@ -71,37 +84,102 @@ export async function requestPaymentAmount(
     calculator = calculators.waffo
   } else if (isWaffoPancakePayment(paymentType)) {
     calculator = calculators.waffoPancake
+  } else if (isYundingPayment(paymentType)) {
+    calculator = calculators.yunding ?? calculateYundingAmount
   }
 
-  const response = await calculator({ amount: topupAmount })
+  const request: AmountRequest = {
+    amount: topupAmount,
+    ...(payMethodIndex !== undefined
+      ? { pay_method_index: payMethodIndex }
+      : {}),
+    ...(payMethodCode ? { pay_method_code: payMethodCode } : {}),
+  }
+  const response = await calculator(request)
   if (!isApiSuccess(response) || !response.data) {
-    return 0
+    return { ok: false, amount: 0, response }
   }
 
-  return Number.parseFloat(response.data)
+  const parsed = Number.parseFloat(response.data)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { ok: false, amount: 0, response }
+  }
+  return { ok: true, amount: parsed, response }
+}
+
+export async function requestPaymentAmount(
+  topupAmount: number,
+  paymentType: string,
+  calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators,
+  payMethodIndex?: number,
+  payMethodCode?: string
+): Promise<number> {
+  const quote = await requestPaymentQuote(
+    topupAmount,
+    paymentType,
+    calculators,
+    payMethodIndex,
+    payMethodCode
+  )
+  return quote.amount
 }
 
 export function usePayment() {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const latestQuoteIdRef = useRef(0)
 
-  // Calculate payment amount
+  // Calculate payment amount while discarding stale out-of-order responses
   const calculatePaymentAmount = useCallback(
-    async (topupAmount: number, paymentType: string) => {
+    async (
+      topupAmount: number,
+      paymentType: string,
+      payMethodIndex?: number,
+      options?: { notifyOnError?: boolean; payMethodCode?: string }
+    ) => {
+      const requestId = ++latestQuoteIdRef.current
       try {
         setCalculating(true)
-        const calculatedAmount = await requestPaymentAmount(
+        const quote = await requestPaymentQuote(
           topupAmount,
-          paymentType
+          paymentType,
+          defaultPaymentAmountCalculators,
+          payMethodIndex,
+          options?.payMethodCode
         )
-        setAmount(calculatedAmount)
-        return calculatedAmount
-      } catch {
+        if (requestId !== latestQuoteIdRef.current) {
+          return 0
+        }
+        if (!quote.ok) {
+          setAmount(0)
+          if (options?.notifyOnError && quote.response) {
+            const fallback =
+              typeof quote.response.data === 'string' &&
+              quote.response.data.trim()
+                ? quote.response.data
+                : i18next.t('Payment request failed')
+            handleServerError(quote.response, undefined, {
+              title: getPaymentErrorTranslation(quote.response) ?? fallback,
+            })
+          }
+          return 0
+        }
+        setAmount(quote.amount)
+        return quote.amount
+      } catch (error) {
+        if (requestId !== latestQuoteIdRef.current) {
+          return 0
+        }
         setAmount(0)
+        if (options?.notifyOnError) {
+          handleServerError(error, i18next.t('Payment request failed'))
+        }
         return 0
       } finally {
-        setCalculating(false)
+        if (requestId === latestQuoteIdRef.current) {
+          setCalculating(false)
+        }
       }
     },
     []

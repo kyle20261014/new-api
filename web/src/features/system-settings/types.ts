@@ -352,6 +352,17 @@ export type BillingSettings = {
   // section (saved via /api/option/waffo-pancake/save).
   WaffoPancakeStoreID: string
   WaffoPancakeProductID: string
+  YundingEnabled: boolean
+  YundingGatewayUrl: string
+  YundingMerchantCode: string
+  YundingApiKey: string
+  YundingKeyConfigured: boolean
+  YundingDefaultNotifyUrl: string
+  YundingNotifyUrl: string
+  YundingCallbackIPs: string
+  YundingUnitPrice: number
+  YundingMinTopUp: number
+  YundingPayMethods: string
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number

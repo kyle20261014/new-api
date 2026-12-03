@@ -176,6 +176,19 @@ const BILLING_SECTIONS = [
           WaffoPancakePrivateKey: settings.WaffoPancakePrivateKey ?? '',
           WaffoPancakeReturnURL: settings.WaffoPancakeReturnURL ?? '',
         }}
+        yundingDefaultValues={{
+          YundingEnabled: settings.YundingEnabled ?? false,
+          YundingGatewayUrl: settings.YundingGatewayUrl ?? '',
+          YundingMerchantCode: settings.YundingMerchantCode ?? '',
+          YundingApiKey: settings.YundingApiKey ?? '',
+          YundingNotifyUrl: settings.YundingNotifyUrl ?? '',
+          YundingCallbackIPs: settings.YundingCallbackIPs ?? '',
+          YundingUnitPrice: settings.YundingUnitPrice ?? 7.3,
+          YundingMinTopUp: settings.YundingMinTopUp ?? 1,
+          YundingPayMethods: settings.YundingPayMethods ?? '[]',
+        }}
+        yundingKeyConfigured={settings.YundingKeyConfigured ?? false}
+        yundingDefaultNotifyUrl={settings.YundingDefaultNotifyUrl ?? ''}
         waffoPancakeProvisionedStoreID={settings.WaffoPancakeStoreID ?? ''}
         waffoPancakeProvisionedProductID={settings.WaffoPancakeProductID ?? ''}
         complianceDefaults={{

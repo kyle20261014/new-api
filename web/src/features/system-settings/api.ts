@@ -66,6 +66,37 @@ export async function confirmPaymentCompliance() {
   return res.data
 }
 
+export interface SaveYundingConfigRequest {
+  enabled?: boolean
+  gateway_url?: string
+  merchant_code?: string
+  api_key?: string
+  notify_url?: string
+  callback_ips?: string
+  unit_price?: number
+  min_topup?: number
+  pay_methods?: string
+}
+
+export interface SaveYundingConfigResponse {
+  success: boolean
+  message?: string
+  message_key?: string
+  message_params?: Record<string, unknown>
+  data?: {
+    enabled: boolean
+    key_configured: boolean
+  }
+}
+
+export async function saveYundingConfig(request: SaveYundingConfigRequest) {
+  const res = await api.post<SaveYundingConfigResponse>(
+    '/api/option/yunding/save',
+    request
+  )
+  return res.data
+}
+
 export async function startLogCleanupTask(targetTimestamp: number) {
   const res = await api.post<SystemTaskResponse<LogCleanupTask>>(
     '/api/system-task/log-cleanup',

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
-import { requestPaymentAmount } from './use-payment'
+import { requestPaymentAmount, requestPaymentQuote } from './use-payment'
 
 describe('payment amount routing', () => {
   test('uses the dedicated Waffo amount calculator', async () => {
@@ -45,5 +45,51 @@ describe('payment amount routing', () => {
 
     expect(amount).toBe(18.75)
     expect(calls).toEqual(['waffo:120'])
+  })
+
+  test('uses the dedicated YundingPay amount calculator with channel index', async () => {
+    const calls: string[] = []
+    const amount = await requestPaymentAmount(
+      10,
+      PAYMENT_TYPES.YUNDING,
+      {
+        regular: async () => ({ success: true, data: '1' }),
+        stripe: async () => ({ success: true, data: '2' }),
+        waffo: async () => ({ success: true, data: '3' }),
+        waffoPancake: async () => ({ success: true, data: '4' }),
+        yunding: async (request) => {
+          calls.push(
+            `yunding:${request.amount}:${request.pay_method_index ?? 'none'}`
+          )
+          return { success: true, data: '73.00' }
+        },
+      },
+      0
+    )
+
+    expect(amount).toBe(73)
+    expect(calls).toEqual(['yunding:10:0'])
+  })
+
+  test('returns ok=false when YundingPay quote fails so callers do not open confirm dialog with 0', async () => {
+    const quote = await requestPaymentQuote(
+      5,
+      PAYMENT_TYPES.YUNDING,
+      {
+        regular: async () => ({ success: true, data: '1' }),
+        stripe: async () => ({ success: true, data: '2' }),
+        waffo: async () => ({ success: true, data: '3' }),
+        waffoPancake: async () => ({ success: true, data: '4' }),
+        yunding: async () => ({
+          message: 'error',
+          data: 'Top-up amount cannot be less than 20',
+        }),
+      },
+      0
+    )
+
+    expect(quote.ok).toBe(false)
+    expect(quote.amount).toBe(0)
+    expect(quote.response?.message).toBe('error')
   })
 })

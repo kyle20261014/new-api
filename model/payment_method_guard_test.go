@@ -353,3 +353,50 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestRechargeYunding_SuccessIdempotentAndGuards(t *testing.T) {
+	truncateTables(t)
+
+	oldQuotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 500000
+	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+
+	user := insertUserForPaymentGuardTest(t, 601, 10)
+	order := &TopUp{
+		UserId:          user.Id,
+		Amount:          20,
+		Money:           100.00,
+		TradeNo:         "YD601NOabc123",
+		PaymentMethod:   PaymentMethodYunding,
+		PaymentProvider: PaymentProviderYunding,
+		CreateTime:      common.GetTimestamp(),
+		Status:          common.TopUpStatusPending,
+	}
+	require.NoError(t, order.Insert())
+
+	// Reject mismatched amount without mutating order or balance.
+	alreadyDone, err := RechargeYunding(order.TradeNo, "99.99", "8.217.165.200")
+	require.ErrorIs(t, err, ErrTopUpAmountMismatch)
+	assert.False(t, alreadyDone)
+	assert.Equal(t, 10, getUserQuotaForPaymentGuardTest(t, user.Id))
+	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
+
+	// Accept semantically equal integer string "100" for 100.00.
+	alreadyDone, err = RechargeYunding(order.TradeNo, "100", "8.217.165.200")
+	require.NoError(t, err)
+	assert.False(t, alreadyDone)
+	assert.Equal(t, 10+20*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
+
+	// Duplicate callback is idempotent.
+	alreadyDone, err = RechargeYunding(order.TradeNo, "100", "8.217.165.200")
+	require.NoError(t, err)
+	assert.True(t, alreadyDone)
+	assert.Equal(t, 10+20*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+
+	// Reject foreign provider order.
+	insertTopUpForPaymentGuardTest(t, "YD601FOREIGN", user.Id, PaymentProviderStripe)
+	_, err = RechargeYunding("YD601FOREIGN", "9.99", "8.217.165.200")
+	require.ErrorIs(t, err, ErrPaymentMethodMismatch)
+	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, "YD601FOREIGN"))
+}

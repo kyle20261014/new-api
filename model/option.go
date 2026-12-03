@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -132,6 +133,10 @@ func InitOptionMap() {
 	common.OptionMap["WaffoPancakeMinTopUp"] = strconv.Itoa(setting.WaffoPancakeMinTopUp)
 	common.OptionMap["WaffoPancakeStoreID"] = setting.WaffoPancakeStoreID
 	common.OptionMap["WaffoPancakeProductID"] = setting.WaffoPancakeProductID
+	for key, value := range setting.DefaultYundingOptions() {
+		common.OptionMap[key] = value
+	}
+	setting.SetYundingConfig(setting.DefaultYundingConfig())
 	common.OptionMap["TopupGroupRatio"] = common.TopupGroupRatio2JSONString()
 	common.OptionMap["Chats"] = setting.Chats2JsonString()
 	common.OptionMap["AutoGroups"] = setting.AutoGroups2JsonString()
@@ -199,7 +204,25 @@ func InitOptionMap() {
 	maps.Copy(common.OptionMap, modelConfigs)
 
 	common.OptionMapRWMutex.Unlock()
+	yundingOptionMutex.Lock()
+	yundingSnapshotLoaded = false
+	yundingOptionMutex.Unlock()
 	loadOptionsFromDatabase()
+}
+
+var (
+	yundingOptionMutex    sync.Mutex
+	yundingSnapshotLoaded bool
+)
+
+func optionKeyColumn() string {
+	if commonKeyCol != "" {
+		return commonKeyCol
+	}
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return `"key"`
+	}
+	return "`key`"
 }
 
 func loadOptionsFromDatabase() {
@@ -212,17 +235,55 @@ func loadOptionsFromDatabase() {
 	}()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
-	options, _ := AllOption()
+	yundingOptionMutex.Lock()
+	defer yundingOptionMutex.Unlock()
+	options, loadErr := AllOption()
+	if loadErr != nil {
+		common.SysError(common.LogText("failed to load options from database: %s", loadErr.Error()))
+		return
+	}
 	passkeyOptions := make(map[string]string)
+	yundingOptions := make(map[string]string)
 	for _, option := range options {
 		if IsPasskeyDomainOption(option.Key) {
 			passkeyOptions[option.Key] = option.Value
+			continue
+		}
+		if setting.IsYundingOptionKey(option.Key) {
+			yundingOptions[option.Key] = option.Value
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
 			common.SysLog(common.LogText("failed to update option map: %s", err.Error()))
 		}
+	}
+	yundingCfg, yundingMerged, yundingErr := setting.ParseYundingConfigFromMap(yundingOptions)
+	if yundingErr != nil {
+		common.SysError(common.LogText("invalid YundingPay options in database: %s", yundingErr.Error()))
+		if !yundingSnapshotLoaded {
+			defaults := setting.DefaultYundingOptions()
+			common.OptionMapRWMutex.Lock()
+			if common.OptionMap == nil {
+				common.OptionMap = make(map[string]string)
+			}
+			for key, value := range defaults {
+				common.OptionMap[key] = value
+			}
+			setting.SetYundingConfig(setting.DefaultYundingConfig())
+			common.OptionMapRWMutex.Unlock()
+		}
+	} else {
+		common.OptionMapRWMutex.Lock()
+		if common.OptionMap == nil {
+			common.OptionMap = make(map[string]string)
+		}
+		for key, value := range yundingMerged {
+			common.OptionMap[key] = value
+		}
+		setting.SetYundingConfig(yundingCfg)
+		yundingSnapshotLoaded = true
+		common.OptionMapRWMutex.Unlock()
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
 }
@@ -278,6 +339,9 @@ func validateOptionValue(key string, value string) error {
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}
+	if setting.IsYundingOptionKey(key) || setting.IsYundingReadOnlyOptionKey(key) {
+		return setting.ValidateYundingOption(key, value)
+	}
 	return nil
 }
 
@@ -290,6 +354,9 @@ func UpdateOption(key string, value string) error {
 			return common.NewMessage("Failed to save iDataRiver settings")
 		}
 		return nil
+	}
+	if setting.IsYundingOptionKey(key) {
+		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
@@ -345,6 +412,16 @@ func UpdateOptionsBulk(values map[string]string) error {
 			return err
 		}
 	}
+	yundingUpdates := make(map[string]string)
+	for key, value := range values {
+		if setting.IsYundingOptionKey(key) {
+			yundingUpdates[key] = value
+		}
+	}
+	if len(yundingUpdates) > 0 {
+		yundingOptionMutex.Lock()
+		defer yundingOptionMutex.Unlock()
+	}
 	idrConfig := setting.GetIdataRiverConfig()
 	idrChanged := false
 	for key, value := range values {
@@ -396,7 +473,32 @@ func UpdateOptionsBulk(values map[string]string) error {
 			break
 		}
 	}
+	var (
+		yundingCandidate setting.YundingConfig
+		yundingMerged    map[string]string
+	)
 	err := optionDB.Transaction(func(tx *gorm.DB) error {
+		if len(yundingUpdates) > 0 {
+			var persisted []Option
+			if err := lockForUpdate(tx).Where(optionKeyColumn()+" IN ?", setting.YundingOptionKeys()).Find(&persisted).Error; err != nil {
+				return err
+			}
+			dbYunding := make(map[string]string, len(persisted)+len(yundingUpdates))
+			for _, opt := range persisted {
+				dbYunding[opt.Key] = opt.Value
+			}
+			for k, v := range yundingUpdates {
+				dbYunding[k] = v
+			}
+			var parseErr error
+			yundingCandidate, yundingMerged, parseErr = setting.ParseYundingConfigFromMap(dbYunding)
+			if parseErr != nil {
+				return parseErr
+			}
+			if yundingCandidate.Enabled && !operation_setting.IsPaymentComplianceConfirmed() {
+				return common.NewMessage("Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+			}
+		}
 		for k, v := range values {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
@@ -413,9 +515,24 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return err
 	}
 	for k, v := range values {
+		if setting.IsYundingOptionKey(k) {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}
+	}
+	if len(yundingUpdates) > 0 {
+		common.OptionMapRWMutex.Lock()
+		if common.OptionMap == nil {
+			common.OptionMap = make(map[string]string)
+		}
+		for k, v := range yundingMerged {
+			common.OptionMap[k] = v
+		}
+		setting.SetYundingConfig(yundingCandidate)
+		yundingSnapshotLoaded = true
+		common.OptionMapRWMutex.Unlock()
 	}
 	if policySnapshot != nil {
 		requestPolicySnapshot.Store(policySnapshot)
@@ -436,11 +553,20 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
 	common.OptionMap[key] = value
 
 	// 检查是否是模型配置 - 使用更规范的方式处理
 	if handleConfigUpdate(key, value) {
 		return nil // 已由配置系统处理
+	}
+	if setting.IsYundingOptionKey(key) {
+		if syncErr := setting.SyncYundingConfigFromOptionMap(common.OptionMap); syncErr != nil {
+			return syncErr
+		}
+		return nil
 	}
 
 	// 处理传统配置项...

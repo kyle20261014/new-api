@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Crown, RefreshCw, Sparkles, Check } from 'lucide-react'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -121,9 +121,14 @@ export function SubscriptionPlansCard({
   const enableCreem = !!topupInfo?.enable_creem_topup
   const enableWaffoPancake = !!topupInfo?.enable_waffo_pancake_topup
   const enableOnlineTopUp = !!topupInfo?.enable_online_topup
+  const enableYunding = !!topupInfo?.enable_yunding_topup
   const epayMethods = useMemo(
     () => getEpayMethods(topupInfo?.pay_methods),
     [topupInfo?.pay_methods]
+  )
+  const yundingMethods = useMemo(
+    () => topupInfo?.yunding_pay_methods || [],
+    [topupInfo?.yunding_pay_methods]
   )
 
   const fetchPlans = useCallback(async () => {
@@ -161,6 +166,30 @@ export function SubscriptionPlansCard({
     }
     init()
   }, [fetchPlans, fetchSelfSubscription])
+
+  const pendingExternalRefreshUntilRef = useRef(0)
+  const lastFocusRefreshAtRef = useRef(0)
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      const now = Date.now()
+      if (
+        pendingExternalRefreshUntilRef.current <= now ||
+        document.visibilityState !== 'visible' ||
+        now - lastFocusRefreshAtRef.current < 3000
+      ) {
+        return
+      }
+      lastFocusRefreshAtRef.current = now
+      void fetchSelfSubscription()
+      void onPurchaseSuccess?.()
+    }
+    window.addEventListener('focus', refreshOnReturn)
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn)
+      document.removeEventListener('visibilitychange', refreshOnReturn)
+    }
+  }, [fetchSelfSubscription, onPurchaseSuccess])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -647,9 +676,14 @@ export function SubscriptionPlansCard({
         enableCreem={enableCreem}
         enableWaffoPancake={enableWaffoPancake}
         enableOnlineTopUp={enableOnlineTopUp}
+        enableYunding={enableYunding}
         epayMethods={epayMethods}
+        yundingMethods={yundingMethods}
         userQuota={userQuota}
         onPurchaseSuccess={onPurchaseSuccess}
+        onExternalPaymentOpened={() => {
+          pendingExternalRefreshUntilRef.current = Date.now() + 3 * 60 * 1000
+        }}
         purchaseLimit={
           selectedPlan?.plan?.max_purchase_per_user
             ? Number(selectedPlan.plan.max_purchase_per_user)
