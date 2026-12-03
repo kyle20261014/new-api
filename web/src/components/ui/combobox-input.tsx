@@ -50,6 +50,60 @@ interface ComboboxInputProps {
   'aria-invalid'?: React.AriaAttributes['aria-invalid']
 }
 
+const FIXED_CONTAINING_PROPS = [
+  'transform',
+  'translate',
+  'scale',
+  'rotate',
+  'perspective',
+  'filter',
+  'backdrop-filter',
+] as const
+
+function createsFixedContainingBlock(element: HTMLElement): boolean {
+  const style = window.getComputedStyle(element)
+  for (const prop of FIXED_CONTAINING_PROPS) {
+    const value = style.getPropertyValue(prop).trim()
+    if (value && value !== 'none') return true
+  }
+  const contain = style.getPropertyValue('contain')
+  if (/(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/.test(contain)) {
+    return true
+  }
+  const willChange = style.getPropertyValue('will-change')
+  return /(?:^|[,\s])(?:transform|translate|scale|rotate|perspective|filter|backdrop-filter)(?:$|[,\s])/.test(
+    willChange
+  )
+}
+
+function isPositionedElement(element: HTMLElement): boolean {
+  const position = window.getComputedStyle(element).position
+  return Boolean(position && position !== 'static')
+}
+
+function findFixedContainingBlock(start: HTMLElement): HTMLElement | null {
+  let current: HTMLElement | null = start
+  while (
+    current &&
+    current !== document.body &&
+    current !== document.documentElement
+  ) {
+    if (createsFixedContainingBlock(current)) return current
+    current = current.parentElement
+  }
+  return null
+}
+
+function getElementScale(element: HTMLElement, rect: DOMRect) {
+  const scaleX = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1
+  const scaleY =
+    element.offsetHeight > 0 ? rect.height / element.offsetHeight : 1
+  return {
+    scaleX: scaleX > 0 ? scaleX : 1,
+    scaleY: scaleY > 0 ? scaleY : 1,
+  }
+}
+
 export function ComboboxInput({
   options,
   value = '',
@@ -82,9 +136,11 @@ export function ComboboxInput({
   // from treating option clicks as outside presses.
   const [dropdown, setDropdown] = React.useState<{
     container: HTMLElement
+    position: 'fixed' | 'absolute'
     top: number
     left: number
     width: number
+    placement: 'bottom' | 'top'
   } | null>(null)
   const pointerFocusRef = React.useRef(false)
   const selectedOption = React.useMemo(
@@ -129,6 +185,10 @@ export function ComboboxInput({
   }, [open])
 
   // Position the portaled dropdown under the input and follow scroll/resize.
+  // When portaling inside a positioned or transformed dialog, compute local
+  // coordinates relative to that containing block so CSS transforms (such as
+  // centered `-translate-x-1/2 -translate-y-1/2` dialogs) do not double-offset
+  // viewport coordinates.
   React.useEffect(() => {
     if (!open) {
       setDropdown(null)
@@ -140,11 +200,84 @@ export function ComboboxInput({
       input.closest<HTMLElement>('[role="dialog"]') ?? document.body
     const measure = () => {
       const rect = input.getBoundingClientRect()
+      const estimatedHeight =
+        dropdownRef.current?.offsetHeight ||
+        Math.min(212, Math.max(84, filteredOptions.length * 36 + 12))
+      const useContainerAbsolute =
+        container !== document.body &&
+        (isPositionedElement(container) ||
+          createsFixedContainingBlock(container))
+
+      if (useContainerAbsolute) {
+        const containerRect = container.getBoundingClientRect()
+        const { scaleX, scaleY } = getElementScale(container, containerRect)
+        const spaceBelow =
+          Math.min(containerRect.bottom, window.innerHeight) - rect.bottom
+        const spaceAbove = rect.top - Math.max(containerRect.top, 0)
+        const placement: 'bottom' | 'top' =
+          spaceBelow < estimatedHeight && spaceAbove > spaceBelow
+            ? 'top'
+            : 'bottom'
+        const anchorY = placement === 'top' ? rect.top : rect.bottom
+        const offsetY = placement === 'top' ? -4 : 4
+        setDropdown({
+          container,
+          position: 'absolute',
+          top:
+            (anchorY - containerRect.top) / scaleY -
+            container.clientTop +
+            container.scrollTop +
+            offsetY,
+          left:
+            (rect.left - containerRect.left) / scaleX -
+            container.clientLeft +
+            container.scrollLeft,
+          width: rect.width / scaleX,
+          placement,
+        })
+        return
+      }
+
+      const fixedContainingBlock = findFixedContainingBlock(container)
+      const cbRect = fixedContainingBlock?.getBoundingClientRect() ?? null
+      const boundaryTop = cbRect ? Math.max(cbRect.top, 0) : 0
+      const boundaryBottom = cbRect
+        ? Math.min(cbRect.bottom, window.innerHeight)
+        : window.innerHeight
+      const spaceBelow = boundaryBottom - rect.bottom
+      const spaceAbove = rect.top - boundaryTop
+      const placement: 'bottom' | 'top' =
+        spaceBelow < estimatedHeight && spaceAbove > spaceBelow
+          ? 'top'
+          : 'bottom'
+      const anchorY = placement === 'top' ? rect.top : rect.bottom
+      const offsetY = placement === 'top' ? -4 : 4
+
+      if (fixedContainingBlock && cbRect) {
+        const { scaleX, scaleY } = getElementScale(fixedContainingBlock, cbRect)
+        setDropdown({
+          container,
+          position: 'fixed',
+          top:
+            (anchorY - cbRect.top) / scaleY -
+            fixedContainingBlock.clientTop +
+            offsetY,
+          left:
+            (rect.left - cbRect.left) / scaleX -
+            fixedContainingBlock.clientLeft,
+          width: rect.width / scaleX,
+          placement,
+        })
+        return
+      }
+
       setDropdown({
         container,
-        top: rect.bottom + 4,
+        position: 'fixed',
+        top: anchorY + offsetY,
         left: rect.left,
         width: rect.width,
+        placement,
       })
     }
     measure()
@@ -154,7 +287,7 @@ export function ComboboxInput({
       window.removeEventListener('scroll', measure, true)
       window.removeEventListener('resize', measure)
     }
-  }, [open])
+  }, [open, filteredOptions.length])
 
   const handleSelect = (selectedValue: string) => {
     onValueChange(selectedValue)
@@ -289,11 +422,14 @@ export function ComboboxInput({
         createPortal(
           <div
             ref={dropdownRef}
+            data-placement={dropdown.placement}
             style={{
-              position: 'fixed',
+              position: dropdown.position,
               top: dropdown.top,
               left: dropdown.left,
               width: dropdown.width,
+              transform:
+                dropdown.placement === 'top' ? 'translateY(-100%)' : undefined,
             }}
             className={cn(
               'bg-popover text-popover-foreground z-100 rounded-md border shadow-md',

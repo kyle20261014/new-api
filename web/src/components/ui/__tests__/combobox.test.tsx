@@ -24,6 +24,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Dialog } from '@/components/dialog'
 
 import { Combobox } from '../combobox'
+import { ComboboxInput } from '../combobox-input'
 import { Sheet, SheetContent, SheetTitle } from '../sheet'
 
 const options = [
@@ -275,5 +276,112 @@ describe('selected option icons', () => {
       />
     )
     expect(screen.queryByAltText('')).not.toBeInTheDocument()
+  })
+})
+
+describe('custom-value ComboboxInput positioning inside Dialog', () => {
+  function DialogAuthorFixture() {
+    const [value, setValue] = useState('魔丸官方')
+    return (
+      <Dialog open title='Edit Skill'>
+        <ComboboxInput
+          aria-label='Author Name'
+          allowCustomValue
+          value={value}
+          onValueChange={setValue}
+          options={[
+            { value: '魔丸官方', label: '魔丸官方' },
+            { value: 'Mowan Official', label: 'Mowan Official' },
+          ]}
+        />
+      </Dialog>
+    )
+  }
+
+  it('anchors dropdown relative to a positioned/translated dialog instead of viewport coordinates', async () => {
+    render(<DialogAuthorFixture />)
+    const user = userEvent.setup()
+    const dialog = screen.getByRole('dialog')
+    const input = screen.getByRole('combobox', { name: 'Author Name' })
+
+    dialog.style.position = 'fixed'
+    dialog.style.transform = 'translate(-50%, -50%)'
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      x: 280,
+      y: 60,
+      top: 60,
+      left: 280,
+      right: 1048,
+      bottom: 820,
+      width: 768,
+      height: 760,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue({
+      x: 304,
+      y: 420,
+      top: 420,
+      left: 304,
+      right: 654,
+      bottom: 452,
+      width: 350,
+      height: 32,
+      toJSON: () => ({}),
+    })
+
+    await user.click(input)
+    const listbox = await screen.findByRole('listbox')
+    const popup = listbox.parentElement as HTMLElement
+
+    expect(dialog).toContainElement(popup)
+    expect(popup.style.position).toBe('absolute')
+    expect(popup.style.left).toBe('24px')
+    expect(popup.style.top).toBe('396px')
+    expect(popup.style.width).toBe('350px')
+    expect(popup).toHaveAttribute('data-placement', 'bottom')
+
+    await user.click(screen.getByRole('option', { name: 'Mowan Official' }))
+    expect(input).toHaveValue('Mowan Official')
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+
+  it('flips dropdown above the input when space below inside the dialog is tight', async () => {
+    render(<DialogAuthorFixture />)
+    const user = userEvent.setup()
+    const dialog = screen.getByRole('dialog')
+    const input = screen.getByRole('combobox', { name: 'Author Name' })
+
+    dialog.style.position = 'fixed'
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      x: 280,
+      y: 60,
+      top: 60,
+      left: 280,
+      right: 1048,
+      bottom: 600,
+      width: 768,
+      height: 540,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue({
+      x: 304,
+      y: 540,
+      top: 540,
+      left: 304,
+      right: 654,
+      bottom: 572,
+      width: 350,
+      height: 32,
+      toJSON: () => ({}),
+    })
+
+    await user.click(input)
+    const listbox = await screen.findByRole('listbox')
+    const popup = listbox.parentElement as HTMLElement
+
+    expect(popup).toHaveAttribute('data-placement', 'top')
+    expect(popup.style.position).toBe('absolute')
+    expect(popup.style.top).toBe('476px')
+    expect(popup.style.transform).toBe('translateY(-100%)')
   })
 })
