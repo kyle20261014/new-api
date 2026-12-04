@@ -64,8 +64,11 @@ import * as hooks from '../hooks'
 import { Home } from '../index'
 
 const mockToast = vi.fn()
+const mockToastInfo = vi.fn()
 vi.mock('sonner', () => ({
-  toast: (...args: unknown[]) => mockToast(...args),
+  toast: Object.assign((...args: unknown[]) => mockToast(...args), {
+    info: (...args: unknown[]) => mockToastInfo(...args),
+  }),
 }))
 
 vi.mock('@/lib/lobe-icon', () => ({
@@ -390,13 +393,17 @@ describe('Home Page & Mowan AI Landing Feature', () => {
       })
     ).toHaveAttribute('href', '/workspace?tab=audio')
 
-    // Inspiration section bottom CTA
+    // Inspiration section bottom CTA is temporarily closed -> prompts "暂未开放"
     const inspirationSection = container.querySelector(
       '#inspiration'
     ) as HTMLElement
-    expect(
-      within(inspirationSection).getByRole('button', { name: /立即登录查看/i })
-    ).toHaveAttribute('href', '/workspace?view=inspiration')
+    const inspirationCta = within(inspirationSection).getByRole('button', {
+      name: /立即登录查看/i,
+    })
+    expect(inspirationCta).not.toHaveAttribute('href')
+    mockToastInfo.mockClear()
+    fireEvent.click(inspirationCta)
+    expect(mockToastInfo).toHaveBeenCalledWith('暂未开放')
 
     // Footer product & open platform links
     const footer = container.querySelector('#footer') as HTMLElement
@@ -412,9 +419,13 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     expect(
       within(footer).getByRole('link', { name: /语音合成/i })
     ).toHaveAttribute('href', '/workspace?tab=audio')
-    expect(
-      within(footer).getByRole('link', { name: /AI 智能体/i })
-    ).toHaveAttribute('href', '/workspace?view=agents')
+    const footerAgentLink = within(footer).getByRole('link', {
+      name: /AI 智能体/i,
+    })
+    expect(footerAgentLink).toHaveAttribute('href', '#footer')
+    mockToastInfo.mockClear()
+    fireEvent.click(footerAgentLink)
+    expect(mockToastInfo).toHaveBeenCalledWith('暂未开放')
     expect(
       within(footer).getByRole('link', { name: /模型价格/i })
     ).toHaveAttribute('href', '/pricing')
@@ -459,11 +470,15 @@ describe('Home Page & Mowan AI Landing Feature', () => {
     ).toHaveAttribute('href', '/workspace')
 
     const inspiration = container.querySelector('#inspiration') as HTMLElement
-    expect(
-      within(inspiration).getByRole('button', {
-        name: testI18n.t('mowan.inspiration.exploreBtn'),
-      })
-    ).toHaveAttribute('href', '/workspace?view=inspiration')
+    const exploreBtn = within(inspiration).getByRole('button', {
+      name: testI18n.t('mowan.inspiration.exploreBtn'),
+    })
+    expect(exploreBtn).not.toHaveAttribute('href')
+    mockToastInfo.mockClear()
+    fireEvent.click(exploreBtn)
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      testI18n.t('workspace.shell.entryNotOpen')
+    )
   })
 
   test('shows an accessible standalone loader without navigation while homepage content is pending', async () => {
@@ -840,20 +855,19 @@ describe('Home Page & Mowan AI Landing Feature', () => {
       expect(cards).toHaveLength(8)
     })
 
-    // Gallery cards are accessible links navigating to the workspace inspiration plaza
+    // Gallery cards are accessible buttons prompting "暂未开放" while Inspiration Plaza is temporarily closed
     const allCards =
-      container.querySelectorAll<HTMLAnchorElement>('.xc-pubu-card')
+      container.querySelectorAll<HTMLButtonElement>('.xc-pubu-card')
     expect(allCards).toHaveLength(40)
     allCards.forEach((card) => {
-      expect(card.tagName).toBe('A')
+      expect(card.tagName).toBe('BUTTON')
       expect(card.getAttribute('aria-label')).toBeTruthy()
-      expect(card.getAttribute('href')).toBe('/workspace?view=inspiration')
     })
 
+    mockToastInfo.mockClear()
     fireEvent.click(allCards[0])
-    expect(await screen.findByText('Workspace Page')).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe('/workspace')
-    expect(router.state.location.searchStr).toBe('?view=inspiration')
+    expect(mockToastInfo).toHaveBeenCalledWith('暂未开放')
+    expect(router.state.location.pathname).toBe('/')
   })
 
   test('adapts inspiration gallery column counts and balanced cards across responsive viewports', async () => {

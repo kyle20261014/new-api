@@ -10026,6 +10026,7 @@
     "workspace.routing.successStep3": "自動規避波動節點並在異常時無感切換至高可用備選渠道",
     "workspace.routing.whatIsSmartRouting": "什麼是智慧調度",
     "workspace.shell.collapseSidebar": "收起側邊欄",
+    "workspace.shell.entryNotOpen": "暫未開放",
     "workspace.shell.expandSidebar": "展開側邊欄",
     "workspace.shell.mobileQuickMenuAria": "行動版捷徑導覽",
     "workspace.shell.openMobileDrawer": "開啟導覽與模型抽屜",

@@ -10026,6 +10026,7 @@
     "workspace.routing.successStep3": "Isolate flaky channels and fail over seamlessly if needed",
     "workspace.routing.whatIsSmartRouting": "What is Smart Routing?",
     "workspace.shell.collapseSidebar": "Collapse sidebar",
+    "workspace.shell.entryNotOpen": "Not available yet",
     "workspace.shell.expandSidebar": "Expand sidebar",
     "workspace.shell.mobileQuickMenuAria": "Quick navigation menu",
     "workspace.shell.openMobileDrawer": "Open model & navigation drawer",

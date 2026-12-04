@@ -69,9 +69,15 @@ export function FooterSection() {
           <Link to='/workspace' search={{ tab: 'audio' }}>
             {t('mowan.create.cat.audio', '语音合成')}
           </Link>
-          <Link to='/workspace' search={{ view: 'agents' }}>
+          <a
+            href='#footer'
+            onClick={(e) => {
+              e.preventDefault()
+              toast.info(t('workspace.shell.entryNotOpen', '暂未开放'))
+            }}
+          >
             {t('mowan.footer.agent', 'AI 智能体')}
-          </Link>
+          </a>
         </div>
 
         {/* Column 2: Open Platform */}

@@ -22,6 +22,7 @@ import type {
   AuthorizedTopMenuItemId,
   AutoRoutingStrategy,
   WorkspaceCategoryTab,
+  WorkspaceMainView,
   WorkspaceModelCategory,
   WorkspaceStoredLocale,
   WorkspaceThemePreset,
@@ -31,6 +32,20 @@ export const WORKSPACE_ACTIVE_MODEL_STORAGE_KEY = 'mowan-workspace-active-model'
 export const WORKSPACE_ACTIVE_CONV_STORAGE_KEY =
   'mowan-workspace-active-conversation'
 export const WORKSPACE_THEME_CACHE_STORAGE_KEY = 'mowan-workspace-theme-cache'
+
+/**
+ * Temporarily closed top-level workspace views.
+ * Clicking their entry buttons or deep-linking into them stays on the active view
+ * and shows the localized "暂未开放" notice.
+ */
+export const WORKSPACE_TEMP_CLOSED_VIEWS: ReadonlySet<WorkspaceMainView> =
+  new Set(['agents', 'inspiration'])
+
+export function isWorkspaceViewTemporarilyClosed(
+  view: WorkspaceMainView | undefined
+): view is 'agents' | 'inspiration' {
+  return Boolean(view && WORKSPACE_TEMP_CLOSED_VIEWS.has(view))
+}
 
 export const WORKSPACE_CATEGORY_BADGE_KEYS: Record<
   WorkspaceModelCategory,

@@ -25,6 +25,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n, { resources } from '@/i18n/config'
@@ -846,18 +847,45 @@ describe('WorkspaceApp shell, privacy masking, independent pin/mine, and smart r
     })
     unmountModel()
 
-    // 3. Deep-link to inspiration view activates the Inspiration quick tile
+    // 3. Deep-link to temporarily closed views (inspiration / agents) stays on LLM and prompts "暂未开放"
+    const toastInfoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
     const client3 = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    render(
+    const { unmount: unmountInsp } = render(
       <QueryClientProvider client={client3}>
         <WorkspaceApp initialView='inspiration' />
       </QueryClientProvider>
     )
-    const inspirationTile = await screen.findByRole('button', {
+    const llmTile = await screen.findByRole('button', {
+      name: /Models|大模型/i,
+    })
+    const inspirationTile = screen.getByRole('button', {
       name: /Inspiration/i,
     })
-    expect(inspirationTile).toHaveAttribute('data-active', 'true')
+    const agentsTile = screen.getByRole('button', {
+      name: /Agents/i,
+    })
+    expect(llmTile).toHaveAttribute('data-active', 'true')
+    expect(inspirationTile).toHaveAttribute('data-active', 'false')
+    expect(agentsTile).toHaveAttribute('data-active', 'false')
+    await waitFor(() => {
+      expect(toastInfoSpy).toHaveBeenCalledWith('Not available yet')
+    })
+
+    // Clicking either closed tile stays on LLM and shows toast
+    toastInfoSpy.mockClear()
+    fireEvent.click(agentsTile)
+    expect(agentsTile).toHaveAttribute('data-active', 'false')
+    expect(llmTile).toHaveAttribute('data-active', 'true')
+    expect(toastInfoSpy).toHaveBeenCalledWith('Not available yet')
+
+    toastInfoSpy.mockClear()
+    fireEvent.click(inspirationTile)
+    expect(inspirationTile).toHaveAttribute('data-active', 'false')
+    expect(llmTile).toHaveAttribute('data-active', 'true')
+    expect(toastInfoSpy).toHaveBeenCalledWith('Not available yet')
+    unmountInsp()
+    toastInfoSpy.mockRestore()
   })
 })

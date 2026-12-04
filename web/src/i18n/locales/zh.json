@@ -10026,6 +10026,7 @@
     "workspace.routing.successStep3": "自动规避波动节点并在异常时无感切换至高可用备选渠道",
     "workspace.routing.whatIsSmartRouting": "什么是智能调度",
     "workspace.shell.collapseSidebar": "收起侧边栏",
+    "workspace.shell.entryNotOpen": "暂未开放",
     "workspace.shell.expandSidebar": "展开侧边栏",
     "workspace.shell.mobileQuickMenuAria": "移动端快捷导航",
     "workspace.shell.openMobileDrawer": "打开导航与模型抽屉",

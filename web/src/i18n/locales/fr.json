@@ -10026,6 +10026,7 @@
     "workspace.routing.successStep3": "Isoler les nœuds instables et basculer sans interruption",
     "workspace.routing.whatIsSmartRouting": "Qu’est-ce que le routage intelligent ?",
     "workspace.shell.collapseSidebar": "Réduire la barre latérale",
+    "workspace.shell.entryNotOpen": "Pas encore disponible",
     "workspace.shell.expandSidebar": "Déployer la barre latérale",
     "workspace.shell.mobileQuickMenuAria": "Menu d’accès rapide",
     "workspace.shell.openMobileDrawer": "Ouvrir le tiroir de navigation",

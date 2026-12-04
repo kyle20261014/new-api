@@ -10026,6 +10026,7 @@
     "workspace.routing.successStep3": "不安定なノードを回避し高可用バックアップへ自動切替",
     "workspace.routing.whatIsSmartRouting": "スマートルーティングとは",
     "workspace.shell.collapseSidebar": "サイドバーを折りたたむ",
+    "workspace.shell.entryNotOpen": "まだ公開されていません",
     "workspace.shell.expandSidebar": "サイドバーを展開",
     "workspace.shell.mobileQuickMenuAria": "クイックナビゲーション",
     "workspace.shell.openMobileDrawer": "ナビゲーションドロワーを開く",

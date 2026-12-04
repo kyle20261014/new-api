@@ -66,6 +66,7 @@ import {
   WORKSPACE_ACTIVE_CONV_STORAGE_KEY,
   WORKSPACE_ACTIVE_MODEL_STORAGE_KEY,
   WORKSPACE_THEME_CACHE_STORAGE_KEY,
+  isWorkspaceViewTemporarilyClosed,
   storedLocaleToUiCode,
 } from './constants'
 import { resolveWorkspaceAgentId } from './lib/agent-catalog'
@@ -285,7 +286,12 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     i18n.resolvedLanguage || i18n.language
   )
 
-  const initialView: WorkspaceMainView = props?.initialView ?? 'llm'
+  const requestedClosedInitialView = isWorkspaceViewTemporarilyClosed(
+    props?.initialView
+  )
+  const initialView: WorkspaceMainView = requestedClosedInitialView
+    ? 'llm'
+    : (props?.initialView ?? 'llm')
   const initialTab: WorkspaceCategoryTab = props?.initialTab ?? 'all'
   const normalizedInitialModel = props?.initialModel?.trim() ?? ''
   const normalizedInitialConv = props?.initialConv?.trim() ?? ''
@@ -349,6 +355,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   const [sessionEpoch, setSessionEpoch] = useState(1)
   const deepLinkKeyRef = useRef(deepLinkKey)
   const pendingSelfSyncKeyRef = useRef<string | null>(null)
+  const lastNotifiedClosedDeepLinkRef = useRef<string | null>(null)
   const onSyncSearchRef = useRef(props?.onSyncSearch)
   onSyncSearchRef.current = props?.onSyncSearch
 
@@ -583,6 +590,22 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   }
 
   useEffect(() => {
+    if (!requestedClosedInitialView) {
+      lastNotifiedClosedDeepLinkRef.current = null
+      return
+    }
+    if (lastNotifiedClosedDeepLinkRef.current === deepLinkKey) return
+    // Defer to the next macrotask so sibling <Toaster /> in __root.tsx has subscribed,
+    // and record the dedupe key only when the toast fires (safe under React StrictMode double-invoke).
+    const timer = window.setTimeout(() => {
+      if (lastNotifiedClosedDeepLinkRef.current === deepLinkKey) return
+      lastNotifiedClosedDeepLinkRef.current = deepLinkKey
+      toast.info(t('workspace.shell.entryNotOpen'))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [deepLinkKey, requestedClosedInitialView, t])
+
+  useEffect(() => {
     if (pendingSelfSyncKeyRef.current === deepLinkKey) {
       pendingSelfSyncKeyRef.current = null
       deepLinkKeyRef.current = deepLinkKey
@@ -787,6 +810,10 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
   }
 
   const handleSelectMainView = (view: WorkspaceMainView) => {
+    if (isWorkspaceViewTemporarilyClosed(view)) {
+      toast.info(t('workspace.shell.entryNotOpen'))
+      return
+    }
     if (view !== 'profile') {
       setPreviousView(view)
     } else if (mainView !== 'profile') {
@@ -884,7 +911,8 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
     if (typeof MutationObserver !== 'undefined') {
       bodyObserver = new MutationObserver((mutations) => {
         for (const mutation of mutations) {
-          if (mutation.type !== 'attributes' || !mutation.attributeName) continue
+          if (mutation.type !== 'attributes' || !mutation.attributeName)
+            continue
           const attr = mutation.attributeName
           const nextVal = body.getAttribute(attr)
           if (nextVal !== null) {
@@ -904,7 +932,8 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
       root.classList.toggle('dark', wasDark)
       if (prevTheme === null) root.removeAttribute('data-theme')
       else root.setAttribute('data-theme', prevTheme)
-      if (prevHtmlThemePreset === null) root.removeAttribute('data-theme-preset')
+      if (prevHtmlThemePreset === null)
+        root.removeAttribute('data-theme-preset')
       else root.setAttribute('data-theme-preset', prevHtmlThemePreset)
       if (prevWorkspacePreset === null) {
         root.removeAttribute('data-workspace-preset')
@@ -1199,7 +1228,8 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
             />
           ) : null}
 
-          {mainView === 'agents' || mainView === 'inspiration' ? (
+          {(mainView === 'agents' || mainView === 'inspiration') &&
+          !isWorkspaceViewTemporarilyClosed(mainView) ? (
             <Suspense
               fallback={
                 <div className='flex h-full items-center justify-center'>
@@ -1357,11 +1387,7 @@ export function WorkspaceApp(props?: WorkspaceAppProps) {
               {t('workspace.studios.taskListTitle')}
             </button>
           ) : null}
-          <button
-            type='button'
-            role='menuitem'
-            onClick={handleOpenConsole}
-          >
+          <button type='button' role='menuitem' onClick={handleOpenConsole}>
             {t('workspace.tiles.openApi')}
           </button>
           {mainView === 'llm' && activeModel ? (
