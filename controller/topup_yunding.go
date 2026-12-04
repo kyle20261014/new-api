@@ -182,6 +182,39 @@ func resolveYundingPayMethod(cfg setting.YundingConfig, code string, index *int)
 	return method, nil
 }
 
+func formatYundingLimitAmount(d decimal.Decimal) string {
+	rounded := d.Round(2)
+	if rounded.Equal(rounded.Truncate(0)) {
+		return rounded.Truncate(0).String()
+	}
+	return rounded.StringFixed(2)
+}
+
+// validateYundingChannelAmountLimits checks the actual payable CNY amount against
+// the channel's configured minimum and maximum single-order limits.
+func validateYundingChannelAmountLimits(payMoney decimal.Decimal, method *constant.YundingPayMethod) error {
+	if method == nil {
+		return nil
+	}
+	if method.MinTopUp > 0 {
+		minMoney := decimal.NewFromFloat(method.MinTopUp).Round(2)
+		if payMoney.LessThan(minMoney) {
+			return common.NewMessage("Payment amount for this channel cannot be less than ¥{{min}}", map[string]any{
+				"min": formatYundingLimitAmount(minMoney),
+			})
+		}
+	}
+	if method.MaxTopUp > 0 {
+		maxMoney := decimal.NewFromFloat(method.MaxTopUp).Round(2)
+		if payMoney.GreaterThan(maxMoney) {
+			return common.NewMessage("Payment amount for this channel cannot exceed ¥{{max}}", map[string]any{
+				"max": formatYundingLimitAmount(maxMoney),
+			})
+		}
+	}
+	return nil
+}
+
 // yundingTopUpQuote captures a consistent billing calculation computed from a single snapshot
 // of QuotaDisplayType, QuotaPerUnit, and YundingConfig.
 type yundingTopUpQuote struct {
@@ -208,9 +241,6 @@ func quoteYundingTopUp(
 	minUnits := cfg.MinTopUp
 	if minUnits < 1 {
 		minUnits = 1
-	}
-	if method != nil && method.MinTopUp > minUnits {
-		minUnits = method.MinTopUp
 	}
 
 	minTopUp := int64(minUnits)
@@ -270,6 +300,9 @@ func quoteYundingTopUp(
 		if payMoney.LessThan(decimal.NewFromFloat(0.01)) {
 			return yundingTopUpQuote{}, common.NewMessage("Payment amount is too low")
 		}
+		if err := validateYundingChannelAmountLimits(payMoney, method); err != nil {
+			return yundingTopUpQuote{}, err
+		}
 
 		return yundingTopUpQuote{
 			minTopUp:         minTopUp,
@@ -307,6 +340,9 @@ func quoteYundingTopUp(
 		Round(2)
 	if payMoney.LessThan(decimal.NewFromFloat(0.01)) {
 		return yundingTopUpQuote{}, common.NewMessage("Payment amount is too low")
+	}
+	if err := validateYundingChannelAmountLimits(payMoney, method); err != nil {
+		return yundingTopUpQuote{}, err
 	}
 
 	return yundingTopUpQuote{

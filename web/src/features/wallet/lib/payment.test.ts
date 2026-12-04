@@ -20,7 +20,10 @@ import { describe, expect, test } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
 import {
+  checkYundingChannelAmountLimit,
   dispatchSelectedPayment,
+  formatYundingChannelRange,
+  formatYundingCnyLimit,
   getDefaultPaymentType,
   getLowestYundingChannelSelection,
   getMinTopupAmount,
@@ -237,7 +240,40 @@ describe('YundingPay minimums and default payment selection', () => {
       getYundingMethodMinTopupAmount({ min_topup: 30 }, 20, 'USD', 500000)
     ).toBe(30)
     expect(
+      getYundingMethodMinTopupAmount({ min_topup: 30 }, 1, 'USD', 500000, 6.7)
+    ).toBe(5)
+    expect(
       getYundingMethodMinTopupAmount({ min_topup: 30 }, 20, 'TOKENS', 500000)
     ).toBe(15000000)
+  })
+
+  test('checks YundingPay channel min/max CNY limits and formats limit ranges', () => {
+    const channel = { min_topup: 30, max_topup: 500 }
+
+    expect(checkYundingChannelAmountLimit(29.99, channel)).toEqual({
+      disabled: true,
+      reason: 'below_min',
+      minAmount: 30,
+      maxAmount: 500,
+    })
+    expect(checkYundingChannelAmountLimit(30, channel).disabled).toBe(false)
+    expect(checkYundingChannelAmountLimit(500, channel).disabled).toBe(false)
+    expect(checkYundingChannelAmountLimit(500.01, channel)).toEqual({
+      disabled: true,
+      reason: 'above_max',
+      minAmount: 30,
+      maxAmount: 500,
+    })
+    expect(
+      checkYundingChannelAmountLimit(100, { min_topup: 0, max_topup: 0 })
+        .disabled
+    ).toBe(false)
+
+    expect(formatYundingCnyLimit(30)).toBe('30')
+    expect(formatYundingCnyLimit(29.5)).toBe('29.50')
+    expect(formatYundingChannelRange(30, 500)).toBe('¥30 - ¥500')
+    expect(formatYundingChannelRange(30, 0)).toBe('≥ ¥30')
+    expect(formatYundingChannelRange(0, 500)).toBe('≤ ¥500')
+    expect(formatYundingChannelRange(0, 0)).toBe('')
   })
 })

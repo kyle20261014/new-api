@@ -52,6 +52,7 @@ export interface YundingChannelItem {
   icon: string
   code: string
   min_topup?: number
+  max_topup?: number
 }
 
 export type YundingFieldValues = Omit<
@@ -76,6 +77,30 @@ const EMPTY_CHANNEL: YundingChannelItem = {
   icon: 'SiAlipay',
   code: '',
   min_topup: 0,
+  max_topup: 0,
+}
+
+function formatCnyLimitValue(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2)
+}
+
+function formatChannelAmountLimit(
+  minTopUp?: number,
+  maxTopUp?: number
+): string {
+  const min = typeof minTopUp === 'number' && minTopUp > 0 ? minTopUp : 0
+  const max = typeof maxTopUp === 'number' && maxTopUp > 0 ? maxTopUp : 0
+  if (min > 0 && max > 0) {
+    return `¥${formatCnyLimitValue(min)} - ¥${formatCnyLimitValue(max)}`
+  }
+  if (min > 0) {
+    return `≥ ¥${formatCnyLimitValue(min)}`
+  }
+  if (max > 0) {
+    return `≤ ¥${formatCnyLimitValue(max)}`
+  }
+  return '-'
 }
 
 export function YundingSettingsSection(props: YundingSettingsSectionProps) {
@@ -102,6 +127,7 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
       icon: target.icon || '',
       code: target.code,
       min_topup: target.min_topup || 0,
+      max_topup: target.max_topup || 0,
     })
     setChannelDialogOpen(true)
   }
@@ -118,8 +144,19 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
       return
     }
     const minTopUp = Number(channelForm.min_topup) || 0
-    if (minTopUp < 0) {
-      toast.error(t('Minimum top-up quantity must be non-negative'))
+    if (!Number.isFinite(minTopUp) || minTopUp < 0) {
+      toast.error(t('Minimum amount must be non-negative'))
+      return
+    }
+    const maxTopUp = Number(channelForm.max_topup) || 0
+    if (!Number.isFinite(maxTopUp) || maxTopUp < 0) {
+      toast.error(t('Maximum amount must be non-negative'))
+      return
+    }
+    const roundedMin = Math.round(minTopUp * 100) / 100
+    const roundedMax = Math.round(maxTopUp * 100) / 100
+    if (roundedMax > 0 && roundedMin > roundedMax) {
+      toast.error(t('Maximum amount cannot be less than minimum amount'))
       return
     }
 
@@ -127,7 +164,8 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
       name: trimmedName,
       icon: channelForm.icon.trim(),
       code: trimmedCode,
-      ...(minTopUp > 0 ? { min_topup: Math.floor(minTopUp) } : {}),
+      ...(roundedMin > 0 ? { min_topup: roundedMin } : {}),
+      ...(roundedMax > 0 ? { max_topup: roundedMax } : {}),
     }
 
     if (editingIdx === -1) {
@@ -367,9 +405,13 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
               ),
             },
             {
-              id: 'min_topup',
-              header: t('Minimum top-up'),
-              cell: (item) => (item.min_topup ? String(item.min_topup) : '-'),
+              id: 'amount_limit',
+              header: t('Amount limit (CNY)'),
+              cell: (item) => (
+                <span className='font-mono text-xs'>
+                  {formatChannelAmountLimit(item.min_topup, item.max_topup)}
+                </span>
+              ),
             },
             {
               id: 'actions',
@@ -475,25 +517,58 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
             </p>
           </div>
 
-          <div className='grid gap-1.5'>
-            <Label>{t('Minimum top-up quantity')}</Label>
-            <Input
-              type='number'
-              min={0}
-              placeholder='0'
-              value={channelForm.min_topup ?? 0}
-              onChange={(event) =>
-                setChannelForm((prev) => ({
-                  ...prev,
-                  min_topup:
-                    event.target.value === ''
-                      ? 0
-                      : Math.max(0, Number(event.target.value) || 0),
-                }))
-              }
-            />
+          <div className='space-y-1.5'>
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <div className='grid gap-1.5'>
+                <Label htmlFor='yunding-channel-min-topup'>
+                  {t('Minimum amount (CNY)')}
+                </Label>
+                <Input
+                  id='yunding-channel-min-topup'
+                  type='number'
+                  step='0.01'
+                  min={0}
+                  placeholder='0'
+                  value={channelForm.min_topup ?? 0}
+                  onChange={(event) =>
+                    setChannelForm((prev) => ({
+                      ...prev,
+                      min_topup:
+                        event.target.value === ''
+                          ? 0
+                          : Math.max(0, Number(event.target.value) || 0),
+                    }))
+                  }
+                />
+              </div>
+
+              <div className='grid gap-1.5'>
+                <Label htmlFor='yunding-channel-max-topup'>
+                  {t('Maximum amount (CNY)')}
+                </Label>
+                <Input
+                  id='yunding-channel-max-topup'
+                  type='number'
+                  step='0.01'
+                  min={0}
+                  placeholder='0'
+                  value={channelForm.max_topup ?? 0}
+                  onChange={(event) =>
+                    setChannelForm((prev) => ({
+                      ...prev,
+                      max_topup:
+                        event.target.value === ''
+                          ? 0
+                          : Math.max(0, Number(event.target.value) || 0),
+                    }))
+                  }
+                />
+              </div>
+            </div>
             <p className='text-muted-foreground text-xs'>
-              {t('Leave 0 to inherit the gateway minimum top-up quantity.')}
+              {t(
+                'Checked against the actual CNY payable amount (applies to both wallet top-up and subscriptions). Leave 0 for no limit.'
+              )}
             </p>
           </div>
         </div>

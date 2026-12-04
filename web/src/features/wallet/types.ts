@@ -129,8 +129,10 @@ export interface YundingPayMethod {
   icon?: string
   /** YundingPay channel code */
   code: string
-  /** Optional channel minimum topup amount */
+  /** Optional channel minimum payable amount in CNY */
   min_topup?: number
+  /** Optional channel maximum payable amount in CNY (0 = unlimited) */
+  max_topup?: number
 }
 
 /**

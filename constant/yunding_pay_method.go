@@ -1,11 +1,13 @@
 package constant
 
-// YundingPayMethod defines the display and channel code mapping for YundingPay payment methods.
+// YundingPayMethod defines the display, channel code, and CNY payable amount limits
+// for YundingPay payment methods.
 type YundingPayMethod struct {
-	Name     string `json:"name"`
-	Icon     string `json:"icon"`
-	Code     string `json:"code"`
-	MinTopUp int    `json:"min_topup,omitempty"`
+	Name     string  `json:"name"`
+	Icon     string  `json:"icon"`
+	Code     string  `json:"code"`
+	MinTopUp float64 `json:"min_topup,omitempty"`
+	MaxTopUp float64 `json:"max_topup,omitempty"`
 }
 
 // DefaultYundingPayMethods is the default list of supported YundingPay channels.

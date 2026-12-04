@@ -250,6 +250,12 @@ it('displays server default notify URL and saves YundingPay atomically while cle
     await user.click(addBtn)
     await user.type(screen.getByPlaceholderText('e.g. Alipay'), 'WeChat')
     await user.type(screen.getByPlaceholderText('8019'), '8020')
+    const minInput = screen.getByLabelText('Minimum amount (CNY)')
+    const maxInput = screen.getByLabelText('Maximum amount (CNY)')
+    await user.clear(minInput)
+    await user.type(minInput, '30')
+    await user.clear(maxInput)
+    await user.type(maxInput, '1000')
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
     if (form) {
       fireEvent.submit(form)
@@ -259,10 +265,17 @@ it('displays server default notify URL and saves YundingPay atomically while cle
       expect(post).toHaveBeenLastCalledWith('/api/option/yunding/save', {
         pay_methods: JSON.stringify([
           { name: 'Alipay', icon: 'SiAlipay', code: '8019' },
-          { name: 'WeChat', icon: 'SiAlipay', code: '8020' },
+          {
+            name: 'WeChat',
+            icon: 'SiAlipay',
+            code: '8020',
+            min_topup: 30,
+            max_topup: 1000,
+          },
         ]),
       })
     })
+    expect(screen.getByText('¥30 - ¥1000')).toBeVisible()
     if (form) {
       fireEvent.submit(form)
     }

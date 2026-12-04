@@ -111,12 +111,20 @@ function parseYundingPayMethods(data: unknown): YundingPayMethod[] {
     .map((item) => {
       const rawMinTopup = Number(item.min_topup)
       const normalizedMinTopup =
-        Number.isFinite(rawMinTopup) && rawMinTopup > 0 ? rawMinTopup : 0
+        Number.isFinite(rawMinTopup) && rawMinTopup > 0
+          ? Math.round(rawMinTopup * 100) / 100
+          : 0
+      const rawMaxTopup = Number(item.max_topup)
+      const normalizedMaxTopup =
+        Number.isFinite(rawMaxTopup) && rawMaxTopup > 0
+          ? Math.round(rawMaxTopup * 100) / 100
+          : 0
       return {
         name: typeof item.name === 'string' ? item.name.trim() : '',
         icon: typeof item.icon === 'string' ? item.icon.trim() : undefined,
         code: typeof item.code === 'string' ? item.code.trim() : '',
         min_topup: normalizedMinTopup,
+        max_topup: normalizedMaxTopup,
       }
     })
     .filter((item) => item.name && item.code)

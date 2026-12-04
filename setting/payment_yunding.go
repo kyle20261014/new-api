@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/internal/mowan/yunding"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -323,8 +324,14 @@ func ValidateYundingPayMethodsJSON(jsonStr string) error {
 			return fmt.Errorf("YundingPayMethods[%d]: duplicate channel code %q", i, code)
 		}
 		seenCodes[code] = struct{}{}
-		if method.MinTopUp < 0 {
+		if math.IsNaN(method.MinTopUp) || math.IsInf(method.MinTopUp, 0) || method.MinTopUp < 0 {
 			return fmt.Errorf("YundingPayMethods[%d]: min_topup must be non-negative", i)
+		}
+		if math.IsNaN(method.MaxTopUp) || math.IsInf(method.MaxTopUp, 0) || method.MaxTopUp < 0 {
+			return fmt.Errorf("YundingPayMethods[%d]: max_topup must be non-negative", i)
+		}
+		if method.MaxTopUp > 0 && method.MinTopUp > method.MaxTopUp {
+			return fmt.Errorf("YundingPayMethods[%d]: max_topup cannot be less than min_topup", i)
 		}
 	}
 	return nil
@@ -398,14 +405,26 @@ func normalizeYundingPayMethods(methods []constant.YundingPayMethod) []constant.
 			continue
 		}
 		minTopUp := method.MinTopUp
-		if minTopUp < 0 {
+		if math.IsNaN(minTopUp) || math.IsInf(minTopUp, 0) || minTopUp < 0 {
 			minTopUp = 0
+		} else if minTopUp > 0 {
+			minTopUp = decimal.NewFromFloat(minTopUp).Round(2).InexactFloat64()
+		}
+		maxTopUp := method.MaxTopUp
+		if math.IsNaN(maxTopUp) || math.IsInf(maxTopUp, 0) || maxTopUp < 0 {
+			maxTopUp = 0
+		} else if maxTopUp > 0 {
+			maxTopUp = decimal.NewFromFloat(maxTopUp).Round(2).InexactFloat64()
+		}
+		if maxTopUp > 0 && minTopUp > maxTopUp {
+			maxTopUp = minTopUp
 		}
 		normalized = append(normalized, constant.YundingPayMethod{
 			Name:     name,
 			Icon:     strings.TrimSpace(method.Icon),
 			Code:     code,
 			MinTopUp: minTopUp,
+			MaxTopUp: maxTopUp,
 		})
 	}
 	return normalized
