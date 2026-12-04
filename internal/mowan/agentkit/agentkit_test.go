@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/internal/mowan/docproc"
@@ -188,6 +189,59 @@ func TestAgentKitMigrationsIdempotentAndOfficialSeeds(t *testing.T) {
 	var customCnt int64
 	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", "skill_user_keep_me").Count(&customCnt).Error)
 	assert.Equal(t, int64(1), customCnt, "user skills must be preserved")
+}
+
+func TestOfficialSkillCuratedBodiesReplaceOnlyUntouchedPlaceholders(t *testing.T) {
+	seeds := defaultOfficialSkills(time.Now().Unix())
+	require.Len(t, seeds, 51)
+	require.Len(t, legacyOfficialSkillBodyHashes, 51)
+	for _, sk := range seeds {
+		assert.Contains(t, legacyOfficialSkillBodyHashes, sk.ID, "official skill %s missing legacy body hash", sk.ID)
+		assert.True(t, strings.HasPrefix(sk.Content, "# "), "official skill %s must load an embedded Markdown body", sk.ID)
+		assert.LessOrEqual(t, utf8.RuneCountInString(sk.Content), MaxResidentSkillRunes, "official skill %s body exceeds resident limit", sk.ID)
+	}
+
+	db := setupAgentKitTestDB(t)
+	untouchedID := seeds[0].ID
+	editedID := seeds[1].ID
+	const placeholder = "# 角色定位\r\n旧版占位正文\n"
+	const adminEdited = "Admin rewrote this official skill."
+	original := legacyOfficialSkillBodyHashes[untouchedID]
+	legacyOfficialSkillBodyHashes[untouchedID] = officialSkillContentHash(placeholder)
+	t.Cleanup(func() { legacyOfficialSkillBodyHashes[untouchedID] = original })
+
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", untouchedID).Update("content", placeholder).Error)
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", editedID).Update("content", adminEdited).Error)
+	require.NoError(t, Migrate(db))
+	require.NoError(t, Migrate(db))
+
+	var upgraded, preserved WorkspaceSkill
+	require.NoError(t, db.First(&upgraded, "id = ?", untouchedID).Error)
+	require.NoError(t, db.First(&preserved, "id = ?", editedID).Error)
+	assert.Equal(t, officialSkillBody(untouchedID), upgraded.Content, "untouched placeholder body must upgrade to curated body")
+	assert.Equal(t, adminEdited, preserved.Content, "admin-edited official body must be preserved")
+
+	// Corrected description / required tools replace only untouched legacy values.
+	const metaID = "skill_official_earnings_analyst"
+	const adminDescID = "skill_official_lyrics_composer"
+	legacy := legacyOfficialSkillMeta[metaID]
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", metaID).Updates(map[string]any{
+		"description":         legacy.description,
+		"required_tools_json": workspace.JSONStringSlice(legacy.tools),
+	}).Error)
+	require.NoError(t, db.Model(&WorkspaceSkill{}).Where("id = ?", adminDescID).Update("description", "Admin description").Error)
+	require.NoError(t, Migrate(db))
+
+	seedByID := map[string]WorkspaceSkill{}
+	for _, sk := range seeds {
+		seedByID[sk.ID] = sk
+	}
+	var metaUpgraded, descPreserved WorkspaceSkill
+	require.NoError(t, db.First(&metaUpgraded, "id = ?", metaID).Error)
+	require.NoError(t, db.First(&descPreserved, "id = ?", adminDescID).Error)
+	assert.Equal(t, seedByID[metaID].Description, metaUpgraded.Description)
+	assert.Equal(t, []string(seedByID[metaID].RequiredTools), []string(metaUpgraded.RequiredTools))
+	assert.Equal(t, "Admin description", descPreserved.Description)
 }
 
 func TestAdvancedSettingsRulesAndThreeLayerBudget(t *testing.T) {

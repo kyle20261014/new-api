@@ -1096,7 +1096,9 @@ func DocumentFormatManual(format string) string {
 		return strings.Join([]string{
 			"# XLSX 表格生成规范手册",
 			"- 必填：format=\"xlsx\", title, sheets（数组，每项含 name, headers: string[], rows: string[][]）。",
-			"- 数值列尽量填纯数字字符串（如 \"120.5\"）以便 Excel 自动识别为数值单元格；多维度数据可拆分为多个工作表。",
+			"- 数值列尽量填纯数字字符串（如 \"120.5\"、\"0.125\"）以便 Excel 自动识别为数值单元格；不要带千分位逗号或单位。以 0 开头的编号（如 \"007\"）和超过 15 位的长数字按文本保留。",
+			"- 以 \"=\" 开头的单元格写入为可计算的 Excel 公式（如 \"=SUM(B2:B10)\"、\"=B2/C2\"），使用英文函数名与 A1 引用，表头占第 1 行、数据从第 2 行开始；打开文件后由 Excel 计算结果。优先使用经典函数（SUM、SUMIFS、IF、INDEX、MATCH、VLOOKUP 等）；XLOOKUP、FILTER、UNIQUE 等较新函数写入文件可能显示 #NAME?。只想展示公式文本时去掉开头的 \"=\"。",
+			"- 多维度数据可拆分为多个工作表。",
 		}, "\n")
 
 	default:
