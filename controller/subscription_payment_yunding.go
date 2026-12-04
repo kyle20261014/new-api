@@ -105,6 +105,10 @@ func SubscriptionRequestYundingPay(c *gin.Context) {
 		common.ApiErrorT(c, "Plan amount is too low")
 		return
 	}
+	if err := validateYundingChannelAmountLimits(orderMoney, &method); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 
 	client, err := getYundingClient(cfg)
 	if err != nil {

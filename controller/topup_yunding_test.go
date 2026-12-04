@@ -620,7 +620,7 @@ func TestYundingQuoteSnapshotConsistency(t *testing.T) {
 		UnitPrice: 7.3,
 		MinTopUp:  1,
 		PayMethods: []constant.YundingPayMethod{
-			{Name: "Alipay", Code: "8019", MinTopUp: 2},
+			{Name: "Alipay", Code: "8019", MinTopUp: 10, MaxTopUp: 100},
 		},
 	}
 
@@ -630,6 +630,17 @@ func TestYundingQuoteSnapshotConsistency(t *testing.T) {
 	assert.Equal(t, 5000000, usdQuote.creditedQuota)
 	assert.Equal(t, "73.00", usdQuote.payMoney.StringFixed(2))
 
+	// Channel payable CNY limits apply across USD/CNY/TOKENS modes
+	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeUSD, 500000, 7.3, 1, &cfg.PayMethods[0], "default")
+	require.Error(t, err)
+	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeUSD, 500000, 7.3, 20, &cfg.PayMethods[0], "default")
+	require.Error(t, err)
+
+	// Without a specific channel (live preview), gateway-only quote succeeds even outside channel limits
+	previewQuote, err := quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeUSD, 500000, 7.3, 1, nil, "default")
+	require.NoError(t, err)
+	assert.Equal(t, "7.30", previewQuote.payMoney.StringFixed(2))
+
 	cnyCfg := cfg
 	cnyCfg.UnitPrice = 6.7
 	cnyQuote, err := quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 6.7, 100, &cnyCfg.PayMethods[0], "default")
@@ -637,6 +648,11 @@ func TestYundingQuoteSnapshotConsistency(t *testing.T) {
 	assert.Equal(t, int64(15), cnyQuote.normalizedAmount)
 	assert.Equal(t, 7462687, cnyQuote.creditedQuota)
 	assert.Equal(t, "100.00", cnyQuote.payMoney.StringFixed(2))
+
+	_, err = quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 6.7, 9, &cnyCfg.PayMethods[0], "default")
+	require.Error(t, err)
+	_, err = quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 6.7, 101, &cnyCfg.PayMethods[0], "default")
+	require.Error(t, err)
 
 	_, err = quoteYundingTopUp(cnyCfg, operation_setting.QuotaDisplayTypeCNY, 500000, 0, 100, &cnyCfg.PayMethods[0], "default")
 	require.Error(t, err)
@@ -647,6 +663,7 @@ func TestYundingQuoteSnapshotConsistency(t *testing.T) {
 	assert.Equal(t, 1000000, tokensQuote.creditedQuota)
 	assert.Equal(t, "14.60", tokensQuote.payMoney.StringFixed(2))
 
+	// 500,000 tokens = $1 -> ¥7.30 < ¥10 channel minimum
 	_, err = quoteYundingTopUp(cfg, operation_setting.QuotaDisplayTypeTokens, 500000, 7.3, 500000, &cfg.PayMethods[0], "default")
 	require.Error(t, err)
 
@@ -1097,4 +1114,132 @@ func TestYundingNotifyRawPayloadPersistenceAndTruncation(t *testing.T) {
 
 	require.NoError(t, db.Where("trade_no = ?", legacyOrder.TradeNo).First(&storedLegacy).Error)
 	assert.Equal(t, string(legacyBytes), storedLegacy.CallbackPayload)
+}
+
+func TestYundingChannelMinMaxLimitsForTopUpSubscriptionAndConfig(t *testing.T) {
+	db, user := setupYundingControllerTestEnv(t)
+
+	var remoteCalls int
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"Success","data":{"paymentUrl":"https://cashier.example.com/pay/limits","orderNo":"YDLIMIT001"}}`))
+	}))
+	defer gw.Close()
+
+	// 1. Admin save rejects max_topup < min_topup and negative max_topup, accepts valid [min, max]
+	recBadRange := httptest.NewRecorder()
+	ctxBadRange, _ := gin.CreateTestContext(recBadRange)
+	ctxBadRange.Request = httptest.NewRequest(http.MethodPost, "/api/option/yunding/save", strings.NewReader(`{
+		"pay_methods": "[{\"name\":\"Alipay\",\"code\":\"8019\",\"min_topup\":100,\"max_topup\":50}]"
+	}`))
+	ctxBadRange.Request.Header.Set("Content-Type", "application/json")
+	SaveYundingConfig(ctxBadRange)
+	var saveResp map[string]any
+	require.NoError(t, common.Unmarshal(recBadRange.Body.Bytes(), &saveResp))
+	assert.Equal(t, false, saveResp["success"])
+
+	recValid := httptest.NewRecorder()
+	ctxValid, _ := gin.CreateTestContext(recValid)
+	ctxValid.Request = httptest.NewRequest(http.MethodPost, "/api/option/yunding/save", strings.NewReader(`{
+		"enabled": true,
+		"gateway_url": "`+gw.URL+`",
+		"merchant_code": "MCH001",
+		"api_key": "unit_test_yunding_secret_key",
+		"unit_price": 6.7,
+		"min_topup": 1,
+		"pay_methods": "[{\"name\":\"Alipay\",\"code\":\"8019\",\"min_topup\":30,\"max_topup\":500}]"
+	}`))
+	ctxValid.Request.Header.Set("Content-Type", "application/json")
+	SaveYundingConfig(ctxValid)
+	require.NoError(t, common.Unmarshal(recValid.Body.Bytes(), &saveResp))
+	require.Equal(t, true, saveResp["success"])
+	savedMethods := setting.GetYundingPayMethods()
+	require.Len(t, savedMethods, 1)
+	assert.InDelta(t, 30, savedMethods[0].MinTopUp, 0.001)
+	assert.InDelta(t, 500, savedMethods[0].MaxTopUp, 0.001)
+
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	operation_setting.USDExchangeRate = 6.7
+	yundingHTTPClient = gw.Client()
+
+	// 2. Wallet preview without channel code succeeds for ¥20 (outside channel min) and ¥600 (outside channel max)
+	for _, body := range []string{`{"amount":20}`, `{"amount":600}`} {
+		recPrev := httptest.NewRecorder()
+		ctxPrev, _ := gin.CreateTestContext(recPrev)
+		ctxPrev.Set("id", user.Id)
+		ctxPrev.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/amount", strings.NewReader(body))
+		ctxPrev.Request.Header.Set("Content-Type", "application/json")
+		RequestYundingAmount(ctxPrev)
+		var resp map[string]any
+		require.NoError(t, common.Unmarshal(recPrev.Body.Bytes(), &resp))
+		assert.Equal(t, "success", resp["message"])
+	}
+
+	// 3. Wallet payment with channel 8019 rejects ¥29 and ¥501, accepts ¥30 and ¥500
+	for _, badBody := range []string{
+		`{"amount":29,"pay_method_code":"8019"}`,
+		`{"amount":501,"pay_method_code":"8019"}`,
+	} {
+		recBad := httptest.NewRecorder()
+		ctxBad, _ := gin.CreateTestContext(recBad)
+		ctxBad.Set("id", user.Id)
+		ctxBad.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/pay", strings.NewReader(badBody))
+		ctxBad.Request.Header.Set("Content-Type", "application/json")
+		RequestYundingPay(ctxBad)
+		var resp map[string]any
+		require.NoError(t, common.Unmarshal(recBad.Body.Bytes(), &resp))
+		assert.Equal(t, "error", resp["message"])
+	}
+	assert.Equal(t, 0, remoteCalls)
+
+	for _, okBody := range []string{
+		`{"amount":30,"pay_method_code":"8019"}`,
+		`{"amount":500,"pay_method_code":"8019"}`,
+	} {
+		recOK := httptest.NewRecorder()
+		ctxOK, _ := gin.CreateTestContext(recOK)
+		ctxOK.Set("id", user.Id)
+		ctxOK.Request = httptest.NewRequest(http.MethodPost, "/api/user/yunding/pay", strings.NewReader(okBody))
+		ctxOK.Request.Header.Set("Content-Type", "application/json")
+		RequestYundingPay(ctxOK)
+		var resp map[string]any
+		require.NoError(t, common.Unmarshal(recOK.Body.Bytes(), &resp))
+		assert.Equal(t, "success", resp["message"])
+	}
+	assert.Equal(t, 2, remoteCalls)
+
+	// 4. Subscription plans enforce the same channel CNY limits (¥20 rejected, ¥600 rejected, ¥100 accepted)
+	plans := []*model.SubscriptionPlan{
+		{Id: 31, Title: "Too Small CNY", PriceAmount: 20, Currency: "CNY", DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 1000000, Enabled: true},
+		{Id: 32, Title: "Too Large USD", PriceAmount: 100, Currency: "USD", DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 5000000, Enabled: true}, // 100 * 6.7 = ¥670 > ¥500
+		{Id: 33, Title: "In Range USD", PriceAmount: 10, Currency: "USD", DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 2000000, Enabled: true},   // 10 * 6.7 = ¥67
+	}
+	for _, p := range plans {
+		require.NoError(t, db.Create(p).Error)
+	}
+
+	for _, planID := range []string{"31", "32"} {
+		recSubBad := httptest.NewRecorder()
+		ctxSubBad, _ := gin.CreateTestContext(recSubBad)
+		ctxSubBad.Set("id", user.Id)
+		ctxSubBad.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/yunding/pay", strings.NewReader(`{"plan_id":`+planID+`,"pay_method_code":"8019"}`))
+		ctxSubBad.Request.Header.Set("Content-Type", "application/json")
+		SubscriptionRequestYundingPay(ctxSubBad)
+		var resp map[string]any
+		require.NoError(t, common.Unmarshal(recSubBad.Body.Bytes(), &resp))
+		assert.Equal(t, false, resp["success"])
+	}
+	assert.Equal(t, 2, remoteCalls)
+
+	recSubOK := httptest.NewRecorder()
+	ctxSubOK, _ := gin.CreateTestContext(recSubOK)
+	ctxSubOK.Set("id", user.Id)
+	ctxSubOK.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/yunding/pay", strings.NewReader(`{"plan_id":33,"pay_method_code":"8019"}`))
+	ctxSubOK.Request.Header.Set("Content-Type", "application/json")
+	SubscriptionRequestYundingPay(ctxSubOK)
+	var subOKResp map[string]any
+	require.NoError(t, common.Unmarshal(recSubOK.Body.Bytes(), &subOKResp))
+	assert.Equal(t, "success", subOKResp["message"])
+	assert.Equal(t, 3, remoteCalls)
 }

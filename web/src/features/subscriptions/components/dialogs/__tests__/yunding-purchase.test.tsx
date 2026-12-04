@@ -225,4 +225,75 @@ describe('SubscriptionPurchaseDialog YundingPay flow', () => {
       client.clear()
     }
   })
+
+  it('disables out-of-range YundingPay channels individually by payable CNY amount', async () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        usdExchangeRate: 6.7,
+        usdExchangeRateValid: true,
+      },
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const view = render(
+      <QueryClientProvider client={client}>
+        <SubscriptionPurchaseDialog
+          open
+          onOpenChange={vi.fn()}
+          plan={{
+            plan: {
+              ...samplePlan.plan,
+              price_amount: 10,
+              currency: 'USD',
+            },
+          }}
+          enableYunding
+          yundingMethods={[
+            {
+              name: 'Small Alipay',
+              code: '8018',
+              icon: 'SiAlipay',
+              min_topup: 10,
+              max_topup: 50,
+            },
+            {
+              name: 'Standard Alipay',
+              code: '8019',
+              icon: 'SiAlipay',
+              min_topup: 30,
+              max_topup: 500,
+            },
+            {
+              name: 'Large Alipay',
+              code: '8020',
+              icon: 'SiAlipay',
+              min_topup: 100,
+              max_topup: 2000,
+            },
+          ]}
+          userQuota={0}
+        />
+      </QueryClientProvider>
+    )
+
+    try {
+      // $10 * 6.7 = ¥67.00 -> 8018 (>¥50 disabled), 8019 (¥30-¥500 enabled), 8020 (<¥100 disabled)
+      expect(screen.getByText('¥67.00')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /Small Alipay/ })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: /Standard Alipay/ })
+      ).toBeEnabled()
+      expect(
+        screen.getByRole('button', { name: /Large Alipay/ })
+      ).toBeDisabled()
+      expect(screen.getByText('¥30 - ¥500')).toBeVisible()
+    } finally {
+      view.unmount()
+      client.clear()
+    }
+  })
 })

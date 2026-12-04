@@ -55,6 +55,7 @@ import {
   getLowestYundingChannelSelection,
   dispatchSelectedPayment,
   isYundingPayment,
+  multiplyMoneyFixed2,
 } from './lib'
 import type {
   UserWalletData,
@@ -157,6 +158,26 @@ export function Wallet(props: WalletProps) {
   const { processing: yundingProcessing, processYundingPayment } =
     useYundingPayment()
 
+  const yundingPriceRatio = useMemo(() => {
+    const baseUnitPrice =
+      topupInfo?.yunding_unit_price && topupInfo.yunding_unit_price > 0
+        ? topupInfo.yunding_unit_price
+        : (status?.price as number) || 1
+    if (currency?.quotaDisplayType === 'CNY') {
+      const rate =
+        currency?.usdExchangeRate && currency.usdExchangeRate > 0
+          ? currency.usdExchangeRate
+          : 1
+      return baseUnitPrice / rate
+    }
+    return baseUnitPrice
+  }, [
+    currency?.quotaDisplayType,
+    currency?.usdExchangeRate,
+    status?.price,
+    topupInfo?.yunding_unit_price,
+  ])
+
   const effectivePriceRatio = useMemo(() => {
     const baseUnitPrice =
       isYundingPayment(activePaymentType) &&
@@ -179,6 +200,38 @@ export function Wallet(props: WalletProps) {
     isCnyDirectAmount,
     status?.price,
     topupInfo,
+  ])
+
+  const yundingPayableCny = useMemo(() => {
+    if (
+      isYundingPayment(activePaymentType) &&
+      !calculating &&
+      paymentAmount > 0
+    ) {
+      return paymentAmount
+    }
+    if (topupAmount <= 0) {
+      return 0
+    }
+    const discount = topupInfo?.discount?.[topupAmount] || DEFAULT_DISCOUNT_RATE
+    const unit =
+      currency?.quotaPerUnit && currency.quotaPerUnit > 0
+        ? currency.quotaPerUnit
+        : 500000
+    const units =
+      currency?.quotaDisplayType === 'TOKENS' ? topupAmount / unit : topupAmount
+    return Number.parseFloat(
+      multiplyMoneyFixed2(units, yundingPriceRatio * discount)
+    )
+  }, [
+    activePaymentType,
+    calculating,
+    currency?.quotaDisplayType,
+    currency?.quotaPerUnit,
+    paymentAmount,
+    topupAmount,
+    topupInfo?.discount,
+    yundingPriceRatio,
   ])
 
   // Fetch and refresh user data
@@ -241,7 +294,8 @@ export function Wallet(props: WalletProps) {
       const minTopup = getMinTopupAmount(
         topupInfo,
         currency?.quotaDisplayType,
-        currency?.quotaPerUnit
+        currency?.quotaPerUnit,
+        yundingPriceRatio
       )
       setTopupAmount(minTopup)
 
@@ -251,16 +305,12 @@ export function Wallet(props: WalletProps) {
         const channel = getLowestYundingChannelSelection(
           topupInfo,
           currency?.quotaDisplayType,
-          currency?.quotaPerUnit
+          currency?.quotaPerUnit,
+          yundingPriceRatio
         )
         setSelectedYundingMethodIndex(channel.index)
         setSelectedYundingMethodCode(channel.code ?? null)
-        calculatePaymentAmount(
-          minTopup,
-          defaultPaymentType,
-          channel.index,
-          channel.code ? { payMethodCode: channel.code } : undefined
-        )
+        calculatePaymentAmount(minTopup, defaultPaymentType)
       } else {
         calculatePaymentAmount(minTopup, defaultPaymentType)
       }
@@ -269,6 +319,7 @@ export function Wallet(props: WalletProps) {
     topupInfo,
     currency?.quotaDisplayType,
     currency?.quotaPerUnit,
+    yundingPriceRatio,
     calculatePaymentAmount,
   ])
 
@@ -281,28 +332,16 @@ export function Wallet(props: WalletProps) {
   const handleSelectPreset = (preset: PresetAmount) => {
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
-    calculatePaymentAmount(
-      preset.value,
-      getCurrentPaymentType(),
-      selectedYundingMethodIndex ?? undefined,
-      selectedYundingMethodCode
-        ? { payMethodCode: selectedYundingMethodCode }
-        : undefined
-    )
+    const paymentType = getCurrentPaymentType()
+    calculatePaymentAmount(preset.value, paymentType)
   }
 
   // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
     setTopupAmount(amount)
     setSelectedPreset(null)
-    calculatePaymentAmount(
-      amount,
-      getCurrentPaymentType(),
-      selectedYundingMethodIndex ?? undefined,
-      selectedYundingMethodCode
-        ? { payMethodCode: selectedYundingMethodCode }
-        : undefined
-    )
+    const paymentType = getCurrentPaymentType()
+    calculatePaymentAmount(amount, paymentType)
   }
 
   // Handle payment method selection
@@ -521,6 +560,8 @@ export function Wallet(props: WalletProps) {
                   enableYundingTopup={topupInfo?.enable_yunding_topup}
                   yundingPayMethods={topupInfo?.yunding_pay_methods}
                   yundingMinTopup={topupInfo?.yunding_min_topup}
+                  yundingPayableCny={yundingPayableCny}
+                  yundingPriceRatio={yundingPriceRatio}
                   onYundingMethodSelect={handleYundingMethodSelect}
                 />
               </div>

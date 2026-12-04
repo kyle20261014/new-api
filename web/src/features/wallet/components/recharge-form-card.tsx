@@ -37,12 +37,16 @@ import {
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { DEFAULT_MIN_TOPUP } from '../constants'
 import {
   formatCurrency,
   getDiscountLabel,
   getPaymentIcon,
   getMinTopupAmount,
-  getYundingMethodMinTopupAmount,
+  checkYundingChannelAmountLimit,
+  formatYundingChannelRange,
+  formatYundingCnyLimit,
+  scaleMinTopupForDisplay,
   calculatePresetPricing,
 } from '../lib'
 import type {
@@ -90,6 +94,8 @@ interface RechargeFormCardProps {
   enableYundingTopup?: boolean
   yundingPayMethods?: YundingPayMethod[]
   yundingMinTopup?: number
+  yundingPayableCny?: number
+  yundingPriceRatio?: number
   onYundingMethodSelect?: (method: YundingPayMethod, index: number) => void
 }
 
@@ -128,6 +134,8 @@ export function RechargeFormCard({
   enableYundingTopup,
   yundingPayMethods,
   yundingMinTopup,
+  yundingPayableCny,
+  yundingPriceRatio,
   onYundingMethodSelect,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
@@ -164,7 +172,23 @@ export function RechargeFormCard({
     yundingPayMethods.length > 0
   const hasWaffoPaymentMethods =
     Array.isArray(waffoPayMethods) && waffoPayMethods.length > 0
-  const minTopup = getMinTopupAmount(topupInfo, quotaDisplayType, quotaPerUnit)
+  const minTopup = getMinTopupAmount(
+    topupInfo,
+    quotaDisplayType,
+    quotaPerUnit,
+    yundingPriceRatio ?? priceRatio
+  )
+  const effectiveYundingPayableCny =
+    typeof yundingPayableCny === 'number' &&
+    Number.isFinite(yundingPayableCny) &&
+    yundingPayableCny >= 0
+      ? yundingPayableCny
+      : paymentAmount
+  const yundingGatewayMinTopup = scaleMinTopupForDisplay(
+    yundingMinTopup || DEFAULT_MIN_TOPUP,
+    quotaDisplayType,
+    quotaPerUnit
+  )
   const redemptionEnabled = topupInfo?.enable_redemption !== false
 
   if (loading) {
@@ -423,21 +447,62 @@ export function RechargeFormCard({
                       yundingPayMethods?.map((method, index) => {
                         const loadingKey = `yunding-${index}`
                         const methodKey = `yunding-${index}-${method.code}`
-                        const effectiveMin = getYundingMethodMinTopupAmount(
-                          method,
-                          yundingMinTopup,
-                          quotaDisplayType,
-                          quotaPerUnit
+                        const belowGatewayMin =
+                          yundingGatewayMinTopup > topupAmount
+                        const limitState = checkYundingChannelAmountLimit(
+                          effectiveYundingPayableCny,
+                          method
                         )
-                        const disabled = effectiveMin > topupAmount
-                        const disabledReason = disabled
-                          ? t('Minimum topup amount: {{amount}}', {
-                              amount: effectiveMin,
+                        const disabled = belowGatewayMin || limitState.disabled
+                        const rangeLabel = formatYundingChannelRange(
+                          method.min_topup,
+                          method.max_topup
+                        )
+
+                        let disabledReason: string | undefined
+                        let subLabel: string | undefined =
+                          rangeLabel || undefined
+                        if (limitState.reason === 'below_min') {
+                          disabledReason = t(
+                            'Minimum payment for this channel: ¥{{amount}}',
+                            {
+                              amount: formatYundingCnyLimit(
+                                limitState.minAmount
+                              ),
+                            }
+                          )
+                          subLabel =
+                            rangeLabel ||
+                            t('Minimum: ¥{{amount}}', {
+                              amount: formatYundingCnyLimit(
+                                limitState.minAmount
+                              ),
                             })
-                          : undefined
-                        const disabledLabel = disabled
-                          ? `${t('Minimum:')} ${effectiveMin}`
-                          : undefined
+                        } else if (limitState.reason === 'above_max') {
+                          disabledReason = t(
+                            'Maximum payment for this channel: ¥{{amount}}',
+                            {
+                              amount: formatYundingCnyLimit(
+                                limitState.maxAmount
+                              ),
+                            }
+                          )
+                          subLabel =
+                            rangeLabel ||
+                            t('Maximum: ¥{{amount}}', {
+                              amount: formatYundingCnyLimit(
+                                limitState.maxAmount
+                              ),
+                            })
+                        } else if (belowGatewayMin) {
+                          disabledReason = t(
+                            'Minimum topup amount: {{amount}}',
+                            {
+                              amount: yundingGatewayMinTopup,
+                            }
+                          )
+                          subLabel = `${t('Minimum:')} ${yundingGatewayMinTopup}`
+                        }
 
                         const button = (
                           <Button
@@ -467,9 +532,9 @@ export function RechargeFormCard({
                               <span className='max-w-full truncate'>
                                 {method.name}
                               </span>
-                              {disabledLabel && (
+                              {subLabel && (
                                 <span className='text-muted-foreground max-w-full truncate text-[11px] leading-4 font-normal'>
-                                  {disabledLabel}
+                                  {subLabel}
                                 </span>
                               )}
                             </span>

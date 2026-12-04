@@ -317,26 +317,143 @@ export function scaleMinTopupForDisplay(
   return minAmount
 }
 
+export interface YundingChannelLimitState {
+  disabled: boolean
+  reason?: 'below_min' | 'above_max'
+  minAmount: number
+  maxAmount: number
+}
+
 /**
- * Get the effective minimum topup amount for a YundingPay channel.
+ * Format a CNY channel limit value cleanly (e.g. 30 -> "30", 29.5 -> "29.50").
+ */
+export function formatYundingCnyLimit(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2)
+}
+
+/**
+ * Format a YundingPay channel's payable CNY range label (e.g. "¥30 - ¥1000", "≥ ¥30", "≤ ¥1000").
+ */
+export function formatYundingChannelRange(
+  minAmount?: number,
+  maxAmount?: number
+): string {
+  const min =
+    typeof minAmount === 'number' && Number.isFinite(minAmount) && minAmount > 0
+      ? Math.round(minAmount * 100) / 100
+      : 0
+  const max =
+    typeof maxAmount === 'number' && Number.isFinite(maxAmount) && maxAmount > 0
+      ? Math.round(maxAmount * 100) / 100
+      : 0
+  if (min > 0 && max > 0) {
+    return `¥${formatYundingCnyLimit(min)} - ¥${formatYundingCnyLimit(max)}`
+  }
+  if (min > 0) {
+    return `≥ ¥${formatYundingCnyLimit(min)}`
+  }
+  if (max > 0) {
+    return `≤ ¥${formatYundingCnyLimit(max)}`
+  }
+  return ''
+}
+
+/**
+ * Check whether a payable CNY amount satisfies a YundingPay channel's [min_topup, max_topup] range.
+ */
+export function checkYundingChannelAmountLimit(
+  payableCny: number,
+  method: { min_topup?: number; max_topup?: number }
+): YundingChannelLimitState {
+  const minAmount =
+    typeof method.min_topup === 'number' &&
+    Number.isFinite(method.min_topup) &&
+    method.min_topup > 0
+      ? Math.round(method.min_topup * 100) / 100
+      : 0
+  const maxAmount =
+    typeof method.max_topup === 'number' &&
+    Number.isFinite(method.max_topup) &&
+    method.max_topup > 0
+      ? Math.round(method.max_topup * 100) / 100
+      : 0
+
+  const payableCents =
+    Number.isFinite(payableCny) && payableCny > 0
+      ? Math.round(payableCny * 100)
+      : 0
+  const minCents = Math.round(minAmount * 100)
+  const maxCents = Math.round(maxAmount * 100)
+
+  if (minCents > 0 && payableCents < minCents) {
+    return {
+      disabled: true,
+      reason: 'below_min',
+      minAmount,
+      maxAmount,
+    }
+  }
+  if (maxCents > 0 && payableCents > maxCents) {
+    return {
+      disabled: true,
+      reason: 'above_max',
+      minAmount,
+      maxAmount,
+    }
+  }
+  return {
+    disabled: false,
+    minAmount,
+    maxAmount,
+  }
+}
+
+/**
+ * Get the effective minimum topup input amount for a YundingPay channel,
+ * converting its payable CNY minimum into display input units when priceRatio is provided.
  */
 export function getYundingMethodMinTopupAmount(
   method: { min_topup?: number },
   yundingMinTopup?: number,
   quotaDisplayType?: string,
-  quotaPerUnit?: number
+  quotaPerUnit?: number,
+  priceRatio?: number
 ): number {
-  const baseMin = Math.max(
-    method.min_topup || 0,
-    yundingMinTopup || DEFAULT_MIN_TOPUP
+  const gatewayMin = scaleMinTopupForDisplay(
+    yundingMinTopup || DEFAULT_MIN_TOPUP,
+    quotaDisplayType,
+    quotaPerUnit
   )
-  return scaleMinTopupForDisplay(baseMin, quotaDisplayType, quotaPerUnit)
+  const channelMinCny =
+    typeof method.min_topup === 'number' &&
+    Number.isFinite(method.min_topup) &&
+    method.min_topup > 0
+      ? method.min_topup
+      : 0
+  if (channelMinCny <= 0) {
+    return gatewayMin
+  }
+  const effectiveRatio =
+    typeof priceRatio === 'number' &&
+    Number.isFinite(priceRatio) &&
+    priceRatio > 0
+      ? priceRatio
+      : 1
+  const requiredUnits = Math.ceil(channelMinCny / effectiveRatio - 1e-9)
+  const channelMinInput = scaleMinTopupForDisplay(
+    Math.max(1, requiredUnits),
+    quotaDisplayType,
+    quotaPerUnit
+  )
+  return Math.max(gatewayMin, channelMinInput)
 }
 
 export function getLowestYundingChannelSelection(
   topupInfo: TopupInfo,
   quotaDisplayType?: string,
-  quotaPerUnit?: number
+  quotaPerUnit?: number,
+  priceRatio?: number
 ): { minTopup: number; index: number; code?: string } {
   const methods = topupInfo.yunding_pay_methods || []
   if (methods.length === 0) {
@@ -354,14 +471,16 @@ export function getLowestYundingChannelSelection(
     methods[0],
     topupInfo.yunding_min_topup,
     quotaDisplayType,
-    quotaPerUnit
+    quotaPerUnit,
+    priceRatio
   )
   for (let i = 1; i < methods.length; i++) {
     const candidateMin = getYundingMethodMinTopupAmount(
       methods[i],
       topupInfo.yunding_min_topup,
       quotaDisplayType,
-      quotaPerUnit
+      quotaPerUnit,
+      priceRatio
     )
     if (candidateMin < bestMin) {
       bestMin = candidateMin
@@ -413,7 +532,8 @@ export function getDefaultPaymentType(topupInfo: TopupInfo | null): string {
 export function getMinTopupAmount(
   topupInfo: TopupInfo | null,
   quotaDisplayType?: string,
-  quotaPerUnit?: number
+  quotaPerUnit?: number,
+  yundingPriceRatio?: number
 ): number {
   if (!topupInfo) {
     return DEFAULT_MIN_TOPUP
@@ -439,7 +559,8 @@ export function getMinTopupAmount(
     return getLowestYundingChannelSelection(
       topupInfo,
       quotaDisplayType,
-      quotaPerUnit
+      quotaPerUnit,
+      yundingPriceRatio
     ).minTopup
   }
 

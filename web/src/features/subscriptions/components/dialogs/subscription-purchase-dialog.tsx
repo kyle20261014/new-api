@@ -28,11 +28,15 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
 import {
+  checkYundingChannelAmountLimit,
   closePaymentPopup,
+  formatYundingChannelRange,
+  formatYundingCnyLimit,
   multiplyMoneyFixed2,
   navigatePaymentPopup,
   openPaymentPopup,
 } from '@/features/wallet/lib/payment'
+import { getPaymentIcon } from '@/features/wallet/lib/ui'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -58,6 +62,8 @@ interface YundingMethodOption {
   name: string
   code: string
   icon?: string
+  min_topup?: number
+  max_topup?: number
 }
 
 interface Props {
@@ -83,7 +89,6 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const { currency } = useSystemConfig()
   const [paying, setPaying] = useState(false)
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
-  const [selectedYundingIndex, setSelectedYundingIndex] = useState('0')
 
   useEffect(() => {
     if (props.open && props.epayMethods && props.epayMethods.length > 0) {
@@ -92,14 +97,6 @@ export function SubscriptionPurchaseDialog(props: Props) {
       setSelectedEpayMethod('')
     }
   }, [props.open, props.epayMethods])
-
-  useEffect(() => {
-    if (props.open && props.yundingMethods && props.yundingMethods.length > 0) {
-      setSelectedYundingIndex('0')
-    } else if (!props.open) {
-      setSelectedYundingIndex('0')
-    }
-  }, [props.open, props.yundingMethods])
 
   const plan = props.plan?.plan
   if (!plan) return null
@@ -133,6 +130,9 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const showYundingCnySummary =
     hasYunding && planCurrency !== 'CNY' && hasValidExchangeRate
   const yundingDisabledByRate = planCurrency !== 'CNY' && !hasValidExchangeRate
+  const yundingCnyAmount = yundingCnyFormatted
+    ? Number.parseFloat(yundingCnyFormatted)
+    : 0
   const quotaPerUnit =
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
@@ -457,40 +457,100 @@ export function SubscriptionPurchaseDialog(props: Props) {
                 )}
               </div>
             )}
-            {hasYunding && yundingMethods.length === 1 && (
-              <Button
-                variant='outline'
-                className='w-full'
-                onClick={() => handlePayYunding(0)}
-                disabled={paying || limitReached || yundingDisabledByRate}
+            {hasYunding && (
+              <div
+                className={
+                  yundingMethods.length > 1
+                    ? 'grid grid-cols-1 gap-2 sm:grid-cols-2'
+                    : 'grid grid-cols-1 gap-2'
+                }
               >
-                {yundingMethods[0].name}
-              </Button>
-            )}
-            {hasYunding && yundingMethods.length > 1 && (
-              <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
-                <Combobox
-                  options={yundingMethods.map((m, idx) => ({
-                    value: String(idx),
-                    label: m.name,
-                  }))}
-                  value={selectedYundingIndex}
-                  onValueChange={(v) =>
-                    v !== null && setSelectedYundingIndex(v)
-                  }
-                  disabled={limitReached || yundingDisabledByRate}
-                  className='flex-1'
-                />
-                <Button
-                  onClick={() =>
-                    handlePayYunding(
-                      Number.parseInt(selectedYundingIndex, 10) || 0
+                {yundingMethods.map((method, idx) => {
+                  const limitState = yundingDisabledByRate
+                    ? {
+                        disabled: false,
+                        minAmount: method.min_topup || 0,
+                        maxAmount: method.max_topup || 0,
+                      }
+                    : checkYundingChannelAmountLimit(yundingCnyAmount, method)
+                  const rangeLabel = formatYundingChannelRange(
+                    method.min_topup,
+                    method.max_topup
+                  )
+                  let disabledReason: string | undefined
+                  let subLabel: string | undefined = rangeLabel || undefined
+                  if (limitState.reason === 'below_min') {
+                    disabledReason = t(
+                      'Minimum payment for this channel: ¥{{amount}}',
+                      {
+                        amount: formatYundingCnyLimit(limitState.minAmount),
+                      }
                     )
+                    subLabel =
+                      rangeLabel ||
+                      t('Minimum: ¥{{amount}}', {
+                        amount: formatYundingCnyLimit(limitState.minAmount),
+                      })
+                  } else if (limitState.reason === 'above_max') {
+                    disabledReason = t(
+                      'Maximum payment for this channel: ¥{{amount}}',
+                      {
+                        amount: formatYundingCnyLimit(limitState.maxAmount),
+                      }
+                    )
+                    subLabel =
+                      rangeLabel ||
+                      t('Maximum: ¥{{amount}}', {
+                        amount: formatYundingCnyLimit(limitState.maxAmount),
+                      })
                   }
-                  disabled={paying || limitReached || yundingDisabledByRate}
-                >
-                  {t('Pay')}
-                </Button>
+                  const buttonDisabled =
+                    paying ||
+                    limitReached ||
+                    yundingDisabledByRate ||
+                    limitState.disabled
+
+                  return (
+                    <Button
+                      key={`yunding-sub-${method.code || method.name}`}
+                      variant='outline'
+                      className={
+                        subLabel
+                          ? 'h-auto min-h-11 w-full justify-start gap-2 px-3 py-2 text-left'
+                          : 'w-full'
+                      }
+                      onClick={() => handlePayYunding(idx)}
+                      disabled={buttonDisabled}
+                      title={disabledReason}
+                      aria-label={
+                        disabledReason
+                          ? `${method.name}. ${disabledReason}`
+                          : method.name
+                      }
+                    >
+                      {subLabel ? (
+                        <>
+                          {getPaymentIcon(
+                            'yunding',
+                            'h-4 w-4 shrink-0',
+                            method.icon,
+                            method.name
+                          )}
+                          <span className='flex min-w-0 flex-col items-start gap-0.5'>
+                            <span className='max-w-full truncate'>
+                              {method.name}
+                            </span>
+                            <span className='text-muted-foreground max-w-full truncate text-[11px] leading-4 font-normal'>
+                              {subLabel}
+                            </span>
+                          </span>
+                        </>
+                      ) : (
+                        method.name
+                      )}
+                    </Button>
+                  )
+                })}
               </div>
             )}
             {hasEpay && (
