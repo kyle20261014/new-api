@@ -53,6 +53,7 @@ import {
   getDefaultPaymentType,
   getMinTopupAmount,
   getLowestYundingChannelSelection,
+  getYundingPriceRatio,
   dispatchSelectedPayment,
   isYundingPayment,
   multiplyMoneyFixed2,
@@ -158,25 +159,15 @@ export function Wallet(props: WalletProps) {
   const { processing: yundingProcessing, processYundingPayment } =
     useYundingPayment()
 
-  const yundingPriceRatio = useMemo(() => {
-    const baseUnitPrice =
-      topupInfo?.yunding_unit_price && topupInfo.yunding_unit_price > 0
-        ? topupInfo.yunding_unit_price
-        : (status?.price as number) || 1
-    if (currency?.quotaDisplayType === 'CNY') {
-      const rate =
-        currency?.usdExchangeRate && currency.usdExchangeRate > 0
-          ? currency.usdExchangeRate
-          : 1
-      return baseUnitPrice / rate
-    }
-    return baseUnitPrice
-  }, [
-    currency?.quotaDisplayType,
-    currency?.usdExchangeRate,
-    status?.price,
-    topupInfo?.yunding_unit_price,
-  ])
+  const yundingPriceRatio = useMemo(
+    () =>
+      getYundingPriceRatio(
+        topupInfo,
+        currency,
+        status?.price as number | undefined
+      ),
+    [currency, status?.price, topupInfo]
+  )
 
   const effectivePriceRatio = useMemo(() => {
     const baseUnitPrice =
@@ -286,35 +277,39 @@ export function Wallet(props: WalletProps) {
     }
   }, [props.initialShowHistory])
 
-  // Initialize topup amount when topup info is loaded
-  const topupAmountInitializedRef = useRef(false)
+  // Initialize (and re-sync before user interaction) the default topup amount as topupInfo
+  // and system currency config resolve, preventing cold-start races when topupInfo arrives first.
+  const userModifiedAmountRef = useRef(false)
+  const lastAutoInitKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (topupInfo && !topupAmountInitializedRef.current) {
-      topupAmountInitializedRef.current = true
-      const minTopup = getMinTopupAmount(
+    if (!topupInfo || userModifiedAmountRef.current) {
+      return
+    }
+    const minTopup = getMinTopupAmount(
+      topupInfo,
+      currency?.quotaDisplayType,
+      currency?.quotaPerUnit,
+      yundingPriceRatio
+    )
+    const defaultPaymentType = getDefaultPaymentType(topupInfo)
+    const initKey = `${defaultPaymentType}:${minTopup}:${currency?.quotaDisplayType ?? ''}:${yundingPriceRatio}`
+    if (lastAutoInitKeyRef.current === initKey) {
+      return
+    }
+    lastAutoInitKeyRef.current = initKey
+    setTopupAmount(minTopup)
+
+    if (isYundingPayment(defaultPaymentType)) {
+      const channel = getLowestYundingChannelSelection(
         topupInfo,
         currency?.quotaDisplayType,
         currency?.quotaPerUnit,
         yundingPriceRatio
       )
-      setTopupAmount(minTopup)
-
-      // Calculate initial payment amount with default payment type
-      const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      if (isYundingPayment(defaultPaymentType)) {
-        const channel = getLowestYundingChannelSelection(
-          topupInfo,
-          currency?.quotaDisplayType,
-          currency?.quotaPerUnit,
-          yundingPriceRatio
-        )
-        setSelectedYundingMethodIndex(channel.index)
-        setSelectedYundingMethodCode(channel.code ?? null)
-        calculatePaymentAmount(minTopup, defaultPaymentType)
-      } else {
-        calculatePaymentAmount(minTopup, defaultPaymentType)
-      }
+      setSelectedYundingMethodIndex(channel.index)
+      setSelectedYundingMethodCode(channel.code ?? null)
     }
+    calculatePaymentAmount(minTopup, defaultPaymentType)
   }, [
     topupInfo,
     currency?.quotaDisplayType,
@@ -330,6 +325,7 @@ export function Wallet(props: WalletProps) {
 
   // Handle preset selection
   const handleSelectPreset = (preset: PresetAmount) => {
+    userModifiedAmountRef.current = true
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
     const paymentType = getCurrentPaymentType()
@@ -338,6 +334,7 @@ export function Wallet(props: WalletProps) {
 
   // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
+    userModifiedAmountRef.current = true
     setTopupAmount(amount)
     setSelectedPreset(null)
     const paymentType = getCurrentPaymentType()
@@ -477,7 +474,11 @@ export function Wallet(props: WalletProps) {
         topupAmount,
         PAYMENT_TYPES.YUNDING,
         index,
-        { notifyOnError: true, payMethodCode: method.code }
+        {
+          notifyOnError: true,
+          payMethodCode: method.code,
+          preserveAmountOnError: true,
+        }
       )
       if (quotedAmount > 0) {
         setConfirmDialogOpen(true)

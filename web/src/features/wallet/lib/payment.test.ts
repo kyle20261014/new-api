@@ -28,6 +28,7 @@ import {
   getLowestYundingChannelSelection,
   getMinTopupAmount,
   getYundingMethodMinTopupAmount,
+  getYundingPriceRatio,
   isSafeHttpPaymentUrl,
   isStripePayment,
   isWaffoPayment,
@@ -275,5 +276,20 @@ describe('YundingPay minimums and default payment selection', () => {
     expect(formatYundingChannelRange(30, 0)).toBe('≥ ¥30')
     expect(formatYundingChannelRange(0, 500)).toBe('≤ ¥500')
     expect(formatYundingChannelRange(0, 0)).toBe('')
+
+    expect(
+      getYundingPriceRatio(
+        { yunding_unit_price: 6.7 },
+        { quotaDisplayType: 'CNY', usdExchangeRate: 6.7 },
+        7.3
+      )
+    ).toBeCloseTo(1, 6)
+    expect(
+      getYundingPriceRatio(
+        { yunding_unit_price: 6.7 },
+        { quotaDisplayType: 'USD', usdExchangeRate: 6.7 },
+        7.3
+      )
+    ).toBeCloseTo(6.7, 6)
   })
 })

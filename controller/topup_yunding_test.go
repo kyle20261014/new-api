@@ -980,13 +980,26 @@ func TestYundingCNYDisplayDirectRechargeAndManualComplete(t *testing.T) {
 }
 
 func TestYundingNotifyRawPayloadPersistenceAndTruncation(t *testing.T) {
-	// 1. UTF-8 safe truncation preserves valid runes and marks truncation
+	// 1. UTF-8 safe O(1) truncation preserves 3/4-byte runes and handles malformed bytes safely
 	chinese := "支付回调数据测试"
 	truncated := truncateYundingText(chinese, 7)
 	assert.True(t, utf8.ValidString(truncated))
 	assert.True(t, strings.HasSuffix(truncated, "...(truncated)"))
 	assert.True(t, strings.HasPrefix(truncated, "支付"))
 	assert.Equal(t, chinese, truncateYundingText(chinese, len(chinese)))
+
+	emoji := "😀😀"
+	truncatedEmoji := truncateYundingText(emoji, 7)
+	assert.True(t, utf8.ValidString(truncatedEmoji))
+	assert.Equal(t, "😀...(truncated)", truncatedEmoji)
+
+	malformedLeading := "\xff" + strings.Repeat("a", 5000)
+	truncatedMalformed := truncateYundingText(malformedLeading, 128)
+	assert.Len(t, truncatedMalformed, 128+len("...(truncated)"))
+
+	allCont := strings.Repeat("\x80", 5000)
+	truncatedCont := truncateYundingText(allCont, 128)
+	assert.Len(t, truncatedCont, 128+len("...(truncated)"))
 
 	// 2. Stored payload handles body-only, query-only, and combined query+body
 	assert.Equal(t, `{"a":"1"}`, buildYundingStoredCallbackPayload(http.MethodPost, "", "application/json", []byte(`{"a":"1"}`)))
@@ -1127,17 +1140,22 @@ func TestYundingChannelMinMaxLimitsForTopUpSubscriptionAndConfig(t *testing.T) {
 	}))
 	defer gw.Close()
 
-	// 1. Admin save rejects max_topup < min_topup and negative max_topup, accepts valid [min, max]
-	recBadRange := httptest.NewRecorder()
-	ctxBadRange, _ := gin.CreateTestContext(recBadRange)
-	ctxBadRange.Request = httptest.NewRequest(http.MethodPost, "/api/option/yunding/save", strings.NewReader(`{
-		"pay_methods": "[{\"name\":\"Alipay\",\"code\":\"8019\",\"min_topup\":100,\"max_topup\":50}]"
-	}`))
-	ctxBadRange.Request.Header.Set("Content-Type", "application/json")
-	SaveYundingConfig(ctxBadRange)
+	// 1. Admin save rejects max_topup < min_topup and sub-cent positive limits, accepts valid [min, max]
+	for _, invalidPayMethods := range []string{
+		`[{\"name\":\"Alipay\",\"code\":\"8019\",\"min_topup\":100,\"max_topup\":50}]`,
+		`[{\"name\":\"Alipay\",\"code\":\"8019\",\"min_topup\":0.004}]`,
+		`[{\"name\":\"Alipay\",\"code\":\"8019\",\"max_topup\":0.004}]`,
+	} {
+		recBadRange := httptest.NewRecorder()
+		ctxBadRange, _ := gin.CreateTestContext(recBadRange)
+		ctxBadRange.Request = httptest.NewRequest(http.MethodPost, "/api/option/yunding/save", strings.NewReader(`{"pay_methods":"`+invalidPayMethods+`"}`))
+		ctxBadRange.Request.Header.Set("Content-Type", "application/json")
+		SaveYundingConfig(ctxBadRange)
+		var saveResp map[string]any
+		require.NoError(t, common.Unmarshal(recBadRange.Body.Bytes(), &saveResp))
+		assert.Equal(t, false, saveResp["success"])
+	}
 	var saveResp map[string]any
-	require.NoError(t, common.Unmarshal(recBadRange.Body.Bytes(), &saveResp))
-	assert.Equal(t, false, saveResp["success"])
 
 	recValid := httptest.NewRecorder()
 	ctxValid, _ := gin.CreateTestContext(recValid)

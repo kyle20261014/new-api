@@ -410,6 +410,34 @@ export function checkYundingChannelAmountLimit(
 }
 
 /**
+ * Compute YundingPay CNY payable price ratio per display unit.
+ * In CNY display mode, divides unit price by usdExchangeRate (e.g. 6.7 / 6.7 = 1).
+ */
+export function getYundingPriceRatio(
+  topupInfo: Pick<TopupInfo, 'yunding_unit_price'> | null | undefined,
+  currency?: {
+    quotaDisplayType?: string
+    usdExchangeRate?: number
+  } | null,
+  fallbackPrice?: number
+): number {
+  let baseUnitPrice = 1
+  if (topupInfo?.yunding_unit_price && topupInfo.yunding_unit_price > 0) {
+    baseUnitPrice = topupInfo.yunding_unit_price
+  } else if (fallbackPrice && fallbackPrice > 0) {
+    baseUnitPrice = fallbackPrice
+  }
+  if (currency?.quotaDisplayType === 'CNY') {
+    const rate =
+      currency?.usdExchangeRate && currency.usdExchangeRate > 0
+        ? currency.usdExchangeRate
+        : 1
+    return baseUnitPrice / rate
+  }
+  return baseUnitPrice
+}
+
+/**
  * Get the effective minimum topup input amount for a YundingPay channel,
  * converting its payable CNY minimum into display input units when priceRatio is provided.
  */

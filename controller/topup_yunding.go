@@ -517,8 +517,13 @@ func truncateYundingText(s string, maxBytes int) string {
 		return s
 	}
 	cut := maxBytes
-	for cut > 0 && !utf8.ValidString(s[:cut]) {
+	// Back up at most utf8.UTFMax-1 bytes to avoid splitting a valid multi-byte UTF-8 rune,
+	// while remaining strictly O(1) even if earlier bytes in s are invalid UTF-8.
+	for steps := 0; cut > 0 && steps < utf8.UTFMax-1 && !utf8.RuneStart(s[cut]); steps++ {
 		cut--
+	}
+	if cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut = maxBytes
 	}
 	return s[:cut] + "...(truncated)"
 }
@@ -612,7 +617,7 @@ func YundingNotify(c *gin.Context) {
 
 	payload, err := yunding.ParseNotifyPayload(method, bodyBytes, contentType, c.Request.URL.Query())
 	if err != nil {
-		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook failed to parse payload path=%q client_ip=%s error=%q", c.Request.RequestURI, clientIP, err.Error()))
+		logger.LogWarn(c.Request.Context(), common.LogText("YundingPay webhook failed to parse payload path=%q client_ip=%s error=%q", path, clientIP, err.Error()))
 		c.String(http.StatusOK, "fail")
 		return
 	}

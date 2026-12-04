@@ -552,6 +552,7 @@
     "Amount discount": "Скидка на сумму",
     "Amount Due": "Сумма к оплате",
     "Amount limit (CNY)": "Лимит суммы (CNY)",
+    "Amount limit must be 0 or at least ¥0.01": "Лимит суммы должен быть 0 или не менее ¥0.01",
     "Amount must be a whole number": "Сумма должна быть целым числом",
     "Amount must be greater than 0": "Сумма должна быть больше 0",
     "Amount of quota to credit to user account.": "Количество квоты для зачисления на счет пользователя.",

@@ -552,6 +552,7 @@
     "Amount discount": "割引額",
     "Amount Due": "お支払い金額",
     "Amount limit (CNY)": "金額上限・下限（CNY）",
+    "Amount limit must be 0 or at least ¥0.01": "金額制限は 0（無制限）または ¥0.01 以上である必要があります",
     "Amount must be a whole number": "金額は整数でなければなりません",
     "Amount must be greater than 0": "金額は 0 より大きくなければなりません",
     "Amount of quota to credit to user account.": "ユーザーアカウントに付与するクォータの量。",

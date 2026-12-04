@@ -136,7 +136,11 @@ export function usePayment() {
       topupAmount: number,
       paymentType: string,
       payMethodIndex?: number,
-      options?: { notifyOnError?: boolean; payMethodCode?: string }
+      options?: {
+        notifyOnError?: boolean
+        payMethodCode?: string
+        preserveAmountOnError?: boolean
+      }
     ) => {
       const requestId = ++latestQuoteIdRef.current
       try {
@@ -152,7 +156,9 @@ export function usePayment() {
           return 0
         }
         if (!quote.ok) {
-          setAmount(0)
+          if (!options?.preserveAmountOnError) {
+            setAmount(0)
+          }
           if (options?.notifyOnError && quote.response) {
             const fallback =
               typeof quote.response.data === 'string' &&
@@ -171,7 +177,9 @@ export function usePayment() {
         if (requestId !== latestQuoteIdRef.current) {
           return 0
         }
-        setAmount(0)
+        if (!options?.preserveAmountOnError) {
+          setAmount(0)
+        }
         if (options?.notifyOnError) {
           handleServerError(error, i18next.t('Payment request failed'))
         }
