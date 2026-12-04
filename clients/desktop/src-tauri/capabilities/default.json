@@ -1,0 +1,30 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for Mowan AI Desktop local fallback and production site.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://mw.vistalineglobal.com/*"]
+  },
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "dialog:default",
+    "process:default",
+    "updater:default",
+    "window-state:default",
+    "allow-get-desktop-runtime",
+    "allow-probe-endpoint",
+    "allow-probe-and-select-endpoint",
+    "allow-open-external-url",
+    "allow-sync-window-theme",
+    "allow-read-clipboard-text",
+    "allow-write-clipboard-text",
+    "allow-save-base64-file",
+    "allow-reveal-downloaded-file",
+    "allow-open-downloaded-file",
+    "allow-check-desktop-update",
+    "allow-navigate-internal-path",
+    "allow-open-offline-page"
+  ]
+}

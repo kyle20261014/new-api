@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-probe-and-select-endpoint"
+description = "Enables the probe_and_select_endpoint command without any pre-configured scope."
+commands.allow = ["probe_and_select_endpoint"]
+
+[[permission]]
+identifier = "deny-probe-and-select-endpoint"
+description = "Denies the probe_and_select_endpoint command without any pre-configured scope."
+commands.deny = ["probe_and_select_endpoint"]

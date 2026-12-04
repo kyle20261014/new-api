@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "魔丸AI (Dev)",
+  "identifier": "com.mowan.desktop.dev",
+  "app": {
+    "security": {
+      "capabilities": ["default", "dev"]
+    }
+  }
+}

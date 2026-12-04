@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>魔丸AI</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --bg-accent: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.12), transparent 55%);
+        --card: rgba(255, 255, 255, 0.88);
+        --border: rgba(15, 23, 42, 0.08);
+        --text: #0f172a;
+        --muted: #64748b;
+        --primary: #111827;
+        --primary-fg: #ffffff;
+        --secondary-bg: rgba(15, 23, 42, 0.05);
+        --secondary-hover: rgba(15, 23, 42, 0.09);
+        --danger-bg: rgba(239, 68, 68, 0.1);
+        --danger-fg: #b91c1c;
+        --spinner-track: rgba(15, 23, 42, 0.12);
+        --spinner-head: #111827;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0d12;
+          --bg-accent: radial-gradient(circle at 50% 0%, rgba(129, 140, 248, 0.16), transparent 55%);
+          --card: rgba(20, 24, 33, 0.86);
+          --border: rgba(255, 255, 255, 0.1);
+          --text: #f8fafc;
+          --muted: #94a3b8;
+          --primary: #f8fafc;
+          --primary-fg: #0f172a;
+          --secondary-bg: rgba(255, 255, 255, 0.08);
+          --secondary-hover: rgba(255, 255, 255, 0.14);
+          --danger-bg: rgba(239, 68, 68, 0.16);
+          --danger-fg: #fca5a5;
+          --spinner-track: rgba(255, 255, 255, 0.15);
+          --spinner-head: #f8fafc;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Microsoft YaHei', sans-serif;
+        background: var(--bg);
+        background-image: var(--bg-accent);
+        color: var(--text);
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .shell {
+        min-height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 36px 32px;
+        text-align: center;
+        backdrop-filter: blur(14px);
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
+      }
+
+      .logo {
+        width: 72px;
+        height: 72px;
+        border-radius: 18px;
+        object-fit: cover;
+        margin: 0 auto 18px;
+        display: block;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+
+      .loader-wrap {
+        margin-top: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .spinner {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: 2px solid var(--spinner-track);
+        border-top-color: var(--spinner-head);
+        animation: spin 0.75s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .error-panel {
+        display: none;
+        margin-top: 24px;
+        text-align: left;
+      }
+
+      .error-panel.visible {
+        display: block;
+      }
+
+      .error-badge {
+        background: var(--danger-bg);
+        color: var(--danger-fg);
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 13px;
+        line-height: 1.55;
+        word-break: break-word;
+        user-select: text;
+      }
+
+      .target-url {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--muted);
+        word-break: break-all;
+        user-select: text;
+      }
+
+      .actions {
+        margin-top: 20px;
+        display: flex;
+        gap: 10px;
+      }
+
+      button {
+        flex: 1;
+        height: 40px;
+        border-radius: 10px;
+        border: 1px solid transparent;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: opacity 0.15s ease, background 0.15s ease, transform 0.1s ease;
+      }
+
+      button:active {
+        transform: scale(0.98);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--primary);
+        color: var(--primary-fg);
+      }
+
+      .btn-secondary {
+        background: var(--secondary-bg);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: var(--secondary-hover);
+      }
+
+      .footer {
+        margin-top: 24px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card" aria-live="polite">
+        <img class="logo" src="./logo.png" alt="魔丸AI" />
+        <h1>魔丸AI</h1>
+        <p id="status-subtitle" class="subtitle">正在连接魔丸AI服务，请稍候...</p>
+
+        <div id="loader-wrap" class="loader-wrap">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="loader-text">正在检测网络连接</span>
+        </div>
+
+        <div id="error-panel" class="error-panel">
+          <div id="error-reason" class="error-badge"></div>
+          <div id="target-url" class="target-url"></div>
+          <div class="actions">
+            <button id="retry-btn" class="btn-primary" type="button">
+              重新连接
+            </button>
+            <button id="browser-btn" class="btn-secondary" type="button">
+              浏览器打开
+            </button>
+          </div>
+        </div>
+
+        <div id="version-footer" class="footer"></div>
+      </section>
+    </main>
+
+    <script>
+      ;(function () {
+        const DEFAULT_TARGET = 'https://mw.vistalineglobal.com'
+        const statusSubtitle = document.getElementById('status-subtitle')
+        const loaderWrap = document.getElementById('loader-wrap')
+        const loaderText = document.getElementById('loader-text')
+        const errorPanel = document.getElementById('error-panel')
+        const errorReason = document.getElementById('error-reason')
+        const targetUrlEl = document.getElementById('target-url')
+        const retryBtn = document.getElementById('retry-btn')
+        const browserBtn = document.getElementById('browser-btn')
+        const versionFooter = document.getElementById('version-footer')
+
+        let currentTarget = DEFAULT_TARGET
+        let connecting = false
+
+        function getTauriInvoke() {
+          if (
+            window.__TAURI_INTERNALS__ &&
+            typeof window.__TAURI_INTERNALS__.invoke === 'function'
+          ) {
+            return window.__TAURI_INTERNALS__.invoke
+          }
+          if (
+            window.__TAURI__ &&
+            window.__TAURI__.core &&
+            typeof window.__TAURI__.core.invoke === 'function'
+          ) {
+            return window.__TAURI__.core.invoke
+          }
+          return null
+        }
+
+        function setLoading(text) {
+          statusSubtitle.textContent = '正在连接魔丸AI服务，请稍候...'
+          loaderText.textContent = text || '正在检测网络连接'
+          loaderWrap.style.display = 'flex'
+          errorPanel.classList.remove('visible')
+          retryBtn.disabled = true
+        }
+
+        function setOffline(reason, target) {
+          statusSubtitle.textContent = '暂时无法连接到魔丸AI，请检查网络或代理设置'
+          loaderWrap.style.display = 'none'
+          errorReason.textContent =
+            reason || '连接超时或网络不可用，请确认可以正常访问目标地址。'
+          targetUrlEl.textContent = '目标地址：' + target
+          errorPanel.classList.add('visible')
+          retryBtn.disabled = false
+        }
+
+        async function loadRuntimeConfig() {
+          const params = new URLSearchParams(window.location.search)
+          const paramTarget = params.get('target')
+          const paramReason = params.get('reason')
+          const invoke = getTauriInvoke()
+
+          if (invoke) {
+            try {
+              const info = await invoke('get_desktop_runtime')
+              if (info && info.targetUrl) {
+                currentTarget = info.targetUrl
+              }
+              if (info && info.version) {
+                versionFooter.textContent =
+                  '魔丸AI 桌面端 v' +
+                  info.version +
+                  (info.devMode ? ' (开发模式)' : '')
+              }
+            } catch (err) {
+              console.warn('[mowan-desktop] get_desktop_runtime failed:', err)
+            }
+          }
+
+          if (paramTarget && /^https?:\/\//i.test(paramTarget)) {
+            currentTarget = paramTarget
+          }
+
+          if (params.get('mode') === 'offline') {
+            setOffline(paramReason, currentTarget)
+            return false
+          }
+          return true
+        }
+
+        async function connectNow() {
+          if (connecting) return
+          connecting = true
+          setLoading('正在检测可用线路并连接 ' + currentTarget)
+
+          const invoke = getTauriInvoke()
+          try {
+            if (invoke) {
+              const result = await invoke('probe_and_select_endpoint')
+              if (result && result.reachable) {
+                const target = result.selectedUrl || currentTarget
+                currentTarget = target
+                setLoading('连接成功，正在进入魔丸AI...')
+                window.location.replace(target)
+                return
+              }
+              setOffline(
+                (result && result.error) || '服务端返回异常状态',
+                currentTarget
+              )
+            } else {
+              window.location.replace(currentTarget)
+            }
+          } catch (err) {
+            setOffline(
+              err instanceof Error ? err.message : String(err),
+              currentTarget
+            )
+          } finally {
+            connecting = false
+          }
+        }
+
+        retryBtn.addEventListener('click', function () {
+          void connectNow()
+        })
+
+        browserBtn.addEventListener('click', async function () {
+          const invoke = getTauriInvoke()
+          if (invoke) {
+            try {
+              await invoke('open_external_url', { url: currentTarget })
+              return
+            } catch (err) {
+              console.warn('[mowan-desktop] open_external_url failed:', err)
+            }
+          }
+          window.open(currentTarget, '_blank', 'noopener,noreferrer')
+        })
+
+        ;(async function bootstrap() {
+          const shouldConnect = await loadRuntimeConfig()
+          if (shouldConnect) {
+            await connectNow()
+          }
+        })()
+      })()
+    </script>
+  </body>
+</html>

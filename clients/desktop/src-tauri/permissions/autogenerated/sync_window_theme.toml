@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-window-theme"
+description = "Enables the sync_window_theme command without any pre-configured scope."
+commands.allow = ["sync_window_theme"]
+
+[[permission]]
+identifier = "deny-sync-window-theme"
+description = "Denies the sync_window_theme command without any pre-configured scope."
+commands.deny = ["sync_window_theme"]

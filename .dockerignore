@@ -9,4 +9,6 @@ docs
 .gocache
 /web/node_modules
 /web/dist
+/clients
+/electron
 !THIRD-PARTY-LICENSES.md
