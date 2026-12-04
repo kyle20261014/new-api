@@ -10013,6 +10013,7 @@
     "workspace.routing.successStep3": "Обход нестабильных узлов с бесшовным резервированием",
     "workspace.routing.whatIsSmartRouting": "Что такое умная маршрутизация",
     "workspace.shell.collapseSidebar": "Свернуть панель",
+    "workspace.shell.entryNotOpen": "Пока недоступно",
     "workspace.shell.expandSidebar": "Развернуть панель",
     "workspace.shell.mobileQuickMenuAria": "Быстрое меню навигации",
     "workspace.shell.openMobileDrawer": "Открыть панель навигации",

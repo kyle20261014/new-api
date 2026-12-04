@@ -51,6 +51,7 @@ import { formatNumber } from '@/lib/format'
 import {
   WORKSPACE_CATEGORY_BADGE_KEYS,
   WORKSPACE_CATEGORY_TABS,
+  isWorkspaceViewTemporarilyClosed,
 } from '../constants'
 import {
   WORKSPACE_VISIBLE_AGENTS,
@@ -205,9 +206,15 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const spotlightRef = useRef<HTMLDivElement>(null)
 
   let sidebarMode: 'agents' | 'inspiration' | 'models' = 'models'
-  if (props.mainView === 'agents') {
+  if (
+    props.mainView === 'agents' &&
+    !isWorkspaceViewTemporarilyClosed('agents')
+  ) {
     sidebarMode = 'agents'
-  } else if (props.mainView === 'inspiration') {
+  } else if (
+    props.mainView === 'inspiration' &&
+    !isWorkspaceViewTemporarilyClosed('inspiration')
+  ) {
     sidebarMode = 'inspiration'
   }
 
@@ -587,7 +594,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             onClick={() => {
               props.onSelectMainView('agents')
               setFlyout(null)
-              props.onCloseMobile()
+              if (!isWorkspaceViewTemporarilyClosed('agents')) {
+                props.onCloseMobile()
+              }
             }}
           >
             <span className='quick-tile-icon'>
@@ -608,7 +617,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
             onClick={() => {
               props.onSelectMainView('inspiration')
               setFlyout(null)
-              props.onCloseMobile()
+              if (!isWorkspaceViewTemporarilyClosed('inspiration')) {
+                props.onCloseMobile()
+              }
             }}
           >
             <span className='quick-tile-icon'>

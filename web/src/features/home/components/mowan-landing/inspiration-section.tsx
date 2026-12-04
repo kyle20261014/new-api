@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -34,8 +34,9 @@ function GalleryCard(props: { item: GalleryItem }) {
 
   return (
     <Button
+      type='button'
       variant='ghost'
-      render={<Link to='/workspace' search={{ view: 'inspiration' }} />}
+      onClick={() => toast.info(t('workspace.shell.entryNotOpen', '暂未开放'))}
       aria-label={t(item.titleKey, item.titleFallback)}
       className='xc-pubu-card group no-underline'
     >
@@ -177,8 +178,11 @@ export function InspirationSection() {
 
           <div className='relative z-10 flex justify-center'>
             <Button
+              type='button'
               className='h-auto rounded-full bg-cyan-500 px-6 py-3.5 text-sm font-semibold text-slate-950 shadow-lg shadow-cyan-500/25 transition-all duration-200 hover:scale-[1.02] hover:bg-cyan-400 hover:shadow-cyan-400/35'
-              render={<Link to='/workspace' search={{ view: 'inspiration' }} />}
+              onClick={() =>
+                toast.info(t('workspace.shell.entryNotOpen', '暂未开放'))
+              }
             >
               <span>
                 {isAuthenticated

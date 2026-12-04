@@ -34,6 +34,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -174,35 +175,39 @@ describe('verifier iteration-2 regression suite (Fixes 1–3)', () => {
       await screen.findByRole('listbox', { name: 'Available models list' })
     ).toBeInTheDocument()
 
-    // Click Inspiration tile -> sidebar secondary area switches to GalleryCategories, LLM catalog unmounts
+    // Agents & Inspiration tiles are temporarily closed: clicking keeps LLM active and prompts "Not available yet"
+    const toastInfoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
     const inspirationTile = document.querySelector<HTMLButtonElement>(
       'button[data-tile="inspiration"]'
     )
-    if (!inspirationTile) {
-      throw new Error('Expected inspiration tile button')
+    const agentsTile = document.querySelector<HTMLButtonElement>(
+      'button[data-tile="agents"]'
+    )
+    if (!inspirationTile || !agentsTile) {
+      throw new Error('Expected inspiration and agents tile buttons')
     }
     fireEvent.click(inspirationTile)
-
-    const sidebarGalleryHost = await screen.findByTestId(
-      'workspace-inspiration-categories'
-    )
-    expect(sidebarGalleryHost).toBeInTheDocument()
+    expect(toastInfoSpy).toHaveBeenCalledWith('Not available yet')
     expect(
-      screen.queryByRole('listbox', { name: 'Available models list' })
+      screen.getByRole('listbox', { name: 'Available models list' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByTestId('workspace-inspiration-categories')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId('workspace-demo-preview-bridge')
     ).not.toBeInTheDocument()
 
-    // Wait for lazy GalleryCategories & InspirationWorkspace chunks to mount and verify strictly 1 gallery category panel (inside sidebar, none in <main>)
-    await waitFor(
-      () => {
-        expect(
-          sidebarGalleryHost.querySelector('.linggan-fenlei-panel')
-        ).not.toBeNull()
-      },
-      { timeout: 5000 }
-    )
-    const mainEl = document.querySelector('main')
-    expect(mainEl?.querySelector('.linggan-fenlei-panel')).toBeNull()
-    expect(document.querySelectorAll('.linggan-fenlei-panel')).toHaveLength(1)
+    toastInfoSpy.mockClear()
+    fireEvent.click(agentsTile)
+    expect(toastInfoSpy).toHaveBeenCalledWith('Not available yet')
+    expect(
+      screen.getByRole('listbox', { name: 'Available models list' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByTestId('workspace-demo-preview-bridge')
+    ).not.toBeInTheDocument()
+    toastInfoSpy.mockRestore()
   })
 
   it('Fix 2 (A3): expands tiered billing expressions, min–max ranges, and >2 itemized prices without raw DSL or currency/unit mismatch', () => {
@@ -581,49 +586,24 @@ describe('verifier iteration-3 regression suite (A2 light-mode bridge & data-the
         expect(html.getAttribute('data-tint')).toBeNull()
       })
 
-      // Switch to Inspiration view -> verify both sidebar categories bridge and preview bridge attach light-theme hooks
+      // Closed Inspiration & Agents tiles keep light-theme LLM view mounted and show toast
+      const toastInfoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
       const inspirationTile = document.querySelector<HTMLButtonElement>(
         'button[data-tile="inspiration"]'
       )
-      if (!inspirationTile) {
-        throw new Error('Expected inspiration tile button')
-      }
-      fireEvent.click(inspirationTile)
-
-      const sidebarBridge = await screen.findByTestId(
-        'workspace-demo-categories-bridge'
-      )
-      expect(sidebarBridge).toHaveClass('workspace-demo-bridge')
-      expect(
-        sidebarBridge.querySelector(
-          '.linggan-fenlei-panel.inspiration-workspace'
-        )
-      ).not.toBeNull()
-
-      const previewBridge = await screen.findByTestId(
-        'workspace-demo-preview-bridge'
-      )
-      expect(previewBridge).toHaveClass('workspace-demo-bridge')
-      expect(
-        previewBridge.querySelector('.inspiration-workspace')
-      ).not.toBeNull()
-
-      // Switch to Agents view -> verify AgentsWorkspace mounts inside light-aware bridge
       const agentsTile = document.querySelector<HTMLButtonElement>(
         'button[data-tile="agents"]'
       )
-      if (!agentsTile) {
-        throw new Error('Expected agents tile button')
+      if (!inspirationTile || !agentsTile) {
+        throw new Error('Expected inspiration and agents tile buttons')
       }
+      fireEvent.click(inspirationTile)
       fireEvent.click(agentsTile)
-
-      await waitFor(() => {
-        expect(
-          screen
-            .getByTestId('workspace-demo-preview-bridge')
-            .querySelector('.source-agent-host')
-        ).not.toBeNull()
-      })
+      expect(toastInfoSpy).toHaveBeenCalledTimes(2)
+      expect(
+        screen.queryByTestId('workspace-demo-preview-bridge')
+      ).not.toBeInTheDocument()
+      toastInfoSpy.mockRestore()
 
       // Mint preset -> data-theme="light", data-tint="green"
       currentPrefs = {
