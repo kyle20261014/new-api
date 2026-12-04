@@ -44,6 +44,7 @@ import type {
   WorkRangeFilter,
   WorkspaceBootstrapData,
   WorkspaceChatRelayDefaults,
+  WorkspaceDisabledModelsConfig,
   WorkspaceModelItem,
   WorkspaceRoutingStrategy,
   WorkspaceTicketItem,
@@ -407,6 +408,32 @@ export async function adminDeleteWorkspaceModelMeta(id: number): Promise<void> {
     `/api/mowan/admin/workspace/models/${id}`
   )
   requireServerSuccess(res.data)
+}
+
+export async function adminGetDisabledModels(
+  signal?: AbortSignal
+): Promise<WorkspaceDisabledModelsConfig> {
+  const res = await api.get<ApiResponse<WorkspaceDisabledModelsConfig>>(
+    '/api/mowan/admin/workspace/disabled-models',
+    { signal, disableDuplicate: true }
+  )
+  const body = requireServerSuccess(res.data)
+  return {
+    patterns: Array.isArray(body.data?.patterns) ? body.data.patterns : [],
+  }
+}
+
+export async function adminUpdateDisabledModels(
+  payload: WorkspaceDisabledModelsConfig
+): Promise<WorkspaceDisabledModelsConfig> {
+  const res = await api.put<ApiResponse<WorkspaceDisabledModelsConfig>>(
+    '/api/mowan/admin/workspace/disabled-models',
+    payload
+  )
+  const body = requireServerSuccess(res.data)
+  return {
+    patterns: Array.isArray(body.data?.patterns) ? body.data.patterns : [],
+  }
 }
 
 export async function adminGetHelpArticles(

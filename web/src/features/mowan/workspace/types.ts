@@ -243,6 +243,10 @@ export interface WorkspaceChatRelayDefaults {
   inject_model_identity: boolean
 }
 
+export interface WorkspaceDisabledModelsConfig {
+  patterns: string[]
+}
+
 export interface AdminModelMetaRecord {
   id: number
   model_name: string

@@ -70,6 +70,9 @@ beforeEach(async () => {
     true
   )
   await i18n.changeLanguage('en')
+  vi.spyOn(workspaceApi, 'adminGetDisabledModels').mockResolvedValue({
+    patterns: [],
+  })
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -987,5 +990,139 @@ describe('WorkspaceAdminPage operations UI', () => {
         check_only: false,
       })
     })
+  })
+
+  it('manages workspace disabled models via card quick actions, model picker, rule editor, and clear confirmation', async () => {
+    let serverPatterns = ['text-embedding-*']
+    vi.spyOn(workspaceApi, 'adminGetWorkspaceModels').mockResolvedValue([
+      {
+        model_name: 'gpt-4o',
+        configured_active: true,
+        meta: {
+          id: 201,
+          model_name: 'gpt-4o',
+          category: 'chat',
+          display_name: 'GPT-4o',
+          vendor: 'OpenAI',
+          icon_url: '',
+          summary: 'Flagship chat model',
+          guide_markdown: '',
+          is_new: false,
+          sort_order: 1,
+          param_schema_json: '',
+          enabled: true,
+          created_at: 1,
+          updated_at: 1,
+        },
+      },
+      {
+        model_name: 'text-embedding-3-small',
+        configured_active: true,
+      },
+      {
+        model_name: 'bge-rerank',
+        configured_active: true,
+      },
+    ])
+    vi.spyOn(workspaceApi, 'adminGetDisabledModels').mockImplementation(
+      async () => ({ patterns: [...serverPatterns] })
+    )
+    const updateDisabledSpy = vi
+      .spyOn(workspaceApi, 'adminUpdateDisabledModels')
+      .mockImplementation(async (payload) => {
+        serverPatterns = [...payload.patterns]
+        return { patterns: [...serverPatterns] }
+      })
+
+    await renderAdminPage()
+
+    // 1. Existing wildcard rule renders in the disabled-models card and marks matching model card
+    expect(
+      await screen.findByTestId('disabled-model-rule-text-embedding-*')
+    ).toBeInTheDocument()
+    const embedCard = await screen.findByTestId(
+      'admin-model-card-text-embedding-3-small'
+    )
+    expect(within(embedCard).getByText('Disabled')).toBeInTheDocument()
+    expect(
+      within(embedCard).getByRole('button', { name: 'Edit Rules' })
+    ).toBeInTheDocument()
+
+    // 2. Quick-disable an exact model directly from its card
+    const gptCard = screen.getByTestId('admin-model-card-gpt-4o')
+    fireEvent.click(within(gptCard).getByRole('button', { name: 'Disable' }))
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({
+        patterns: ['text-embedding-*', 'gpt-4o'],
+      })
+    })
+    expect(
+      await within(gptCard).findByRole('button', { name: 'Restore' })
+    ).toBeInTheDocument()
+
+    // 3. Quick-restore removes only the exact rule while preserving wildcard rules
+    fireEvent.click(within(gptCard).getByRole('button', { name: 'Restore' }))
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({
+        patterns: ['text-embedding-*'],
+      })
+    })
+
+    // 4. Select Models dialog checks an exact model while preserving wildcard rule
+    fireEvent.click(screen.getByTestId('admin-disabled-models-pick-btn'))
+    const pickDialog = await screen.findByRole('dialog')
+    fireEvent.click(within(pickDialog).getByLabelText('bge-rerank'))
+    fireEvent.click(screen.getByTestId('admin-disabled-models-pick-save'))
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({
+        patterns: ['text-embedding-*', 'bge-rerank'],
+      })
+    })
+
+    // 5. Edit Rules dialog rejects whitespace patterns and saves valid newline/comma rules
+    fireEvent.click(screen.getByTestId('admin-disabled-models-edit-btn'))
+    const editDialog = await screen.findByRole('dialog')
+    const rulesTextarea = screen.getByTestId('admin-disabled-models-textarea')
+    fireEvent.change(rulesTextarea, {
+      target: { value: 'bad model name\n*-rerank' },
+    })
+    expect(rulesTextarea).toHaveAttribute('aria-invalid', 'true')
+    expect(within(editDialog).getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-disabled-models-edit-save')).toBeDisabled()
+
+    fireEvent.change(rulesTextarea, {
+      target: { value: 'text-embedding-*, *-rerank\ngpt-3.5-turbo' },
+    })
+    fireEvent.click(screen.getByTestId('admin-disabled-models-edit-save'))
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({
+        patterns: ['text-embedding-*', '*-rerank', 'gpt-3.5-turbo'],
+      })
+    })
+
+    // 6. Clear All requires confirmation before saving empty list
+    fireEvent.click(screen.getByTestId('admin-disabled-models-clear-btn'))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(confirmDialog).getByRole('button', { name: 'Clear All' })
+    )
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({ patterns: [] })
+    })
+
+    // 7. Failed rule save keeps Edit Rules dialog open with draft intact without unhandled rejection
+    updateDisabledSpy.mockRejectedValueOnce(new Error('save failed'))
+    fireEvent.click(screen.getByTestId('admin-disabled-models-edit-btn'))
+    const retryDialog = await screen.findByRole('dialog')
+    const retryTextarea = screen.getByTestId('admin-disabled-models-textarea')
+    fireEvent.change(retryTextarea, { target: { value: 'o1-preview' } })
+    fireEvent.click(screen.getByTestId('admin-disabled-models-edit-save'))
+    await waitFor(() => {
+      expect(updateDisabledSpy).toHaveBeenLastCalledWith({
+        patterns: ['o1-preview'],
+      })
+    })
+    expect(retryDialog).toBeInTheDocument()
+    expect(retryTextarea).toHaveValue('o1-preview')
   })
 })

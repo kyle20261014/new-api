@@ -410,6 +410,11 @@ func executeAgentKitWebFetch(ctx context.Context, req agentkit.WebFetchRequest) 
 // artifacts into the user's asset library & task table so they sync into the Task Center.
 func executeAgentKitMediaGeneration(ctx context.Context, req agentkit.MediaGenerationRequest) (*agentkit.MediaGenerationResult, error) {
 	now := time.Now().Unix()
+	if model.DB != nil {
+		if _, pErr := workspace.GetPermittedWorkspaceModel(ctx, model.DB, req.UserID, req.ModelName); pErr != nil {
+			return nil, pErr
+		}
+	}
 	user, err := model.GetUserById(req.UserID, false)
 	if err != nil {
 		return nil, fmt.Errorf("load workspace user: %w", err)

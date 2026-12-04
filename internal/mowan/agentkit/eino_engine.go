@@ -1574,14 +1574,18 @@ func buildAgentTools(
 			},
 		})
 	}
-	if eff.ImageGen && len(eff.ImageGenModels) > 0 {
-		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image slides (image-right, image-left, hero-image, split-bleed, image-text) as well as title/section visual covers via image_asset_id.", eff.ImageGenModels)
+	disabledModelsCfg, _ := workspace.LoadDisabledModelsConfig(in.DB)
+	allowedImageModels := workspace.FilterOutDisabledModels(disabledModelsCfg.Patterns, eff.ImageGenModels)
+	allowedVideoModels := workspace.FilterOutDisabledModels(disabledModelsCfg.Patterns, eff.VideoGenModels)
+	allowedAudioModels := workspace.FilterOutDisabledModels(disabledModelsCfg.Patterns, eff.AudioGenModels)
+	if eff.ImageGen && len(allowedImageModels) > 0 {
+		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image slides (image-right, image-left, hero-image, split-bleed, image-text) as well as title/section visual covers via image_asset_id.", allowedImageModels)
 	}
-	if eff.VideoGen && len(eff.VideoGenModels) > 0 {
-		registerMediaGenTool("video", "generate_video", "Generate videos using user-authorized models.", eff.VideoGenModels)
+	if eff.VideoGen && len(allowedVideoModels) > 0 {
+		registerMediaGenTool("video", "generate_video", "Generate videos using user-authorized models.", allowedVideoModels)
 	}
-	if eff.AudioGen && len(eff.AudioGenModels) > 0 {
-		registerMediaGenTool("audio", "generate_audio", "Generate audio/speech/music using user-authorized models.", eff.AudioGenModels)
+	if eff.AudioGen && len(allowedAudioModels) > 0 {
+		registerMediaGenTool("audio", "generate_audio", "Generate audio/speech/music using user-authorized models.", allowedAudioModels)
 	}
 
 	// 7. Document Generation (`docproc` — Two-Stage Progressive Disclosure + PptxGenJS Multi-Layout Engine)

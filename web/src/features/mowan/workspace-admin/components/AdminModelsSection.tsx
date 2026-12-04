@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AudioLines,
+  Ban,
   BookOpen,
   Boxes,
   Braces,
@@ -30,6 +31,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Undo2,
   Video,
   type LucideIcon,
 } from 'lucide-react'
@@ -57,7 +59,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
   adminDeleteWorkspaceModelMeta,
+  adminGetDisabledModels,
   adminGetWorkspaceModels,
+  adminUpdateDisabledModels,
   adminUpsertWorkspaceModelMeta,
 } from '@/features/mowan/workspace/api'
 import { ModelAvatar } from '@/features/mowan/workspace/components/shared'
@@ -70,6 +74,13 @@ import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
+import {
+  isWildcardDisabledRule,
+  matchDisabledModelRule,
+  mergeDisabledModelPatterns,
+  removeDisabledModelPattern,
+} from '../lib/disabled-models'
+import { AdminDisabledModelsCard } from './AdminDisabledModelsCard'
 import { AdminImageUploadField } from './AdminImageUploadField'
 import {
   AdminCardsSkeleton,
@@ -94,7 +105,13 @@ import {
 import { ModelParamSchemaEditor } from './ModelParamSchemaEditor'
 
 type CategoryFilter = 'all' | WorkspaceModelCategory
-type StatusFilter = 'all' | 'active' | 'inactive' | 'customized' | 'hidden'
+type StatusFilter =
+  | 'all'
+  | 'active'
+  | 'inactive'
+  | 'customized'
+  | 'disabled'
+  | 'hidden'
 
 const CATEGORY_ICONS: Record<WorkspaceModelCategory, LucideIcon> = {
   chat: MessageSquare,
@@ -104,6 +121,7 @@ const CATEGORY_ICONS: Record<WorkspaceModelCategory, LucideIcon> = {
 }
 
 const EMPTY_MODELS: AdminModelListItem[] = []
+const EMPTY_PATTERNS: string[] = []
 
 function getModelCategory(item: AdminModelListItem): WorkspaceModelCategory {
   if (isWorkspaceModelCategory(item.meta?.category)) {
@@ -126,6 +144,7 @@ export function AdminModelsSection() {
   const [resetTarget, setResetTarget] = useState<AdminModelListItem | null>(
     null
   )
+  const [editDisabledRulesOpen, setEditDisabledRulesOpen] = useState(false)
 
   const [category, setCategory] = useState<WorkspaceModelCategory>('chat')
   const [displayName, setDisplayName] = useState('')
@@ -145,6 +164,39 @@ export function AdminModelsSection() {
     queryKey: ['workspace-admin', 'models'],
     queryFn: ({ signal }) => adminGetWorkspaceModels(signal),
   })
+
+  const disabledModelsQuery = useQuery({
+    queryKey: ['workspace-admin', 'disabled-models'],
+    queryFn: ({ signal }) => adminGetDisabledModels(signal),
+  })
+
+  const disabledPatterns = disabledModelsQuery.data?.patterns ?? EMPTY_PATTERNS
+
+  const saveDisabledModelsMutation = useMutation({
+    mutationFn: (patterns: string[]) => adminUpdateDisabledModels({ patterns }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['workspace-admin', 'disabled-models'], saved)
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'bootstrap'],
+      })
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace', 'models'],
+      })
+      toast.success(t('workspace.admin.disabledModelsSavedToast'))
+    },
+    onError: (err) => handleServerError(err),
+  })
+
+  const handleSaveDisabledPatterns = async (
+    nextPatterns: string[]
+  ): Promise<boolean> => {
+    try {
+      await saveDisabledModelsMutation.mutateAsync(nextPatterns)
+      return true
+    } catch {
+      return false
+    }
+  }
 
   const openEditor = (item: AdminModelListItem) => {
     setEditing(item)
@@ -235,6 +287,8 @@ export function AdminModelsSection() {
   const stats = useMemo(() => {
     let activeCount = 0
     let customizedCount = 0
+    let disabledCount = 0
+    let metaHiddenCount = 0
     let hiddenCount = 0
     const byCategory: Record<WorkspaceModelCategory, number> = {
       chat: 0,
@@ -245,17 +299,25 @@ export function AdminModelsSection() {
     for (const item of items) {
       if (item.configured_active) activeCount += 1
       if (item.meta) customizedCount += 1
-      if (item.meta && !item.meta.enabled) hiddenCount += 1
+      const isDisabled = Boolean(
+        matchDisabledModelRule(disabledPatterns, item.model_name)
+      )
+      const isMetaHidden = Boolean(item.meta && !item.meta.enabled)
+      if (isDisabled) disabledCount += 1
+      if (isMetaHidden) metaHiddenCount += 1
+      if (isDisabled || isMetaHidden) hiddenCount += 1
       byCategory[getModelCategory(item)] += 1
     }
     return {
       total: items.length,
       activeCount,
       customizedCount,
+      disabledCount,
+      metaHiddenCount,
       hiddenCount,
       byCategory,
     }
-  }, [items])
+  }, [items, disabledPatterns])
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
@@ -268,6 +330,12 @@ export function AdminModelsSection() {
       if (statusFilter === 'active' && !item.configured_active) return false
       if (statusFilter === 'inactive' && item.configured_active) return false
       if (statusFilter === 'customized' && !item.meta) return false
+      if (
+        statusFilter === 'disabled' &&
+        !matchDisabledModelRule(disabledPatterns, item.model_name)
+      ) {
+        return false
+      }
       if (statusFilter === 'hidden' && !(item.meta && !item.meta.enabled)) {
         return false
       }
@@ -282,7 +350,7 @@ export function AdminModelsSection() {
         .toLowerCase()
       return haystack.includes(deferredSearch)
     })
-  }, [items, categoryFilter, statusFilter, deferredSearch])
+  }, [items, disabledPatterns, categoryFilter, statusFilter, deferredSearch])
 
   const hasActiveFilter =
     categoryFilter !== 'all' || statusFilter !== 'all' || Boolean(searchQuery)
@@ -314,6 +382,10 @@ export function AdminModelsSection() {
       {
         value: 'customized' as const,
         label: t('workspace.admin.modelStatusCustomized'),
+      },
+      {
+        value: 'disabled' as const,
+        label: t('workspace.admin.modelStatusDisabled'),
       },
       {
         value: 'hidden' as const,
@@ -409,10 +481,77 @@ export function AdminModelsSection() {
         {filteredItems.map((item) => {
           const itemCategory = getModelCategory(item)
           const CategoryIcon = CATEGORY_ICONS[itemCategory]
+          const matchedDisabledRule = matchDisabledModelRule(
+            disabledPatterns,
+            item.model_name
+          )
+          const isDisabledByList = Boolean(matchedDisabledRule)
+          const isDisabledByWildcard = Boolean(
+            matchedDisabledRule && isWildcardDisabledRule(matchedDisabledRule)
+          )
           const isHidden = Boolean(item.meta && !item.meta.enabled)
           const displayLabel = item.meta?.display_name || item.model_name
           const hasGuide = Boolean(item.meta?.guide_markdown?.trim())
           const hasSchema = Boolean(item.meta?.param_schema_json?.trim())
+
+          let disabledActionButton: ReactNode
+          if (!isDisabledByList) {
+            disabledActionButton = (
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                disabled={saveDisabledModelsMutation.isPending}
+                onClick={() =>
+                  void handleSaveDisabledPatterns(
+                    mergeDisabledModelPatterns(disabledPatterns, [
+                      item.model_name,
+                    ])
+                  )
+                }
+                className='text-muted-foreground hover:text-destructive h-7 gap-1 px-2 text-xs'
+              >
+                <Ban className='size-3' aria-hidden='true' />
+                <span>{t('workspace.admin.disableInWorkspaceBtn')}</span>
+              </Button>
+            )
+          } else if (isDisabledByWildcard) {
+            disabledActionButton = (
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                title={t('workspace.admin.disabledByWildcardHint', {
+                  pattern: matchedDisabledRule ?? '',
+                })}
+                onClick={() => setEditDisabledRulesOpen(true)}
+                className='text-warning hover:text-foreground h-7 gap-1 px-2 text-xs'
+              >
+                <span>{t('workspace.admin.disabledModelsEditRulesBtn')}</span>
+              </Button>
+            )
+          } else {
+            disabledActionButton = (
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                disabled={saveDisabledModelsMutation.isPending}
+                onClick={() =>
+                  void handleSaveDisabledPatterns(
+                    removeDisabledModelPattern(
+                      disabledPatterns,
+                      matchedDisabledRule ?? item.model_name
+                    )
+                  )
+                }
+                className='text-success hover:text-success h-7 gap-1 px-2 text-xs'
+              >
+                <Undo2 className='size-3' aria-hidden='true' />
+                <span>{t('workspace.admin.enableInWorkspaceBtn')}</span>
+              </Button>
+            )
+          }
 
           return (
             <article
@@ -420,7 +559,8 @@ export function AdminModelsSection() {
               data-testid={`admin-model-card-${item.model_name}`}
               className={cn(
                 'group/model bg-card ring-foreground/10 hover:ring-primary/35 flex flex-col justify-between gap-3 rounded-xl p-4 ring-1 transition-all duration-150 hover:shadow-sm',
-                isHidden && 'opacity-75'
+                (isHidden || isDisabledByList) && 'opacity-75',
+                isDisabledByList && 'ring-destructive/25'
               )}
             >
               <div className='space-y-3'>
@@ -480,6 +620,21 @@ export function AdminModelsSection() {
                       #{formatNumber(item.meta.sort_order, locale)}
                     </Badge>
                   ) : null}
+                  {isDisabledByList ? (
+                    <AdminStatusPill
+                      tone='destructive'
+                      icon={Ban}
+                      label={t('workspace.admin.statusDisabled')}
+                    />
+                  ) : null}
+                  {isDisabledByWildcard && matchedDisabledRule ? (
+                    <Badge
+                      variant='outline'
+                      className='border-warning/35 text-muted-foreground font-mono text-[10px]'
+                    >
+                      {matchedDisabledRule}
+                    </Badge>
+                  ) : null}
                   {isHidden ? (
                     <AdminStatusPill
                       tone='warning'
@@ -519,32 +674,37 @@ export function AdminModelsSection() {
               </div>
 
               <footer className='border-border/60 flex items-center justify-between gap-2 border-t pt-3'>
-                {item.meta?.id ? (
+                <div className='flex min-w-0 items-center gap-1'>
+                  {item.meta?.id ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      onClick={() => setResetTarget(item)}
+                      className='text-muted-foreground hover:text-destructive h-7 gap-1 px-2 text-xs'
+                    >
+                      <RotateCcw className='size-3' aria-hidden='true' />
+                      <span>{t('workspace.admin.modelResetBtn')}</span>
+                    </Button>
+                  ) : (
+                    <span className='text-muted-foreground truncate text-[11px]'>
+                      {t('workspace.admin.modelDefaultDisplayHint')}
+                    </span>
+                  )}
+                </div>
+                <div className='flex shrink-0 items-center gap-1.5'>
+                  {disabledActionButton}
                   <Button
                     type='button'
                     size='sm'
-                    variant='ghost'
-                    onClick={() => setResetTarget(item)}
-                    className='text-muted-foreground hover:text-destructive h-7 gap-1 px-2 text-xs'
+                    variant='outline'
+                    onClick={() => openEditor(item)}
+                    className='h-7 gap-1.5 text-xs'
                   >
-                    <RotateCcw className='size-3' aria-hidden='true' />
-                    <span>{t('workspace.admin.modelResetBtn')}</span>
+                    <SlidersHorizontal className='size-3' aria-hidden='true' />
+                    <span>{t('workspace.admin.configureBtn')}</span>
                   </Button>
-                ) : (
-                  <span className='text-muted-foreground text-[11px]'>
-                    {t('workspace.admin.modelDefaultDisplayHint')}
-                  </span>
-                )}
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  onClick={() => openEditor(item)}
-                  className='h-7 gap-1.5 text-xs'
-                >
-                  <SlidersHorizontal className='size-3' aria-hidden='true' />
-                  <span>{t('workspace.admin.configureBtn')}</span>
-                </Button>
+                </div>
               </footer>
             </article>
           )
@@ -584,8 +744,27 @@ export function AdminModelsSection() {
             value: stats.hiddenCount,
             icon: EyeOff,
             tone: stats.hiddenCount > 0 ? 'warning' : 'neutral',
+            hint:
+              stats.disabledCount > 0
+                ? t('workspace.admin.statModelsHiddenHint', {
+                    disabled: formatNumber(stats.disabledCount, locale),
+                    metaHidden: formatNumber(stats.metaHiddenCount, locale),
+                  })
+                : undefined,
           },
         ]}
+      />
+
+      <AdminDisabledModelsCard
+        patterns={disabledPatterns}
+        models={items}
+        isLoading={disabledModelsQuery.isLoading}
+        isError={disabledModelsQuery.isError && !disabledModelsQuery.data}
+        isSaving={saveDisabledModelsMutation.isPending}
+        onRetry={() => void disabledModelsQuery.refetch()}
+        onSavePatterns={handleSaveDisabledPatterns}
+        editDialogOpen={editDisabledRulesOpen}
+        onEditDialogOpenChange={setEditDisabledRulesOpen}
       />
 
       <AdminToolbar ariaLabel={t('workspace.admin.tabModels')}>
@@ -692,6 +871,25 @@ export function AdminModelsSection() {
               </p>
             </div>
           </Card>
+
+          {editing &&
+          matchDisabledModelRule(disabledPatterns, editing.model_name) ? (
+            <div
+              role='status'
+              className='border-destructive/30 bg-destructive/8 text-destructive flex items-center gap-2 rounded-lg border px-3 py-2 text-xs'
+            >
+              <Ban className='size-3.5 shrink-0' aria-hidden='true' />
+              <span>
+                {t('workspace.admin.disabledInEditorNotice', {
+                  pattern:
+                    matchDisabledModelRule(
+                      disabledPatterns,
+                      editing.model_name
+                    ) ?? '',
+                })}
+              </span>
+            </div>
+          ) : null}
 
           <div className='grid gap-4 sm:grid-cols-2'>
             <div className='space-y-1.5'>

@@ -214,8 +214,10 @@ type WorkspaceSetting struct {
 func (WorkspaceSetting) TableName() string { return "mowan_workspace_settings" }
 
 const (
-	SettingKeyCustomerSupport   = "customer_support"
-	SettingKeyChatRelayDefaults = "chat_relay_defaults"
+	SettingKeyCustomerSupport      = "customer_support"
+	SettingKeyChatRelayDefaults    = "chat_relay_defaults"
+	SettingKeyDisabledModels       = "disabled_models"
+	MaxWorkspaceDisabledModelRules = 500
 
 	ChatProtocolOpenAIChat      = "openai_chat"
 	ChatProtocolClaudeMessages  = "claude_messages"
@@ -428,6 +430,187 @@ func SaveSupportConfig(db *gorm.DB, cfg SupportConfig) error {
 		Columns:   []clause.Column{{Name: "setting_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value_json", "updated_at"}),
 	}).Create(&row).Error
+}
+
+// DisabledModelsConfig stores workspace-only disabled model rules (exact names or '*' wildcards).
+// External /v1 API traffic is unaffected; only workspace catalog and workspace execution paths honor this list.
+type DisabledModelsConfig struct {
+	Patterns []string `json:"patterns"`
+}
+
+func DefaultDisabledModelsConfig() DisabledModelsConfig {
+	return DisabledModelsConfig{
+		Patterns: []string{},
+	}
+}
+
+// NormalizeDisabledModelPatterns trims, collapses repeated '*', deduplicates case-insensitively,
+// and validates length/character/count limits.
+func NormalizeDisabledModelPatterns(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		p := strings.TrimSpace(entry)
+		if p == "" {
+			continue
+		}
+		if strings.ContainsAny(p, " \t\r\n\x00") {
+			return nil, common.NewMessage("Disabled model pattern must not contain whitespace")
+		}
+		for strings.Contains(p, "**") {
+			p = strings.ReplaceAll(p, "**", "*")
+		}
+		if utf8.RuneCountInString(p) > 191 {
+			return nil, common.NewMessage("Disabled model pattern exceeds maximum length")
+		}
+		key := strings.ToLower(p)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		if len(out) >= MaxWorkspaceDisabledModelRules {
+			return nil, common.NewMessage("Disabled model list exceeds maximum allowed rules")
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// MatchDisabledModelPattern matches a concrete model name against an exact rule or '*' wildcard (case-insensitive).
+// Uses an iterative two-pointer algorithm so arbitrary '*' patterns run in linear time without backtracking.
+func MatchDisabledModelPattern(pattern, modelName string) bool {
+	pStr := strings.ToLower(strings.TrimSpace(pattern))
+	sStr := strings.ToLower(strings.TrimSpace(modelName))
+	if pStr == "" || sStr == "" {
+		return false
+	}
+	if !strings.ContainsRune(pStr, '*') {
+		return pStr == sStr
+	}
+	p := []rune(pStr)
+	s := []rune(sStr)
+	pi, si := 0, 0
+	starIdx := -1
+	matchIdx := 0
+	for si < len(s) {
+		if pi < len(p) && p[pi] == s[si] {
+			pi++
+			si++
+		} else if pi < len(p) && p[pi] == '*' {
+			starIdx = pi
+			matchIdx = si
+			pi++
+		} else if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			si = matchIdx
+		} else {
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+// MatchDisabledModelRule returns the first matching disabled rule for modelName, if any.
+func MatchDisabledModelRule(patterns []string, modelName string) (string, bool) {
+	for _, p := range patterns {
+		if MatchDisabledModelPattern(p, modelName) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// FilterOutDisabledModels returns a new slice excluding any model name matched by patterns.
+func FilterOutDisabledModels(patterns, models []string) []string {
+	if len(models) == 0 || len(patterns) == 0 {
+		out := make([]string, len(models))
+		copy(out, models)
+		return out
+	}
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if _, blocked := MatchDisabledModelRule(patterns, m); !blocked {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func sanitizeStoredDisabledModelPatterns(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		p := strings.TrimSpace(entry)
+		if p == "" || strings.ContainsAny(p, " \t\r\n\x00") {
+			continue
+		}
+		for strings.Contains(p, "**") {
+			p = strings.ReplaceAll(p, "**", "*")
+		}
+		if utf8.RuneCountInString(p) > 191 {
+			continue
+		}
+		key := strings.ToLower(p)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+		if len(out) >= MaxWorkspaceDisabledModelRules {
+			break
+		}
+	}
+	return out
+}
+
+func LoadDisabledModelsConfig(db *gorm.DB) (DisabledModelsConfig, error) {
+	if db == nil {
+		return DefaultDisabledModelsConfig(), nil
+	}
+	var row WorkspaceSetting
+	err := db.First(&row, "setting_key = ?", SettingKeyDisabledModels).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || strings.TrimSpace(row.ValueJSON) == "" {
+		return DefaultDisabledModelsConfig(), nil
+	}
+	if err != nil {
+		return DefaultDisabledModelsConfig(), err
+	}
+	var cfg DisabledModelsConfig
+	if err := common.UnmarshalJsonStr(row.ValueJSON, &cfg); err != nil {
+		return DefaultDisabledModelsConfig(), nil
+	}
+	return DisabledModelsConfig{Patterns: sanitizeStoredDisabledModelPatterns(cfg.Patterns)}, nil
+}
+
+func SaveDisabledModelsConfig(db *gorm.DB, cfg DisabledModelsConfig) (DisabledModelsConfig, error) {
+	if db == nil {
+		return DefaultDisabledModelsConfig(), errors.New("workspace database unavailable")
+	}
+	normalized, err := NormalizeDisabledModelPatterns(cfg.Patterns)
+	if err != nil {
+		return DefaultDisabledModelsConfig(), err
+	}
+	saved := DisabledModelsConfig{Patterns: normalized}
+	encoded, err := common.Marshal(saved)
+	if err != nil {
+		return DefaultDisabledModelsConfig(), err
+	}
+	row := WorkspaceSetting{
+		SettingKey: SettingKeyDisabledModels,
+		ValueJSON:  string(encoded),
+		UpdatedAt:  time.Now().Unix(),
+	}
+	if err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_json", "updated_at"}),
+	}).Create(&row).Error; err != nil {
+		return DefaultDisabledModelsConfig(), err
+	}
+	return saved, nil
 }
 
 type HelpArticle struct {

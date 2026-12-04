@@ -314,6 +314,11 @@ func HandleStartMemoryInterview(c *gin.Context) {
 				}
 			}
 		}
+	} else {
+		if _, pErr := workspace.GetPermittedWorkspaceModel(c.Request.Context(), model.DB, userID, req.ModelName); pErr != nil {
+			writeAgentError(c, pErr)
+			return
+		}
 	}
 	res, err := StartMemoryInterview(c.Request.Context(), model.DB, userID, req.ModelName)
 	if err != nil {

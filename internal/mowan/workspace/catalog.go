@@ -351,6 +351,22 @@ func loadPermittedModelAccess(ctx context.Context, db *gorm.DB, userID int, targ
 		usableGroups = []string{user.Group}
 	}
 
+	disabledCfg, err := LoadDisabledModelsConfig(db.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if targetModel != "" {
+		if _, blocked := MatchDisabledModelRule(disabledCfg.Patterns, targetModel); blocked {
+			return &permittedModelAccess{
+				user:          user,
+				usableGroups:  usableGroups,
+				modelGroups:   map[string][]string{},
+				modelChannels: map[string][]*model.Channel{},
+				channelGroups: map[string]map[int]string{},
+			}, nil
+		}
+	}
+
 	var abilities []model.Ability
 	q := db.WithContext(ctx).Where("enabled = ?", true)
 	if targetModel != "" {
@@ -395,6 +411,9 @@ func loadPermittedModelAccess(ctx context.Context, db *gorm.DB, userID int, targ
 	channelGroups := map[string]map[int]string{}
 
 	for _, a := range abilities {
+		if _, blocked := MatchDisabledModelRule(disabledCfg.Patterns, a.Model); blocked {
+			continue
+		}
 		ch := chByID[a.ChannelId]
 		if ch == nil {
 			continue

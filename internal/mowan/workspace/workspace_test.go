@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -138,6 +139,8 @@ func newTestWorkspaceEngine(userID int, role int) *gin.Engine {
 	wsAdmin.PUT("/feedbacks/:id/reply", AdminReplyFeedback)
 	wsAdmin.GET("/support", AdminGetSupportConfig)
 	wsAdmin.PUT("/support", AdminUpdateSupportConfig)
+	wsAdmin.GET("/disabled-models", AdminGetDisabledModels)
+	wsAdmin.PUT("/disabled-models", AdminUpdateDisabledModels)
 	return engine
 }
 
@@ -1279,4 +1282,163 @@ func TestCatalogAssetUploadCrossUserAccessAndPrivacyIsolation(t *testing.T) {
 	assert.Equal(t, "/api/mowan/workspace/uploads/abc123", NormalizeCatalogAssetURL("/api/mowan/workspace/uploads/abc123?uid=1&exp=999&sig=deadbeef", 512))
 	assert.Empty(t, NormalizeCatalogAssetURL("javascript:alert(1)", 512))
 	assert.Empty(t, NormalizeCatalogAssetURL("data:image/svg+xml;base64,PHN2Zz4=", 512))
+}
+
+func TestWorkspaceDisabledModelsCRUDMatchingAndEnforcement(t *testing.T) {
+	db := setupWorkspaceTestEnv(t)
+
+	// 1. Pattern matching & normalization edge cases
+	assert.True(t, MatchDisabledModelPattern("gpt-3.5-turbo", "GPT-3.5-TURBO"))
+	assert.False(t, MatchDisabledModelPattern("gpt-3.5-turbo", "gpt-3.5-turbo-16k"))
+	assert.True(t, MatchDisabledModelPattern("text-embedding-*", "text-embedding-3-small"))
+	assert.True(t, MatchDisabledModelPattern("*-rerank", "bge-rerank"))
+	assert.False(t, MatchDisabledModelPattern("*-rerank", "bge-rerank-v2"))
+	assert.True(t, MatchDisabledModelPattern("*embed*", "bge-m3-embed-v1"))
+	assert.True(t, MatchDisabledModelPattern("a*b*c", "axxxbyyyc"))
+	assert.False(t, MatchDisabledModelPattern("a*b*c", "axxxbyyy"))
+	assert.False(t, MatchDisabledModelPattern("", "gpt-4o"))
+
+	normalized, err := NormalizeDisabledModelPatterns([]string{
+		"  GPT-3.5-turbo  ",
+		"gpt-3.5-turbo",
+		"text-embedding-**",
+		"",
+		"*-rerank",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GPT-3.5-turbo", "text-embedding-*", "*-rerank"}, normalized)
+
+	_, err = NormalizeDisabledModelPatterns([]string{"gpt 4o"})
+	require.Error(t, err)
+	_, err = NormalizeDisabledModelPatterns([]string{strings.Repeat("a", 192)})
+	require.Error(t, err)
+
+	// 2. Seed user, admin, channel with 5 models, and one ModelWorkspaceMeta row
+	user := model.User{
+		Id:       901,
+		Username: "disabled_model_user",
+		AffCode:  "aff901",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+	}
+	admin := model.User{
+		Id:       902,
+		Username: "disabled_model_admin",
+		AffCode:  "aff902",
+		Role:     common.RoleAdminUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+	}
+	require.NoError(t, db.Create(&[]model.User{user, admin}).Error)
+
+	ch := model.Channel{
+		Id:     901,
+		Name:   "Multi Model Channel",
+		Type:   constant.ChannelTypeOpenAI,
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "gpt-4o,gpt-3.5-turbo,text-embedding-3-small,bge-rerank,claude-sonnet-4",
+	}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(db))
+
+	meta := ModelWorkspaceMeta{
+		ModelName:   "gpt-3.5-turbo",
+		Category:    "chat",
+		DisplayName: "GPT-3.5",
+		Enabled:     true,
+	}
+	require.NoError(t, db.Create(&meta).Error)
+
+	adminEngine := newTestWorkspaceEngine(admin.Id, admin.Role)
+	userEngine := newTestWorkspaceEngine(user.Id, user.Role)
+
+	// 3. Initial GET returns empty list
+	getEmptyRec := performJSONRequest(t, adminEngine, http.MethodGet, "/api/mowan/admin/workspace/disabled-models", nil)
+	require.Equal(t, http.StatusOK, getEmptyRec.Code)
+	var cfgResp struct {
+		Success bool                 `json:"success"`
+		Data    DisabledModelsConfig `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(getEmptyRec.Body.Bytes(), &cfgResp))
+	require.True(t, cfgResp.Success)
+	assert.Empty(t, cfgResp.Data.Patterns)
+
+	// 4. Invalid whitespace pattern rejected by PUT
+	badRec := performJSONRequest(t, adminEngine, http.MethodPut, "/api/mowan/admin/workspace/disabled-models", map[string]any{
+		"patterns": []string{"invalid model"},
+	})
+	assert.Equal(t, http.StatusBadRequest, badRec.Code)
+
+	// 5. Save exact + wildcard disabled list via Admin PUT
+	putRec := performJSONRequest(t, adminEngine, http.MethodPut, "/api/mowan/admin/workspace/disabled-models", map[string]any{
+		"patterns": []string{"gpt-3.5-turbo", "text-embedding-**", "*-rerank", "GPT-3.5-TURBO"},
+	})
+	require.Equal(t, http.StatusOK, putRec.Code, putRec.Body.String())
+	require.NoError(t, common.Unmarshal(putRec.Body.Bytes(), &cfgResp))
+	assert.Equal(t, []string{"gpt-3.5-turbo", "text-embedding-*", "*-rerank"}, cfgResp.Data.Patterns)
+
+	// 6. Workspace catalog (both Go helper and HTTP /models) excludes all disabled models
+	items, _, err := ListPermittedWorkspaceModels(context.Background(), db, user.Id)
+	require.NoError(t, err)
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		names = append(names, it.ModelName)
+	}
+	assert.ElementsMatch(t, []string{"gpt-4o", "claude-sonnet-4"}, names)
+
+	modelsRec := performJSONRequest(t, userEngine, http.MethodGet, "/api/mowan/workspace/models", nil)
+	require.Equal(t, http.StatusOK, modelsRec.Code)
+	assert.Contains(t, modelsRec.Body.String(), "gpt-4o")
+	assert.NotContains(t, modelsRec.Body.String(), "gpt-3.5-turbo")
+	assert.NotContains(t, modelsRec.Body.String(), "text-embedding-3-small")
+	assert.NotContains(t, modelsRec.Body.String(), "bge-rerank")
+
+	// 7. Direct workspace execution & routing checks reject disabled models while keeping permitted ones working
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "gpt-4o")
+	require.NoError(t, err)
+	for _, blocked := range []string{"gpt-3.5-turbo", "text-embedding-3-small", "bge-rerank"} {
+		_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, blocked)
+		require.Error(t, err, "GetPermittedWorkspaceModel must block %s", blocked)
+		_, err = GetModelRoutingView(context.Background(), db, user.Id, blocked)
+		require.Error(t, err, "GetModelRoutingView must block %s", blocked)
+		_, err = ResolveUserModelRouting(context.Background(), db, user.Id, blocked)
+		require.Error(t, err, "ResolveUserModelRouting must block %s", blocked)
+		_, err = SaveModelRoutingPreferences(context.Background(), db, user.Id, SaveRoutingInput{
+			Model:    blocked,
+			Strategy: "balanced",
+		})
+		require.Error(t, err, "SaveModelRoutingPreferences must block %s", blocked)
+	}
+
+	// 8. AdminListModels still shows all 5 configured models, and deleting ModelWorkspaceMeta does NOT clear disabled rules
+	adminModelsRec := performJSONRequest(t, adminEngine, http.MethodGet, "/api/mowan/admin/workspace/models", nil)
+	require.Equal(t, http.StatusOK, adminModelsRec.Code)
+	assert.Contains(t, adminModelsRec.Body.String(), "gpt-3.5-turbo")
+	assert.Contains(t, adminModelsRec.Body.String(), "text-embedding-3-small")
+
+	delMetaRec := performJSONRequest(t, adminEngine, http.MethodDelete, fmt.Sprintf("/api/mowan/admin/workspace/models/%d", meta.ID), nil)
+	require.Equal(t, http.StatusOK, delMetaRec.Code)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "gpt-3.5-turbo")
+	require.Error(t, err, "resetting model metadata must not clear disabled_models rule")
+
+	// 9. Persisted row with one malformed entry must NOT fail-open and drop valid rules
+	require.NoError(t, db.Model(&WorkspaceSetting{}).
+		Where("setting_key = ?", SettingKeyDisabledModels).
+		Update("value_json", `{"patterns":["bad entry","gpt-3.5-turbo","text-embedding-*"]}`).Error)
+	sanitizedCfg, err := LoadDisabledModelsConfig(db)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gpt-3.5-turbo", "text-embedding-*"}, sanitizedCfg.Patterns)
+	assert.Equal(t, []string{"gpt-4o"}, FilterOutDisabledModels(sanitizedCfg.Patterns, []string{"gpt-4o", "gpt-3.5-turbo", "text-embedding-3-small"}))
+
+	// 10. Clearing disabled models immediately restores access
+	clearRec := performJSONRequest(t, adminEngine, http.MethodPut, "/api/mowan/admin/workspace/disabled-models", map[string]any{
+		"patterns": []string{},
+	})
+	require.Equal(t, http.StatusOK, clearRec.Code)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "gpt-3.5-turbo")
+	require.NoError(t, err)
+	_, err = GetPermittedWorkspaceModel(context.Background(), db, user.Id, "text-embedding-3-small")
+	require.NoError(t, err)
 }

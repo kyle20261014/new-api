@@ -533,3 +533,26 @@ func AdminUpdateRelayDefaults(c *gin.Context) {
 	}
 	common.ApiSuccess(c, cfg)
 }
+
+func AdminGetDisabledModels(c *gin.Context) {
+	cfg, err := LoadDisabledModelsConfig(model.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load workspace disabled models"))
+		return
+	}
+	common.ApiSuccess(c, cfg)
+}
+
+func AdminUpdateDisabledModels(c *gin.Context) {
+	var cfg DisabledModelsConfig
+	if err := common.DecodeJson(c.Request.Body, &cfg); err != nil {
+		writeWorkspaceBadRequest(c, common.NewMessage("Invalid disabled models payload"))
+		return
+	}
+	saved, err := SaveDisabledModelsConfig(model.DB.WithContext(c.Request.Context()), cfg)
+	if err != nil {
+		writeWorkspaceBadRequest(c, err)
+		return
+	}
+	common.ApiSuccess(c, saved)
+}
