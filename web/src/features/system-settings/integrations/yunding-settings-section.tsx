@@ -72,12 +72,20 @@ interface YundingSettingsSectionProps {
   onPayMethodsChange: (value: SetStateAction<YundingChannelItem[]>) => void
 }
 
-const EMPTY_CHANNEL: YundingChannelItem = {
+interface YundingChannelFormState {
+  name: string
+  icon: string
+  code: string
+  min_topup: string
+  max_topup: string
+}
+
+const EMPTY_CHANNEL_FORM: YundingChannelFormState = {
   name: '',
   icon: 'SiAlipay',
   code: '',
-  min_topup: 0,
-  max_topup: 0,
+  min_topup: '',
+  max_topup: '',
 }
 
 function formatCnyLimitValue(value: number): string {
@@ -108,13 +116,13 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
   const [channelDialogOpen, setChannelDialogOpen] = useState(false)
   const [editingIdx, setEditingIdx] = useState(-1)
   const [channelForm, setChannelForm] =
-    useState<YundingChannelItem>(EMPTY_CHANNEL)
+    useState<YundingChannelFormState>(EMPTY_CHANNEL_FORM)
 
   const defaultNotifyUrl = props.defaultNotifyUrl?.trim() || ''
 
   const openAdd = () => {
     setEditingIdx(-1)
-    setChannelForm({ ...EMPTY_CHANNEL })
+    setChannelForm({ ...EMPTY_CHANNEL_FORM })
     setChannelDialogOpen(true)
   }
 
@@ -126,8 +134,14 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
       name: target.name,
       icon: target.icon || '',
       code: target.code,
-      min_topup: target.min_topup || 0,
-      max_topup: target.max_topup || 0,
+      min_topup:
+        target.min_topup && target.min_topup > 0
+          ? formatCnyLimitValue(target.min_topup)
+          : '',
+      max_topup:
+        target.max_topup && target.max_topup > 0
+          ? formatCnyLimitValue(target.max_topup)
+          : '',
     })
     setChannelDialogOpen(true)
   }
@@ -143,18 +157,27 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
       toast.error(t('Channel code is required'))
       return
     }
-    const minTopUp = Number(channelForm.min_topup) || 0
+    const rawMin = channelForm.min_topup.trim()
+    const minTopUp = rawMin === '' ? 0 : Number(rawMin)
     if (!Number.isFinite(minTopUp) || minTopUp < 0) {
       toast.error(t('Minimum amount must be non-negative'))
       return
     }
-    const maxTopUp = Number(channelForm.max_topup) || 0
+    const rawMax = channelForm.max_topup.trim()
+    const maxTopUp = rawMax === '' ? 0 : Number(rawMax)
     if (!Number.isFinite(maxTopUp) || maxTopUp < 0) {
       toast.error(t('Maximum amount must be non-negative'))
       return
     }
     const roundedMin = Math.round(minTopUp * 100) / 100
     const roundedMax = Math.round(maxTopUp * 100) / 100
+    if (
+      (minTopUp > 0 && roundedMin < 0.01) ||
+      (maxTopUp > 0 && roundedMax < 0.01)
+    ) {
+      toast.error(t('Amount limit must be 0 or at least ¥0.01'))
+      return
+    }
     if (roundedMax > 0 && roundedMin > roundedMax) {
       toast.error(t('Maximum amount cannot be less than minimum amount'))
       return
@@ -529,14 +552,11 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
                   step='0.01'
                   min={0}
                   placeholder='0'
-                  value={channelForm.min_topup ?? 0}
+                  value={channelForm.min_topup}
                   onChange={(event) =>
                     setChannelForm((prev) => ({
                       ...prev,
-                      min_topup:
-                        event.target.value === ''
-                          ? 0
-                          : Math.max(0, Number(event.target.value) || 0),
+                      min_topup: event.target.value,
                     }))
                   }
                 />
@@ -552,14 +572,11 @@ export function YundingSettingsSection(props: YundingSettingsSectionProps) {
                   step='0.01'
                   min={0}
                   placeholder='0'
-                  value={channelForm.max_topup ?? 0}
+                  value={channelForm.max_topup}
                   onChange={(event) =>
                     setChannelForm((prev) => ({
                       ...prev,
-                      max_topup:
-                        event.target.value === ''
-                          ? 0
-                          : Math.max(0, Number(event.target.value) || 0),
+                      max_topup: event.target.value,
                     }))
                   }
                 />

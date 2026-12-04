@@ -552,6 +552,7 @@
     "Amount discount": "Remise sur le montant",
     "Amount Due": "Montant dû",
     "Amount limit (CNY)": "Plafond (CNY)",
+    "Amount limit must be 0 or at least ¥0.01": "La limite de montant doit être 0 ou au moins ¥0.01",
     "Amount must be a whole number": "Le montant doit être un nombre entier",
     "Amount must be greater than 0": "Le montant doit être supérieur à 0",
     "Amount of quota to credit to user account.": "Montant du quota à créditer sur le compte utilisateur.",

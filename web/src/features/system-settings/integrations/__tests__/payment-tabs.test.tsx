@@ -245,17 +245,16 @@ it('displays server default notify URL and saves YundingPay atomically while cle
       expect(post).toHaveBeenCalledTimes(1)
     })
 
-    // Editing channels updates the saved baseline so a repeat submit does not re-send
+    // Editing channels updates the saved baseline so a repeat submit does not re-send,
+    // and decimal limits with ".0" (e.g. 29.05) are preserved intact while typing.
     const addBtn = screen.getByRole('button', { name: 'Add payment method' })
     await user.click(addBtn)
     await user.type(screen.getByPlaceholderText('e.g. Alipay'), 'WeChat')
     await user.type(screen.getByPlaceholderText('8019'), '8020')
     const minInput = screen.getByLabelText('Minimum amount (CNY)')
     const maxInput = screen.getByLabelText('Maximum amount (CNY)')
-    await user.clear(minInput)
-    await user.type(minInput, '30')
-    await user.clear(maxInput)
-    await user.type(maxInput, '1000')
+    await user.type(minInput, '29.05')
+    await user.type(maxInput, '1000.50')
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
     if (form) {
       fireEvent.submit(form)
@@ -269,13 +268,13 @@ it('displays server default notify URL and saves YundingPay atomically while cle
             name: 'WeChat',
             icon: 'SiAlipay',
             code: '8020',
-            min_topup: 30,
-            max_topup: 1000,
+            min_topup: 29.05,
+            max_topup: 1000.5,
           },
         ]),
       })
     })
-    expect(screen.getByText('¥30 - ¥1000')).toBeVisible()
+    expect(screen.getByText('¥29.05 - ¥1000.50')).toBeVisible()
     if (form) {
       fireEvent.submit(form)
     }

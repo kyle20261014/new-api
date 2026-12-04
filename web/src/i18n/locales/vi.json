@@ -552,6 +552,7 @@
     "Amount discount": "Số tiền giảm giá",
     "Amount Due": "Số tiền cần thanh toán",
     "Amount limit (CNY)": "Hạn mức (CNY)",
+    "Amount limit must be 0 or at least ¥0.01": "Hạn mức số tiền phải là 0 hoặc tối thiểu ¥0.01",
     "Amount must be a whole number": "Số tiền phải là số nguyên",
     "Amount must be greater than 0": "Số tiền phải lớn hơn 0",
     "Amount of quota to credit to user account.": "Số lượng quota để ghi có vào tài khoản người dùng.",

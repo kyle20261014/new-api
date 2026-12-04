@@ -311,6 +311,7 @@ func ValidateYundingPayMethodsJSON(jsonStr string) error {
 	if err := common.UnmarshalJsonStr(trimmed, &methods); err != nil {
 		return fmt.Errorf("invalid YundingPayMethods JSON: %w", err)
 	}
+	minPositiveLimit := decimal.NewFromFloat(0.01)
 	seenCodes := make(map[string]struct{}, len(methods))
 	for i, method := range methods {
 		if strings.TrimSpace(method.Name) == "" {
@@ -330,7 +331,15 @@ func ValidateYundingPayMethodsJSON(jsonStr string) error {
 		if math.IsNaN(method.MaxTopUp) || math.IsInf(method.MaxTopUp, 0) || method.MaxTopUp < 0 {
 			return fmt.Errorf("YundingPayMethods[%d]: max_topup must be non-negative", i)
 		}
-		if method.MaxTopUp > 0 && method.MinTopUp > method.MaxTopUp {
+		minRounded := decimal.NewFromFloat(method.MinTopUp).Round(2)
+		maxRounded := decimal.NewFromFloat(method.MaxTopUp).Round(2)
+		if method.MinTopUp > 0 && minRounded.LessThan(minPositiveLimit) {
+			return fmt.Errorf("YundingPayMethods[%d]: min_topup must be 0 or at least 0.01", i)
+		}
+		if method.MaxTopUp > 0 && maxRounded.LessThan(minPositiveLimit) {
+			return fmt.Errorf("YundingPayMethods[%d]: max_topup must be 0 or at least 0.01", i)
+		}
+		if method.MaxTopUp > 0 && minRounded.GreaterThan(maxRounded) {
 			return fmt.Errorf("YundingPayMethods[%d]: max_topup cannot be less than min_topup", i)
 		}
 	}

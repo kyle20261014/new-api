@@ -552,6 +552,7 @@
     "Amount discount": "金額折扣",
     "Amount Due": "應付金額",
     "Amount limit (CNY)": "單筆限額（人民幣）",
+    "Amount limit must be 0 or at least ¥0.01": "單筆限額須為 0（不限）或不少於 ¥0.01",
     "Amount must be a whole number": "金額必須為整數",
     "Amount must be greater than 0": "金額必須大於 0",
     "Amount of quota to credit to user account.": "添加到用戶用戶的配額數量。",

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useCallback, useMemo } from 'react'
 
+import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -26,6 +27,7 @@ import {
   generatePresetAmounts,
   mergePresetAmounts,
   getMinTopupAmount,
+  getYundingPriceRatio,
 } from '../lib'
 import type {
   TopupInfo,
@@ -196,6 +198,7 @@ function parseDiscountMap(data: unknown): Record<number, number> {
 }
 
 export function useTopupInfo() {
+  const { status } = useStatus()
   const { currency } = useSystemConfig()
   const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
   const [loading, setLoading] = useState(true)
@@ -246,13 +249,19 @@ export function useTopupInfo() {
         topupInfo.discount || {}
       )
     }
+    const yundingPriceRatio = getYundingPriceRatio(
+      topupInfo,
+      currency,
+      status?.price as number | undefined
+    )
     const minTopup = getMinTopupAmount(
       topupInfo,
       currency?.quotaDisplayType,
-      currency?.quotaPerUnit
+      currency?.quotaPerUnit,
+      yundingPriceRatio
     )
     return generatePresetAmounts(minTopup)
-  }, [topupInfo, currency?.quotaDisplayType, currency?.quotaPerUnit])
+  }, [topupInfo, currency, status?.price])
 
   useEffect(() => {
     let cancelled = false
