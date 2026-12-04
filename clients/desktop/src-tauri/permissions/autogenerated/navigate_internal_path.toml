@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-navigate-internal-path"
+description = "Enables the navigate_internal_path command without any pre-configured scope."
+commands.allow = ["navigate_internal_path"]
+
+[[permission]]
+identifier = "deny-navigate-internal-path"
+description = "Denies the navigate_internal_path command without any pre-configured scope."
+commands.deny = ["navigate_internal_path"]

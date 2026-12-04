@@ -25,6 +25,7 @@ import {
   useState,
 } from 'react'
 
+import { syncNativeTheme } from '@/lib/mowan-bridge'
 import {
   readThemePreference,
   THEME_STORAGE_KEYS,
@@ -94,6 +95,7 @@ export function ThemeProvider({
       root.classList.remove('light', 'dark')
       root.classList.add(nextResolvedTheme)
       setResolvedTheme(nextResolvedTheme)
+      syncNativeTheme(nextResolvedTheme)
     }
 
     applyTheme()

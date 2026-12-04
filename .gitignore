@@ -30,6 +30,20 @@ tiktoken_cache
 
 electron/node_modules
 electron/dist
+
+# Mowan desktop & mobile clients
+clients/**/node_modules/
+clients/desktop/src-tauri/target/
+clients/desktop/src-tauri/gen/schemas/
+clients/desktop/src-tauri/tauri.updater.local.conf.json
+clients/mobile/android/.gradle/
+clients/mobile/android/local.properties
+clients/mobile/ios/App/Pods/
+clients/**/*.jks
+clients/**/*.keystore
+clients/**/*.p12
+clients/**/*.mobileprovision
+clients/**/key.properties
 /data/
 .gomodcache/
 .gocache-temp

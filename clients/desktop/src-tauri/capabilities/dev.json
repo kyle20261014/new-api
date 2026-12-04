@@ -1,0 +1,30 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dev",
+  "description": "Development-only capability allowing local Rsbuild dev server origins.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:5173/*", "http://localhost:5173/*"]
+  },
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "dialog:default",
+    "process:default",
+    "updater:default",
+    "window-state:default",
+    "allow-get-desktop-runtime",
+    "allow-probe-endpoint",
+    "allow-probe-and-select-endpoint",
+    "allow-open-external-url",
+    "allow-sync-window-theme",
+    "allow-read-clipboard-text",
+    "allow-write-clipboard-text",
+    "allow-save-base64-file",
+    "allow-reveal-downloaded-file",
+    "allow-open-downloaded-file",
+    "allow-check-desktop-update",
+    "allow-navigate-internal-path",
+    "allow-open-offline-page"
+  ]
+}
