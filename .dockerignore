@@ -12,3 +12,4 @@ docs
 /clients
 /electron
 !THIRD-PARTY-LICENSES.md
+!internal/mowan/agentkit/official_skills/*.md

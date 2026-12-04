@@ -111,6 +111,32 @@ func TestGoFallbackXLSXRoundTripAndDOCXPPTXMarkdownCSVBasicPDF(t *testing.T) {
 	assert.Equal(t, []string{"Revenue", "Summary"}, wb.GetSheetList())
 	_ = wb.Close()
 
+	// Decimals below 1 stay numeric, leading-zero codes stay text, and "=" cells become live formulas.
+	cellsXLSX, err := eng.GenerateDocument(ctx, GenerateDocRequest{
+		Format: "xlsx",
+		Title:  "Cell Types",
+		Sheets: []SpreadsheetSheetSpec{{
+			Name:    "Data",
+			Headers: []string{"Code", "Rate", "Q1", "Q2", "Total"},
+			Rows:    [][]string{{"007", "0.125", "120", "-3.5", "=SUM(C2:D2)"}},
+		}},
+	})
+	require.NoError(t, err)
+	cellsWB, err := excelize.OpenReader(bytes.NewReader(cellsXLSX.Data))
+	require.NoError(t, err)
+	defer func() { _ = cellsWB.Close() }()
+	codeType, err := cellsWB.GetCellType("Data", "A2")
+	require.NoError(t, err)
+	assert.Equal(t, excelize.CellTypeSharedString, codeType)
+	for _, numericCell := range []string{"B2", "C2", "D2"} {
+		cellType, err := cellsWB.GetCellType("Data", numericCell)
+		require.NoError(t, err)
+		assert.Equal(t, excelize.CellTypeUnset, cellType, "%s must be stored as a number", numericCell)
+	}
+	formula, err := cellsWB.GetCellFormula("Data", "E2")
+	require.NoError(t, err)
+	assert.Equal(t, "SUM(C2:D2)", formula)
+
 	// Parse back via HybridEngine
 	parsedXLSX, err := eng.ParseDocument(ctx, genXLSX.Filename, genXLSX.Data, ParseOptions{})
 	require.NoError(t, err)

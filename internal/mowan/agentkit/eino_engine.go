@@ -1582,10 +1582,10 @@ func buildAgentTools(
 		registerMediaGenTool("image", "generate_image", "Generate images using user-authorized models. Persisted workspace image asset_ids (asset_ids / result.items[].asset_id) can be embedded directly into generate_document PPTX image slides (image-right, image-left, hero-image, split-bleed, image-text) as well as title/section visual covers via image_asset_id.", allowedImageModels)
 	}
 	if eff.VideoGen && len(allowedVideoModels) > 0 {
-		registerMediaGenTool("video", "generate_video", "Generate videos using user-authorized models.", allowedVideoModels)
+		registerMediaGenTool("video", "generate_video", "Generate one short text-to-video clip (about 5 seconds) from a text prompt using user-authorized models. Reference images or first/last frames cannot be supplied; size is ignored.", allowedVideoModels)
 	}
 	if eff.AudioGen && len(allowedAudioModels) > 0 {
-		registerMediaGenTool("audio", "generate_audio", "Generate audio/speech/music using user-authorized models.", allowedAudioModels)
+		registerMediaGenTool("audio", "generate_audio", "Synthesize speech (text-to-speech, mp3) that reads the prompt text aloud using user-authorized models. It cannot compose or sing music; for songs, direct the user to the workspace AI music studio.", allowedAudioModels)
 	}
 
 	// 7. Document Generation (`docproc` — Two-Stage Progressive Disclosure + PptxGenJS Multi-Layout Engine)

@@ -376,18 +376,7 @@ func (g *GoFallbackEngine) generateXLSX(req GenerateDocRequest) ([]byte, error) 
 		for _, rowVals := range spec.Rows {
 			for cIdx, val := range rowVals {
 				cell, _ := excelize.CoordinatesToCellName(cIdx+1, rowIdx)
-				// Try numeric conversion for clean spreadsheet formulas
-				if num, parseErr := strconv.ParseFloat(strings.TrimSpace(val), 64); parseErr == nil &&
-					strings.TrimSpace(val) != "" &&
-					!strings.HasPrefix(strings.TrimSpace(val), "0") || strings.TrimSpace(val) == "0" {
-					if parseErr == nil {
-						_ = f.SetCellValue(sheetName, cell, num)
-					} else {
-						_ = f.SetCellValue(sheetName, cell, val)
-					}
-				} else {
-					_ = f.SetCellValue(sheetName, cell, val)
-				}
+				setXLSXCell(f, sheetName, cell, val)
 				if w := displayWidth(val); w > colWidths[cIdx+1] {
 					colWidths[cIdx+1] = w
 				}
@@ -410,6 +399,44 @@ func (g *GoFallbackEngine) generateXLSX(req GenerateDocRequest) ([]byte, error) 
 		return nil, fmt.Errorf("serialize xlsx workbook: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// setXLSXCell writes a spreadsheet cell: "=..." becomes a live formula, plain numbers become
+// numeric cells, and identifier-like values (leading zeros such as "007", or more than 15
+// significant digits that Excel cannot hold exactly) stay as text.
+func setXLSXCell(f *excelize.File, sheet, cell, raw string) {
+	val := strings.TrimSpace(raw)
+	if len(val) > 1 && val[0] == '=' {
+		if err := f.SetCellFormula(sheet, cell, val[1:]); err == nil {
+			return
+		}
+	}
+	if isXLSXNumericLiteral(val) {
+		if num, err := strconv.ParseFloat(val, 64); err == nil {
+			_ = f.SetCellValue(sheet, cell, num)
+			return
+		}
+	}
+	_ = f.SetCellValue(sheet, cell, raw)
+}
+
+func isXLSXNumericLiteral(val string) bool {
+	digits := strings.TrimPrefix(val, "-")
+	if len(digits) > 1 && digits[0] == '0' && digits[1] != '.' {
+		return false
+	}
+	significant, dots := 0, 0
+	for _, r := range digits {
+		switch {
+		case r >= '0' && r <= '9':
+			significant++
+		case r == '.':
+			dots++
+		default:
+			return false
+		}
+	}
+	return significant > 0 && significant <= 15 && dots <= 1
 }
 
 func sanitizeExcelSheetName(raw string, index int, used map[string]int) string {
